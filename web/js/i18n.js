@@ -45,6 +45,11 @@ export function date(seconds) {
   return new Intl.DateTimeFormat(language, format).format(new Date(seconds * 1000));
 }
 
+export function duration(seconds) {
+  const [value, unit] = seconds < 60 ? [seconds, "second"] : [Math.round(seconds / 60), "minute"];
+  return new Intl.NumberFormat(language, { style: "unit", unit }).format(value);
+}
+
 export function bytes(value) {
   const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
   let unit = 0;

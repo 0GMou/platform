@@ -1,9 +1,9 @@
 // Record of what the application does in the background.
 
 import { get } from "../api.js";
-import { h, tag } from "../dom.js";
-import { date, t } from "../i18n.js";
-import { empty, remembered } from "../ui.js";
+import { card, h, table, tag } from "../dom.js";
+import { date, duration, t } from "../i18n.js";
+import { empty, fold } from "../ui.js";
 
 const STATES = { running: ["", "running"], done: ["good"], failed: ["bad"] };
 
@@ -11,28 +11,26 @@ export async function show() {
   const tasks = await get("activity");
   return {
     title: t("menu.activity"),
+    text: t("activity.help"),
     live: ["activity"],
-    content: h(
-      "div",
-      { class: "stack wide" },
-      h("h1", {}, t("menu.activity")),
-      tasks.length ? h("ul", { class: "items" }, tasks.map(row)) : empty(t("activity.empty")),
-    ),
+    content: tasks.length ? record(tasks) : empty("activity", t("activity.empty")),
   };
 }
 
+export function record(tasks) {
+  const names = [t("activity.what"), t("labs.state"), t("activity.started"), t("activity.duration")];
+  return card({ flush: true }, table(names, tasks.map(row)));
+}
+
 function row(task) {
-  return h(
-    "li",
-    {},
-    h(
-      "div",
-      { class: "item" },
+  return [
+    [
       h("span", { class: "name" }, t(`activity.${task.kind}`, { subject: task.subject })),
-      h("span", { class: "soft small" }, date(task.started)),
-      tag(t(`activity.state.${task.state}`), ...STATES[task.state]),
-      task.problem && h("p", { class: "message bad grow" }, t(`error.${task.problem}`)),
-    ),
-    task.log && remembered(`activity ${task.id}`, t("technical-detail"), h("pre", { class: "log" }, task.log)),
-  );
+      task.problem && h("p", { class: "small bad" }, t(`error.${task.problem}`)),
+      task.log && fold(`activity ${task.id}`, { class: "small" }, t("technical-detail"), h("pre", { class: "log" }, task.log)),
+    ],
+    tag(t(`activity.state.${task.state}`), ...STATES[task.state]),
+    date(task.started),
+    task.finished && duration(task.finished - task.started),
+  ];
 }

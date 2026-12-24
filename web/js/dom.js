@@ -30,14 +30,51 @@ export function plain(html) {
   return rich(html).textContent.trim();
 }
 
+// Draws again the inside of an element, without losing the place of the keyboard.
+export function redraw(element, ...children) {
+  const name = (one) => one.id || one.getAttribute("href") || one.textContent;
+  const active = element.contains(document.activeElement) && document.activeElement;
+  element.replaceChildren(...children.flat(Infinity).filter(Boolean));
+  if (!active || active === element) return;
+  const others = [...element.querySelectorAll(active.tagName)];
+  others.find((other) => name(other) === name(active))?.focus({ preventScroll: true });
+}
+
+const CIRCLE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18";
+
 const SHAPES = {
-  pending: "",
-  close: "M12 3v9M6 6a8 8 0 1 0 12 0",
-  check: "M4 12l5 6L20 6",
-  cross: "M5 5l14 14M19 5L5 19",
-  up: "M12 20V4M5 11l7-7 7 7",
-  down: "M12 4v16M5 13l7 7 7-7",
-  notice: "M12 3v11M12 18v3",
+  home: "M3 11l9-8 9 8M5 9.5V21h14V9.5M10 21v-6h4v6",
+  library: "M6 3h12v18l-6-4-6 4z",
+  summary: "M4 4h7v9H4zM14 4h6v5h-6zM14 12h6v8h-6zM4 16h7v4H4z",
+  theory: "M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4zM12 6v15",
+  tests: "M5 3h14v18H5zM9 8h6M9 12h6M9 16h3",
+  practice: "M3 4h18v16H3zM7 9l3 3-3 3M13 15h4",
+  exam: `${CIRCLE}M12 7v5l3 2`,
+  about: `${CIRCLE}M12 11v5M12 7.5v1`,
+  progress: "M4 20h16M6 16v-5M12 16V5M18 16V9",
+  labs: "M3 4h18v7H3zM3 13h18v7H3zM7 7.5h1M7 16.5h1M11 7.5h6M11 16.5h6",
+  systems: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  activity: "M3 12h4l3-8 4 16 3-8h4",
+  catalog: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  settings: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4",
+  language: `${CIRCLE}M3 12h18M12 3c-6 6-6 12 0 18M12 3c6 6 6 12 0 18`,
+  bars: "M4 6h16M4 12h16M4 18h16",
+  fold: "M15 6l-6 6 6 6",
+  next: "M4 12h15M13 6l6 6-6 6",
+  go: "M9 6l6 6-6 6",
+  light: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2v2M12 20v2M5 5l1.4 1.4M17.6 17.6L19 19M2 12h2M20 12h2M5 19l1.4-1.4M17.6 6.4L19 5",
+  dark: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
+  copy: "M8 8h13v13H8zM16 8V3H3v13h5",
+  network: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4",
+  points: "M5 21V4h14l-3 4 3 4H5",
+  help: `${CIRCLE}M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 16.5v.5`,
+  close: "M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  cross: "M6 6l12 12M18 6L6 18",
+  up: "M12 20V4M6 10l6-6 6 6",
+  down: "M12 4v16M6 14l6 6 6-6",
+  notice: "M12 5v9M12 17.5v1.5",
+  pending: "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14",
   running: "M12 3a9 9 0 1 0 9 9",
 };
 
@@ -49,42 +86,77 @@ export function icon(name) {
   svg.setAttribute("class", `icon ${name}`);
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(SVG, "path");
-  const drawing = {
-    d: SHAPES[name],
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": "3",
-  };
-  for (const [key, value] of Object.entries(drawing)) path.setAttribute(key, value);
+  path.setAttribute("d", SHAPES[name]);
   svg.append(path);
   return svg;
 }
 
-// Drawing of the box of each state. Without a tone, the box is empty. With `null` there is no box.
+// Drawing of each state, so that it is not only told by its color.
 const LAMPS = { good: "check", bad: "cross", notice: "notice" };
 
-export function tag(text, tone = "", image = LAMPS[tone] ?? "pending") {
+export function tag(text, tone = "", image = LAMPS[tone]) {
   return h("span", { class: `tag ${tone}` }, image && icon(image), text);
 }
 
-export function lamp(tone) {
-  const image = icon(LAMPS[tone] ?? "pending");
-  image.classList.add("lamp");
-  return image;
+// Only the drawing. What it means is read aloud when nothing next to it says it.
+export function lamp(tone, meaning) {
+  const properties = meaning && { role: "img", "aria-label": meaning, title: meaning };
+  return h("span", { class: `lamp ${tone}`, ...properties }, icon(LAMPS[tone] ?? "pending"));
 }
 
-// A part of a screen: what it is at one side, and its content at the other.
-export function sheet(side, ...content) {
-  return h("section", { class: "sheet" }, h("div", { class: "stack tight" }, side), h("div", { class: "stack" }, content));
+// A piece of a screen, with its name and what can be done with it at the top.
+export function card({ title, image, side, flush }, ...content) {
+  const head = title && h("header", {}, image && icon(image), h("h2", {}, title), side && h("div", { class: "row end" }, side));
+  return h("section", { class: `card ${flush ? "flush" : ""}` }, head, content);
+}
+
+export function section(title, side, ...content) {
+  return h("section", { class: "stack" }, h("div", { class: "row spread" }, h("h2", {}, title), side), content);
+}
+
+export function lines(list) {
+  return h("ul", { class: "lines" }, list.map((item) => h("li", {}, item)));
+}
+
+// One thing of a list. With an address, all of it is a link.
+export function line({ href, image, title, text, side }) {
+  return h(
+    href ? "a" : "div",
+    { class: "line", href },
+    image,
+    h("span", { class: "grow" }, h("span", { class: "name" }, title), text && h("span", { class: "small soft" }, text)),
+    side,
+    href && icon("go"),
+  );
+}
+
+// The link of a row, in its first cell, covers all of it.
+export function table(names, rows) {
+  return h(
+    "div",
+    { class: "table" },
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, names.map((name) => h("th", { scope: "col" }, name)))),
+      h("tbody", {}, rows.map((cells) => h("tr", {}, cells.map((cell) => h("td", {}, cell))))),
+    ),
+  );
 }
 
 export function facts(list) {
-  return h("dl", { class: "facts" }, list.map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
+  return h("dl", { class: "facts" }, list.filter(Boolean).map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
 }
+
+export function figure(name, value, note) {
+  return h("div", { class: "card figure" }, h("span", { class: "small soft" }, name), h("strong", {}, value), h("span", { class: "small soft" }, note));
+}
+
+const share = (done, total) => (total ? (100 * done) / total : 0);
 
 export function bar(done, total, label) {
   const inside = h("div");
-  inside.style.width = `${total ? (100 * done) / total : 0}%`;
+  inside.style.width = `${share(done, total)}%`;
   const properties = { class: "bar", role: "progressbar", "aria-label": label };
   return h(
     "div",
@@ -93,6 +165,28 @@ export function bar(done, total, label) {
   );
 }
 
+export function meter(name, value, done, total) {
+  return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, name), h("span", { class: "small soft" }, value));
+}
+
+export function ring(done, total, text) {
+  const element = h("div", { class: `ring ${total && done >= total ? "" : "short"}` }, h("strong", {}, text));
+  element.style.setProperty("--done", `${share(done, total)}%`);
+  return element;
+}
+
 export function button(text, onclick, tone = "", extra = {}) {
   return h("button", { type: "button", class: `button ${tone}`, onclick, ...extra }, text);
+}
+
+// A button with only a drawing. Its name is read aloud, and seen when pointing at it.
+export function tool(image, name, onclick, extra = {}) {
+  return h("button", { type: "button", class: "button quiet square", title: name, "aria-label": name, onclick, ...extra }, icon(image));
+}
+
+// One of a few ways to see the same thing. `options` gives the value and the name of each one.
+export function segments(name, options, current, onchange) {
+  const one = ([value, text]) =>
+    h("button", { type: "button", "aria-pressed": `${value === current}`, onclick: () => onchange(value) }, text);
+  return h("div", { class: "segments", role: "group", "aria-label": name }, options.map(one));
 }

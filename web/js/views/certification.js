@@ -1,71 +1,56 @@
-// A certification: its cover and only the modules that it uses.
+// A certification: its summary and only the modules that it uses.
 
 import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
-import { bar, button, facts, h, tag } from "../dom.js";
+import { button, card, facts, figure, h, meter, tag } from "../dom.js";
 import { language, languageName, percent, t } from "../i18n.js";
+import { sum } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
+import { next } from "../next.js";
 import { attempt, confirm } from "../ui.js";
-
-const DETAILS = "about";
 
 export async function show({ key, module: chosen }) {
   const item = await get(`certifications/${key}`);
-  const modules = modulesOf(item.modules);
-  const current = chosen ?? modules[0]?.name;
-  const link = (name, text, address) =>
-    h("a", { href: address, "aria-current": name === current ? "page" : null }, text);
-  const tabs = modules.map(({ name }, index) => {
-    const address = index ? `/certifications/${key}/${name}` : `/certifications/${key}`;
-    return link(name, t(`module.${name}`), address);
-  });
-  const active = modules.find(({ name }) => name === current);
+  const place = { certification: key, live: ["library"] };
+  if (!chosen) return { ...place, live: ["library", "labs"], title: item.title, text: item.description, ...(await summary(item)) };
+  const module = modulesOf(item.modules).find(({ name }) => name === chosen);
   return {
-    title: item.title,
-    live: ["library"],
-    content: h(
-      "div",
-      { class: "stack wide" },
-      h(
-        "div",
-        { class: "plate" },
-        cover(item),
-        h(
-          "nav",
-          { class: "tabs", "aria-label": item.title },
-          tabs,
-          link(DETAILS, t("module.about"), `/certifications/${key}/${DETAILS}`),
-        ),
-      ),
-      active ? active.show(item) : about(item),
-    ),
+    ...place,
+    trail: [[item.title, `/certifications/${key}`]],
+    title: t(`module.${module ? module.name : "about"}`),
+    content: module ? module.show(item) : about(item),
   };
 }
 
-function cover(item) {
+async function summary(item) {
+  const modules = modulesOf(item.modules);
+  const labs = modules.some(({ name }) => name === "practice") ? (await get("labs")).labs : [];
   const update = () => attempt(() => post(`certifications/${item.key}/install`));
-  return h(
-    "header",
-    { class: "cover" },
-    h(
-      "div",
-      { class: "stack" },
-      h("h1", {}, item.title),
-      h("p", { class: "lead soft" }, item.description),
+  const figures = modules
+    .filter((module) => module.tally)
+    .map((module) => {
+      const [done, total] = sum(item.blocks.map(module.tally));
+      return figure(t(`module.${module.name}`), t("progress.of", { done, total }), t(`done.${module.name}`));
+    });
+  const blocks = item.blocks.filter((block) => block.total);
+  return {
+    marks: item.busy && tag(t("activity.state.running"), "", "running"),
+    actions: item.update && !item.busy && button(t("update.to", { version: item.update }), update, "main"),
+    content: [
       item.total > 0 &&
-        h(
-          "div",
-          { class: "stack tight" },
-          h("span", { class: "soft" }, t("progress.percent", { percent: percent(item.done, item.total) })),
-          bar(item.done, item.total, t("menu.progress")),
-        ),
-      item.busy && h("div", {}, tag(t("activity.state.running"), "", "running")),
-      item.update &&
-        !item.busy &&
-        h("div", {}, button(t("update.to", { version: item.update }), update, "main")),
-    ),
-    h("img", { class: "picture", src: item.image, alt: "" }),
-  );
+        h("div", { class: "figures" }, figure(t("menu.progress"), percent(item.done, item.total), t("done.all")), figures),
+      h(
+        "div",
+        { class: "halves" },
+        next(item, labs, t("next.title")),
+        blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress" }, blocks.map(progressOf)),
+      ),
+    ],
+  };
+}
+
+export function progressOf(block) {
+  return meter(block.title, t("progress.of", block), block.done, block.total);
 }
 
 // Where it comes from, its language and its versions.
@@ -84,10 +69,9 @@ function about(item) {
     [t("install.license"), item.license],
     item.authors.length && [t("about.authors"), item.authors.join(", ")],
     item.sources.length && [t("about.sources"), item.sources.map(source)],
-  ].filter(Boolean);
-  return h(
-    "div",
-    { class: "stack wide" },
+  ];
+  return card(
+    {},
     facts(list),
     item.languages.length > 1 && languages(item),
     h(
@@ -129,7 +113,7 @@ export function confirmRemoval(item) {
     t("remove"),
     async () => {
       await remove(`certifications/${item.key}`);
-      await go("/");
+      await go("/certifications");
     },
     "danger",
   );

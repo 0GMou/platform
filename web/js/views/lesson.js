@@ -1,48 +1,48 @@
-// A lesson, with the way to the previous and the next one.
+// A lesson: its text, and at the side the others of its block.
 
 import { get, put } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, h, rich, sheet } from "../dom.js";
+import { button, card, h, rich, tag } from "../dom.js";
 import { t } from "../i18n.js";
+import { lessonsOf } from "../modules/theory.js";
 import { attempt } from "../ui.js";
 
 export async function show({ key, lesson: id }) {
-  const lesson = await get(`certifications/${key}/lessons/${id}`);
+  const [lesson, certification] = await Promise.all([get(`certifications/${key}/lessons/${id}`), get(`certifications/${key}`)]);
+  const section = `/certifications/${key}/theory`;
+  const block = certification.blocks.find(({ lessons }) => lessons.some((other) => other.id === id));
   const address = (other) => `/certifications/${key}/lessons/${other.id}`;
   const mark = (read) => put(`certifications/${key}/lessons/${id}`, { read });
   const finish = () =>
     attempt(async () => {
       await mark(true);
-      await go(lesson.next ? address(lesson.next) : `/certifications/${key}`);
+      await go(lesson.next ? address(lesson.next) : section);
     });
   const forget = () =>
     attempt(async () => {
       await mark(false);
       await draw();
     });
-  const facts = [lesson.block, lesson.minutes && t("minutes", { count: lesson.minutes })];
+  const other = (name, neighbour) =>
+    h("div", {}, neighbour && [h("span", { class: "small soft" }, t(name)), h("a", { href: address(neighbour) }, neighbour.title)]);
   return {
+    certification: key,
+    section,
+    trail: [[lesson.certification, `/certifications/${key}`], [t("module.theory"), section]],
     title: lesson.title,
-    content: sheet(
-      [
-        h("p", {}, h("a", { href: `/certifications/${key}` }, lesson.certification)),
-        facts.filter(Boolean).map((fact) => h("p", { class: "soft" }, fact)),
-      ],
-      !lesson["has-title"] && h("h1", {}, lesson.title),
+    titled: lesson["has-title"],
+    marks: [lesson.minutes && tag(t("minutes", { count: lesson.minutes })), lesson.read && tag(t("lesson.read"), "good")],
+    content: h(
+      "div",
+      { class: "reading stack wide" },
       h("article", { lang: lesson.language }, rich(lesson.html)),
-      h(
-        "div",
-        { class: "row" },
-        button(t(finishText(lesson)), finish, "main"),
-        lesson.read && button(t("lesson.forget"), forget),
-      ),
-      h(
-        "nav",
-        { class: "pager" },
-        h("div", {}, lesson.previous && [h("div", { class: "small soft" }, t("previous")), h("a", { href: address(lesson.previous) }, lesson.previous.title)]),
-        h("div", {}, lesson.next && [h("div", { class: "small soft" }, t("next")), h("a", { href: address(lesson.next) }, lesson.next.title)]),
-      ),
+      h("nav", { class: "pager", "aria-label": t("module.theory") }, [
+        other("previous", lesson.previous),
+        h("div", {}, button(t(finishText(lesson)), finish, "main"), lesson.read && button(t("lesson.forget"), forget, "quiet")),
+        other("next", lesson.next),
+      ]),
     ),
+    side: card({ title: block.title, image: "theory", flush: true }, lessonsOf(certification, block, id)),
   };
 }
 

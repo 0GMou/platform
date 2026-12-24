@@ -1,72 +1,35 @@
-// Labs that exist in this computer, and the systems from which they are made.
+// Labs that exist in this computer.
 
-import { get, remove } from "../api.js";
-import { button, h, sheet } from "../dom.js";
-import { bytes, t } from "../i18n.js";
-import { lastProblem, machines, signature, working } from "../labs.js";
-import { confirm, empty } from "../ui.js";
+import { get } from "../api.js";
+import { card, h } from "../dom.js";
+import { t } from "../i18n.js";
+import { lastProblem, powers, signature, summary, working } from "../labs.js";
+import { empty } from "../ui.js";
 
 export async function show() {
-  const { labs, images } = await get("labs");
+  const { labs } = await get("labs");
   return {
     title: t("menu.labs"),
+    text: t("labs.help"),
     live: ["labs"],
     watch: { value: signature(labs), read: async () => signature((await get("labs")).labs) },
-    content: h(
-      "div",
-      { class: "stack wide" },
-      h("h1", {}, t("menu.labs")),
-      labs.length ? labs.map(section) : empty(t("labs.empty"), h("a", { class: "button main", href: "/" }, t("menu.library"))),
-      images.length > 0 && systems(images),
-    ),
+    content: labs.length
+      ? h("ul", { class: "cards broad" }, labs.map((lab) => h("li", { class: "card" }, unit(lab))))
+      : empty("labs", t("labs.empty"), h("a", { class: "button main", href: "/certifications" }, t("menu.library"))),
   };
 }
 
-function section(lab) {
-  const { current } = lab;
-  const address = current && `/certifications/${lab.certification}/exercises/${current.exercise}`;
-  return h(
-    "section",
-    { class: "plate" },
+function unit(lab) {
+  const { image, title, text, side } = summary(lab);
+  return [
     h(
       "div",
-      { class: "strip row spread" },
-      h(
-        "div",
-        { class: "stack tight grow" },
-        h("h2", {}, lab.title),
-        h("p", { class: "small soft" }, `${lab["certification-title"]} · ${t("version", { version: lab.version })} · ${bytes(lab.size)}`),
-      ),
-      current && h("a", { class: "button", href: address }, t(current.done ? "labs.see" : "labs.continue", { name: current.title })),
+      { class: "row" },
+      image,
+      h("div", { class: "grow" }, h("h3", {}, h("a", { class: "whole", href: `/labs/${lab.id}` }, title)), h("p", { class: "small soft" }, text)),
+      side,
     ),
-    h(
-      "div",
-      { class: "inside stack" },
-      lab.busy ? working(lab) : lastProblem(lab),
-      // One that is not complete is being made or deleted.
-      (lab.complete || !lab.busy) && machines(lab),
-    ),
-  );
-}
-
-function systems(images) {
-  const ask = (image) =>
-    confirm(t("systems.delete"), t("systems.delete.question", { name: image.title }), t("systems.delete"), () => remove(`images/${image.id}`), "danger");
-  const rows = images.map((image) =>
-    h(
-      "li",
-      {},
-      h(
-        "div",
-        { class: "item" },
-        h("span", { class: "name" }, image.title),
-        h("span", { class: "soft" }, bytes(image.size)),
-        image.used ? h("span", { class: "small soft" }, t("systems.used")) : button(t("systems.delete"), () => ask(image)),
-      ),
-    ),
-  );
-  return sheet(
-    [h("h2", {}, t("systems.title")), h("p", { class: "soft" }, t("systems.help"))],
-    h("ul", { class: "items" }, rows),
-  );
+    lab.busy ? working(lab) : lastProblem(lab),
+    lab.complete && h("div", { class: "row last" }, powers(lab)),
+  ];
 }

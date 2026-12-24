@@ -1,11 +1,11 @@
 // Pieces of a lab that several screens share.
 
 import { post, remove } from "./api.js";
-import { bar, button, h, icon, tag } from "./dom.js";
+import { bar, button, card, facts, h, icon, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
-import { attempt, confirm, dialog, problem, remembered, toast } from "./ui.js";
+import { attempt, confirm, dialog, problem, toast } from "./ui.js";
 
-const POWERS = { on: ["good"], off: [""], saved: ["notice"], moving: ["", "running"], missing: ["bad"] };
+const POWERS = { on: "good", off: "", saved: "notice", moving: "", missing: "bad" };
 
 const MIB = 1024 * 1024;
 
@@ -45,7 +45,7 @@ export function working(view) {
     event.target.disabled = true;
     attempt(() => post("cancel", { place: view.place }));
   };
-  return h("div", { class: "message row" }, stage(view.place, view.stage), button(t("cancel"), cancel));
+  return h("div", { class: "message row over" }, stage(view.place, view.stage), button(t("cancel"), cancel));
 }
 
 export function lastProblem(view) {
@@ -76,78 +76,74 @@ export function signature(labs) {
   return JSON.stringify(labs.map((lab) => lab.machines.map((machine) => machine.power)));
 }
 
-const isOpen = (machine) => machine.power === "on" && machine.access;
-const isOn = (lab) => lab.machines.every((machine) => machine.power === "on");
+const isOn = (machine) => machine.power === "on";
+const isOpen = (machine) => isOn(machine) && machine.access;
 
-// The machines, how to enter and everything that can be done with them.
-export function machines(lab) {
-  const power = (wanted) => () => attempt(() => post(`labs/${lab.id}/power`, { power: wanted }));
-  const on = isOn(lab);
+// Memory that its machines have now, in bytes.
+export function memoryOf(lab) {
+  return lab.machines.reduce((sum, machine) => sum + machine["memory-mib"], 0) * MIB;
+}
+
+export function stateOf(lab) {
+  const { machines: all } = lab;
+  const [{ power }] = all;
+  if (all.every((machine) => machine.power === power)) return tag(t(`labs.power.${power}`), POWERS[power]);
+  return tag(t("labs.some-on", { on: all.filter(isOn).length, total: all.length }), "notice");
+}
+
+// A lab in one line.
+export function summary(lab) {
+  return {
+    image: icon("labs"),
+    title: lab.title,
+    text: [lab["certification-title"], t("labs.machines", { count: lab.machines.length }), t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · "),
+    side: lab.busy ? tag(t("activity.state.running"), "", "running") : stateOf(lab),
+  };
+}
+
+export function current(lab) {
+  const { exercise, done } = lab.current;
+  const address = `/certifications/${lab.certification}/exercises/${exercise}`;
+  return h("a", { class: "button", href: address }, t(done ? "labs.see" : "labs.continue"));
+}
+
+export function powers(lab) {
   const disabled = lab.busy;
-  const someOn = lab.machines.some((machine) => machine.power === "on");
-  return h(
-    "div",
-    { class: "stack" },
-    table(lab),
+  const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
+  const someOn = lab.machines.some(isOn);
+  return [
+    !lab.machines.every(isOn) && change("on", "labs.start", "main"),
+    someOn && change("saved", "labs.save"),
+    someOn && change("restart", "labs.restart"),
+    someOn && change("off", "labs.stop"),
+  ];
+}
+
+// The machines, their addresses and how to enter.
+export function machines(lab) {
+  return [
     lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access")),
-    lab.machines.filter(isOpen).map(command),
-    h(
-      "div",
-      { class: "row spread" },
-      h(
-        "div",
-        { class: "controls" },
-        !on && button(t("labs.start"), power("on"), "main", { disabled }),
-        someOn && button(t("labs.save"), power("saved"), "", { disabled }),
-        someOn && button(t("labs.restart"), power("restart"), "", { disabled }),
-        someOn && button(t("labs.stop"), power("off"), "", { disabled }),
-      ),
-      button(t("labs.delete"), () => askDelete(lab), "danger", { disabled }),
-    ),
-    points(lab),
-  );
+    h("ul", { class: "machines" }, lab.machines.map((machine) => h("li", {}, one(machine, lab.networks)))),
+  ];
 }
 
-const nameOf = (network) => t("labs.network", { name: network.id, range: network.cidr });
-
-// Each machine with its state, and its address in each network.
-function table(lab) {
-  const names = [t("labs.machine"), t("labs.state"), ...lab.networks.map(nameOf)];
-  return h(
-    "div",
-    { class: "machines" },
-    h(
-      "table",
-      {},
-      h("thead", {}, h("tr", {}, names.map((name) => h("th", { scope: "col" }, name)))),
-      h("tbody", {}, lab.machines.map((machine) => row(machine, lab.networks))),
-    ),
-  );
-}
-
-function row(machine, networks) {
-  const facts = [
+function one(machine, networks) {
+  const about = [
     t("labs.memory", { amount: bytes(machine["memory-mib"] * MIB) }),
     t("labs.processors", { count: machine.processors }),
     machine.internet && t("labs.internet"),
     !machine.access && t("labs.closed"),
   ];
-  const [tone, image] = POWERS[machine.power];
-  return h(
-    "tr",
-    {},
-    h("td", {}, h("strong", {}, machine.id), h("div", { class: "small soft" }, facts.filter(Boolean).join(" · "))),
-    h("td", {}, tag(t(`power.${machine.power}`), tone, image)),
-    networks.map((network) => address(network, machine.addresses[network.id])),
-  );
+  const addresses = networks.map(({ id }) => machine.addresses[id] && [t("labs.network", { name: id }), h("code", {}, machine.addresses[id])]);
+  return [
+    h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
+    h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
+    addresses.some(Boolean) && facts(addresses),
+    isOpen(machine) && command(machine),
+  ];
 }
 
-// Where the table does not fit, the name of the network goes next to the address.
-function address(network, value) {
-  return h("td", { "data-network": nameOf(network), class: value ? "" : "none" }, value ?? "–");
-}
-
-function command({ id, access: text }) {
+function command({ access: text }) {
   const code = h("code", {}, text);
   const copy = async () => {
     try {
@@ -159,10 +155,11 @@ function command({ id, access: text }) {
       toast(t("labs.not-copied"));
     }
   };
-  return h("div", { class: "command" }, h("strong", {}, id), code, button(t("copy"), copy));
+  return h("div", { class: "command" }, code, tool("copy", t("copy"), copy));
 }
 
-function points(lab) {
+export function points(lab) {
+  const disabled = lab.busy;
   const back = (point) =>
     confirm(
       t("points.restore"),
@@ -170,30 +167,22 @@ function points(lab) {
       t("points.restore"),
       () => post(`labs/${lab.id}/points/${point.id}`),
     );
+  const forget = (point) => attempt(() => remove(`labs/${lab.id}/points/${point.id}`));
   const items = lab.points.map((point) =>
-    h(
-      "li",
-      {},
-      h(
-        "div",
-        { class: "item" },
-        h("span", { class: "name" }, point.title),
-        h("span", { class: "small soft" }, date(point.created)),
-        button(t("points.restore"), () => back(point), "", { disabled: lab.busy }),
-        button(t("points.remove"), () => attempt(() => remove(`labs/${lab.id}/points/${point.id}`)), "", { disabled: lab.busy }),
-      ),
-    ),
+    line({
+      title: point.title,
+      text: date(point.created),
+      side: [
+        button(t("points.restore"), () => back(point), "small", { disabled }),
+        tool("cross", t("points.remove", { name: point.title }), () => forget(point), { disabled }),
+      ],
+    }),
   );
-  return remembered(
-    `points ${lab.id}`,
-    t("points.title") + (lab.points.length ? ` (${lab.points.length})` : ""),
-    h(
-      "div",
-      { class: "stack" },
-      h("p", { class: "small soft" }, t("points.help")),
-      items.length > 0 && h("ul", { class: "items" }, items),
-      h("div", {}, button(t("points.add"), () => askPoint(lab), "", { disabled: lab.busy })),
-    ),
+  return card(
+    { title: t("points.title"), image: "points" },
+    h("p", { class: "small soft" }, t("points.help")),
+    items.length > 0 && lines(items),
+    button(t("points.add"), () => askPoint(lab), "", { disabled }),
   );
 }
 
@@ -209,9 +198,9 @@ function askPoint(lab) {
     send();
   };
   const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "point-title" }, t("points.name")), input);
-  dialog(t("points.add"), content, (close) => [button(t("points.add"), send, "main"), button(t("cancel"), close)]);
+  dialog(t("points.add"), content, (close) => [button(t("cancel"), close), button(t("points.add"), send, "main")]);
 }
 
-function askDelete(lab) {
+export function askDelete(lab) {
   confirm(t("labs.delete"), t("labs.delete.question", { name: lab.title }), t("labs.delete"), () => remove(`labs/${lab.id}`), "danger");
 }

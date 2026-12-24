@@ -1,65 +1,41 @@
 // Results of every certification, also of those that are no longer installed.
 
 import { get } from "../api.js";
-import { bar, h, sheet, tag } from "../dom.js";
+import { card, h, table, tag } from "../dom.js";
 import { date, number, percent, t } from "../i18n.js";
 import { empty, origin } from "../ui.js";
+import { progressOf } from "./certification.js";
 
 export async function show() {
   const items = await get("progress");
   return {
     title: t("menu.progress"),
+    text: t("progress.help"),
     live: ["library"],
-    content: h(
-      "div",
-      { class: "stack wide" },
-      h("h1", {}, t("menu.progress")),
-      items.length ? items.map((item) => section(item, items)) : empty(t("progress.empty")),
-    ),
+    content: items.length ? items.map((item) => one(item, items)) : empty("progress", t("progress.empty")),
   };
 }
 
-function section(item, items) {
+function one(item, items) {
+  const { attempts, total } = item;
   const title = item.removed ? item.title : h("a", { href: `/certifications/${item.key}` }, item.title);
-  return sheet(
-    [
-      h("h2", {}, title),
-      item.total > 0 && h("p", { class: "soft" }, t("progress.percent", { percent: percent(item.done, item.total) })),
-      item.removed && tag(t("progress.removed"), "notice"),
-      origin(item, items),
-    ],
-    item.total > 0 && h("div", { class: "cards" }, item.blocks.filter((block) => block.total).map(progressOf)),
-    item.attempts.length > 0 ? attempts(item.attempts) : h("p", { class: "soft" }, t("progress.no-attempts")),
+  const side = item.removed
+    ? tag(t("progress.removed"), "notice")
+    : total > 0 && h("span", { class: "soft" }, t("progress.percent", { percent: percent(item.done, total) }));
+  const names = [t("progress.attempt"), t("progress.result"), t("activity.started")];
+  return card(
+    { title, image: "library", side, flush: true },
+    origin(item, items),
+    total > 0 && h("div", { class: "inside stack" }, item.blocks.filter((block) => block.total).map(progressOf)),
+    attempts.length ? table(names, attempts.map(row)) : h("p", { class: "note soft" }, t("progress.no-attempts")),
   );
 }
 
-function progressOf(block) {
-  return h(
-    "div",
-    { class: "stack tight" },
-    h("div", { class: "row spread" }, block.title, h("span", { class: "soft" }, t("progress.of", block))),
-    bar(block.done, block.total, block.title),
-  );
-}
-
-function attempts(list) {
-  const rows = list.map((attempt) =>
-    h(
-      "li",
-      {},
-      h(
-        "a",
-        { href: `/attempts/${attempt.id}` },
-        h("span", { class: "name" }, attempt.title),
-        h("span", { class: "soft small" }, date(attempt.started)),
-        attempt.finished
-          ? tag(
-              t("progress.score", { points: number(attempt.points), maximum: number(attempt.maximum) }),
-              ...(attempt.points >= attempt.maximum ? ["good"] : ["", null]),
-            )
-          : tag(t("progress.open"), "notice"),
-      ),
-    ),
-  );
-  return h("ul", { class: "items" }, rows);
+function row({ id, title, started, finished, points, maximum }) {
+  const score = finished && t("progress.score", { points: number(points), maximum: number(maximum) });
+  return [
+    h("a", { class: "whole", href: `/attempts/${id}` }, title),
+    score ? tag(score, points >= maximum ? "good" : "") : tag(t("progress.open"), "notice"),
+    date(started),
+  ];
 }

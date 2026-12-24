@@ -8,25 +8,26 @@
 }
 
 :root {
-  color-scheme: light dark;
+  /* The learner can choose the other one. */
+  color-scheme: dark;
   --font: "Interface", system-ui, sans-serif;
 
-  /* The bar at the top, and everything that belongs to the terminal of the learner. */
-  --bar: #0a0a0a;
-  --on-bar: #ffffff;
-  --bar-line: #383838;
-
-  /* Where the learner is. */
+  /* The main action, and where the learner is. */
   --accent: #d1121c;
+  --accent-strong: #ab0d16;
+  --accent-soft: light-dark(rgb(209 18 28 / 0.09), rgb(209 18 28 / 0.2));
   --on-accent: #ffffff;
 
-  --ground: light-dark(#e6e6e6, #121212);
-  --plate: light-dark(#ffffff, #1b1b1b);
-  --raised: light-dark(#f0f0f0, #272727);
-  --line: light-dark(#c6c6c6, #3d3d3d);
-  --ink: light-dark(#111111, #f3f3f3);
-  --soft: light-dark(#555555, #a8a8a8);
+  /* Surfaces, from the deepest to the highest. */
+  --sunken: light-dark(#ebebeb, #0b0b0b);
+  --ground: light-dark(#f5f5f5, #111111);
+  --plate: light-dark(#ffffff, #181818);
+  --raised: light-dark(#f0f0f0, #232323);
+  --line: light-dark(#dedede, #2e2e2e);
+  --edge: light-dark(#b8b8b8, #484848);
+  --ink: light-dark(#161616, #f0f0f0);
+  --soft: light-dark(#565656, #a8a8a8);
 
   /* What is wrong, and what cannot be undone. */
-  --bad: light-dark(#c00f19, #ff665c);
+  --bad: light-dark(#b50e18, #ff7f78);
 }

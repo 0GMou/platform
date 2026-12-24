@@ -4,12 +4,14 @@
 
 ## Unreleased
 
-New interface, in black, gray and white, with red only for where you are and what is wrong.
+New interface, in black, gray and white, with red for the main action, for where you are and for what is wrong.
 
-- **Top bar:** the sections are at the top and the content uses the whole width. In a narrow window, "Menu" opens them.
-- **Labs:** a table with each machine, its state and its address in each network.
-- **States:** each one has its own mark, so they can be told apart without color too.
-- **Notices:** what happens in the background is told in a strip along the bottom.
+- **Side menu:** always in sight and in groups, with the sections of the certification that you are using. It can be folded, and in a narrow window it opens over the screen.
+- **Top bar:** it changes from one certification to another, and shows the operations that are running and the labs that are on from any screen.
+- **Home:** what you can go on with, your labs, your certifications and the last things that have happened.
+- **Exercises:** the task and its objectives at one side; the score, "Check" and the machines always in sight at the other. Quizzes follow the same layout.
+- **Labs:** each one has its own screen, with its machines, its networks and its recovery points.
+- **Theme:** dark or light, as you choose.
 
 ## 0.5.0
 

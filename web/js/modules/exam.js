@@ -1,4 +1,4 @@
-import { h } from "../dom.js";
+import { card, line, lines } from "../dom.js";
 import { t } from "../i18n.js";
 import { unavailable } from "./blocks.js";
 
@@ -9,17 +9,7 @@ export function show(certification) {
   const items = certification.exams.map((exam) => {
     const { score, maximum, official } = exam.pass;
     const pass = t(official ? "exam.pass" : "exam.pass-estimated", { score, maximum });
-    return h(
-      "li",
-      {},
-      h(
-        "div",
-        { class: "item" },
-        h("span", { class: "name" }, exam.title),
-        h("span", { class: "soft" }, t("minutes", { count: exam.minutes })),
-        h("span", { class: "soft" }, pass),
-      ),
-    );
+    return line({ title: exam.title, text: `${t("minutes", { count: exam.minutes })} · ${pass}` });
   });
-  return [unavailable(t("exam.unavailable")), h("ul", { class: "items" }, items)];
+  return [unavailable(t("exam.unavailable")), card({ flush: true }, lines(items))];
 }

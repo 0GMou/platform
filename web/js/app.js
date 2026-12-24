@@ -1,41 +1,41 @@
 // Shows the screen of each address and keeps it up to date.
 
-import { get, post } from "./api.js";
-import { bar, h, icon } from "./dom.js";
+import { get } from "./api.js";
+import { bar, h, icon, redraw } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
-import { confirm, failed, problem, toast } from "./ui.js";
+import { main, moveTo, openMenu, shell, tell } from "./shell.js";
+import { failed, problem, toast } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
 import * as certification from "./views/certification.js";
 import * as exercise from "./views/exercise.js";
+import * as home from "./views/home.js";
+import * as lab from "./views/lab.js";
 import * as labs from "./views/labs.js";
 import * as lesson from "./views/lesson.js";
 import * as library from "./views/library.js";
 import * as progress from "./views/progress.js";
 import * as settings from "./views/settings.js";
-
-// Screens that are always in the menu, whatever certifications there are.
-const MENU = [
-  { path: "/", name: "library", view: library },
-  { path: "/catalog", name: "catalog", view: catalog },
-  { path: "/labs", name: "labs", view: labs },
-  { path: "/progress", name: "progress", view: progress },
-  { path: "/activity", name: "activity", view: activity },
-  { path: "/settings", name: "settings", view: settings },
-];
+import * as systems from "./views/systems.js";
 
 const ROUTES = [
-  ...MENU.map(({ path, view }) => [new RegExp(`^${path}$`), view]),
+  [/^\/$/, home],
+  [/^\/certifications$/, library],
   [/^\/certifications\/(?<key>\w+)\/lessons\/(?<lesson>[\w-]+)$/, lesson],
   [/^\/certifications\/(?<key>\w+)\/exercises\/(?<exercise>[\w-]+)$/, exercise],
   [/^\/certifications\/(?<key>\w+)(\/(?<module>\w+))?$/, certification],
   [/^\/attempts\/(?<id>\d+)$/, attempt],
+  [/^\/progress$/, progress],
+  [/^\/labs$/, labs],
+  [/^\/labs\/(?<id>[\w-]+)$/, lab],
+  [/^\/systems$/, systems],
+  [/^\/activity$/, activity],
+  [/^\/catalog$/, catalog],
+  [/^\/settings$/, settings],
 ];
 
-const main = h("main", { tabindex: "-1" });
-const nav = h("nav", { class: "shell-nav" });
 export let state;
 
 let shown = {};
@@ -47,7 +47,8 @@ export function go(path) {
   return draw({ moved: true });
 }
 
-// Draws the current screen. A view gives its title, its content and what makes it change.
+// Draws the current screen. A view gives its title and what goes around it, its content, what goes
+// at its side, the part of the menu to which it belongs and what makes it change.
 export async function draw({ moved = false } = {}) {
   const turn = ++drawing;
   const path = location.pathname;
@@ -59,25 +60,45 @@ export async function draw({ moved = false } = {}) {
   } catch (failure) {
     if (failure.code === "closed") return;
     if (!failure.code) failed(failure);
-    result = { title: t("error.title"), content: [h("h1", {}, t("error.title")), problem(failure)] };
+    result = { title: t("error.title"), content: problem(failure) };
   }
   // Another screen has been asked for while this one was loading.
   if (turn !== drawing) return;
   if (moved) openMenu(false);
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
-  main.replaceChildren(...[result.content].flat().filter(Boolean));
-  for (const link of nav.querySelectorAll("a")) {
-    const own = link.getAttribute("href");
-    const inside = own === "/" ? /^\/(certifications\/.*|attempts\/.*)?$/.test(path) : path === own;
-    if (inside) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  const { side } = result;
+  const content = h("div", { class: "stack wide" }, result.content);
+  const read = side ? main.querySelector(".beside > .side")?.scrollTop : 0;
+  redraw(main, header(result), side ? h("div", { class: "beside" }, content, h("aside", { class: "side stack" }, side)) : content);
+  moveTo(result.section ?? path, result.certification);
+  if (!moved) {
+    if (read) main.querySelector(".beside > .side").scrollTop = read;
+    return;
   }
-  if (!moved) return;
   const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
   if (target) target.scrollIntoView();
   else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
+}
+
+// Where the learner is, what this screen is and what can be done in all of it. The text of some
+// screens already begins with its own title.
+function header({ title, titled, trail = [], text, marks, actions }) {
+  const steps = trail.map(([name, address]) => [h("a", { href: address }, name), icon("go")]);
+  return h(
+    "header",
+    { class: "row spread" },
+    h(
+      "div",
+      { class: "stack tight grow" },
+      steps.length > 0 && h("p", { class: "trail" }, steps, h("span", {}, title)),
+      !titled && h("h1", {}, title),
+      text && h("p", { class: "soft" }, text),
+      marks && h("div", { class: "row" }, marks),
+    ),
+    actions && h("div", { class: "row" }, actions),
+  );
 }
 
 function find(path) {
@@ -85,32 +106,7 @@ function find(path) {
     const match = path.match(pattern);
     if (match) return [view, match.groups ?? {}];
   }
-  return [{ show: () => ({ title: t("error.not-found"), content: h("h1", {}, t("error.not-found")) }) }, {}];
-}
-
-function drawMenu() {
-  const items = MENU.map(({ path, name }) => h("a", { href: path }, t(`menu.${name}`)));
-  const close = h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close"));
-  const brand = h("p", { class: "brand" }, h("img", { src: "/brand/logo.svg", alt: "" }), state.brand.name);
-  // Only when the window is narrow.
-  const onclick = () => openMenu(!nav.classList.contains("open"));
-  const toggle = h("button", { type: "button", class: "toggle", "aria-expanded": "false", onclick }, t("menu"));
-  nav.replaceChildren(brand, toggle, h("div", { class: "sections" }, items, close));
-}
-
-function openMenu(open) {
-  nav.classList.toggle("open", open);
-  nav.querySelector(".toggle").setAttribute("aria-expanded", `${open}`);
-}
-
-nav.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !nav.classList.contains("open")) return;
-  openMenu(false);
-  nav.querySelector(".toggle").focus();
-});
-
-export function closeApplication() {
-  confirm(t("close"), t("close.question"), t("close"), () => post("close"));
+  return [{ show: () => ({ title: t("error.not-found") }) }, {}];
 }
 
 function showAlone(title, text) {
@@ -120,7 +116,7 @@ function showAlone(title, text) {
     { class: "alone" },
     h("img", { src: "/brand/logo.svg", alt: "" }),
     h("h1", {}, title),
-    h("p", { class: "lead soft" }, text),
+    h("p", { class: "soft" }, text),
   );
   document.body.replaceChildren(page);
 }
@@ -149,8 +145,22 @@ setInterval(async () => {
   if (!watch || document.hidden) return;
   // If it fails, the events say why.
   const value = await watch.read().catch(() => watch.value);
-  if (value !== watch.value && shown.watch === watch) draw();
+  if (value === watch.value || shown.watch !== watch) return;
+  draw();
+  look("labs");
 }, LOOK * 1000);
+
+// What the menu and the bar tell of each thing that changes.
+const LOOKS = {
+  library: async () => ({ certifications: await get("certifications") }),
+  labs: async () => ({ labs: (await get("labs")).labs }),
+  settings: async () => ({}),
+};
+
+// The screen says it if something fails, so here it only stays as it was.
+function look(what) {
+  LOOKS[what]?.().then(tell, () => {});
+}
 
 const pending = new Set();
 let waiting;
@@ -161,8 +171,12 @@ function changed(what) {
   waiting = setTimeout(async () => {
     const changes = [...pending];
     pending.clear();
-    if (changes.includes("settings")) await start();
-    else if (shown.live?.some((name) => changes.includes(name))) draw();
+    const { language } = state.settings;
+    if (changes.includes("settings")) state = await get("state");
+    // Another language changes everything.
+    if (state.settings.language !== language) return start();
+    if (shown.live?.some((name) => changes.includes(name))) draw();
+    changes.forEach(look);
     if (changes.includes("activity")) announce();
   }, 80);
 }
@@ -181,7 +195,9 @@ function isTold({ kind, state: result }) {
 
 // Tells how each operation goes, on any screen.
 async function announce({ first = false } = {}) {
-  for (const task of await get("activity")) {
+  const tasks = await get("activity");
+  tell({ tasks });
+  for (const task of tasks) {
     const known = announced.get(task.id);
     if (known?.state === task.state) continue;
     known?.element?.remove();
@@ -233,11 +249,12 @@ function listen() {
 async function start() {
   state = await get("state");
   await useLanguage(state.settings.language, state.languages);
-  drawMenu();
   await draw();
+  look("library");
+  look("labs");
 }
 
-document.body.append(nav, main);
+document.body.append(shell);
 try {
   await start();
   listen();

@@ -1,15 +1,14 @@
 // Dialogs and messages that several screens share.
 
-import { button, h } from "./dom.js";
+import { button, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 
 export function dialog(title, content, actions) {
   const element = h("dialog", { "aria-labelledby": "dialog-title" });
   const close = () => element.close();
   element.append(
-    h("h2", { id: "dialog-title", class: "strip" }, title),
-    h("div", { class: "content" }, content),
-    h("div", { class: "row" }, actions(close)),
+    h("div", { class: "content stack" }, h("h2", { id: "dialog-title" }, title), content),
+    h("div", { class: "row actions" }, actions(close)),
   );
   element.addEventListener("close", () => element.remove());
   document.body.append(element);
@@ -22,8 +21,8 @@ export function confirm(title, text, action, work, tone = "main") {
     attempt(work);
   };
   dialog(title, h("p", {}, text), (close) => [
-    button(action, accept(close), tone),
     button(t("cancel"), close),
+    button(action, accept(close), tone),
   ]);
 }
 
@@ -43,7 +42,7 @@ export function failed(failure) {
   toast(failure.code ? failure.message : t("error.unknown"));
 }
 
-const TOASTS = 2;
+const TOASTS = 3;
 const toasts = h("div", { class: "toasts", role: "status" });
 
 export function toast(content, seconds = 5) {
@@ -74,20 +73,20 @@ export function problem(failure, ...more) {
   );
 }
 
-// Details that stay open when the screen is drawn again.
-const open = new Set();
+// Details that stay as the learner left them when the screen is drawn again.
+const folds = new Map();
 
-export function remembered(key, title, ...content) {
-  const ontoggle = (event) => (event.target.open ? open.add(key) : open.delete(key));
-  return h("details", { open: open.has(key), ontoggle }, h("summary", { class: "small soft" }, title), content);
+export function fold(key, { open = false, ...properties }, title, ...content) {
+  const ontoggle = (event) => folds.set(key, event.target.open);
+  return h("details", { ...properties, open: folds.get(key) ?? open, ontoggle }, h("summary", {}, title), content);
 }
 
 // Address of the catalog, only when another item has the same title.
 export function origin(item, items) {
   const repeated = items.some((other) => other !== item && other.title === item.title);
-  return repeated && h("p", { class: "small soft" }, item.catalog);
+  return repeated && h("p", { class: "small soft address" }, item.catalog);
 }
 
-export function empty(text, ...actions) {
-  return h("div", { class: "stack" }, h("p", { class: "lead soft" }, text), h("div", { class: "row" }, actions));
+export function empty(image, text, ...actions) {
+  return h("div", { class: "card empty" }, icon(image), h("p", {}, text), actions);
 }

@@ -1,54 +1,47 @@
-// An exercise: what it needs before starting, and then its statement, its machine and its grading.
+// An exercise: what it asks at one side, and its grading and its machines always in sight at the other.
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, facts, h } from "../dom.js";
-import { bytes, date, t } from "../i18n.js";
+import { button, card, facts, h, tag } from "../dom.js";
+import { bytes, t } from "../i18n.js";
 import { helps, objectives, score, statement } from "../exercise.js";
-import { lastProblem, machines, signature, working } from "../labs.js";
+import { lastProblem, machines, powers, signature, working } from "../labs.js";
 import { attempt as run, confirm } from "../ui.js";
 
 export async function show({ key, exercise: id }) {
   const item = await get(`certifications/${key}/exercises/${id}`);
-  const lab = item.lab;
+  const { lab, attempt } = item;
+  const section = `/certifications/${key}/practice`;
   const start = () => post(`certifications/${key}/exercises/${id}`, {});
-  // While the lab is being made there is nothing else to show.
-  const content = item.attempt ? doing(item, key, start) : !item.busy && before(item, start);
   return {
+    certification: key,
+    section,
+    trail: [[item.certification, `/certifications/${key}`], [t("module.practice"), section]],
     title: item.title,
+    text: item.scenario,
+    marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     live: ["labs"],
     watch: lab && {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    content: h("div", { class: "stack wide" }, head(item, key), item.busy ? working(item) : lastProblem(item), content),
+    ...(attempt ? doing(item, key, start) : before(item, start)),
   };
-}
-
-function head(item, key) {
-  const about = [item.scenario, item.minutes && t("minutes", { count: item.minutes })];
-  return h(
-    "div",
-    { class: "stack" },
-    h("p", {}, h("a", { href: `/certifications/${key}/practice` }, t("exercise.all"))),
-    h("h1", {}, item.title),
-    h("p", { class: "soft" }, about.filter(Boolean).join(" · ")),
-  );
 }
 
 // Without a lab there are no values yet, so the statement cannot be shown.
 function before(item, start) {
   if (item.problems.length) {
     const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
-    return h("div", { class: "message notice stack tight" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons));
+    return { content: h("div", { class: "message notice stack tight" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons)) };
   }
-  const { needs, plan } = item;
+  const { needs, plan, lab } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
     [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-    [t("exercise.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
+    [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
     needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
-  ].filter(Boolean);
+  ];
   const warnings = [
     plan?.apply.length > 0 && t("exercise.applies", { names: plan.apply.join(", ") }),
     plan?.abandons && t("exercise.abandons", { name: plan.abandons }),
@@ -56,67 +49,56 @@ function before(item, start) {
   ].filter(Boolean);
   const loses = plan?.abandons || plan?.again;
   const ask = () => confirm(t("exercise.start"), warnings.join(" "), t("exercise.start"), start);
-  return h(
-    "div",
-    { class: "stack" },
-    h("p", { class: "lead" }, t(item.lab ? "exercise.uses-lab" : "exercise.makes-lab")),
-    !item.lab && facts(costs),
-    warnings.map((text) => h("p", { class: "message" }, text)),
-    h("div", {}, button(t("exercise.start"), loses ? ask : () => run(start), "main")),
-  );
+  return {
+    content: [
+      item.busy ? working(item) : lastProblem(item),
+      card(
+        { title: t("lab.title"), image: "labs" },
+        h("p", {}, t(lab ? "exercise.uses-lab" : "exercise.makes-lab")),
+        !lab && facts(costs),
+        warnings.map((text) => h("p", { class: "message" }, text)),
+        !item.busy && h("div", {}, button(t("exercise.start"), loses ? ask : () => run(start), "main big")),
+      ),
+    ],
+  };
 }
 
 function doing(item, key, start) {
-  const { attempt, lab } = item;
-  const disabled = item.busy;
-  const again = () => confirm(t("exercise.restart"), t("exercise.restart.question"), t("exercise.restart"), start);
-  const grade = () => run(() => post(`labs/${lab.id}/grade`));
-  return [
-    attempt.finished && passed(item, key),
-    h("div", { class: "beside" }, [
-      h(
-        "div",
-        { class: "stack wide" },
-        statement(attempt),
-        objectives(attempt),
-        !attempt.finished && attempt.reboot && h("p", { class: "message" }, t("exercise.reboots")),
-        h(
-          "div",
-          { class: "row" },
-          !attempt.finished && button(t("exercise.check"), grade, "main", { disabled }),
-          button(t("exercise.restart"), again, "", { disabled }),
-          attempt.graded && h("span", { class: "small soft" }, graded(attempt)),
-        ),
-        helps(attempt, hint(attempt)),
+  const { attempt, lab, busy } = item;
+  return {
+    content: [statement(attempt), objectives(attempt), helps(attempt, hint(attempt))],
+    side: [
+      busy ? working(item) : lastProblem(item),
+      own(item, key, start),
+      card(
+        { title: t("lab.machines"), image: "labs", side: h("a", { href: `/labs/${lab.id}` }, t("lab.title")) },
+        machines(lab),
+        h("div", { class: "row" }, powers(lab)),
       ),
-      h(
-        "section",
-        { class: "plate" },
-        h("h2", { class: "strip" }, t(lab.machines.length > 1 ? "lab.machines" : "labs.machine")),
-        h("div", { class: "inside" }, machines(lab)),
-      ),
-    ]),
-  ];
+    ],
+  };
 }
 
-// The lab goes on as it is, so the next one starts at once.
-function passed({ attempt, next, busy }, key) {
+// How the attempt goes, and what can be done with it.
+function own({ attempt, lab, next, busy }, key, start) {
+  const extra = { disabled: busy };
+  const grade = () => run(() => post(`labs/${lab.id}/grade`));
+  const again = () => confirm(t("exercise.restart"), t("exercise.restart.question"), t("exercise.restart"), start);
+  // The lab goes on as it is, so the next one starts at once.
   const open = () =>
     run(async () => {
       await post(`certifications/${key}/exercises/${next.id}`, {});
       go(`/certifications/${key}/exercises/${next.id}`);
     });
-  return h(
-    "div",
-    { class: "message good stack", role: "status" },
-    h("h2", {}, t("exercise.passed")),
-    score(attempt),
-    next && h("div", {}, button(t("exercise.next", { name: next.title }), open, "main", { disabled: busy })),
+  const { finished, graded } = attempt;
+  return card(
+    { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
+    graded ? score(attempt) : h("p", { class: "soft" }, t("exercise.help")),
+    !finished && attempt.reboot && h("p", { class: "small soft" }, t("exercise.reboots")),
+    !finished && button(t("exercise.check"), grade, "main", extra),
+    next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),
+    button(t("exercise.restart"), again, "", extra),
   );
-}
-
-function graded({ graded: when, points, maximum }) {
-  return t("exercise.graded", { date: date(when), points, maximum });
 }
 
 function hint(attempt) {
