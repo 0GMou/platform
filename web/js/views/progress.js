@@ -3,7 +3,7 @@
 import { get } from "../api.js";
 import { bar, h, tag } from "../dom.js";
 import { date, number, percent, t } from "../i18n.js";
-import { empty } from "../ui.js";
+import { empty, origin } from "../ui.js";
 
 export async function show() {
   const items = await get("progress");
@@ -14,12 +14,12 @@ export async function show() {
       "div",
       { class: "stack wide" },
       h("h1", {}, t("menu.progress")),
-      items.length ? items.map(section) : empty(t("progress.empty")),
+      items.length ? items.map((item) => section(item, items)) : empty(t("progress.empty")),
     ),
   };
 }
 
-function section(item) {
+function section(item, items) {
   const title = item.removed ? item.title : h("a", { href: `/certifications/${item.key}` }, item.title);
   return h(
     "section",
@@ -31,6 +31,7 @@ function section(item) {
       item.removed && tag(t("progress.removed")),
       item.total > 0 && h("span", { class: "soft" }, t("progress.percent", { percent: percent(item.done, item.total) })),
     ),
+    origin(item, items),
     item.total > 0 && h("div", { class: "cards tight" }, item.blocks.filter((block) => block.total).map(progressOf)),
     item.attempts.length > 0 ? attempts(item.attempts) : h("p", { class: "soft" }, t("progress.no-attempts")),
   );

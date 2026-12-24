@@ -11,7 +11,7 @@ use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::error::{Code, Error, Result};
-use platform::http::routes::Server;
+use platform::http::routes::{HEARTBEAT, Server};
 use platform::{http, paths};
 
 const HELP: &str = "\
@@ -110,6 +110,7 @@ fn run(root: &Path, options: &Options) -> Result<()> {
         app: app.clone(),
         port: listener.local_addr()?.port(),
         session: paths::hexadecimal(&paths::random_bytes::<32>()),
+        heartbeat: HEARTBEAT,
     };
     let address = server.entry();
     write_private(&address_file, &address)?;

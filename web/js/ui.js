@@ -75,6 +75,12 @@ export function problem(failure) {
   );
 }
 
+// Address of the catalog, only when another item has the same title.
+export function origin(item, items) {
+  const repeated = items.some((other) => other !== item && other.title === item.title);
+  return repeated && h("p", { class: "small soft" }, item.catalog);
+}
+
 export function empty(text, ...actions) {
   return h("div", { class: "stack" }, h("p", { class: "lead soft" }, text), h("div", { class: "row" }, actions));
 }

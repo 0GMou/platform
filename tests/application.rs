@@ -11,7 +11,7 @@ use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::error::Code;
-use platform::http::routes::Server;
+use platform::http::routes::{HEARTBEAT, Server};
 use platform::http::{self, Response};
 use platform::paths::key;
 use platform::{activity, backup, install, practice, progress};
@@ -464,7 +464,13 @@ fn only_the_page_of_the_application_can_use_it() {
     let listener = http::bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let session = "secret".to_string();
-    let server = Server { app, port, session };
+    let heartbeat = HEARTBEAT;
+    let server = Server {
+        app,
+        port,
+        session,
+        heartbeat,
+    };
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
 
     let own = format!("127.0.0.1:{port}");
@@ -525,4 +531,39 @@ fn only_the_page_of_the_application_can_use_it() {
     let entry = ask("GET", "/?session=secret", &own, "");
     assert!(entry.contains("Location: /\r\n") && entry.contains("HttpOnly; SameSite=Strict"));
     assert!(!ask("GET", "/?session=wrong", &own, "").contains("Set-Cookie"));
+}
+
+#[test]
+fn closing_the_last_page_is_noticed_without_any_event() {
+    let app = open(&workspace("pages").join("app"));
+    let listener = http::bind(0).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = Server {
+        app: app.clone(),
+        port,
+        session: "secret".to_string(),
+        heartbeat: Duration::from_millis(20),
+    };
+    thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
+    let page = || {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: session=secret");
+        write!(stream, "GET /api/events HTTP/1.1\r\n{host}\r\n\r\n").unwrap();
+        stream.read_exact(&mut [0; 12]).unwrap();
+        stream
+    };
+    let becomes = |listened: bool| {
+        let start = Instant::now();
+        while app.events.are_listened() != listened {
+            assert!(start.elapsed() < Duration::from_secs(10), "{listened}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (first, second) = (page(), page());
+    becomes(true);
+    drop(first);
+    thread::sleep(Duration::from_millis(200));
+    assert!(app.events.are_listened());
+    drop(second);
+    becomes(false);
 }

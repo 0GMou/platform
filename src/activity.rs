@@ -1,7 +1,8 @@
 //! What happens in the background: a record that is kept, and events for the open pages.
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rusqlite::Row;
 use serde_json::{Value, json};
@@ -16,18 +17,37 @@ const KEPT: usize = 200;
 #[derive(Default)]
 pub struct Events {
     listeners: Mutex<Vec<Sender<String>>>,
+    /// Each listener holds a copy, so the copies say how many there are.
+    open: Arc<()>,
+}
+
+/// Receives the events for as long as it exists.
+pub struct Listener {
+    events: Receiver<String>,
+    _open: Arc<()>,
+}
+
+impl Listener {
+    /// Waits for the next event. Being a method, whoever calls it keeps the
+    /// whole listener and not only its channel.
+    pub fn next(&self, wait: Duration) -> std::result::Result<String, RecvTimeoutError> {
+        self.events.recv_timeout(wait)
+    }
 }
 
 impl Events {
-    pub fn listen(&self) -> Receiver<String> {
+    pub fn listen(&self) -> Listener {
         let (sender, receiver) = mpsc::channel();
         self.listeners.lock().unwrap().push(sender);
-        receiver
+        Listener {
+            events: receiver,
+            _open: self.open.clone(),
+        }
     }
 
     /// Whether there is any open page. One that has closed counts until the next heartbeat.
     pub fn are_listened(&self) -> bool {
-        !self.listeners.lock().unwrap().is_empty()
+        Arc::strong_count(&self.open) > 1
     }
 
     pub fn send(&self, event: &Value) {

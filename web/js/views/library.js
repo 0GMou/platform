@@ -4,13 +4,13 @@ import { get, post } from "../api.js";
 import { bar, button, h, tag } from "../dom.js";
 import { percent, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
-import { attempt, empty } from "../ui.js";
+import { attempt, empty, origin } from "../ui.js";
 import { confirmRemoval } from "./certification.js";
 
 export async function show() {
   const items = await get("certifications");
   const content = items.length
-    ? h("ul", { class: "cards" }, items.map((item) => h("li", { class: "card" }, card(item))))
+    ? h("ul", { class: "cards" }, items.map((item) => h("li", { class: "card" }, card(item, items))))
     : empty(t("library.empty"), h("a", { class: "button main", href: "/catalog" }, t("library.open-catalog")));
   return {
     title: t("menu.library"),
@@ -19,7 +19,7 @@ export async function show() {
   };
 }
 
-function card(item) {
+function card(item, items) {
   if (item.problem) return damaged(item);
   const address = `/certifications/${item.key}`;
   const names = modulesOf(item.modules).map((module) => t(`module.${module.name}`));
@@ -29,6 +29,7 @@ function card(item) {
       "div",
       { class: "body" },
       h("h3", {}, h("a", { href: address }, item.title)),
+      origin(item, items),
       h("p", { class: "soft" }, names.join(" · ")),
       item.update && h("div", {}, tag(t("update.available", { version: item.update }), "notice")),
       item.total > 0 &&

@@ -17,7 +17,8 @@ use crate::{activity, backup, install, practice, progress};
 
 const COOKIE: &str = "session";
 const PAGE: &str = "index.html";
-const HEARTBEAT: Duration = Duration::from_secs(15);
+/// How often a page without events is checked to be still there.
+pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
 /// The page only loads what the application itself serves.
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -31,6 +32,7 @@ pub struct Server {
     pub port: u16,
     /// Secret that only the page opened by the application knows.
     pub session: String,
+    pub heartbeat: Duration,
 }
 
 impl Server {
@@ -190,9 +192,10 @@ impl Server {
 
     /// Events for a page, for as long as it is open.
     fn events(&self) -> Response {
-        let receiver = self.app.events.listen();
+        let listener = self.app.events.listen();
+        let heartbeat = self.heartbeat;
         let write = move |output: &mut dyn Write| loop {
-            match receiver.recv_timeout(HEARTBEAT) {
+            match listener.next(heartbeat) {
                 Ok(event) => write!(output, "data: {event}\n\n")?,
                 // It also finds out whether the page is still there.
                 Err(RecvTimeoutError::Timeout) => write!(output, ":\n\n")?,

@@ -304,6 +304,7 @@ impl App {
         let mut summary = json!({});
         for name in [
             "key",
+            "catalog",
             "title",
             "description",
             "image",
@@ -379,7 +380,9 @@ impl App {
             }
             let mut item = match record.in_library {
                 true => self.summary(&record, language)?,
-                false => json!({ "key": record.key, "title": record.title, "removed": true }),
+                false => {
+                    json!({ "key": record.key, "title": record.title, "catalog": record.catalog, "removed": true })
+                }
             };
             item["attempts"] = json!(attempts);
             items.push(item);
