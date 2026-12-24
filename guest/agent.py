@@ -147,6 +147,15 @@ def do_port(request, _):
     return {"open": False}
 
 
+def do_reach(request, _):
+    # Refused, without a way to it or without an answer: for whoever tries, it is closed.
+    try:
+        with socket.create_connection((request["address"], request["port"]), timeout=3):
+            return {"open": True}
+    except OSError:
+        return {"open": False}
+
+
 def do_hello(_, __):
     with open("/proc/sys/kernel/random/boot_id") as file:
         return {"boot": file.read().strip()}

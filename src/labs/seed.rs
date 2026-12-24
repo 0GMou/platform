@@ -147,28 +147,30 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
 }
 
 fn networks(machine: &Machine) -> Value {
-    if machine.cards.is_empty() {
-        return json!({ "config": "disabled" });
-    }
-    let cards = machine.cards.iter().enumerate().map(|(index, card)| {
-        let pairs: Vec<_> = card
-            .hardware
-            .as_bytes()
-            .chunks(2)
-            .map(String::from_utf8_lossy)
-            .collect();
-        let hardware = pairs.join(":").to_lowercase();
-        let settings = json!({
+    let card = |hardware: &str, addresses: &[&str]| {
+        let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
+        let hardware = pairs.collect::<Vec<_>>().join(":").to_lowercase();
+        json!({
             "match": { "macaddress": hardware },
-            "addresses": [card.address],
-            "dhcp4": false,
+            "addresses": addresses,
+            // Only the card that goes to the internet receives its address from outside.
+            "dhcp4": addresses.is_empty(),
             "dhcp6": false,
             // The machine does not wait for it when it starts.
             "optional": true,
-        });
+        })
+    };
+    let private = machine.cards.iter().enumerate().map(|(index, own)| {
+        let settings = card(&own.hardware, &[&own.address]);
         (format!("card{index}"), settings)
     });
-    json!({ "version": 2, "ethernets": Value::Object(cards.collect()) })
+    let internet = machine.internet.iter();
+    let internet = internet.map(|hardware| ("internet".to_string(), card(hardware, &[])));
+    let cards: serde_json::Map<_, _> = private.chain(internet).collect();
+    match cards.is_empty() {
+        true => json!({ "config": "disabled" }),
+        false => json!({ "version": 2, "ethernets": cards }),
+    }
 }
 
 /// Settings with which the terminal of the learner enters each machine.

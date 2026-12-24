@@ -60,7 +60,7 @@ export function toast(content, seconds = 5) {
   return element;
 }
 
-export function problem(failure) {
+export function problem(failure, ...more) {
   return h(
     "div",
     { class: "message bad stack tight" },
@@ -72,6 +72,7 @@ export function problem(failure) {
         h("summary", {}, t("technical-detail")),
         h("pre", { class: "log" }, failure.detail),
       ),
+    more,
   );
 }
 

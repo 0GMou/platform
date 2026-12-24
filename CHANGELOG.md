@@ -2,6 +2,18 @@
 
 [Español](CHANGELOG.es.md)
 
+## 0.5.0
+
+Complete labs: several machines and networks, and several labs at the same time.
+
+- **Several machines:** they are created, frozen, saved and taken back together, so they stay connected to each other.
+- **Linked exercises:** when you pass one, you go on to the next one in the same lab.
+- **Shared memory:** the labs that are on give up the memory that they do not use, and none goes below the minimum of its certification. If another one does not fit, the application says how much is missing and you can choose which one to save.
+- **Internet:** only in the labs that ask for it, without access to the others, to your computer or to your network. It lives with the NAT networks that you already have.
+- **Grading:** it can check whether a machine reaches another one. The final line break of a file no longer makes a regular expression fail.
+
+The labs of 0.4 still work.
+
 ## 0.4.0
 
 First labs: one Linux machine in Hyper-V, on Windows.

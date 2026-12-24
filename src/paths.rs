@@ -104,6 +104,18 @@ pub fn remove_folder(path: &Path) -> io::Result<()> {
     }
 }
 
+/// What a folder takes from the disk, in bytes.
+pub fn folder_size(folder: &Path) -> u64 {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .map(|entry| match entry.metadata() {
+            Ok(data) if data.is_dir() => folder_size(&entry.path()),
+            Ok(data) => data.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
 pub fn digest(content: &[u8]) -> String {
     hexadecimal(&Sha256::digest(content))
 }

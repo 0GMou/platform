@@ -1,7 +1,7 @@
 // An exercise: what it needs before starting, and then its statement, its machine and its grading.
 
 import { get, post } from "../api.js";
-import { draw } from "../app.js";
+import { draw, go } from "../app.js";
 import { button, h } from "../dom.js";
 import { bytes, date, t } from "../i18n.js";
 import { helps, objectives, score, statement } from "../exercise.js";
@@ -13,7 +13,7 @@ export async function show({ key, exercise: id }) {
   const lab = item.lab;
   const start = () => post(`certifications/${key}/exercises/${id}`, {});
   // While the lab is being made there is nothing else to show.
-  const content = item.attempt ? doing(item, start) : !item.busy && before(item, start);
+  const content = item.attempt ? doing(item, key, start) : !item.busy && before(item, start);
   return {
     title: item.title,
     live: ["labs"],
@@ -66,13 +66,13 @@ function before(item, start) {
   );
 }
 
-function doing(item, start) {
+function doing(item, key, start) {
   const { attempt, lab } = item;
   const disabled = item.busy;
   const again = () => confirm(t("exercise.restart"), t("exercise.restart.question"), t("exercise.restart"), start);
   const grade = () => run(() => post(`labs/${lab.id}/grade`));
   return [
-    attempt.finished && passed(attempt),
+    attempt.finished && passed(item, key),
     h("div", { class: "beside" }, [
       h(
         "div",
@@ -89,17 +89,24 @@ function doing(item, start) {
         ),
         helps(attempt, hint(attempt)),
       ),
-      h("section", { class: "panel stack" }, h("h2", {}, t("exercise.machine")), machines(lab)),
+      h("section", { class: "panel stack" }, h("h2", {}, t(lab.machines.length > 1 ? "lab.machines" : "exercise.machine")), machines(lab)),
     ]),
   ];
 }
 
-function passed(attempt) {
+// The lab goes on as it is, so the next one starts at once.
+function passed({ attempt, next, busy }, key) {
+  const open = () =>
+    run(async () => {
+      await post(`certifications/${key}/exercises/${next.id}`, {});
+      go(`/certifications/${key}/exercises/${next.id}`);
+    });
   return h(
     "div",
     { class: "message good stack", role: "status" },
     h("h2", {}, t("exercise.passed")),
     score(attempt),
+    next && h("div", {}, button(t("exercise.next", { name: next.title }), open, "main", { disabled: busy })),
   );
 }
 

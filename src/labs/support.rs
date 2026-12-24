@@ -7,15 +7,7 @@ use super::images;
 use crate::engine::checks;
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 7] = [
-    "environment",
-    "cloud",
-    "machines",
-    "internet",
-    "image",
-    "processor",
-    "checks",
-];
+pub const REASONS: [&str; 5] = ["environment", "cloud", "image", "processor", "checks"];
 
 /// Why an exercise cannot be done here. Nothing means that it can.
 pub fn problems(resolved: &Value, exercise: &Value, provider: Option<&str>) -> Vec<&'static str> {
@@ -34,13 +26,6 @@ pub fn problems(resolved: &Value, exercise: &Value, provider: Option<&str>) -> V
         return vec!["environment"];
     };
     add("cloud", lab.get("cloud").is_some());
-    add("machines", machines.len() != 1);
-    add(
-        "internet",
-        list(&lab["networks"])
-            .iter()
-            .any(|network| network["internet"] == true),
-    );
     add(
         "image",
         machines.iter().map(image).any(|image| {

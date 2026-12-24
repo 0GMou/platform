@@ -54,7 +54,7 @@ impl Response {
     }
 
     pub fn error(error: &Error) -> Self {
-        let body = serde_json::json!({ "error": error.code.name(), "detail": error.detail });
+        let body = error.view();
         Response {
             status: error.code.status(),
             ..Response::json(&body)

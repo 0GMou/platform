@@ -4,7 +4,7 @@
 
 Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.4). Tiene teoría, tests, progreso, copias de seguridad y ejercicios en una máquina virtual, en español e inglés. Los laboratorios con varias máquinas llegan en la 0.5 y los simulacros en la 0.6.
+**Estado:** desarrollo inicial (0.5). Tiene teoría, tests, progreso, copias de seguridad y ejercicios en laboratorios de varias máquinas virtuales, en español e inglés. Los simulacros llegan en la 0.6.
 
 ## Usar
 
@@ -26,9 +26,14 @@ De momento necesitan Windows con Hyper-V, que la edición Home no tiene. Se prep
 2. Permite que tu usuario lo use: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
 3. Reinicia el equipo.
 
-La aplicación no necesita ser administradora. Al empezar un ejercicio descarga la imagen del sistema (solo una vez), crea la máquina y te da la orden para entrar desde tu propio terminal. Al corregir mira cómo ha quedado la máquina, sin usar su red. Al borrar un laboratorio se borran su máquina, sus discos y su red, y nada más. Si la aplicación se cierra, sus máquinas se guardan y dejan de consumir memoria; se puede cambiar en **Ajustes**.
+La aplicación no necesita ser administradora. Al empezar un ejercicio descarga la imagen del sistema (solo una vez), crea las máquinas y las redes del laboratorio y te da la orden para entrar desde tu propio terminal. Al corregir mira cómo han quedado las máquinas, sin usar su red. Al borrar un laboratorio se borran sus máquinas, sus discos y sus redes, y nada más. Si la aplicación se cierra, sus máquinas se guardan y dejan de consumir memoria; se puede cambiar en **Ajustes**.
 
-Esta versión comprueba el resultado final, pero no cómo has llegado a él. No puede hacer ejercicios con varias máquinas, internet dentro del laboratorio, máquinas Windows, contenedores ni la nube: cada uno dice el motivo.
+Puede haber varios laboratorios encendidos a la vez:
+
+- **Memoria:** cada máquina recibe hasta lo ideal que declara su certificación y nunca menos que el mínimo. Si otro laboratorio la necesita, ceden la que no usan. Si aun así no cabe, no se enciende: la aplicación dice cuánta falta y te deja elegir cuál guardar. En **Ajustes** eliges cuánta queda siempre libre para el equipo.
+- **Red:** cada laboratorio tiene sus propias redes, separadas de las demás. Si la certificación pide internet, sus máquinas salen por la red `Default Switch` de Hyper-V, sin ver otros laboratorios, este equipo ni tu red. La aplicación no crea ni cambia ninguna red NAT.
+
+Esta versión comprueba el resultado final, pero no cómo has llegado a él. No puede hacer ejercicios con máquinas Windows, contenedores ni la nube: cada uno dice el motivo.
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 

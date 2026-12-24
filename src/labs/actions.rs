@@ -1,6 +1,7 @@
 //! What the learner can do with the labs. Everything long happens in the background, one thing at a
 //! time in each lab.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -12,18 +13,21 @@ use standard::certification::list;
 
 use super::guest::Guest;
 use super::lab::{self, Current, Lab, Point, mark, place};
-use super::making::{Groups, check_room};
+use super::making::Groups;
 use super::provider::{Found, Inventory, Power};
 use super::{Work, images, support};
 use crate::app::App;
+use crate::engine::variables::fill_with;
 use crate::engine::{checks, order};
 use crate::error::{Code, Error, Result};
 use crate::exercise;
-use crate::library::Content;
+use crate::library::{Content, sorted};
 use crate::paths::{now, unique};
 
 const STOP_LIMIT: Duration = Duration::from_secs(90);
 const PAUSE: Duration = Duration::from_millis(500);
+/// Operations after which there is more memory free.
+const FREEING: [&str; 3] = ["lab-save", "lab-stop", "lab-delete"];
 
 impl App {
     // Operations.
@@ -52,11 +56,16 @@ impl App {
                     },
                 )
             });
-            if let Err(error) = result
-                && error.code != Code::Cancelled
-            {
-                let problem = json!({ "error": error.code.name(), "detail": error.detail });
-                app.lab_problems.lock().unwrap().insert(place, problem);
+            if let Err(error) = result {
+                if error.code != Code::Cancelled {
+                    app.lab_problems.lock().unwrap().insert(place, error.view());
+                }
+            } else if FREEING.contains(&kind) {
+                // What did not fit before may fit now.
+                let is_other = |_: &String, problem: &mut Value| {
+                    problem["error"] != Code::NotEnoughMemory.name()
+                };
+                app.lab_problems.lock().unwrap().retain(is_other);
             }
             drop(reservation);
             app.events.changed("labs");
@@ -240,22 +249,19 @@ impl App {
             let values = lab.values_for(Some(&current.exercise));
             checks::fill(&mut exercise, &lab.lookup(&values));
             let folder = lab.folder(&app.paths);
-            let mut silent = None;
-            if exercise["reboot"] == true {
-                work.stage("restart");
-                for machine in &lab.machines {
-                    let guest = Guest::new(app.provider()?, lab, machine, &folder);
-                    match guest.restart(work) {
-                        // A machine that does not start again is a result, and not a failure.
-                        Err(error) if error.code == Code::NoAnswer => silent = Some(error.detail),
-                        result => result?,
-                    }
-                }
-            }
+            let silent = match exercise["reboot"] == true {
+                true => app.restart_machines(lab, work)?,
+                false => BTreeMap::new(),
+            };
             work.stage("check");
             let mut results = Vec::new();
             for objective in list(&exercise["objectives"]) {
-                let result = match &silent {
+                // A machine that does not start again is a result, and not a failure.
+                let lost = list(&objective["checks"])
+                    .iter()
+                    .flat_map(|check| [&check["machine"], &check["from"]])
+                    .find_map(|machine| silent.get(machine.as_str()?));
+                let result = match lost {
                     _ if !checks::is_supported(objective) => None,
                     Some(detail) => Some(vec![reason("reboot", detail)]),
                     None => Some(app.check_objective(lab, objective, &folder, work)?),
@@ -299,11 +305,14 @@ impl App {
         let values = lab.values_for(current);
         let mut wrong = Vec::new();
         for check in list(&objective["checks"]) {
-            let machine = lab
-                .machines
-                .iter()
-                .find(|machine| check["machine"] == machine.id);
-            let machine = machine.ok_or(Code::InvalidCertification)?;
+            let mut machine = lab.machine(&check["machine"])?;
+            let mut question = checks::question(check).unwrap_or_default();
+            if !check["from"].is_null() {
+                // It is another machine that has to reach this one.
+                let from = lab.machine(&check["from"])?;
+                question["address"] = json!(machine.address_from(from));
+                machine = from;
+            }
             let guest = Guest::new(self.provider()?, lab, machine, folder);
             let limit = Duration::from_secs(check["retry-seconds"].as_u64().unwrap_or(0));
             let start = Instant::now();
@@ -311,7 +320,7 @@ impl App {
                 work.check()?;
                 let facts = match check["kind"].as_str() {
                     Some("command" | "script") => guest.run(check, &values),
-                    _ => guest.ask(&checks::question(check).unwrap_or_default(), &[]),
+                    _ => guest.ask(&question, &[]),
                 };
                 let reasons = match facts {
                     Ok(facts) => checks::judge(check, &facts),
@@ -362,48 +371,75 @@ impl App {
             "restart" => self.operate_lab("lab-restart", id, |app, lab, work| {
                 app.settle_lab(lab)?;
                 app.turn_on(lab, work)?;
-                work.stage("restart");
-                let folder = lab.folder(&app.paths);
-                for machine in &lab.machines {
-                    Guest::new(app.provider()?, lab, machine, &folder).restart(work)?;
+                let silent = app.restart_machines(lab, work)?;
+                match silent.into_values().next() {
+                    Some(detail) => Err(Error::new(Code::NoAnswer, detail)),
+                    None => Ok(()),
                 }
-                Ok(())
             }),
             other => Err(Error::new(Code::InvalidRequest, other)),
         }
     }
 
     fn found(&self, lab: &Lab) -> Result<Vec<Found>> {
-        let prefix = format!("{}{}-", mark(), lab.id);
-        Ok(self.provider()?.list(&prefix)?.machines)
+        Ok(self.provider()?.list(&lab.prefix())?.machines)
     }
 
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
-        let provider = self.provider()?;
-        let found = self.found(lab)?;
-        let is_on = |name: &str| {
-            let found = found.iter().find(|machine| machine.name == name);
-            found.is_some_and(|machine| machine.power == Power::On)
-        };
-        let off = lab.machines.iter().filter(|machine| !is_on(&machine.name));
-        let off: Vec<_> = off.collect();
-        if !off.is_empty() {
-            work.stage("start");
-            let memory = off.iter().map(|machine| machine.memory_mib).sum();
-            check_room(&provider.capacity(&self.paths.labs)?, memory, 0, 0)?;
-        }
-        for machine in &off {
-            if !found.iter().any(|found| found.name == machine.name) {
-                return Err(Error::new(Code::MissingMachine, &machine.name));
+        work.stage("start");
+        let started = match self.start_machines(lab, work) {
+            Ok(started) => started,
+            Err(error) => {
+                // Some of them could have started, and alone they are of no use.
+                if let Err(left) = self.save_machines(lab) {
+                    work.log(&left.to_string());
+                }
+                return Err(error);
             }
-            provider.start(&machine.name)?;
-        }
+        };
+        let provider = self.provider()?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
             Guest::new(provider, lab, machine, &folder).wait(work, None)?;
         }
+        for machine in &lab.machines {
+            if machine.internet.is_some() && started.contains(&machine.name) {
+                // The learner may have changed its network. That is not a failure.
+                let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
+            }
+        }
         Ok(())
+    }
+
+    /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
+    fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
+        work.stage("restart");
+        let provider = self.provider()?;
+        let folder = lab.folder(&self.paths);
+        let guests = lab.machines.iter();
+        let guests = guests.map(|machine| (machine, Guest::new(provider, lab, machine, &folder)));
+        let guests: Vec<_> = guests.collect();
+        let mut silent = BTreeMap::new();
+        let mut restarting = Vec::new();
+        for (machine, guest) in &guests {
+            match guest.launch_restart() {
+                Ok(boot) => restarting.push((machine, guest, boot)),
+                Err(error) if error.code == Code::NoAnswer => {
+                    silent.insert(machine.id.clone(), error.detail);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        for (machine, guest, boot) in restarting {
+            match guest.wait(work, Some(&boot)) {
+                Err(error) if error.code == Code::NoAnswer => {
+                    silent.insert(machine.id.clone(), error.detail);
+                }
+                result => result?,
+            }
+        }
+        Ok(silent)
     }
 
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
@@ -439,12 +475,19 @@ impl App {
     }
 
     fn save_machines(&self, lab: &Lab) -> Result<()> {
-        for machine in self.found(lab)? {
-            if machine.power == Power::On {
-                self.provider()?.save(&machine.name)?;
-            }
+        // It can also be saved with all that it has.
+        let _ = self.shrink_machines(lab);
+        let found = self.found(lab)?;
+        let is_on = |found: &&Found| matches!(found.power, Power::On | Power::Moving);
+        let on: Vec<_> = found
+            .iter()
+            .filter(is_on)
+            .map(|found| found.name.as_str())
+            .collect();
+        match on.is_empty() {
+            true => Ok(()),
+            false => self.provider()?.save(&on),
         }
-        Ok(())
     }
 
     // Points to go back to.
@@ -478,19 +521,20 @@ impl App {
         lab.points.push(Point {
             id: id.clone(),
             title,
+            pending: true,
             created: now(),
             done: lab.done.clone(),
             current: lab.current.clone(),
         });
         lab.save(&self.paths)?;
-        for machine in &lab.machines {
-            let added = self.provider()?.add_point(&machine.name, &id);
-            if let Err(error) = added {
-                lab.points.pop();
-                lab.save(&self.paths)?;
-                return Err(error);
-            }
+        if let Err(error) = self.provider()?.add_point(&lab.names(), &id) {
+            self.tidy_points(lab)?;
+            return Err(error);
         }
+        if let Some(point) = lab.points.last_mut() {
+            point.pending = false;
+        }
+        lab.save(&self.paths)?;
         Ok(id)
     }
 
@@ -539,17 +583,18 @@ impl App {
         let point = point.ok_or_else(|| Error::new(Code::NotFound, id))?;
         lab.unsettled = Some(point.id);
         lab.save(&self.paths)?;
-        for machine in &lab.machines {
-            self.provider()?.restore_point(&machine.name, id)?;
-        }
+        self.provider()?.restore_point(&lab.names(), id)?;
         lab.done = point.done;
         lab.current = point.current;
         lab.unsettled = None;
         lab.save(&self.paths)
     }
 
-    /// Ends going back when something stopped halfway.
+    /// Ends what stopped halfway: going back, or making a point.
     fn settle_lab(&self, lab: &mut Lab) -> Result<()> {
+        if lab.points.iter().any(|point| point.pending) {
+            self.tidy_points(lab)?;
+        }
         match lab.unsettled.clone() {
             Some(point) => self.go_back(lab, &point),
             None => Ok(()),
@@ -643,10 +688,9 @@ impl App {
     /// Everything about the labs of this computer.
     pub fn labs(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
-        // Asking costs, so it is only done when there is something to ask about.
-        let found = match labs.is_empty() {
-            true => Inventory::default(),
-            false => self.provider()?.list(&mark())?,
+        let found = match labs.iter().any(|lab| self.shows_machines(lab)) {
+            true => self.provider()?.list(&mark())?,
+            false => Inventory::default(),
         };
         let used = self.images_in_use()?;
         let mut images = images::list_ready(&self.paths)?;
@@ -655,6 +699,12 @@ impl App {
         }
         let views = labs.iter().map(|lab| self.lab_view(lab, &found));
         Ok(json!({ "labs": views.collect::<Vec<_>>(), "images": images }))
+    }
+
+    /// Whether it matters how its machines are. While it is made or deleted, only that is shown, and
+    /// asking would wait for what the environment is doing.
+    fn shows_machines(&self, lab: &Lab) -> bool {
+        lab.complete || !self.is_reserved(&lab.place())
     }
 
     fn lab_view(&self, lab: &Lab, found: &Inventory) -> Value {
@@ -668,20 +718,23 @@ impl App {
             json!({
                 "id": machine.id,
                 "power": found.map_or("missing", |found| found.power.name()),
-                "memory-mib": machine.memory_mib,
+                "memory-mib": found.map_or(machine.memory_mib, |found| found.memory_mib),
                 "processors": machine.processors,
                 "user": machine.learner,
-                "address": lab.address(&machine.id),
+                "addresses": machine.cards.iter().map(|card| (card.network.clone(), json!(card.host()))).collect::<serde_json::Map<_, _>>(),
+                "internet": machine.internet.is_some(),
                 "access": if hidden { Value::Null } else { json!(command) },
             })
         });
+        let mut networks = lab.content["lab"]["networks"].clone();
+        fill_with(&mut networks, &lab.lookup(&lab.values_for(None)));
         let title = |id: &str| lab.exercise(id)["title"].clone();
         let points = lab
             .points
             .iter()
             .rev()
-            .filter(|point| point.title.is_some());
-        let mut view = self.operation(&place);
+            .filter(|point| point.title.is_some() && !point.pending);
+        let mut view = self.operation(&place, found);
         for (name, value) in [
             ("id", json!(lab.id)),
             ("certification", json!(lab.certification)),
@@ -691,7 +744,8 @@ impl App {
             ("created", json!(lab.created)),
             ("complete", json!(lab.complete)),
             ("machines", machines.collect()),
-            ("size", json!(folder_size(&folder))),
+            ("networks", json!(networks)),
+            ("size", json!(lab.size(&self.paths))),
             ("done", lab.done.iter().map(|id| title(id)).collect()),
             (
                 "current",
@@ -766,11 +820,15 @@ impl App {
         let own_attempt = own_attempt.filter(|current| current.exercise == id);
         let attempt =
             own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
-        let inventory = match (&lab, provider) {
-            (Some(lab), Some(provider)) => provider.list(&format!("{}{}-", mark(), lab.id))?,
+        let place = place(key, scenario);
+        let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
+        let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
+        let inventory = match provider {
+            Some(provider) if shows_machines || has_problem => provider.list(&mark())?,
             _ => Inventory::default(),
         };
-        let mut view = self.operation(&place(key, scenario));
+        let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
+        let mut view = self.operation(&place, &inventory);
         for (name, value) in [
             ("id", json!(id)),
             ("title", declared["title"].clone()),
@@ -792,6 +850,10 @@ impl App {
                 json!(lab.as_ref().map(|lab| self.lab_view(lab, &inventory))),
             ),
             ("plan", plan),
+            (
+                "next",
+                json!(next.map(|id| json!({ "id": id, "title": title(id) }))),
+            ),
             ("attempt", json!(attempt)),
         ] {
             view[name] = value;
@@ -800,14 +862,49 @@ impl App {
     }
 
     /// What is happening in a place, and what failed the last time.
-    fn operation(&self, place: &str) -> Value {
+    fn operation(&self, place: &str, found: &Inventory) -> Value {
+        let mut problem = json!(self.lab_problems.lock().unwrap().get(place));
+        if problem["error"] == Code::NotEnoughMemory.name() {
+            problem["labs"] = self.labs_on(place, found);
+        }
         json!({
             "place": place,
             "busy": self.is_reserved(place),
             "stage": self.stage(place),
-            "problem": self.lab_problems.lock().unwrap().get(place),
+            "problem": problem,
         })
     }
+
+    /// The other labs that are on, with the memory that each one takes. The learner decides whether
+    /// any of them can wait.
+    fn labs_on(&self, place: &str, found: &Inventory) -> Value {
+        let labs = lab::all(&self.paths).unwrap_or_default().into_iter();
+        let others = labs.filter(|lab| lab.complete && lab.place() != place);
+        let views = others.filter_map(|lab| {
+            let names = lab.names();
+            let machines = found.machines.iter();
+            let on = machines.filter(|machine| {
+                machine.power == Power::On && names.contains(&machine.name.as_str())
+            });
+            let memory: u64 = on.map(|machine| machine.memory_mib).sum();
+            let view = json!({ "id": lab.id, "title": lab_title(&lab), "memory-mib": memory });
+            (memory > 0).then_some(view)
+        });
+        views.collect()
+    }
+}
+
+/// The exercise that goes after another one in its scenario, if the lab can go on with it.
+fn next_exercise<'a>(lab: &'a Lab, id: &str) -> Option<&'a str> {
+    let all = sorted(&lab.content, "exercises", |_| true).into_iter();
+    let mut after = all
+        .map(|(id, _)| id)
+        .skip_while(|other| *other != id)
+        .skip(1);
+    after.find(|other| {
+        let plan = order::plan(&lab.content["exercises"], &lab.done, other);
+        plan.is_ok_and(|plan| !plan.again)
+    })
 }
 
 fn reason(property: &str, found: &str) -> Value {
@@ -817,15 +914,4 @@ fn reason(property: &str, found: &str) -> Value {
 fn lab_title(lab: &Lab) -> String {
     let title = lab.content["scenario"]["title"].as_str();
     title.unwrap_or(&lab.scenario).to_string()
-}
-
-fn folder_size(folder: &Path) -> u64 {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries
-        .map(|entry| match entry.metadata() {
-            Ok(data) if data.is_dir() => folder_size(&entry.path()),
-            Ok(data) => data.len(),
-            Err(_) => 0,
-        })
-        .sum()
 }

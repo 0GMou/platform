@@ -11,6 +11,7 @@ mod keys;
 pub mod lab;
 mod making;
 pub mod provider;
+mod room;
 mod seed;
 pub mod support;
 

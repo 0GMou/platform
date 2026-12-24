@@ -7,6 +7,8 @@ import { attempt, confirm, dialog, problem, remembered, toast } from "./ui.js";
 
 const POWERS = { on: ["good", "check"], off: [""], saved: ["notice"], moving: ["", "running"], missing: ["bad", "cross"] };
 
+const MIB = 1024 * 1024;
+
 // Operations of the record that happen in a lab. Its own screens already show them.
 export const OPERATIONS = [
   "exercise",
@@ -48,7 +50,25 @@ export function working(view) {
 
 export function lastProblem(view) {
   const found = view.problem;
-  return found && problem({ message: t(`error.${found.error}`), detail: found.detail });
+  if (!found) return null;
+  const { error, detail, facts, labs = [] } = found;
+  // Only these two are amounts of space.
+  const space = ["not-enough-memory", "not-enough-disk"].includes(error) && facts;
+  const amount = (name) => bytes(facts[name] * MIB);
+  const message = [t(`error.${error}`), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs));
+}
+
+// The learner chooses which one waits. None is saved without asking.
+function others(labs) {
+  const save = (lab) => () => attempt(() => post(`labs/${lab.id}/power`, { power: "saved" }));
+  const name = (lab) => t("labs.save-other", { name: lab.title, amount: bytes(lab["memory-mib"] * MIB) });
+  return h(
+    "div",
+    { class: "stack tight" },
+    h("p", {}, t("labs.others")),
+    h("div", { class: "row" }, labs.map((lab) => button(name(lab), save(lab)))),
+  );
 }
 
 // Changes when a machine is turned on or off by other means.
@@ -56,6 +76,7 @@ export function signature(labs) {
   return JSON.stringify(labs.map((lab) => lab.machines.map((machine) => machine.power)));
 }
 
+const isOpen = (machine) => machine.power === "on" && machine.access;
 const isOn = (lab) => lab.machines.every((machine) => machine.power === "on");
 
 // The machines, how to enter and everything that can be done with them.
@@ -68,6 +89,9 @@ export function machines(lab) {
     "div",
     { class: "stack" },
     lab.machines.map((machine) => row(machine)),
+    lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access")),
+    lab.machines.filter(isOpen).map((machine) => command(machine.access)),
+    (lab.machines.length > 1 || lab.networks.length > 1) && map(lab),
     h(
       "div",
       { class: "row" },
@@ -83,22 +107,45 @@ export function machines(lab) {
 
 function row(machine) {
   const facts = [
-    t("labs.memory", { amount: bytes(machine["memory-mib"] * 1024 * 1024) }),
+    t("labs.memory", { amount: bytes(machine["memory-mib"] * MIB) }),
     t("labs.processors", { count: machine.processors }),
-    machine.address,
+    ...Object.values(machine.addresses),
+    machine.internet && t("labs.internet"),
+    !machine.access && t("labs.closed"),
   ];
   const [tone, image] = POWERS[machine.power];
   return h(
     "div",
-    { class: "stack tight" },
+    { class: "row" },
+    h("strong", {}, machine.id),
+    tag(t(`power.${machine.power}`), tone, image),
+    h("span", { class: "small soft" }, facts.filter(Boolean).join(" · ")),
+  );
+}
+
+// Which machine is in which network, and with which address.
+function map(lab) {
+  const cell = (machine, network) => machine.addresses[network.id] ?? "";
+  return remembered(
+    `map ${lab.id}`,
+    t("labs.map"),
     h(
       "div",
-      { class: "row" },
-      h("strong", {}, machine.id),
-      tag(t(`power.${machine.power}`), tone, image),
-      h("span", { class: "small soft" }, facts.filter(Boolean).join(" · ")),
+      { class: "text" },
+      h(
+        "table",
+        {},
+        h("tr", {}, h("th", {}, t("labs.network")), lab.machines.map((machine) => h("th", { scope: "col" }, machine.id))),
+        lab.networks.map((network) =>
+          h(
+            "tr",
+            {},
+            h("th", { scope: "row" }, network.id, h("br"), network.cidr),
+            lab.machines.map((machine) => h("td", {}, cell(machine, network))),
+          ),
+        ),
+      ),
     ),
-    machine.power === "on" && machine.access && command(machine.access),
   );
 }
 
@@ -108,12 +155,7 @@ function command(text) {
       await navigator.clipboard.writeText(text);
       toast(t("labs.copied"));
     });
-  return h(
-    "div",
-    { class: "stack tight" },
-    h("p", { class: "small soft" }, t("labs.access")),
-    h("div", { class: "command" }, h("code", {}, text), button(t("copy"), copy)),
-  );
+  return h("div", { class: "command" }, h("code", {}, text), button(t("copy"), copy));
 }
 
 function points(lab) {

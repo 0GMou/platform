@@ -10,9 +10,9 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::Guest;
-use super::lab::{Card, Lab, Machine, Network, mark, minimum};
-use super::provider::{Capacity, NewMachine, Provider};
-use super::{Work, images, keys, seed, support};
+use super::lab::{Card, Lab, Machine, Network, minimum};
+use super::provider::{NewMachine, Provider};
+use super::{Work, images, keys, room, seed, support};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -21,29 +21,12 @@ use crate::install;
 use crate::library::Content;
 use crate::paths::{hexadecimal, now, random_bytes};
 
-/// Memory that is always left for the computer.
-const MEMORY_RESERVE_MIB: u64 = 1024;
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;
 const DELETE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Values of each group of variables.
 pub type Groups = BTreeMap<String, Values>;
-
-/// Fails if there is not enough of something, and says how much.
-pub fn check_room(free: &Capacity, memory: u64, processors: u64, disk: u64) -> Result<()> {
-    let free_memory = free.memory_mib.saturating_sub(MEMORY_RESERVE_MIB);
-    for (code, needed, free) in [
-        (Code::NotEnoughMemory, memory, free_memory),
-        (Code::NotEnoughProcessors, processors, free.processors),
-        (Code::NotEnoughDisk, disk, free.disk_mib),
-    ] {
-        if needed > free {
-            return Err(Error::new(code, format!("{needed} > {free}")));
-        }
-    }
-    Ok(())
-}
 
 impl App {
     /// Makes the lab of a scenario and leaves it on, ready for any of its exercises.
@@ -108,11 +91,12 @@ impl App {
             .map(|source| images::needed_disk(&self.paths, source))
             .sum();
         let free = provider.capacity(&self.paths.labs)?;
-        check_room(
-            &free,
-            least.memory_mib,
-            least.processors,
+        self.check_memory(least.memory_mib)?;
+        room::check(Code::NotEnoughProcessors, least.processors, free.processors)?;
+        room::check(
+            Code::NotEnoughDisk,
             least.disk_mib + download,
+            free.disk_mib.saturating_sub(self.promised_disk()?),
         )?;
 
         let used = |item: &Value| {
@@ -152,7 +136,8 @@ impl App {
             unsettled: None,
             id,
         };
-        let name = |part: &str| format!("{}{}-{part}", mark(), lab.id);
+        let prefix = lab.prefix();
+        let name = |part: &str| format!("{prefix}{part}");
         lab.networks = list(&declared["networks"])
             .iter()
             .filter_map(|network| network["id"].as_str())
@@ -161,7 +146,7 @@ impl App {
                 name: name(id),
             })
             .collect();
-        lab.machines = describe_machines(&lab, &free, name)?;
+        lab.machines = describe_machines(&lab, free.processors, name)?;
         Ok(lab)
     }
 
@@ -179,6 +164,13 @@ impl App {
         }
         for (name, value) in &lab.values_for(None) {
             work.log(&format!("{name} = {value}"));
+        }
+        if lab
+            .machines
+            .iter()
+            .any(|machine| machine.internet.is_some())
+        {
+            provider.check_internet()?;
         }
         let mut bases = BTreeMap::new();
         for (id, image) in lab.content["images"].as_object().into_iter().flatten() {
@@ -229,6 +221,7 @@ impl App {
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
                 cards: cards.collect(),
+                internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
             })?;
             lab.machines[index].key = Some(key);
@@ -243,14 +236,15 @@ impl App {
         fs::write(folder.join("ssh"), access)?;
 
         work.stage("start");
-        for machine in &lab.machines {
-            provider.start(&machine.name)?;
-        }
+        self.start_machines(lab, work)?;
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
             guest.wait(work, None)?;
             work.stage("configure");
             guest.settle()?;
+            if machine.internet.is_some() {
+                guest.wait_internet()?;
+            }
             provider.eject(&machine.name)?;
             fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
         }
@@ -274,11 +268,7 @@ impl App {
         let values = lab.values_for(exercise);
         for step in list(steps) {
             work.check()?;
-            let machine = lab
-                .machines
-                .iter()
-                .find(|machine| step["machine"] == machine.id);
-            let machine = machine.ok_or(Code::InvalidCertification)?;
+            let machine = lab.machine(&step["machine"])?;
             Guest::new(self.provider()?, lab, machine, &folder).step(step, &values)?;
         }
         Ok(())
@@ -289,7 +279,7 @@ impl App {
         let provider = self.provider()?;
         let folder = lab.folder(&self.paths);
         let start = Instant::now();
-        let prefix = format!("{}{}-", mark(), lab.id);
+        let prefix = lab.prefix();
         let remove = || -> Result<()> {
             for machine in &lab.machines {
                 provider.remove_machine(&machine.name, &folder)?;
@@ -352,7 +342,7 @@ fn complete_values(
 
 fn describe_machines(
     lab: &Lab,
-    free: &Capacity,
+    processors: u64,
     name: impl Fn(&str) -> String,
 ) -> Result<Vec<Machine>> {
     let mut declared = lab.content["lab"].clone();
@@ -366,15 +356,14 @@ fn describe_machines(
             .collect::<Vec<_>>()
     };
     let mut taken: BTreeSet<String> = machines.iter().flat_map(fixed).collect();
-    // What is left after giving every machine its minimum.
-    let mut spare = free
-        .memory_mib
-        .saturating_sub(MEMORY_RESERVE_MIB + minimum(&declared).memory_mib);
+    let is_connected = |machine: &Value| {
+        list(&machine["interfaces"]).iter().any(|card| {
+            let mut networks = list(&declared["networks"]).iter();
+            networks.any(|network| network["id"] == card["network"] && network["internet"] == true)
+        })
+    };
     let mut described = Vec::new();
     for machine in machines {
-        let memory = &machine["memory-mib"];
-        let extra = spare.min(number(&memory["ideal"]).saturating_sub(number(&memory["minimum"])));
-        spare -= extra;
         let mut cards = Vec::new();
         for card in list(&machine["interfaces"]) {
             let wrong = || Error::new(Code::InvalidCertification, &card["network"]);
@@ -397,8 +386,7 @@ fn describe_machines(
             let size = range.split('/').next_back().unwrap_or_default();
             cards.push(Card {
                 network: card["network"].as_str().unwrap_or_default().to_string(),
-                // The start says that nobody assigned it to a manufacturer.
-                hardware: format!("02{}", hexadecimal(&random_bytes::<5>())).to_uppercase(),
+                hardware: hardware(),
                 address: format!("{address}/{size}"),
             });
         }
@@ -411,13 +399,19 @@ fn describe_machines(
                 .as_str()
                 .unwrap_or("student")
                 .to_string(),
-            // Hyper-V only admits even amounts, and no other environment minds.
-            memory_mib: (number(&memory["minimum"]) + extra).next_multiple_of(2),
-            processors: number(&machine["cpus"]["ideal"]).min(free.processors),
+            // It receives more when it starts, if there is more.
+            memory_mib: room::even(number(&machine["memory-mib"]["minimum"])),
+            processors: number(&machine["cpus"]["ideal"]).min(processors),
+            internet: is_connected(machine).then(hardware),
             cards,
         });
     }
     Ok(described)
+}
+
+/// Address of a new card. The start says that nobody assigned it to a manufacturer.
+fn hardware() -> String {
+    format!("02{}", hexadecimal(&random_bytes::<5>())).to_uppercase()
 }
 
 fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Result<()> {

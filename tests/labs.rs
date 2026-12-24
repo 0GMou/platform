@@ -24,12 +24,26 @@ struct Inside {
     groups: BTreeSet<String>,
     /// Number and groups of each user.
     users: BTreeMap<String, (String, Vec<String>)>,
+    files: BTreeMap<String, String>,
+    services: BTreeSet<String>,
 }
 
 impl Inside {
+    /// Returns the exit code. Of what is written in a file, only the last line stays.
     fn run(&mut self, command: &str) -> i64 {
+        if let Some((start, path)) = command.rsplit_once('>')
+            && let Some(text) = start.split('\'').nth(1)
+        {
+            self.files.insert(path.trim().into(), text.into());
+            return 0;
+        }
         let words: Vec<&str> = command.split_whitespace().collect();
         match words[..] {
+            ["systemctl", "enable", "--now", service] => {
+                let name = service.trim_end_matches(".service");
+                i64::from(!self.services.insert(name.into()))
+            }
+            ["getent", "hosts", name] => i64::from(!self.hosts().contains(name)),
             ["groupadd", name] => i64::from(!self.groups.insert(name.into())),
             ["useradd", "-m", "-u", number, "-G", group, name] => {
                 let user = (number.into(), vec![name.into(), group.into()]);
@@ -41,10 +55,26 @@ impl Inside {
         }
     }
 
+    fn hosts(&self) -> &str {
+        self.files.get("/etc/hosts").map_or("", String::as_str)
+    }
+
     fn answer(&mut self, request: &Value) -> Value {
         let text = |name: &str| request[name].as_str().unwrap_or_default();
         match text("do") {
-            "run" => json!({ "code": self.run(text("command")), "output": "", "errors": "" }),
+            "run" => {
+                let code = self.run(text("command"));
+                json!({ "code": code, "output": self.hosts(), "errors": "" })
+            }
+            "script" => json!({ "code": 0, "output": "", "errors": "" }),
+            "write" => json!({}),
+            "service" => {
+                let [running, enabled] = match self.services.contains(text("name")) {
+                    true => ["active", "enabled"],
+                    false => ["inactive", "disabled"],
+                };
+                json!({ "running": running, "enabled": enabled })
+            }
             "group" => json!({ "exists": self.groups.contains(text("name")) }),
             "user" => match self.users.get(text("name")) {
                 Some((number, groups)) => {
@@ -52,6 +82,9 @@ impl Inside {
                 }
                 None => json!({ "exists": false }),
             },
+            "file" if self.files.contains_key(text("path")) => {
+                json!({ "exists": true, "type": "file", "content": self.files[text("path")] })
+            }
             "file" => {
                 let owner = text("path").strip_prefix("/home/").unwrap_or_default();
                 match self.users.contains_key(owner) {
@@ -68,6 +101,11 @@ struct Made {
     id: String,
     power: Power,
     memory_mib: u64,
+    /// The least that it has had while it was on.
+    least_mib: u64,
+    has_internet: bool,
+    /// It does not come back when it is restarted.
+    breaks: bool,
     starts: u64,
     inside: Inside,
     points: BTreeMap<String, Inside>,
@@ -79,7 +117,31 @@ struct State {
     networks: BTreeSet<String>,
     /// The machines start, but nothing answers inside.
     silent: bool,
-    free_memory_mib: Option<u64>,
+    without_internet: bool,
+    /// Memory of the computer, for the machines and what is always left free.
+    memory_mib: Option<u64>,
+    /// What each machine uses of its own.
+    used_mib: u64,
+    /// Which machine tried to reach which address.
+    reached: Vec<(String, String)>,
+}
+
+impl State {
+    fn free_memory(&self) -> u64 {
+        let on = self
+            .machines
+            .values()
+            .filter(|made| made.power == Power::On);
+        let taken: u64 = on.map(|made| made.memory_mib).sum();
+        self.memory_mib.unwrap_or(16 * 1024).saturating_sub(taken)
+    }
+
+    /// The only machine whose name ends like this.
+    fn machine(&mut self, id: &str) -> &mut Made {
+        let mut machines = self.machines.iter_mut();
+        let found = machines.find(|(name, _)| name.ends_with(id));
+        found.unwrap().1
+    }
 }
 
 #[derive(Clone, Default)]
@@ -100,9 +162,13 @@ impl Fake {
 
     /// Something that the learner does in the only machine.
     fn learner(&self, command: &str) {
+        self.learner_in("", command);
+    }
+
+    fn learner_in(&self, machine: &str, command: &str) {
         let mut state = self.state();
-        let machine = state.machines.values_mut().next().unwrap();
-        assert_eq!(machine.inside.run(command), 0, "{command}");
+        let code = state.machine(machine).inside.run(command);
+        assert_eq!(code, 0, "{command}");
     }
 
     fn names(&self) -> Vec<String> {
@@ -127,7 +193,7 @@ impl Provider for Fake {
 
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         Ok(Capacity {
-            memory_mib: self.state().free_memory_mib.unwrap_or(16 * 1024),
+            memory_mib: self.state().free_memory(),
             processors: 8,
             disk_mib: 1024 * 1024,
         })
@@ -137,6 +203,13 @@ impl Provider for Fake {
         let target = target.with_extension("base");
         fs::copy(disk, &target)?;
         Ok(target)
+    }
+
+    fn check_internet(&self) -> Result<()> {
+        match self.state().without_internet {
+            true => Err(Error::new(Code::NoInternet, "")),
+            false => Ok(()),
+        }
     }
 
     fn create_network(&self, name: &str) -> Result<()> {
@@ -155,6 +228,9 @@ impl Provider for Fake {
             id: id.clone(),
             power: Power::Off,
             memory_mib: machine.memory_mib,
+            least_mib: u64::MAX,
+            has_internet: machine.internet.is_some(),
+            breaks: false,
             starts: 0,
             inside: Inside::default(),
             points: BTreeMap::new(),
@@ -185,17 +261,36 @@ impl Provider for Fake {
         })
     }
 
-    fn start(&self, machine: &str) -> Result<()> {
+    fn start(&self, machines: &[&str]) -> Result<()> {
+        for machine in machines {
+            let free = self.state().free_memory();
+            self.change(machine, |made| {
+                assert!(made.power != Power::On && made.memory_mib <= free);
+                if made.power == Power::Off {
+                    made.starts += 1;
+                }
+                made.power = Power::On;
+                made.least_mib = made.least_mib.min(made.memory_mib);
+            })?;
+        }
+        Ok(())
+    }
+
+    fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
         self.change(machine, |made| {
-            if made.power == Power::Off {
-                made.starts += 1;
+            assert!(made.power != Power::Saved);
+            made.memory_mib = memory_mib;
+            if made.power == Power::On {
+                made.least_mib = made.least_mib.min(memory_mib);
             }
-            made.power = Power::On;
         })
     }
 
-    fn save(&self, machine: &str) -> Result<()> {
-        self.change(machine, |made| made.power = Power::Saved)
+    fn save(&self, machines: &[&str]) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| made.power = Power::Saved)?;
+        }
+        Ok(())
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
@@ -206,17 +301,23 @@ impl Provider for Fake {
         self.change(machine, |_| ())
     }
 
-    fn add_point(&self, machine: &str, point: &str) -> Result<()> {
-        self.change(machine, |made| {
-            made.points.insert(point.into(), made.inside.clone());
-        })
+    fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| {
+                made.points.insert(point.into(), made.inside.clone());
+            })?;
+        }
+        Ok(())
     }
 
-    fn restore_point(&self, machine: &str, point: &str) -> Result<()> {
-        self.change(machine, |made| {
-            made.inside = made.points[point].clone();
-            made.power = Power::Saved;
-        })
+    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| {
+                made.inside = made.points[point].clone();
+                made.power = Power::Saved;
+            })?;
+        }
+        Ok(())
     }
 
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
@@ -277,8 +378,28 @@ impl Read for Line {
             let first = self.asked.split(|byte| *byte == b'\n').next().unwrap();
             let request: Value = serde_json::from_slice(first)?;
             let command = request["command"].as_str().unwrap_or_default();
+            if request["do"] == "reach" {
+                let address = request["address"].as_str().unwrap_or_default().to_string();
+                let mut state = self.fake.state();
+                state.reached.push((self.machine.clone(), address));
+                let mut machines = state.machines.values();
+                let open = machines.any(|made| made.inside.services.contains("web"));
+                self.answer = Some(Cursor::new(
+                    format!("{}\n", json!({ "open": open })).into_bytes(),
+                ));
+                drop(state);
+                return self.read(target);
+            }
+            let used = self.fake.state().used_mib;
             let answer = self.fake.change(&self.machine, |made| {
+                if command.contains("MemAvailable") {
+                    let unused = made.memory_mib.saturating_sub(used);
+                    return json!({ "code": 0, "output": unused.to_string() });
+                }
                 if command.contains("reboot") {
+                    if made.breaks {
+                        return Value::Null;
+                    }
                     made.starts += 1;
                 }
                 if command.contains("poweroff") {
@@ -290,13 +411,16 @@ impl Read for Line {
                 }
             });
             let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;
+            if answer.is_null() {
+                return Err(io::Error::other("it does not answer"));
+            }
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)
     }
 }
 
-/// The application with the certification of a single server, whose image is here.
+/// The application with a certification, whose image is here.
 struct Bench {
     fake: Fake,
     app: Arc<App>,
@@ -306,17 +430,27 @@ struct Bench {
 }
 
 const IMAGE: &str = "certifications/single-server/images/debian.toml";
+const SERVER: &str = "certifications/single-server/labs/server.toml";
 
+/// With that of a single server.
 fn bench(name: &str) -> Bench {
+    bench_with(name, "single-server", &[])
+}
+
+/// `changes` are texts of the files of the catalog, with what replaces them.
+fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench {
     let folder = workspace(name);
     let catalog = Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
     catalog.publish(IMAGE, "https://cloud.debian.org", "https://127.0.0.1:1");
+    for (file, from, to) in changes {
+        catalog.publish(file, from, to);
+    }
 
     let fake = Fake::default();
     let app = reopen(&folder, &fake);
     app.link(&catalog.address).unwrap();
-    let key = catalog.key("single-server");
+    let key = catalog.key(id);
     app.install(&key).unwrap();
     wait(&app);
     let bench = Bench {
@@ -567,9 +701,9 @@ fn what_fails_leaves_nothing() {
         bench.assert_nothing_left();
     };
     // Less than the declared minimum and what the computer needs.
-    bench.fake.state().free_memory_mib = Some(1024 + 511);
+    bench.fake.state().memory_mib = Some(1024 + 511);
     fails(Code::NotEnoughMemory);
-    bench.fake.state().free_memory_mib = None;
+    bench.fake.state().memory_mib = None;
     bench.remove_image();
     fails(Code::Offline);
     bench.place_image();
@@ -626,19 +760,14 @@ fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
 #[test]
 fn what_this_version_cannot_do_is_known_before() {
     let bench = bench("limits");
-    for (id, expected) in [
-        ("small-network", "machines"),
-        ("other-environments", "image"),
-    ] {
-        let key = bench.catalog.key(id);
-        bench.app.install(&key).unwrap();
-        wait(&bench.app);
-        let view = bench.app.certification(&key, "es").unwrap();
-        let blocks = view["blocks"].as_array().unwrap().iter();
-        let exercises = blocks.flat_map(|block| block["exercises"].as_array().unwrap());
-        let mut problems = exercises.flat_map(|exercise| exercise["problems"].as_array().unwrap());
-        assert!(problems.any(|problem| problem == expected), "{id}");
-    }
+    let key = bench.catalog.key("other-environments");
+    bench.app.install(&key).unwrap();
+    wait(&bench.app);
+    let view = bench.app.certification(&key, "es").unwrap();
+    let blocks = view["blocks"].as_array().unwrap().iter();
+    let exercises = blocks.flat_map(|block| block["exercises"].as_array().unwrap());
+    let mut problems = exercises.flat_map(|exercise| exercise["problems"].as_array().unwrap());
+    assert!(problems.any(|problem| problem == "image"));
     let alone = common::open_with(&bench.folder.join("app"), None);
     let view = alone.exercise(&bench.key, "create-user", "es").unwrap();
     assert_eq!(view["problems"], json!(["environment"]));
@@ -652,4 +781,225 @@ fn what_this_version_cannot_do_is_known_before() {
         },
     );
     assert_eq!(code, "no-hypervisor");
+}
+
+#[test]
+fn several_machines_are_prepared_restored_and_graded_together() {
+    let bench = bench_with("machines", "small-network", &[]);
+    let view = bench.open("copy-notice");
+    let lab = bench.app.lab(&bench.lab()).unwrap();
+    let machines = view["lab"]["machines"].as_array().unwrap();
+    let of = |name: &str| -> Vec<Value> {
+        machines
+            .iter()
+            .map(|machine| machine[name].clone())
+            .collect()
+    };
+    assert_eq!(of("id"), ["client", "web", "storage"]);
+    assert!(of("power").iter().all(|power| power == "on"));
+    assert!(of("internet").iter().all(|internet| internet == false));
+    // The learner cannot enter in the last one.
+    assert_eq!(
+        of("access").iter().map(Value::is_null).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    let address = |machine: usize, network: &str| machines[machine]["addresses"][network].clone();
+    assert_eq!(address(0, "front"), lab.address("client").unwrap());
+    assert!(address(0, "back").is_null());
+    assert!(address(1, "front").is_string() && address(1, "back").is_string());
+    let networks = view["lab"]["networks"].as_array().unwrap();
+    let range = networks[0]["cidr"].as_str().unwrap();
+    assert!(networks.len() == 2 && range.ends_with("/24"), "{range}");
+
+    let code = lab.values["notice"]["code"].clone();
+    let copy = format!("echo 'Notice {code}' > /srv/web/notice.txt");
+    bench.fake.learner_in("-web", &copy);
+    let passed = bench.grade("copy-notice");
+    assert_eq!(passed["points"], passed["maximum"]);
+    let view = bench.exercise("copy-notice");
+    assert_eq!(view["next"]["id"], "publish-notice");
+
+    // It restarts all of them, and what is lost is only what needs the one that does not come back.
+    bench.open("publish-notice");
+    bench.fake.state().machine("-web").breaks = true;
+    let lost = bench.grade("publish-notice");
+    let reason = &lost["objectives"][0]["result"]["reasons"][0];
+    assert_eq!(
+        (&lost["points"], &reason["property"]),
+        (&json!(0.0), &json!("reboot"))
+    );
+    bench.fake.state().machine("-web").breaks = false;
+    bench
+        .fake
+        .learner_in("-web", "systemctl enable --now web.service");
+    let passed = bench.grade("publish-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let reached = bench.fake.state().reached.pop().unwrap();
+    assert!(reached.0.ends_with("-client"));
+    assert_eq!(reached.1, address(1, "front").as_str().unwrap());
+
+    // They go back together.
+    bench.open("name-server");
+    let host = &lab.values["notice"]["host"];
+    let name = format!("echo '{} {host}' >> /etc/hosts", reached.1);
+    bench.fake.learner_in("-client", &name);
+    let passed = bench.grade("name-server");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    bench.open("name-server");
+    let mut state = bench.fake.state();
+    assert_eq!(state.machine("-client").inside.hosts(), "");
+    assert!(state.machine("-web").inside.services.contains("web"));
+    let points: BTreeSet<_> = state
+        .machines
+        .values()
+        .map(|made| made.points.keys().cloned().collect::<Vec<_>>())
+        .collect();
+    assert_eq!(points.len(), 1, "{points:?}");
+    drop(state);
+
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    // One in the middle is ready with everything it needs before.
+    let view = bench.open("name-server");
+    assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
+    let more = ("ideal = 1024", "ideal = 4096");
+    let bench = bench_with("memory", "single-server", &[(SERVER, more.0, more.1)]);
+    let other = bench.catalog.key("small-network");
+    bench.app.install(&other).unwrap();
+    wait(&bench.app);
+    let memory = |lab: usize| {
+        bench.labs()[lab]["machines"][0]["memory-mib"]
+            .as_u64()
+            .unwrap()
+    };
+    let total = |bench: &Bench| -> u64 {
+        let state = bench.fake.state();
+        state.machines.values().map(|made| made.memory_mib).sum()
+    };
+    bench.fake.state().used_mib = 300;
+
+    // Alone it has the most that it takes. The other one receives what it needs, and not less.
+    bench.fake.state().memory_mib = Some(1024 + 4096 + 100);
+    bench.open("create-user");
+    assert_eq!(memory(0), 4096);
+    bench.open("mount-disk");
+    assert_eq!(bench.labs().len(), 2);
+    assert_eq!(total(&bench), 4096 + 100);
+    assert!(
+        bench
+            .fake
+            .state()
+            .machines
+            .values()
+            .all(|made| made.least_mib >= 512)
+    );
+
+    // One that uses it does not give it up. Nothing changes, and it says what is missing.
+    bench.fake.state().used_mib = 3000;
+    let open = || {
+        let asked = bench.app.open_exercise(&other, "copy-notice", "es", None);
+        asked.unwrap();
+        wait(&bench.app);
+        bench.app.exercise(&other, "copy-notice", "es").unwrap()
+    };
+    let view = open();
+    let problem = &view["problem"];
+    assert_eq!(problem["error"], "not-enough-memory");
+    assert_eq!(problem["facts"]["needed"], 3 * 512);
+    assert!(problem["facts"]["free"].as_u64().unwrap() < 3 * 512);
+    let on = problem["labs"].as_array().unwrap();
+    assert_eq!(on.len(), 2);
+    assert_eq!((bench.labs().len(), total(&bench)), (2, 4096 + 100));
+
+    // Saving one leaves room, and the problem is no longer true.
+    let large = on.iter().max_by_key(|lab| lab["memory-mib"].as_u64());
+    let large = large.unwrap()["id"].as_str().unwrap();
+    bench.fake.state().used_mib = 300;
+    bench.app.change_power(large, "saved").unwrap();
+    wait(&bench.app);
+    let view = bench.app.exercise(&other, "copy-notice", "es").unwrap();
+    assert!(view["problem"].is_null());
+    let view = open();
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    // The saved one has kept only what it needs, but now nobody has it.
+    bench.fake.state().used_mib = 3000;
+    bench.app.change_power(large, "on").unwrap();
+    let labs = bench.labs();
+    let saved = labs.iter().find(|lab| lab["id"] == large).unwrap();
+    assert_eq!(saved["problem"]["error"], "not-enough-memory");
+    assert_eq!(saved["machines"][0]["power"], "saved");
+    assert_eq!(saved["machines"][0]["memory-mib"], 512);
+    bench.fake.state().used_mib = 0;
+    bench.app.change_power(large, "on").unwrap();
+    for lab in bench.labs() {
+        assert!(lab["problem"].is_null(), "{}", lab["problem"]);
+        let mut machines = lab["machines"].as_array().unwrap().iter();
+        assert!(machines.all(|machine| machine["power"] == "on"));
+    }
+    let state = bench.fake.state();
+    assert_eq!(state.machines.len(), 5);
+    assert!(state.machines.values().all(|made| made.least_mib >= 512));
+}
+
+#[test]
+fn only_a_network_that_asks_for_it_has_internet() {
+    let internet = (
+        "cidr = \"10.30.0.0/24\"",
+        "cidr = \"10.30.0.0/24\"\ninternet = true",
+    );
+    let bench = bench_with(
+        "internet",
+        "single-server",
+        &[(SERVER, internet.0, internet.1)],
+    );
+    bench.fake.state().without_internet = true;
+    bench.ask("create-user", None);
+    let problem = bench.exercise("create-user")["problem"].clone();
+    assert_eq!(problem["error"], "no-internet");
+    bench.assert_nothing_left();
+    bench.fake.state().without_internet = false;
+    let view = bench.open("create-user");
+    assert_eq!(view["lab"]["machines"][0]["internet"], true);
+    assert!(bench.fake.state().machine("").has_internet);
+}
+
+#[test]
+fn a_point_that_was_interrupted_is_forgotten() {
+    let bench = bench("pending");
+    bench.open("create-user");
+    bench.app.save_point(&bench.lab(), "Whole").unwrap();
+    wait(&bench.app);
+    let record = bench
+        .folder
+        .join("app/labs")
+        .join(bench.lab())
+        .join("lab.json");
+    let mut content: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+    let points = content["points"].as_array_mut().unwrap();
+    let mut halfway = points.last().unwrap().clone();
+    halfway["id"] = json!("halfway");
+    halfway["pending"] = json!(true);
+    points.push(halfway);
+    fs::write(&record, content.to_string()).unwrap();
+    bench
+        .fake
+        .state()
+        .machine("")
+        .points
+        .insert("halfway".into(), Inside::default());
+    assert_eq!(bench.labs()[0]["points"].as_array().unwrap().len(), 1);
+    bench.grade("create-user");
+    assert!(
+        !bench
+            .fake
+            .state()
+            .machine("")
+            .points
+            .contains_key("halfway")
+    );
+    assert_eq!(bench.app.lab(&bench.lab()).unwrap().points.len(), 2);
 }

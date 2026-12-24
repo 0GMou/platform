@@ -3,7 +3,7 @@
 import { get, patch, post } from "../api.js";
 import { closeApplication, state } from "../app.js";
 import { button, h } from "../dom.js";
-import { date, languageName, t } from "../i18n.js";
+import { bytes, date, languageName, t } from "../i18n.js";
 import { attempt, confirm } from "../ui.js";
 
 export async function show() {
@@ -67,7 +67,17 @@ function labs() {
   return section(
     t("menu.labs"),
     h("fieldset", { class: "choices" }, h("legend", { class: "soft" }, t("settings.labs")), choices),
+    h("label", { for: "reserve", class: "soft" }, t("settings.reserve")),
+    h("div", {}, reserve()),
   );
+}
+
+function reserve() {
+  const current = state.settings["memory-reserve-mib"];
+  const amounts = [...new Set([1024, 2048, 4096, 8192, current])].sort((one, other) => one - other);
+  const option = (amount) => h("option", { value: `${amount}`, selected: amount === current }, bytes(amount * 1024 * 1024));
+  const onchange = (event) => change("memory-reserve-mib", Number(event.target.value));
+  return h("select", { id: "reserve", onchange }, amounts.map(option));
 }
 
 function backups(copies) {

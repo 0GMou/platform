@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use standard::text::Placeholder;
 
 use super::lab::{Lab, Machine};
-use super::provider::{Power, Provider};
+use super::provider::{Found, Power, Provider};
 use super::{AGENT_PORT, Work};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
@@ -84,9 +84,11 @@ impl<'a> Guest<'a> {
             work.check()?;
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
-                let found = self.provider.list(&self.machine.name)?.machines;
-                if found.iter().any(|found| found.power == Power::Off) {
-                    self.provider.start(&self.machine.name)?;
+                let name = self.machine.name.as_str();
+                let found = self.provider.list(name)?.machines;
+                let is_off = |found: &Found| found.name == name && found.power == Power::Off;
+                if found.iter().any(is_off) {
+                    self.provider.start(&[name])?;
                 }
             }
             match self.boot() {
@@ -101,12 +103,6 @@ impl<'a> Guest<'a> {
         }
     }
 
-    pub fn restart(&self, work: &Work) -> Result<()> {
-        let boot = self.boot()?;
-        self.launch("systemctl reboot")?;
-        self.wait(work, Some(&boot))
-    }
-
     /// Runs something that leaves the machine without time to answer.
     pub fn launch(&self, command: &str) -> Result<()> {
         let command = format!("(sleep 0.5; {command}) > /dev/null 2>&1 &");
@@ -115,6 +111,13 @@ impl<'a> Guest<'a> {
             &[],
         )
         .map(drop)
+    }
+
+    /// Asks it to start again, and returns the identifier of the start that ends.
+    pub fn launch_restart(&self) -> Result<String> {
+        let boot = self.boot()?;
+        self.launch("systemctl reboot")?;
+        Ok(boot)
     }
 
     /// Waits until the first configuration has ended, and prevents it from happening again.
@@ -126,6 +129,27 @@ impl<'a> Guest<'a> {
             &[],
         )?;
         self.expect_success("cloud-init", &facts)
+    }
+
+    /// Waits until it has a way to the internet, whether or not this computer has it now.
+    pub fn wait_internet(&self) -> Result<()> {
+        let command = "until ip route show default | grep -q .; do sleep 0.5; done";
+        let facts = self.ask(
+            &json!({ "do": "run", "command": command, "timeout": 60 }),
+            &[],
+        )?;
+        self.expect_success("internet", &facts)
+    }
+
+    /// Memory in MiB that it could do without now.
+    pub fn unused_memory(&self) -> Result<u64> {
+        let command = "awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo";
+        let facts = self.ask(
+            &json!({ "do": "run", "command": command, "timeout": 5 }),
+            &[],
+        )?;
+        let amount = facts["output"].as_str().unwrap_or_default().trim().parse();
+        amount.map_err(|error| Error::new(Code::NoAnswer, error))
     }
 
     /// Writes everything on its disk, so that it does not depend on what is in its memory.

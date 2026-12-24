@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde_json::{Value, json};
+
 macro_rules! codes {
     ($($variant:ident $name:literal $status:literal)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,7 @@ codes! {
     InvalidImage "invalid-image" 409
     NoHypervisor "no-hypervisor" 409
     NoPermission "no-permission" 409
+    NoInternet "no-internet" 409
     NoAccessTool "no-access-tool" 409
     Hypervisor "hypervisor" 502
     NoAnswer "no-answer" 502
@@ -74,6 +77,8 @@ pub struct Error {
     pub code: Code,
     /// Technical detail, without translation.
     pub detail: String,
+    /// What the message for the learner needs, if anything.
+    pub facts: Value,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -83,7 +88,17 @@ impl Error {
         Error {
             code,
             detail: detail.to_string(),
+            facts: Value::Null,
         }
+    }
+
+    pub fn with(self, facts: Value) -> Self {
+        Error { facts, ..self }
+    }
+
+    /// As the interface receives it.
+    pub fn view(&self) -> Value {
+        json!({ "error": self.code.name(), "detail": self.detail, "facts": self.facts })
     }
 }
 

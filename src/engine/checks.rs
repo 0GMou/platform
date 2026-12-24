@@ -48,10 +48,16 @@ pub fn question(check: &Value) -> Option<Value> {
             json!({ "do": "file", "path": check["path"], "content": reads })
         }
         kind @ ("user" | "group" | "service") => json!({ "do": kind, "name": check["name"] }),
-        "port" if check.get("from").is_none() => {
+        // Without a connection, no answer does not say whether it is open.
+        "port" if !check["from"].is_null() && check["protocol"] == "udp" => return None,
+        "port" => {
             let port = check["port"].as_u64();
             let port = port.or_else(|| check["port"].as_str()?.parse().ok());
-            json!({ "do": "port", "port": port, "protocol": check["protocol"] })
+            match check["from"].is_null() {
+                true => json!({ "do": "port", "port": port, "protocol": check["protocol"] }),
+                // The address depends on the lab.
+                false => json!({ "do": "reach", "port": port }),
+            }
         }
         _ => return None,
     })
@@ -162,7 +168,9 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
     reasons
 }
 
+/// The line break with which almost every text ends does not count, so that `$` finds the end.
 fn matches(expression: &str, text: &str) -> bool {
+    let text = text.strip_suffix('\n').unwrap_or(text);
     Regex::new(expression).is_ok_and(|expression| expression.is_match(text))
 }
 
@@ -284,6 +292,7 @@ mod tests {
         assert_eq!(check["path"], "/1.5 {{var.a}}");
         let expression = check["matches"].as_str().unwrap();
         assert!(matches(expression, "1.5 {{var.a}}") && !matches(expression, "1x5 {{var.a}}"));
+        assert!(matches(expression, "1.5 {{var.a}}\n"));
         assert_eq!(check.as_object().unwrap().len(), 3);
     }
 

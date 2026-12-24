@@ -2,18 +2,33 @@
 //! is asked for: `cargo test --test hyperv -- --ignored --nocapture`.
 #![cfg(windows)]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::error::Code;
+use platform::labs::lab::Lab;
 use platform::paths::key;
-use serde_json::Value;
+use serde_json::{Value, json};
+use standard::catalog::INDEX;
+
+/// One of the tests measures the memory of the computer, so it does not run with the others.
+static MEMORY: RwLock<()> = RwLock::new(());
+
+fn with_others() -> impl Drop {
+    MEMORY.read().unwrap_or_else(|broken| broken.into_inner())
+}
+
+fn alone() -> impl Drop {
+    MEMORY.write().unwrap_or_else(|broken| broken.into_inner())
+}
 
 struct Bench {
     folder: PathBuf,
@@ -28,18 +43,42 @@ fn folder() -> PathBuf {
     env::var_os("TEST_FOLDER").map_or_else(own, PathBuf::from)
 }
 
+fn mocks() -> PathBuf {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+    repository.parent().unwrap().join("mocks")
+}
+
+/// The catalog of the tests with some texts changed, in the folder of a test.
+fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
+    let catalog = folder.join("catalog");
+    let _ = fs::remove_dir_all(&catalog);
+    common::copy(
+        &mocks().join("certifications"),
+        &catalog.join("certifications"),
+    );
+    fs::copy(mocks().join("catalog.toml"), catalog.join("catalog.toml")).unwrap();
+    for (file, from, to) in changes {
+        let file = catalog.join("certifications").join(file);
+        let content = fs::read_to_string(&file).unwrap();
+        assert!(content.contains(from), "{from}");
+        fs::write(file, content.replace(from, to)).unwrap();
+    }
+    let index = standard::catalog::read(&catalog).index;
+    fs::write(catalog.join(INDEX), index.expect("a valid catalog")).unwrap();
+    catalog
+}
+
 impl Bench {
     fn open(folder: &Path) -> Self {
-        let app = App::open(folder).unwrap();
-        let catalog = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("mocks");
+        Self::open_with(folder, &mocks(), "single-server")
+    }
+
+    fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
         let address = catalog.to_str().unwrap().to_string();
         let bench = Bench {
             folder: folder.to_path_buf(),
-            app,
-            certification: key(&[&address, "single-server"]),
+            app: App::open(folder).unwrap(),
+            certification: key(&[&address, certification]),
             start: Instant::now(),
         };
         let _ = bench.app.link(&address);
@@ -100,10 +139,15 @@ impl Bench {
 
     /// Runs something as the learner would, from its own terminal.
     fn learner(&self, exercise: &Value, command: &str) -> String {
-        let access = exercise["lab"]["machines"][0]["access"].as_str().unwrap();
+        self.learner_in(exercise, 0, command)
+    }
+
+    fn learner_in(&self, exercise: &Value, machine: usize, command: &str) -> String {
+        let machine = &exercise["lab"]["machines"][machine];
+        let access = machine["access"].as_str().unwrap();
         let settings = access.split('"').nth(1).unwrap();
         let output = Command::new(r"C:\Windows\System32\OpenSSH\ssh.exe")
-            .args(["-F", settings, "server", command])
+            .args(["-F", settings, machine["id"].as_str().unwrap(), command])
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -168,6 +212,7 @@ fn files_left(folder: &Path) -> usize {
 #[test]
 #[ignore = "needs Hyper-V"]
 fn an_exercise_from_beginning_to_end() {
+    let _turn = with_others();
     let bench = Bench::open(&other_folder("exercise"));
     bench.delete_labs();
     let view = bench.open_exercise("create-user");
@@ -211,6 +256,7 @@ fn lab_team(bench: &Bench, view: &Value) -> String {
 #[test]
 #[ignore = "needs Hyper-V"]
 fn the_life_of_a_lab() {
+    let _turn = with_others();
     let folder = other_folder("life");
     let bench = Bench::open(&folder);
     bench.delete_labs();
@@ -368,8 +414,47 @@ struct Program {
     exercise: String,
 }
 
+/// The one with three machines asks for little here, because the tests make many labs at once.
+const SEVERAL: [(&str, &str, &str); 3] = [
+    (
+        "small-network/labs/network.toml",
+        "ideal = 1024",
+        "ideal = 512",
+    ),
+    (
+        "small-network/labs/network.toml",
+        "ideal = 2048",
+        "ideal = 512",
+    ),
+    (
+        "small-network/labs/network.toml",
+        "ideal = 2 }",
+        "ideal = 1 }",
+    ),
+];
+
+/// A certification and one of its exercises.
+fn target(folder: &Path, several: bool) -> (Bench, String) {
+    let (bench, exercise) = match several {
+        true => {
+            let catalog = changed_catalog(folder, &SEVERAL);
+            (
+                Bench::open_with(folder, &catalog, "small-network"),
+                "publish-notice",
+            )
+        }
+        false => (Bench::open(folder), "create-user"),
+    };
+    bench.delete_labs();
+    let address = format!(
+        "certifications/{}/exercises/{exercise}",
+        bench.certification
+    );
+    (bench, address)
+}
+
 impl Program {
-    fn start(folder: &Path, certification: &str) -> Self {
+    fn start(folder: &Path, exercise: &str) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_platform"))
             .args(["--no-browser", "--folder"])
             .arg(folder)
@@ -386,7 +471,7 @@ impl Program {
             process,
             port: host.rsplit_once(':').unwrap().1.to_string(),
             session: session.to_string(),
-            exercise: format!("certifications/{certification}/exercises/create-user"),
+            exercise: exercise.to_string(),
         }
     }
 
@@ -457,18 +542,17 @@ impl Drop for Program {
 #[test]
 #[ignore = "needs Hyper-V"]
 fn a_forced_close_leaves_nothing() {
+    let _turn = with_others();
     let lines = 8;
     thread::scope(|scope| {
         for line in 0..lines {
             scope.spawn(move || {
                 let folder = other_folder(&format!("close-{line}"));
-                let bench = Bench::open(&folder);
-                bench.delete_labs();
-                let certification = bench.certification.clone();
+                let (bench, exercise) = target(&folder, line % 4 < 2);
                 drop(bench);
                 for round in 0..4 {
                     let wait = 300 + 450 * (lines * round + line);
-                    close_by_force(&folder, &certification, wait, line % 2 == 0);
+                    close_by_force(&folder, &exercise, wait, line % 2 == 0);
                 }
                 assert_nothing_left(&folder);
             });
@@ -476,8 +560,8 @@ fn a_forced_close_leaves_nothing() {
     });
 }
 
-fn close_by_force(folder: &Path, certification: &str, wait: u64, guarded: bool) {
-    let mut program = Program::start(folder, certification);
+fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
+    let mut program = Program::start(folder, exercise);
     program.ask("POST", &program.exercise);
     while files_left(folder) == 0 {
         thread::sleep(Duration::from_millis(10));
@@ -504,9 +588,10 @@ fn close_by_force(folder: &Path, certification: &str, wait: u64, guarded: bool) 
     }
     let by_guard = start.elapsed().as_secs_f64();
     if guarded {
-        assert!(["", "Saved"].contains(&in_hyperv(folder).as_str()));
+        let states = in_hyperv(folder);
+        assert!(states.lines().all(|state| state == "Saved"), "{states}");
     }
-    let program = Program::start(folder, certification);
+    let program = Program::start(folder, exercise);
     program.wait();
     let labs = program.ask("GET", "labs")["labs"].clone();
     let labs = labs.as_array().unwrap();
@@ -524,7 +609,8 @@ fn close_by_force(folder: &Path, certification: &str, wait: u64, guarded: bool) 
         }
         Some(lab) => {
             assert_eq!(lab["complete"], true);
-            assert_eq!(states.lines().count(), 1);
+            let machines = lab["machines"].as_array().unwrap();
+            assert_eq!(states.lines().count(), machines.len());
             program.ask("DELETE", &format!("labs/{}", lab["id"].as_str().unwrap()));
             program.wait();
             assert_eq!(in_hyperv(folder), "");
@@ -538,17 +624,17 @@ fn close_by_force(folder: &Path, certification: &str, wait: u64, guarded: bool) 
 #[test]
 #[ignore = "needs Hyper-V"]
 fn a_complete_lab_survives_a_forced_close() {
-    let operations = ["again", "point", "stop", "delete"];
+    let _turn = with_others();
+    let operations = ["again", "point", "stop", "delete", "restore"];
     thread::scope(|scope| {
         for name in operations {
             scope.spawn(move || {
                 let folder = other_folder(&format!("complete-{name}"));
-                let bench = Bench::open(&folder);
-                bench.delete_labs();
-                let certification = &bench.certification.clone();
+                let (bench, exercise) = target(&folder, true);
                 drop(bench);
+                let exercise = &exercise;
                 for wait in [100, 700, 1500] {
-                    let mut program = Program::start(&folder, certification);
+                    let mut program = Program::start(&folder, exercise);
                     program.wait();
                     if program.view()["attempt"].is_null() {
                         program.ask("POST", &program.exercise);
@@ -556,9 +642,17 @@ fn a_complete_lab_survives_a_forced_close() {
                     }
                     let lab = program.view()["lab"].clone();
                     let lab = format!("labs/{}", lab["id"].as_str().unwrap());
+                    let mut point = String::new();
+                    if name == "restore" {
+                        program.send("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
+                        program.wait();
+                        let points = program.view()["lab"]["points"].clone();
+                        point = points[0]["id"].as_str().unwrap().to_string();
+                    }
                     let (method, path, body) = match name {
                         "again" => ("POST", program.exercise.clone(), "{}"),
                         "point" => ("POST", format!("{lab}/points"), r#"{"title":"One"}"#),
+                        "restore" => ("POST", format!("{lab}/points/{point}"), "{}"),
                         "stop" => ("POST", format!("{lab}/power"), r#"{"power":"off"}"#),
                         _ => ("DELETE", lab, "{}"),
                     };
@@ -567,7 +661,7 @@ fn a_complete_lab_survives_a_forced_close() {
                     let stage = program.view()["stage"]["name"].clone();
                     program.kill(false);
 
-                    let program = Program::start(&folder, certification);
+                    let program = Program::start(&folder, exercise);
                     program.wait();
                     let view = program.view();
                     println!(
@@ -600,4 +694,262 @@ fn a_complete_lab_survives_a_forced_close() {
             });
         }
     });
+}
+
+/// A lab with three machines and two networks, in its first exercise.
+fn several_machines(name: &str) -> (Bench, Value) {
+    let folder = other_folder(name);
+    let bench = Bench::open_with(&folder, &mocks(), "small-network");
+    bench.delete_labs();
+    let view = bench.open_exercise("copy-notice");
+    (bench, view)
+}
+
+/// Program that shows the original notice, which only the machine in the middle can reach.
+fn read_notice(lab: &Lab) -> String {
+    let address = lab.address("storage").unwrap();
+    let port = &lab.values["notice"]["storage-port"];
+    format!(
+        "python3 -c 'import urllib.request as r; print(r.urlopen(\"http://{address}:{port}/notice.txt\", timeout=5).read().decode(), end=\"\")' 2>/dev/null"
+    )
+}
+
+/// The machines of a lab stay together when they are frozen, when they go back and when they are saved.
+#[test]
+#[ignore = "needs Hyper-V"]
+fn several_machines_stay_together() {
+    let _turn = with_others();
+    let (bench, view) = several_machines("several");
+    let id = view["lab"]["id"].as_str().unwrap().to_string();
+    let lab = bench.app.lab(&id).unwrap();
+    let web = lab.address("web").unwrap();
+    let read = read_notice(&lab);
+    assert_eq!(bench.learner_in(&view, 0, &read), "");
+    let notice = format!("Notice {}", lab.values["notice"]["code"]);
+    assert_eq!(bench.learner_in(&view, 1, &read), notice);
+    assert_eq!(bench.learner_in(&view, 0, "ip route show default"), "");
+    let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
+
+    // A connection that is open goes on after freezing them all, and after saving them.
+    let boots = |view: &Value| -> Vec<String> {
+        let boot = |machine| bench.learner_in(view, machine, "cat /proc/sys/kernel/random/boot_id");
+        (0..2).map(boot).collect()
+    };
+    let before = boots(&view);
+    let listen = "nohup python3 -c 'import socket,time; s=socket.create_server((\"\",7000)); c=s.accept()[0]; [c.sendall(b\"x\") or time.sleep(0.2) for _ in range(100000)]' >/dev/null 2>&1 &";
+    bench.learner_in(&view, 1, listen);
+    thread::sleep(Duration::from_secs(1));
+    let count = format!(
+        "nohup python3 -c 'import socket; s=socket.create_connection((\"{web}\",7000)); s.settimeout(20); n=0\nwhile s.recv(1): n+=1; open(\"/tmp/count\",\"w\").write(str(n))' >/dev/null 2>&1 &"
+    );
+    bench.learner_in(&view, 0, &count);
+    let counted = || {
+        let text = bench.learner_in(&view, 0, "cat /tmp/count");
+        text.parse::<u64>().unwrap_or(0)
+    };
+    let goes_on = |what: &str| {
+        // What was on its way when it stopped is sent again after a few seconds.
+        let first = counted();
+        let goes_on = (0..20).any(|_| {
+            thread::sleep(Duration::from_secs(1));
+            counted() > first
+        });
+        assert!(goes_on && first > 0, "{what}");
+    };
+    thread::sleep(Duration::from_secs(1));
+    goes_on("before");
+    bench.app.save_point(&id, "Antes").unwrap();
+    bench.wait();
+    goes_on("frozen");
+    let point = bench.exercise("copy-notice")["lab"]["points"][0]["id"].clone();
+    bench.learner_in(&view, 1, &copy);
+    let passed = bench.grade("copy-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    bench
+        .app
+        .restore_point(&id, point.as_str().unwrap())
+        .unwrap();
+    bench.wait();
+    goes_on("restored");
+    assert_eq!(boots(&view), before);
+    assert_eq!(bench.grade("copy-notice")["points"], 0.0);
+    for power in ["saved", "on"] {
+        bench.app.change_power(&id, power).unwrap();
+        bench.wait();
+    }
+    goes_on("saved");
+    assert_eq!(boots(&view), before);
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
+/// Each exercise goes on where the previous one ended, also after restarting all the machines.
+#[test]
+#[ignore = "needs Hyper-V"]
+fn the_exercises_of_several_machines_are_linked() {
+    let _turn = with_others();
+    let (bench, view) = several_machines("linked");
+    let id = view["lab"]["id"].as_str().unwrap().to_string();
+    let lab = bench.app.lab(&id).unwrap();
+    let (notice, web) = (&lab.values["notice"], lab.address("web").unwrap());
+    let read = read_notice(&lab);
+    let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
+    bench.learner_in(&view, 1, &copy);
+    let passed = bench.grade("copy-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let view = bench.open_exercise("publish-notice");
+    let service = format!(
+        "printf '[Service]\\nExecStart=/usr/bin/python3 -m http.server {} --directory /srv/web\\n[Install]\\nWantedBy=multi-user.target\\n' | sudo tee /etc/systemd/system/web.service",
+        notice["web-port"]
+    );
+    bench.learner_in(&view, 1, &service);
+    // It works now, but it would not after a restart.
+    bench.learner_in(&view, 1, "sudo systemctl start web");
+    assert_eq!(bench.grade("publish-notice")["points"], 0.0);
+    bench.learner_in(&view, 1, "sudo systemctl enable --now web");
+    let passed = bench.grade("publish-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let view = bench.exercise("publish-notice");
+    assert_eq!(view["next"]["id"], "name-server");
+    let view = bench.open_exercise("name-server");
+    assert_eq!(view["lab"]["id"], id);
+    let name = format!("echo '{web} {}' | sudo tee -a /etc/hosts", notice["host"]);
+    bench.learner_in(&view, 0, &name);
+    let passed = bench.grade("name-server");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let view = bench.open_exercise("retire-notice");
+    bench.learner_in(&view, 1, "sudo systemctl disable --now web");
+    let passed = bench.grade("retire-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+
+    bench.delete_labs();
+    // The last one at once, with everything before it already solved.
+    let view = bench.open_exercise("retire-notice");
+    assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
+/// Two labs on at the same time: the memory is shared without passing any minimum, and with internet
+/// they do not see each other, nor this computer, nor its network.
+#[test]
+#[ignore = "needs Hyper-V"]
+fn two_labs_live_together() {
+    let _turn = alone();
+    const LAB: &str = "single-server/labs/server.toml";
+    const MINIMUM: u64 = 1024;
+    let folder = other_folder("together");
+    let changes = [
+        (
+            LAB,
+            "minimum = 512, ideal = 1024",
+            "minimum = 1024, ideal = 4096",
+        ),
+        (
+            LAB,
+            "cidr = \"10.30.0.0/24\"",
+            "cidr = \"10.30.0.0/24\"\ninternet = true",
+        ),
+    ];
+    let catalog = changed_catalog(&folder, &changes);
+    let bench = Bench::open_with(&folder, &catalog, "single-server");
+    bench.delete_labs();
+    let others = "(Get-NetNat | Sort-Object Name | ForEach-Object { $_.Name + $_.InternalIPInterfaceAddressPrefix }) -join ','; (Get-VMSwitch).Count";
+    let (others, before) = (|| powershell(others), powershell(others));
+    // As if the computer only had this much for the labs.
+    let budget = 4096 + 200;
+    let free = "[long]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)";
+    let free: u64 = powershell(free).parse().unwrap();
+    assert!(free > budget + 2048, "this test needs more free memory");
+    let reserve = json!({ "memory-reserve-mib": free - budget });
+    bench.app.change_settings(&reserve).unwrap();
+
+    let first = bench.open_exercise("create-user");
+    let memory = |view: &Value| view["lab"]["machines"][0]["memory-mib"].as_u64().unwrap();
+    let alone = memory(&first);
+    bench.say(&format!("alone: {alone} MiB"));
+    assert!(alone > 3 * MINIMUM);
+    let second = bench.open_exercise("mount-disk");
+    let first = bench.exercise("create-user");
+    let shared = [memory(&first), memory(&second)];
+    bench.say(&format!("together: {shared:?} MiB"));
+    assert!(shared[0] < alone && shared.iter().all(|memory| *memory >= MINIMUM));
+    let inside = "awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo";
+    for view in [&first, &second] {
+        assert_eq!(view["lab"]["machines"][0]["power"], "on");
+        // The system itself keeps a part.
+        let total: u64 = bench.learner(view, inside).parse().unwrap();
+        assert!(total > MINIMUM - 200, "{total}");
+        assert_eq!(
+            bench.learner(view, "sudo journalctl -qk | grep -ci 'out of memory'"),
+            "0"
+        );
+    }
+
+    // Internet, and nothing else.
+    let card = "ip -4 -o address show | awk '$4 !~ /^(127|10[.]30)[.]/ { print $4 }' | cut -d/ -f1";
+    let addresses = [&first, &second].map(|view| bench.learner(view, card));
+    assert!(addresses.iter().all(|address| !address.is_empty()) && addresses[0] != addresses[1]);
+    let tries = |address: &str, port: u16| {
+        format!("timeout 3 bash -c '</dev/tcp/{address}/{port}' 2>/dev/null && echo yes || echo no")
+    };
+    let router = "Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty NextHop";
+    let router = powershell(router);
+    for (view, other) in [(&first, &addresses[1]), (&second, &addresses[0])] {
+        assert_eq!(bench.learner(view, &tries("deb.debian.org", 443)), "yes");
+        assert_eq!(bench.learner(view, &tries(other, 22)), "no");
+        let ping = format!("ping -c 2 -W 2 {other} > /dev/null && echo yes || echo no");
+        assert_eq!(bench.learner(view, &ping), "no");
+        let gateway = bench.learner(view, "ip route show default | awk '{ print $3 }'");
+        assert_eq!(bench.learner(view, &tries(&gateway, 445)), "no");
+        assert_eq!(bench.learner(view, &tries(&router, 80)), "no");
+        // The own addresses are the same in both, and each one only finds itself.
+        let host = bench.learner(view, "ip neigh show | grep -c '10[.]30' ");
+        assert_eq!(host, "0");
+    }
+
+    // Saved and turned on again, it still has internet, and the other one is still hidden.
+    let id = first["lab"]["id"].as_str().unwrap();
+    for power in ["saved", "on"] {
+        bench.app.change_power(id, power).unwrap();
+        bench.wait();
+    }
+    let first = bench.exercise("create-user");
+    assert!(memory(&first) >= MINIMUM);
+    let wait = format!(
+        "for i in $(seq 20); do {}; sleep 1; done | grep -m1 yes",
+        tries("deb.debian.org", 443)
+    );
+    assert_eq!(bench.learner(&first, &wait), "yes");
+    assert_eq!(bench.learner(&first, &tries(&addresses[1], 22)), "no");
+    assert_eq!(bench.grade("create-user")["points"], 0.0);
+    assert_eq!(bench.grade("mount-disk")["points"], 0.0);
+
+    // Without room for the minimum of both, nothing of the first one changes.
+    bench
+        .app
+        .delete_lab(second["lab"]["id"].as_str().unwrap())
+        .unwrap();
+    bench.wait();
+    let had = memory(&bench.exercise("create-user"));
+    let reserve = json!({ "memory-reserve-mib": free });
+    bench.app.change_settings(&reserve).unwrap();
+    bench
+        .app
+        .open_exercise(&bench.certification, "mount-disk", "es", None)
+        .unwrap();
+    bench.wait();
+    let view = bench
+        .app
+        .exercise(&bench.certification, "mount-disk", "es")
+        .unwrap();
+    bench.say(&view["problem"].to_string());
+    assert_eq!(view["problem"]["error"], "not-enough-memory");
+    assert_eq!(view["problem"]["labs"][0]["id"], id);
+    assert!(view["lab"].is_null());
+    assert_eq!(memory(&bench.exercise("create-user")), had);
+
+    bench.delete_labs();
+    assert_nothing_left(&folder);
+    assert_eq!(others(), before);
 }

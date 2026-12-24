@@ -26,23 +26,32 @@ pub trait Provider: Send + Sync {
     /// each environment has its own.
     fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf>;
 
+    /// Fails if it cannot give internet to a machine.
+    fn check_internet(&self) -> Result<()>;
+
     fn create_network(&self, name: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
     /// Everything whose name starts like this.
     fn list(&self, prefix: &str) -> Result<Inventory>;
 
-    fn start(&self, machine: &str) -> Result<()>;
-    /// Keeps its memory on the disk and turns it off.
-    fn save(&self, machine: &str) -> Result<()>;
+    /// Turns on several machines at once. Those that are saved or frozen go on where they were.
+    fn start(&self, machines: &[&str]) -> Result<()>;
+    /// Keeps the memory of the machines on the disk and turns them off, all in the same moment.
+    fn save(&self, machines: &[&str]) -> Result<()>;
     /// As pulling the plug.
     fn cut_power(&self, machine: &str) -> Result<()>;
     /// Takes out the disc with which the machine has configured itself.
     fn eject(&self, machine: &str) -> Result<()>;
 
-    fn add_point(&self, machine: &str, point: &str) -> Result<()>;
-    /// Leaves the machine as it was, and off or saved.
-    fn restore_point(&self, machine: &str, point: &str) -> Result<()>;
+    /// Changes the memory of a machine that is on or off, but not saved.
+    fn resize(&self, machine: &str, memory_mib: u64) -> Result<()>;
+
+    /// Freezes the machines while it keeps how they are, so that all of them stay in the same moment.
+    fn add_point(&self, machines: &[&str], point: &str) -> Result<()>;
+    /// Stops all the machines before any of them goes back: one that stayed on would notice it and
+    /// break its connections. It leaves them as they were, and off or saved.
+    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()>;
     fn remove_point(&self, machine: &str, point: &str) -> Result<()>;
 
     /// Deletes a machine only if its files are inside the folder.
@@ -73,6 +82,8 @@ pub struct NewMachine<'a> {
     pub extra_disks_gib: Vec<u64>,
     /// Name of each network and address of the card, as twelve hexadecimal digits.
     pub cards: Vec<(&'a str, &'a str)>,
+    /// Address of the card that goes to the internet and to nothing else, if it has one.
+    pub internet: Option<&'a str>,
     pub nested: bool,
 }
 
@@ -87,6 +98,7 @@ pub struct Found {
     pub name: String,
     pub id: String,
     pub power: Power,
+    /// What it has, or what it will need to go on.
     pub memory_mib: u64,
     pub points: Vec<String>,
 }

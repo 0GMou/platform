@@ -4,7 +4,7 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, and grades the result automatically.
 
-**Status:** early development (0.4). It has theory, quizzes, progress, backups and exercises in one virtual machine, in Spanish and English. Labs with several machines arrive in 0.5 and mock exams in 0.6.
+**Status:** early development (0.5). It has theory, quizzes, progress, backups and exercises in labs of several virtual machines, in Spanish and English. Mock exams arrive in 0.6.
 
 ## Use
 
@@ -26,9 +26,14 @@ For now they need Windows with Hyper-V, which the Home edition does not have. It
 2. Let your user use it: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
 3. Restart the computer.
 
-The application itself does not need to be administrator. When you start an exercise it downloads the system image (only once), creates the machine and gives you the command to enter it from your own terminal. When you check the exercise it looks at how the machine has ended up, without using its network. Deleting a lab deletes its machine, its disks and its network, and nothing else. If the application closes, its machines are saved and stop using memory; this can be changed in **Settings**.
+The application itself does not need to be administrator. When you start an exercise it downloads the system image (only once), creates the machines and the networks of the lab and gives you the command to enter from your own terminal. When you check the exercise it looks at how the machines have ended up, without using their network. Deleting a lab deletes its machines, its disks and its networks, and nothing else. If the application closes, its machines are saved and stop using memory; this can be changed in **Settings**.
 
-This version checks the final state, but not how you got there. It cannot do exercises with several machines, internet inside the lab, Windows machines, containers or the cloud: each one says why.
+Several labs can be on at the same time:
+
+- **Memory:** each machine gets up to the ideal amount that its certification declares, and never less than the minimum. If another lab needs it, they give up what they do not use. If it still does not fit, it does not start: the application says how much is missing and lets you choose which one to save. In **Settings** you choose how much is always left free for the computer.
+- **Network:** each lab has its own networks, apart from the others. If the certification asks for internet, its machines go out through the `Default Switch` network of Hyper-V, without seeing other labs, this computer or your network. The application does not create or change any NAT network.
+
+This version checks the final state, but not how you got there. It cannot do exercises with Windows machines, containers or the cloud: each one says why.
 
 `platform --help` lists the options, such as using another folder.
 

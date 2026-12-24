@@ -12,8 +12,8 @@ use standard::text::Placeholder;
 
 use crate::embedded::BRAND;
 use crate::engine::variables::Values;
-use crate::error::Result;
-use crate::paths::{Paths, write_whole};
+use crate::error::{Code, Error, Result};
+use crate::paths::{Paths, folder_size, write_whole};
 
 const RECORD: &str = "lab.json";
 
@@ -58,6 +58,9 @@ pub struct Machine {
     pub memory_mib: u64,
     pub processors: u64,
     pub cards: Vec<Card>,
+    /// Hardware address of the card that goes to the internet, if any of its networks does.
+    #[serde(default)]
+    pub internet: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -66,6 +69,26 @@ pub struct Card {
     pub hardware: String,
     /// With the size of its network, as `10.20.30.5/24`.
     pub address: String,
+}
+
+impl Card {
+    /// Its address without the size of the network.
+    pub fn host(&self) -> &str {
+        self.address.split('/').next().unwrap_or_default()
+    }
+}
+
+impl Machine {
+    /// Address with which another machine reaches this one: that of a network that both have, or
+    /// the first one, to which some machine in between can lead.
+    pub fn address_from(&self, other: &Machine) -> Option<&str> {
+        let is_shared = |card: &&Card| {
+            let mut others = other.cards.iter();
+            others.any(|other| other.network == card.network)
+        };
+        let card = self.cards.iter().find(is_shared);
+        Some(card.or(self.cards.first())?.host())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -88,6 +111,9 @@ pub struct Point {
     pub id: String,
     /// Those of the application have no title.
     pub title: Option<String>,
+    /// Whether it is being made. If that is interrupted, some machines do not have it.
+    #[serde(default)]
+    pub pending: bool,
     pub created: i64,
     pub done: Vec<String>,
     pub current: Option<Current>,
@@ -101,6 +127,28 @@ pub fn mark() -> String {
 impl Lab {
     pub fn folder(&self, paths: &Paths) -> PathBuf {
         paths.labs.join(&self.id)
+    }
+
+    /// Start of the names of everything it has outside its folder.
+    pub fn prefix(&self) -> String {
+        format!("{}{}-", mark(), self.id)
+    }
+
+    /// Names of its machines in the environment.
+    pub fn names(&self) -> Vec<&str> {
+        let machines = self.machines.iter();
+        machines.map(|machine| machine.name.as_str()).collect()
+    }
+
+    /// One of its machines, by its identifier in the certification.
+    pub fn machine(&self, id: &Value) -> Result<&Machine> {
+        let found = self.machines.iter().find(|machine| *id == machine.id);
+        found.ok_or_else(|| Error::new(Code::InvalidCertification, id))
+    }
+
+    /// What it takes from the disk, in bytes.
+    pub fn size(&self, paths: &Paths) -> u64 {
+        folder_size(&self.folder(paths))
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
@@ -149,8 +197,7 @@ impl Lab {
 
     pub fn address(&self, machine: &str) -> Option<String> {
         let machine = self.machines.iter().find(|known| known.id == machine)?;
-        let address = &machine.cards.first()?.address;
-        address.split('/').next().map(str::to_string)
+        Some(machine.cards.first()?.host().to_string())
     }
 
     /// Finds the value of what is written between braces.
@@ -168,7 +215,8 @@ impl Lab {
         let named = self.points.iter().filter(|point| point.title.is_some());
         let currents = named.map(|point| &point.current).chain([&self.current]);
         used.extend(currents.flatten().map(|current| current.start.clone()));
-        let is_used = |point: &Point| point.title.is_some() || used.contains(&point.id);
+        let is_used =
+            |point: &Point| !point.pending && (point.title.is_some() || used.contains(&point.id));
         let unused = self.points.iter().filter(|point| !is_used(point));
         let unused = unused.map(|point| point.id.clone()).collect();
         self.points.retain(is_used);

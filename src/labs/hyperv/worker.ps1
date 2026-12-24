@@ -14,6 +14,40 @@ function Read-Steadily($read) {
 }
 function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $name } }
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
+function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
+
+# The switch that every Windows with Hyper-V has, with the same identifier. It gives internet without
+# a NAT network, of which Windows only admits one, and which can belong to another program.
+$internet = 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
+$card = 'internet'
+function Find-Internet { Read-Steadily { Get-VMSwitch | Where-Object Id -eq $internet } }
+function Find-Card($machine) { Get-VMNetworkAdapter -VM $machine | Where-Object Name -ceq $card }
+
+# All the machines of the computer share that switch. With these rules, one only hears the switch
+# itself, so it does not see any other machine, and it cannot reach this computer nor its network.
+function Add-Rules($found) {
+    Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress Any -Direction Inbound -Action Deny
+    $weight = 0
+    $private = '10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10'
+    foreach ($range in $private) {
+        $weight++
+        Add-VMNetworkAdapterExtendedAcl -VMNetworkAdapter $found -Direction Outbound -Action Deny -RemoteIPAddress $range -Weight $weight
+    }
+    # The names and the address of the machine do come from this computer.
+    foreach ($service in @(('UDP', 53), ('TCP', 53), ('UDP', 67))) {
+        $weight++
+        Add-VMNetworkAdapterExtendedAcl -VMNetworkAdapter $found -Direction Outbound -Action Allow -Protocol $service[0] -RemotePort $service[1] -Weight $weight
+    }
+}
+# The address of the switch can change when the computer starts.
+function Update-Rules($found) {
+    $own = Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $internet
+    $own = $own.MacAddress -replace '(..)(?=.)', '$1-'
+    $allowed = @(Get-VMNetworkAdapterAcl -VMNetworkAdapter $found | Where-Object Action -eq 'Allow')
+    if ($allowed.Count -eq 1 -and $allowed[0].RemoteAddress -eq $own) { return }
+    $allowed | Remove-VMNetworkAdapterAcl
+    Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress $own -Direction Inbound -Action Allow
+}
 
 $orders = @{
     check = {
@@ -41,6 +75,7 @@ $orders = @{
         Convert-VHD -Path $order.disk -DestinationPath $order.target -VHDType Dynamic
         Set-ItemProperty -LiteralPath $order.target -Name IsReadOnly -Value $true
     }
+    'check-internet' = { if (-not (Find-Internet)) { throw 'There is no switch with internet.' } }
     'create-network' = { New-VMSwitch -Name $order.name -SwitchType Private | Out-Null }
     'create-machine' = {
         $disk = Join-Path $order.folder ($order.name + '.vhdx')
@@ -62,7 +97,12 @@ $orders = @{
             New-VHD -Path $extra -SizeBytes ($size * 1GB) -Dynamic | Out-Null
             Add-VMHardDiskDrive -VM $machine -Path $extra
         }
-        foreach ($card in $order.cards) { Add-VMNetworkAdapter -VM $machine -SwitchName $card[0] -StaticMacAddress $card[1] }
+        foreach ($link in $order.cards) { Add-VMNetworkAdapter -VM $machine -SwitchName $link[0] -StaticMacAddress $link[1] }
+        if ($order.internet) {
+            $found = Add-VMNetworkAdapter -VM $machine -Name $card -StaticMacAddress $order.internet -Passthru
+            Add-Rules $found
+            Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
+        }
         Add-VMDvdDrive -VM $machine -Path $order.seed
         $machine.Id.ToString()
     }
@@ -72,22 +112,51 @@ $orders = @{
             if (-not $power) { $power = 'moving' }
             @{
                 name = $_.Name; id = $_.Id.ToString(); power = $power
-                memory_mib = [long]($_.MemoryAssigned / 1MB)
+                memory_mib = [long]($_.MemoryStartup / 1MB)
                 points = @(Get-VMCheckpoint -VM $_ | ForEach-Object { $_.Name })
             }
         })
         $networks = @(Get-VMSwitch | Where-Object { $_.Name.StartsWith($order.prefix, 'Ordinal') } | ForEach-Object { $_.Name })
         @{ machines = $machines; networks = $networks }
     } }
-    start = { $machine = Find-Machine $order.name; if ($machine.State -ne 'Running') { Start-VM -VM $machine } }
-    save = { $machine = Find-Machine $order.name; if ($machine.State -eq 'Running') { Save-VM -VM $machine } }
+    start = {
+        $machines = @(Find-Machines)
+        foreach ($machine in $machines) {
+            $found = Find-Card $machine
+            if ($found) { Update-Rules $found }
+            $continues = $powers[$machine.State.ToString()] -eq 'saved'
+            if ($machine.State -notin 'Running', 'Paused') { Start-VM -VM $machine }
+            # As with a cable, it asks for its address again, which could no longer be valid.
+            if ($found -and $continues) {
+                Disconnect-VMNetworkAdapter -VMNetworkAdapter $found
+                Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
+            }
+        }
+        foreach ($machine in $machines) { if ((Find-Machine $machine.Name).State -eq 'Paused') { Resume-VM -VM $machine } }
+    }
+    save = {
+        # Frozen all at once, none notices that another one is no longer there.
+        $machines = @(Find-Machines | Where-Object State -in 'Running', 'Paused')
+        foreach ($machine in $machines) { if ($machine.State -eq 'Running') { Suspend-VM -VM $machine } }
+        foreach ($machine in $machines) { Save-VM -VM $machine }
+    }
+    resize = { Set-VMMemory -VM (Find-Machine $order.name) -StartupBytes ($order.memory_mib * 1MB) }
     'cut-power' = { $machine = Find-Machine $order.name; if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
     eject = { Get-VMDvdDrive -VM (Find-Machine $order.name) | Set-VMDvdDrive -Path $null }
-    'add-point' = { Checkpoint-VM -VM (Find-Machine $order.name) -SnapshotName $order.point }
+    'add-point' = {
+        $machines = @(Find-Machines)
+        $running = @($machines | Where-Object State -eq 'Running')
+        try {
+            foreach ($machine in $running) { Suspend-VM -VM $machine }
+            foreach ($machine in $machines) { Checkpoint-VM -VM $machine -SnapshotName $order.point }
+        } finally {
+            foreach ($machine in $running) { if ((Find-Machine $machine.Name).State -eq 'Paused') { Resume-VM -VM $machine } }
+        }
+    }
     'restore-point' = {
-        $machine = Find-Machine $order.name
-        if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force }
-        Get-VMCheckpoint -VM $machine -Name $order.point | Restore-VMCheckpoint -Confirm:$false
+        $machines = @(Find-Machines)
+        foreach ($machine in $machines) { if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
+        foreach ($machine in $machines) { Get-VMCheckpoint -VM $machine -Name $order.point | Restore-VMCheckpoint -Confirm:$false }
     }
     'remove-point' = {
         Get-VMCheckpoint -VM (Find-Machine $order.name) | Where-Object Name -ceq $order.point | Remove-VMCheckpoint -Confirm:$false

@@ -24,12 +24,14 @@ use crate::{backup, exercise, install, practice, progress};
 
 const DATA: &str = "data.sqlite";
 /// Settings with their initial values, as JSON.
-const SETTINGS: [(&str, &str); 3] = [
+const SETTINGS: [(&str, &str); 4] = [
     // Null follows the browser.
     ("language", "null"),
     ("automatic-updates", "false"),
     // What to do with the machines that are on: `save` or `keep`.
     ("labs-on-close", r#""save""#),
+    // Memory that the labs never take, so that the computer goes on well.
+    ("memory-reserve-mib", "1024"),
 ];
 
 pub struct App {
@@ -40,6 +42,8 @@ pub struct App {
     /// What is being changed now: a certification, a lab, or everything.
     busy: Mutex<BTreeMap<String, Operation>>,
     pub(crate) provider: Option<Arc<dyn Provider>>,
+    /// Only one lab at a time decides how much memory it takes.
+    pub(crate) room: Mutex<()>,
     /// Only one image is prepared at a time.
     pub(crate) importing: Mutex<()>,
     /// What failed in each lab the last time.
@@ -86,6 +90,7 @@ impl App {
             library: Library::default(),
             busy: Mutex::default(),
             provider,
+            room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),
             closing: AtomicBool::new(false),
@@ -220,6 +225,7 @@ impl App {
                 "language" => value.is_null() || languages().any(|language| value == language),
                 "automatic-updates" => value.is_boolean(),
                 "labs-on-close" => value == "save" || value == "keep",
+                "memory-reserve-mib" => value.is_u64(),
                 _ => false,
             };
             if !valid {

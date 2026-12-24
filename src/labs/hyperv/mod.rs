@@ -25,6 +25,8 @@ const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(120);
 /// Converting a large image reads and writes it whole.
 const PATIENCE_WITH_IMAGES: Duration = Duration::from_secs(3600);
+/// What Hyper-V says when a machine does not fit in the memory.
+const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
 
 #[derive(Default)]
 pub struct HyperV {
@@ -158,6 +160,11 @@ impl Provider for HyperV {
         Ok(target)
     }
 
+    fn check_internet(&self) -> Result<()> {
+        let found = self.tell("check-internet", json!({}));
+        found.map_err(|error| Error::new(Code::NoInternet, error.detail))
+    }
+
     fn create_network(&self, name: &str) -> Result<()> {
         self.tell("create-network", json!({ "name": name }))
     }
@@ -175,6 +182,7 @@ impl Provider for HyperV {
                 "disk_gib": machine.disk_gib,
                 "extra_disks_gib": machine.extra_disks_gib,
                 "cards": machine.cards,
+                "internet": machine.internet,
                 "nested": machine.nested,
             }),
         )
@@ -193,12 +201,24 @@ impl Provider for HyperV {
         }
     }
 
-    fn start(&self, machine: &str) -> Result<()> {
-        self.tell("start", json!({ "name": machine }))
+    fn start(&self, machines: &[&str]) -> Result<()> {
+        let started = self.tell("start", json!({ "names": machines }));
+        started.map_err(|error| {
+            let is_memory = NO_MEMORY.iter().any(|sign| error.detail.contains(sign));
+            match is_memory {
+                true => Error::new(Code::NotEnoughMemory, error.detail),
+                false => error,
+            }
+        })
     }
 
-    fn save(&self, machine: &str) -> Result<()> {
-        self.tell("save", json!({ "name": machine }))
+    fn save(&self, machines: &[&str]) -> Result<()> {
+        self.tell("save", json!({ "names": machines }))
+    }
+
+    fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
+        let order = json!({ "name": machine, "memory_mib": memory_mib });
+        self.tell("resize", order)
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
@@ -209,12 +229,15 @@ impl Provider for HyperV {
         self.tell("eject", json!({ "name": machine }))
     }
 
-    fn add_point(&self, machine: &str, point: &str) -> Result<()> {
-        self.tell("add-point", json!({ "name": machine, "point": point }))
+    fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        self.tell("add-point", json!({ "names": machines, "point": point }))
     }
 
-    fn restore_point(&self, machine: &str, point: &str) -> Result<()> {
-        self.tell("restore-point", json!({ "name": machine, "point": point }))
+    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        self.tell(
+            "restore-point",
+            json!({ "names": machines, "point": point }),
+        )
     }
 
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {

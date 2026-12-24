@@ -1,0 +1,270 @@
+//! What the computer has free, and how the labs share it. A machine never has less than its
+//! certification declares. Above that, the ones that are on give up what they do not use when
+//! another lab needs it.
+
+use std::time::{Duration, Instant};
+use std::{slice, thread};
+
+use serde_json::{Value, json};
+
+use super::guest::Guest;
+use super::lab::{self, Lab, mark, minimum};
+use super::provider::{Found, Power};
+use super::{Work, seed};
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+
+/// What a machine that gives up memory keeps free, so that the next program that it opens fits.
+const MARGIN_MIB: u64 = 64;
+/// How long the memory that a machine gives up takes to be free, at most.
+const RELEASE_LIMIT: Duration = Duration::from_secs(10);
+const PAUSE: Duration = Duration::from_millis(200);
+
+/// Fails if there is not enough of something, and says how much.
+pub fn check(code: Code, needed: u64, free: u64) -> Result<()> {
+    if needed <= free {
+        return Ok(());
+    }
+    let error = Error::new(code, format!("{needed} > {free}"));
+    Err(error.with(json!({ "needed": needed, "free": free })))
+}
+
+/// What is left of an amount that could be negative with something more.
+fn sum(amount: i64, more: u64) -> u64 {
+    amount.saturating_add_unsigned(more).max(0) as u64
+}
+
+/// Shares an amount in proportion to the most that each one takes, without passing it.
+pub fn split(amount: u64, limits: &[u64]) -> Vec<u64> {
+    let total: u64 = limits.iter().sum();
+    if amount >= total {
+        return limits.to_vec();
+    }
+    let part = |limit: &u64| (u128::from(*limit) * u128::from(amount) / u128::from(total)) as u64;
+    let mut parts: Vec<u64> = limits.iter().map(part).collect();
+    let mut left = amount - parts.iter().sum::<u64>();
+    for (part, limit) in parts.iter_mut().zip(limits) {
+        let more = left.min(limit - *part);
+        *part += more;
+        left -= more;
+    }
+    parts
+}
+
+/// Hyper-V only admits even amounts, and no other environment minds.
+pub fn even(memory_mib: u64) -> u64 {
+    memory_mib.next_multiple_of(2)
+}
+
+/// A machine that is on and has more than it needs.
+struct Holder {
+    name: String,
+    memory_mib: u64,
+    spare: u64,
+}
+
+/// Least and most memory that a machine of a lab can have.
+fn limits(declared: &Value) -> (u64, u64) {
+    let number = |name: &str| declared["memory-mib"][name].as_u64().unwrap_or(0);
+    let least = even(number("minimum"));
+    (least, even(number("ideal")).max(least))
+}
+
+impl App {
+    /// Memory for the labs. It is negative when the computer already has less than what has to be
+    /// left for it. What a machine gives up covers that first.
+    fn free_memory(&self) -> Result<i64> {
+        let free = self.provider()?.capacity(&self.paths.labs)?.memory_mib;
+        let reserve = self.settings()?["memory-reserve-mib"].as_i64();
+        Ok(free as i64 - reserve.unwrap_or(0))
+    }
+
+    /// Space that the labs that exist can still take, because it was promised to them.
+    pub(super) fn promised_disk(&self) -> Result<u64> {
+        let labs = lab::all(&self.paths)?;
+        let left = labs.iter().map(|lab| {
+            let used = lab.size(&self.paths) / (1024 * 1024);
+            minimum(&lab.content["lab"]).disk_mib.saturating_sub(used)
+        });
+        Ok(left.sum())
+    }
+
+    /// What is free, and who can give up the rest. It fails if both together are not enough.
+    fn find_memory(&self, needed: u64) -> Result<(i64, Vec<Holder>)> {
+        let free = self.free_memory()?;
+        let holders = match needed as i64 > free {
+            true => self.holders(&lab::all(&self.paths)?)?,
+            false => Vec::new(),
+        };
+        let spare: u64 = holders.iter().map(|holder| holder.spare).sum();
+        check(Code::NotEnoughMemory, needed, sum(free, spare))?;
+        Ok((free, holders))
+    }
+
+    /// Fails if some memory could not be got, without taking it from anyone yet.
+    pub(super) fn check_memory(&self, needed: u64) -> Result<()> {
+        self.find_memory(needed).map(drop)
+    }
+
+    /// The machines of some labs that could give up memory now.
+    fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder>> {
+        let provider = self.provider()?;
+        let found = provider.list(&mark())?.machines;
+        let mut holders = Vec::new();
+        for lab in labs {
+            let folder = lab.folder(&self.paths);
+            for machine in &lab.machines {
+                let declared = seed::declared(lab, machine);
+                let is_it = |found: &&Found| found.name == machine.name;
+                let Some(found) = found.iter().find(is_it) else {
+                    continue;
+                };
+                let above = found.memory_mib.saturating_sub(limits(declared).0);
+                // One that has machines inside cannot change while it is on.
+                let is_fixed = declared["nested-virtualization"] == true;
+                if above == 0 || is_fixed || found.power != Power::On {
+                    continue;
+                }
+                // One that does not say what it uses keeps what it has.
+                let unused = Guest::new(provider, lab, machine, &folder).unused_memory();
+                let unused = unused.unwrap_or(0).saturating_sub(MARGIN_MIB);
+                holders.push(Holder {
+                    name: machine.name.clone(),
+                    memory_mib: found.memory_mib,
+                    spare: above.min(unused) & !1,
+                });
+            }
+        }
+        Ok(holders)
+    }
+
+    /// Gets some memory, from the machines that have too much if needed. Returns what is left.
+    fn make_room(&self, needed: u64, work: &Work) -> Result<u64> {
+        let (free, holders) = self.find_memory(needed)?;
+        let left = free - needed as i64;
+        if left >= 0 {
+            return Ok(left as u64);
+        }
+        // Each part can be rounded up.
+        let missing = left.unsigned_abs() + 2 * holders.len() as u64;
+        let spare: Vec<u64> = holders.iter().map(|holder| holder.spare).collect();
+        for (holder, part) in holders.iter().zip(split(missing, &spare)) {
+            let memory = holder.memory_mib - (even(part)).min(holder.spare);
+            work.log(&format!(
+                "{}: {} → {memory} MiB",
+                holder.name, holder.memory_mib
+            ));
+            if let Err(error) = self.provider()?.resize(&holder.name, memory) {
+                work.log(&error.to_string());
+            }
+        }
+        let start = Instant::now();
+        loop {
+            let free = sum(self.free_memory()?, 0);
+            if needed <= free || start.elapsed() > RELEASE_LIMIT {
+                return check(Code::NotEnoughMemory, needed, free).map(|()| free - needed);
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
+    /// Takes from the machines of a lab what they do not use. A saved machine only goes on with the
+    /// memory that it had, so with less it is easier that it fits.
+    pub(super) fn shrink_machines(&self, lab: &Lab) -> Result<()> {
+        let _turn = self
+            .room
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        for holder in self.holders(slice::from_ref(lab))? {
+            let memory = holder.memory_mib - holder.spare;
+            self.provider()?.resize(&holder.name, memory)?;
+        }
+        Ok(())
+    }
+
+    /// Turns on the machines of a lab that are not, each one with the memory that it can have now.
+    /// Returns their names.
+    pub(super) fn start_machines(&self, lab: &Lab, work: &Work) -> Result<Vec<String>> {
+        let provider = self.provider()?;
+        // Two labs that start at the same time do not count on the same memory.
+        let _turn = self
+            .room
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        let found = provider.list(&lab.prefix())?.machines;
+        let mut starting = Vec::new();
+        for machine in &lab.machines {
+            let found = found.iter().find(|found| found.name == machine.name);
+            let found = found.ok_or_else(|| Error::new(Code::MissingMachine, &machine.name))?;
+            let declared = seed::declared(lab, machine);
+            let (least, most) = limits(declared);
+            let needed = match found.power {
+                Power::On => continue,
+                Power::Off => least,
+                Power::Saved => found.memory_mib,
+                // It is frozen, and still has its memory.
+                Power::Moving => 0,
+            };
+            starting.push((found, declared, needed, most));
+        }
+        if starting.is_empty() {
+            return Ok(Vec::new());
+        }
+        let needed = starting.iter().map(|(_, _, needed, _)| needed).sum();
+        let spare = self.make_room(needed, work)?;
+        let wanted = starting
+            .iter()
+            .map(|(found, _, needed, most)| match found.power {
+                Power::Moving => 0,
+                _ => most.saturating_sub(*needed),
+            });
+        let extra = split(spare, &wanted.collect::<Vec<_>>());
+        let targets = starting.iter().zip(&extra);
+        for ((found, _, needed, _), extra) in targets.clone() {
+            let memory = (needed + extra) & !1;
+            if found.power == Power::Off && memory != found.memory_mib {
+                provider.resize(&found.name, memory)?;
+            }
+        }
+        let names: Vec<&str> = lab.names();
+        let is_starting = |name: &&str| starting.iter().any(|(found, ..)| found.name == **name);
+        let names: Vec<&str> = names.into_iter().filter(is_starting).collect();
+        for name in &names {
+            work.log(name);
+        }
+        provider.start(&names)?;
+        for ((found, declared, needed, _), extra) in targets {
+            let is_fixed = declared["nested-virtualization"] == true;
+            if found.power == Power::Saved && *extra > 1 && !is_fixed {
+                // It works the same without what is left over.
+                if let Err(error) = provider.resize(&found.name, (needed + extra) & !1) {
+                    work.log(&error.to_string());
+                }
+            }
+        }
+        Ok(names.into_iter().map(str::to_string).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_amount_is_shared_in_proportion() {
+        assert_eq!(split(300, &[100, 500]), [50, 250]);
+        assert_eq!(split(900, &[100, 500]), [100, 500]);
+        assert_eq!(split(0, &[100, 500]), [0, 0]);
+        assert_eq!(split(5, &[]), [0; 0]);
+        for amount in 0..=31 {
+            let parts = split(amount, &[7, 0, 13, 11]);
+            assert_eq!(parts.iter().sum::<u64>(), amount);
+            assert!(
+                parts
+                    .iter()
+                    .zip([7, 0, 13, 11])
+                    .all(|(part, limit)| *part <= limit)
+            );
+        }
+    }
+}
