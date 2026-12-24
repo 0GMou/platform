@@ -49,6 +49,8 @@ const toasts = h("div", { class: "toasts", role: "status" });
 export function toast(content, seconds = 5) {
   if (!toasts.isConnected) document.body.append(toasts);
   const element = h("div", { class: "toast" }, content);
+  // The same notice again takes the place of the previous one.
+  for (const other of [...toasts.children]) if (other.textContent === element.textContent) other.remove();
   toasts.append(element);
   // More than a few would cover the page.
   while (toasts.children.length > TOASTS) toasts.firstChild.remove();

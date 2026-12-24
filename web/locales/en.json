@@ -261,6 +261,7 @@
   "labs.memory": "{amount} of memory",
   "labs.missing": "{needed} are needed and there are {free}.",
   "labs.network": "Network {name} · {range}",
+  "labs.not-copied": "The browser does not allow copying. The command is selected: copy it with Ctrl+C.",
   "labs.others": "You can also save and stop another lab. It will go on where it was when you turn it on.",
   "labs.processors.one": "{count} processor",
   "labs.processors.other": "{count} processors",

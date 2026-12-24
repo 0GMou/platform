@@ -261,6 +261,7 @@
   "labs.memory": "{amount} de memoria",
   "labs.missing": "Hacen falta {needed} y hay {free}.",
   "labs.network": "Red {name} · {range}",
+  "labs.not-copied": "El navegador no permite copiar. La orden está seleccionada: cópiala con Ctrl+C.",
   "labs.others": "También puedes guardar y parar otro laboratorio. Seguirá donde estaba cuando lo enciendas.",
   "labs.processors.one": "{count} procesador",
   "labs.processors.other": "{count} procesadores",

@@ -148,12 +148,18 @@ function address(network, value) {
 }
 
 function command({ id, access: text }) {
-  const copy = () =>
-    attempt(async () => {
+  const code = h("code", {}, text);
+  const copy = async () => {
+    try {
       await navigator.clipboard.writeText(text);
       toast(t("labs.copied"));
-    });
-  return h("div", { class: "command" }, h("strong", {}, id), h("code", {}, text), button(t("copy"), copy));
+    } catch {
+      // Some browsers do not let a page write there. It stays selected to copy it by hand.
+      getSelection().selectAllChildren(code);
+      toast(t("labs.not-copied"));
+    }
+  };
+  return h("div", { class: "command" }, h("strong", {}, id), code, button(t("copy"), copy));
 }
 
 function points(lab) {
