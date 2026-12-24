@@ -2,6 +2,18 @@
 
 [Español](CHANGELOG.es.md)
 
+## 0.4.0
+
+First labs: one Linux machine in Hyper-V, on Windows.
+
+- **Exercises:** the application creates the machine, solves what the exercise needs before and leaves it ready. You enter from your own terminal.
+- **Grading:** by the final state of the machine, also after a restart, and it says what is missing in each objective. It works even if the network of the lab is broken.
+- **Going back:** recovery points, starting an exercise again, and repeating an old attempt with the same data.
+- **No traces:** a lab is deleted with everything it created, also if the application closes by force halfway. On closing, the machines are saved, or stay on if you prefer.
+- **Clear limits:** what this version cannot do yet, or what your computer does not reach, is said before creating anything.
+
+The data of 0.3 is kept. Once 0.4 has opened it, 0.3 can no longer use it.
+
 ## 0.3.0
 
 First version of the application. It has no labs (0.4) or mock exams (0.6) yet: it only lists them.

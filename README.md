@@ -4,7 +4,7 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, and grades the result automatically.
 
-**Status:** early development (0.3). It already installs certifications and has theory, quizzes, progress and backups, in Spanish and English. Labs arrive in 0.4 and mock exams in 0.6; until then, it only lists them.
+**Status:** early development (0.4). It has theory, quizzes, progress, backups and exercises in one virtual machine, in Spanish and English. Labs with several machines arrive in 0.5 and mock exams in 0.6.
 
 ## Use
 
@@ -17,6 +17,18 @@ A local, single-user platform for hands-on learning. It reads certifications (co
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |
 | Linux | `~/.local/share/learning-platform` |
+
+### Labs
+
+For now they need Windows with Hyper-V, which the Home edition does not have. It is prepared once, in PowerShell **as administrator**:
+
+1. Turn Hyper-V on: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
+2. Let your user use it: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
+3. Restart the computer.
+
+The application itself does not need to be administrator. When you start an exercise it downloads the system image (only once), creates the machine and gives you the command to enter it from your own terminal. When you check the exercise it looks at how the machine has ended up, without using its network. Deleting a lab deletes its machine, its disks and its network, and nothing else. If the application closes, its machines are saved and stop using memory; this can be changed in **Settings**.
+
+This version checks the final state, but not how you got there. It cannot do exercises with several machines, internet inside the lab, Windows machines, containers or the cloud: each one says why.
 
 `platform --help` lists the options, such as using another folder.
 
@@ -58,12 +70,16 @@ cargo run
 | Folder | Content |
 | --- | --- |
 | `src/engine/` | Values of the variables and grading |
+| `src/labs/` | Labs. Each environment, such as `hyperv/`, is a folder that implements `provider.rs` |
+| `guest/` | Program that answers from inside each machine |
 | `src/catalog/` | Linked catalogs |
 | `src/store/` | The learner's data |
 | `src/http/` | Local server of the interface |
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
+
+`cargo test` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. `cargo test --test hyperv -- --ignored --nocapture` uses real ones in Hyper-V.
 
 ## Contributing and security
 

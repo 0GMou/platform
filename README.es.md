@@ -4,7 +4,7 @@
 
 Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.3). Ya instala certificaciones y tiene teoría, tests, progreso y copias de seguridad, en español e inglés. Los laboratorios llegan en la 0.4 y los simulacros en la 0.6; hasta entonces, solo los enumera.
+**Estado:** desarrollo inicial (0.4). Tiene teoría, tests, progreso, copias de seguridad y ejercicios en una máquina virtual, en español e inglés. Los laboratorios con varias máquinas llegan en la 0.5 y los simulacros en la 0.6.
 
 ## Usar
 
@@ -17,6 +17,18 @@ Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaci
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |
 | Linux | `~/.local/share/learning-platform` |
+
+### Laboratorios
+
+De momento necesitan Windows con Hyper-V, que la edición Home no tiene. Se prepara una sola vez, en PowerShell **como administrador**:
+
+1. Activa Hyper-V: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
+2. Permite que tu usuario lo use: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
+3. Reinicia el equipo.
+
+La aplicación no necesita ser administradora. Al empezar un ejercicio descarga la imagen del sistema (solo una vez), crea la máquina y te da la orden para entrar desde tu propio terminal. Al corregir mira cómo ha quedado la máquina, sin usar su red. Al borrar un laboratorio se borran su máquina, sus discos y su red, y nada más. Si la aplicación se cierra, sus máquinas se guardan y dejan de consumir memoria; se puede cambiar en **Ajustes**.
+
+Esta versión comprueba el resultado final, pero no cómo has llegado a él. No puede hacer ejercicios con varias máquinas, internet dentro del laboratorio, máquinas Windows, contenedores ni la nube: cada uno dice el motivo.
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 
@@ -58,12 +70,16 @@ cargo run
 | Carpeta | Contenido |
 | --- | --- |
 | `src/engine/` | Valores de las variables y corrección |
+| `src/labs/` | Laboratorios. Cada entorno, como `hyperv/`, es una carpeta que implementa `provider.rs` |
+| `guest/` | Programa que responde desde dentro de cada máquina |
 | `src/catalog/` | Catálogos vinculados |
 | `src/store/` | Datos del alumno |
 | `src/http/` | Servidor local de la interfaz |
 | `web/` | Interfaz. Cada archivo de `web/js/modules/` es una parte que solo aparece cuando una certificación la usa |
 | `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma |
 | `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |
+
+`cargo test` necesita [mocks](https://github.com/0GMou/mocks) junto a este repositorio, y usa máquinas que solo existen en memoria. `cargo test --test hyperv -- --ignored --nocapture` usa máquinas reales en Hyper-V.
 
 ## Contribuir y seguridad
 
