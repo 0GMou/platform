@@ -606,8 +606,10 @@ impl App {
         if self.settings()?["labs-on-close"] != "save" {
             return Ok(());
         }
+        // One that fails does not leave the others on.
         let labs = lab::all(&self.paths)?;
-        labs.iter().try_for_each(|lab| self.save_machines(lab))
+        let saved: Vec<_> = labs.iter().map(|lab| self.save_machines(lab)).collect();
+        saved.into_iter().collect()
     }
 
     pub fn remove_image(&self, id: &str) -> Result<()> {

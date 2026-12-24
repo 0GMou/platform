@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -22,7 +22,7 @@ struct Bench {
     start: Instant,
 }
 
-/// The images stay from one run to the next.
+/// Where the images stay from one run to the next. Each test works in a folder next to it.
 fn folder() -> PathBuf {
     let own = || Path::new(env!("CARGO_MANIFEST_DIR")).join("target/hyperv");
     env::var_os("TEST_FOLDER").map_or_else(own, PathBuf::from)
@@ -133,10 +133,31 @@ fn powershell(script: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// Everything in Hyper-V, and the files of the labs.
-fn left(folder: &Path) -> String {
+/// What a folder has in Hyper-V, and its files. The other tests can be running.
+fn assert_nothing_left(folder: &Path) {
+    assert_eq!(in_hyperv(folder), "");
+    assert_eq!(files_left(folder), 0);
+    assert_eq!(without_record(), Vec::<String>::new());
+}
+
+/// Machines and networks of the application that no lab of any test knows.
+fn without_record() -> Vec<String> {
+    let records = || -> Vec<String> {
+        let tests = fs::read_dir(folder().parent().unwrap()).unwrap().flatten();
+        let labs = tests.filter_map(|test| fs::read_dir(test.path().join("labs")).ok());
+        let labs = labs.flat_map(|labs| labs.flatten());
+        labs.map(|lab| lab.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    // Some can appear or go away meanwhile.
+    let mut known = records();
     let found = powershell("(Get-VM).Name; (Get-VMSwitch).Name");
-    format!("{found} {}", files_left(folder))
+    known.extend(records());
+    let ours = found.lines().filter_map(|name| {
+        let id = name.strip_prefix("learning-platform-")?.split('-').next()?;
+        (!known.iter().any(|known| known == id)).then(|| name.to_string())
+    });
+    ours.collect()
 }
 
 fn files_left(folder: &Path) -> usize {
@@ -147,9 +168,8 @@ fn files_left(folder: &Path) -> usize {
 #[test]
 #[ignore = "needs Hyper-V"]
 fn an_exercise_from_beginning_to_end() {
-    let bench = Bench::open(&folder());
+    let bench = Bench::open(&other_folder("exercise"));
     bench.delete_labs();
-    let before = left(&bench.folder);
     let view = bench.open_exercise("create-user");
     assert_eq!(bench.grade("create-user")["points"], 0.0);
 
@@ -166,8 +186,11 @@ fn an_exercise_from_beginning_to_end() {
     assert_eq!(attempt["points"], attempt["maximum"]);
 
     let view = bench.open_exercise("mount-disk");
+    // The system does not always give the disks the same names.
+    let find = "lsblk -dnpo NAME,TYPE,SIZE | awk '$2 == \"disk\" && $3 == \"1G\" { print $1 }'";
+    let disk = bench.learner(&view, find);
     let solve = format!(
-        "sudo mkfs.ext4 -q /dev/sdb && sudo mkdir -p /srv/{0} && echo \"UUID=$(sudo blkid -s UUID -o value /dev/sdb) /srv/{0} ext4 defaults 0 2\" | sudo tee -a /etc/fstab && sudo mount -a",
+        "sudo mkfs.ext4 -q {disk} && sudo mkdir -p /srv/{0} && echo \"UUID=$(sudo blkid -s UUID -o value {disk}) /srv/{0} ext4 defaults 0 2\" | sudo tee -a /etc/fstab && sudo mount -a",
         lab_team(&bench, &view)
     );
     bench.learner(&view, "lsblk; id; uptime; ip -brief address");
@@ -177,7 +200,7 @@ fn an_exercise_from_beginning_to_end() {
 
     bench.delete_labs();
     bench.say("deleted");
-    assert_eq!(before, left(&bench.folder));
+    assert_nothing_left(&bench.folder);
 }
 
 fn lab_team(bench: &Bench, view: &Value) -> String {
@@ -190,6 +213,7 @@ fn lab_team(bench: &Bench, view: &Value) -> String {
 fn the_life_of_a_lab() {
     let folder = other_folder("life");
     let bench = Bench::open(&folder);
+    bench.delete_labs();
     let view = bench.open_exercise("create-user");
     let id = view["lab"]["id"].as_str().unwrap().to_string();
     let first = view["attempt"]["id"].as_i64().unwrap();
@@ -304,11 +328,18 @@ fn the_life_of_a_lab() {
         bench.wait();
         assert_eq!(files_left(&folder), 0);
     }
-    assert_eq!(in_hyperv(&folder), "");
+    assert_nothing_left(&folder);
 }
 
-/// A folder of its own for a test, with the image that is already here.
+/// A folder of its own for a test, with the image, which is only downloaded the first time.
 fn other_folder(name: &str) -> PathBuf {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap();
+    if fs::read_dir(folder().join("images")).map_or(0, Iterator::count) == 0 {
+        let bench = Bench::open(&folder());
+        bench.open_exercise("create-user");
+        bench.delete_labs();
+    }
     let other = folder().parent().unwrap().join(format!("hyperv-{name}"));
     fs::create_dir_all(other.join("images")).unwrap();
     for image in fs::read_dir(folder().join("images")).unwrap().flatten() {
@@ -427,22 +458,22 @@ impl Drop for Program {
 #[ignore = "needs Hyper-V"]
 fn a_forced_close_leaves_nothing() {
     let lines = 8;
-    let bench = Bench::open(&folder());
-    let before = left(&bench.folder);
     thread::scope(|scope| {
         for line in 0..lines {
-            let certification = &bench.certification;
             scope.spawn(move || {
                 let folder = other_folder(&format!("close-{line}"));
-                Bench::open(&folder);
+                let bench = Bench::open(&folder);
+                bench.delete_labs();
+                let certification = bench.certification.clone();
+                drop(bench);
                 for round in 0..4 {
                     let wait = 300 + 450 * (lines * round + line);
-                    close_by_force(&folder, certification, wait, line % 2 == 0);
+                    close_by_force(&folder, &certification, wait, line % 2 == 0);
                 }
+                assert_nothing_left(&folder);
             });
         }
     });
-    assert_eq!(before, left(&bench.folder));
 }
 
 fn close_by_force(folder: &Path, certification: &str, wait: u64, guarded: bool) {
@@ -507,14 +538,15 @@ fn close_by_force(folder: &Path, certification: &str, wait: u64, guarded: bool) 
 #[test]
 #[ignore = "needs Hyper-V"]
 fn a_complete_lab_survives_a_forced_close() {
-    let certification = Bench::open(&folder()).certification;
     let operations = ["again", "point", "stop", "delete"];
     thread::scope(|scope| {
         for name in operations {
-            let certification = &certification;
             scope.spawn(move || {
                 let folder = other_folder(&format!("complete-{name}"));
-                Bench::open(&folder).delete_labs();
+                let bench = Bench::open(&folder);
+                bench.delete_labs();
+                let certification = &bench.certification.clone();
+                drop(bench);
                 for wait in [100, 700, 1500] {
                     let mut program = Program::start(&folder, certification);
                     program.wait();
@@ -564,8 +596,7 @@ fn a_complete_lab_survives_a_forced_close() {
                     program.close();
                 }
                 Bench::open(&folder).delete_labs();
-                assert_eq!(files_left(&folder), 0);
-                assert_eq!(in_hyperv(&folder), "");
+                assert_nothing_left(&folder);
             });
         }
     });
