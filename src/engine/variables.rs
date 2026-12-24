@@ -131,15 +131,18 @@ fn plain(value: &Value) -> String {
 
 /// Puts the values in every text, only once: a value is never read as a template.
 pub fn fill(content: &mut Value, values: &Values) {
+    fill_with(content, &|placeholder| match placeholder {
+        Placeholder::Variable(name) => values.get(name).cloned(),
+        _ => None,
+    });
+}
+
+/// The same with any source of values.
+pub fn fill_with(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
     match content {
-        Value::String(content) => {
-            *content = text::replace(content, |placeholder| match placeholder {
-                Placeholder::Variable(name) => values.get(name).cloned(),
-                _ => None,
-            });
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| fill(item, values)),
-        Value::Object(entries) => entries.values_mut().for_each(|item| fill(item, values)),
+        Value::String(content) => *content = text::replace(content, value),
+        Value::Array(items) => items.iter_mut().for_each(|item| fill_with(item, value)),
+        Value::Object(entries) => entries.values_mut().for_each(|item| fill_with(item, value)),
         _ => {}
     }
 }

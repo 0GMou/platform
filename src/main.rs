@@ -2,8 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::{File, TryLockError};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ChildStdin, Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -26,12 +27,19 @@ Usage: platform [options]
 
 /// Time without any open page after which the application closes.
 const PATIENCE: Duration = Duration::from_secs(120);
+/// Longest time that a previous run may need to end, which includes saving its machines.
+const HANDOVER: Duration = Duration::from_secs(120);
+/// Option with which the application starts its own guard. It is not for people.
+const GUARD: &str = "--guard";
+/// What the guard hears when everything has ended well.
+const GOODBYE: &[u8] = b"bye";
 
 #[derive(Default)]
 struct Options {
     folder: Option<PathBuf>,
     port: u16,
     no_browser: bool,
+    guard: bool,
 }
 
 fn main() -> ExitCode {
@@ -47,6 +55,11 @@ fn main() -> ExitCode {
         eprintln!("There is no folder for the data. Use --folder.");
         return ExitCode::FAILURE;
     };
+    if options.guard {
+        // Nobody is looking. What it could not do is done in the next start.
+        let _ = guard(&root);
+        return ExitCode::SUCCESS;
+    }
     match run(&root, &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -71,6 +84,7 @@ fn read_options(
                 options.port = value()?.parse().map_err(|_| "The port is not a number.")?;
             }
             "--no-browser" => options.no_browser = true,
+            GUARD => options.guard = true,
             "--help" => {
                 print!("{HELP}");
                 return Ok(None);
@@ -91,17 +105,24 @@ fn run(root: &Path, options: &Options) -> Result<()> {
         true => println!("{address}"),
         false => open(address),
     };
-    // The system releases it even if the application is killed.
-    let lock = File::create(root.join("lock"))?;
     let address_file = root.join("address");
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            show(&read_address(&address_file)?);
-            return Ok(());
+    let start = Instant::now();
+    let _lock = loop {
+        if let Some(lock) = lock(root)? {
+            break lock;
         }
-        Err(TryLockError::Error(error)) => return Err(error.into()),
-    }
+        // Without an address, the other run is starting or ending.
+        match fs::read_to_string(&address_file) {
+            Ok(address) if !address.is_empty() => {
+                show(&address);
+                return Ok(());
+            }
+            _ if start.elapsed() > HANDOVER => {
+                return Err(Error::new(Code::Busy, address_file.display()));
+            }
+            _ => thread::sleep(Duration::from_millis(100)),
+        }
+    };
     let _ = fs::remove_file(&address_file);
 
     let app = App::open(root)?;
@@ -118,36 +139,74 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     show(&address);
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
-    wait(&app, options.no_browser);
+    let guard = wait(&app, options.no_browser, root);
     let _ = fs::remove_file(&address_file);
-    Ok(())
+    let result = app.stop_labs();
+    if let Some(mut guard) = guard {
+        let _ = guard.write_all(GOODBYE);
+    }
+    result
 }
 
-/// Waits until the learner closes the application or all its pages.
-fn wait(app: &Arc<App>, without_pages: bool) {
+/// Keeps the folder for this run, unless another one has it. The system releases it even if the
+/// application is killed.
+fn lock(root: &Path) -> Result<Option<File>> {
+    let file = File::create(root.join("lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Starts a process that only waits. If this one is killed, it deletes what was halfway and saves the
+/// machines that are on.
+fn start_guard(root: &Path) -> Option<ChildStdin> {
+    let mut command = Command::new(env::current_exe().ok()?);
+    command
+        .args([GUARD, "--folder"])
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.spawn().ok()?.stdin.take()
+}
+
+fn guard(root: &Path) -> Result<()> {
+    let mut heard = Vec::new();
+    // It ends when the application ends, however that happens.
+    let _ = std::io::stdin().read_to_end(&mut heard);
+    if heard == GOODBYE {
+        return Ok(());
+    }
+    // If the learner has opened it again, the new run does it.
+    let Some(_lock) = lock(root)? else {
+        return Ok(());
+    };
+    let _ = fs::remove_file(root.join("address"));
+    App::open(root)?.stop_labs()
+}
+
+/// Waits until the learner closes the application or all its pages. Returns the guard, which only
+/// exists when there have been labs.
+fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> {
+    let mut guard = None;
     let mut last_seen = Instant::now();
     while !app.closing.load(Ordering::Relaxed) {
         thread::sleep(Duration::from_millis(200));
         if without_pages || app.is_busy() || app.events.are_listened() {
             last_seen = Instant::now();
         }
+        if guard.is_none() && app.has_labs() {
+            guard = start_guard(root);
+        }
         if last_seen.elapsed() > PATIENCE {
-            return;
+            return guard;
         }
     }
     // Time for the last answers to arrive.
     thread::sleep(Duration::from_millis(300));
-}
-
-/// Another run may be starting and has not written its address yet.
-fn read_address(file: &Path) -> Result<String> {
-    for _ in 0..50 {
-        match fs::read_to_string(file) {
-            Ok(address) if !address.is_empty() => return Ok(address),
-            _ => thread::sleep(Duration::from_millis(100)),
-        }
-    }
-    Err(Error::new(Code::Busy, file.display()))
+    guard
 }
 
 /// The address gives access to the application, so only its user can read it.

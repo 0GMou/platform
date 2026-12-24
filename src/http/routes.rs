@@ -13,7 +13,7 @@ use super::{Body, Request, Response};
 use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
-use crate::{activity, backup, install, practice, progress};
+use crate::{activity, backup, exercise, install, practice, progress};
 
 const COOKIE: &str = "session";
 const PAGE: &str = "index.html";
@@ -158,8 +158,35 @@ impl Server {
                 let content = app.content(key, language)?;
                 json!({ "id": practice::start(&app.store, &content, set)? })
             }
+            ("GET", ["certifications", key, "exercises", id]) => app.exercise(key, id, language)?,
+            ("POST", ["certifications", key, "exercises", id]) => {
+                let attempt = body()?["attempt"].as_i64();
+                done(app.open_exercise(key, id, language, attempt)?)
+            }
 
-            ("GET", ["attempts", id]) => practice::view(&app.store, number(id)?)?,
+            ("GET", ["labs"]) => app.labs()?,
+            ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
+            ("POST", ["labs", id, "power"]) => {
+                done(app.change_power(id, text(&body()?, "power")?)?)
+            }
+            ("POST", ["labs", id, "grade"]) => done(app.grade(id)?),
+            ("POST", ["labs", id, "points"]) => done(app.save_point(id, text(&body()?, "title")?)?),
+            ("POST", ["labs", id, "points", point]) => done(app.restore_point(id, point)?),
+            ("DELETE", ["labs", id, "points", point]) => done(app.remove_point(id, point)?),
+            ("DELETE", ["images", id]) => done(app.remove_image(id)?),
+            ("POST", ["cancel"]) => {
+                app.cancel(text(&body()?, "place")?);
+                done(())
+            }
+
+            ("GET", ["attempts", id]) => match exercise::is_one(&app.store, number(id)?)? {
+                true => exercise::view(&app.store, number(id)?)?,
+                false => practice::view(&app.store, number(id)?)?,
+            },
+            ("POST", ["attempts", id, "hint"]) => {
+                exercise::hint(&app.store, number(id)?)?;
+                exercise::view(&app.store, number(id)?)?
+            }
             ("POST", ["attempts", id, "answers"]) => {
                 let (id, body) = (number(id)?, body()?);
                 let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;

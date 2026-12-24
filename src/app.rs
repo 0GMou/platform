@@ -1,6 +1,6 @@
 //! Everything the application can do, for whoever serves the interface.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,17 +15,21 @@ use crate::catalog::index::{Compatibility, card_texts, compatibility, is_newer};
 use crate::catalog::{self, index::Entry, source};
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
+use crate::labs::provider::Provider;
+use crate::labs::{self, lab};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{Paths, now};
 use crate::store::Store;
-use crate::{backup, install, practice, progress};
+use crate::{backup, exercise, install, practice, progress};
 
 const DATA: &str = "data.sqlite";
-/// Settings with their initial values.
-const SETTINGS: [(&str, Value); 2] = [
+/// Settings with their initial values, as JSON.
+const SETTINGS: [(&str, &str); 3] = [
     // Null follows the browser.
-    ("language", Value::Null),
-    ("automatic-updates", Value::Bool(false)),
+    ("language", "null"),
+    ("automatic-updates", "false"),
+    // What to do with the machines that are on: `save` or `keep`.
+    ("labs-on-close", r#""save""#),
 ];
 
 pub struct App {
@@ -33,15 +37,28 @@ pub struct App {
     pub store: Arc<Store>,
     pub events: Arc<Events>,
     library: Library,
-    /// What is being changed now: a certification, or everything.
-    busy: Mutex<BTreeSet<String>>,
+    /// What is being changed now: a certification, a lab, or everything.
+    busy: Mutex<BTreeMap<String, Operation>>,
+    pub(crate) provider: Option<Arc<dyn Provider>>,
+    /// Only one image is prepared at a time.
+    pub(crate) importing: Mutex<()>,
+    /// What failed in each lab the last time.
+    pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
     pub closing: AtomicBool,
 }
 
 const EVERYTHING: &str = "";
 
+/// Something that is happening.
+#[derive(Default)]
+struct Operation {
+    cancelled: bool,
+    /// Name of the part of the work, and how much of it is done.
+    stage: Option<(String, Option<u64>)>,
+}
+
 /// Keeps something reserved while it exists.
-struct Reservation {
+pub(crate) struct Reservation {
     app: Arc<App>,
     what: String,
 }
@@ -55,6 +72,11 @@ impl Drop for Reservation {
 impl App {
     /// Opens the data and repairs what a previous run could have left halfway.
     pub fn open(root: &Path) -> Result<Arc<Self>> {
+        App::open_with(root, labs::default_provider())
+    }
+
+    /// The same with the machines in another environment.
+    pub fn open_with(root: &Path, provider: Option<Arc<dyn Provider>>) -> Result<Arc<Self>> {
         let paths = Paths::create(root)?;
         let store = Arc::new(open_store(&paths)?);
         let app = Arc::new(App {
@@ -63,6 +85,9 @@ impl App {
             events: Arc::default(),
             library: Library::default(),
             busy: Mutex::default(),
+            provider,
+            importing: Mutex::default(),
+            lab_problems: Mutex::default(),
             closing: AtomicBool::new(false),
         });
         activity::recover(&app.store)?;
@@ -75,6 +100,7 @@ impl App {
             app.store.set_setting("started", &json!(now()))?;
         }
         backup::save_daily(&app.store, &app.paths)?;
+        app.recover_labs()?;
         Ok(app)
     }
 
@@ -82,12 +108,78 @@ impl App {
         !self.busy.lock().unwrap().is_empty()
     }
 
-    fn reserve(self: &Arc<Self>, what: &str) -> Result<Reservation> {
+    pub(crate) fn provider(&self) -> Result<&dyn Provider> {
+        let provider = self.provider.as_deref();
+        provider.ok_or_else(|| Code::NoHypervisor.into())
+    }
+
+    /// Name of the environment of the labs in the standard.
+    fn environment(&self) -> Option<&'static str> {
+        self.provider.as_ref().map(|provider| provider.name())
+    }
+
+    pub(crate) fn is_reserved(&self, what: &str) -> bool {
+        self.busy.lock().unwrap().contains_key(what)
+    }
+
+    /// Asks an operation to stop as soon as it can.
+    pub fn cancel(&self, what: &str) {
+        if let Some(operation) = self.busy.lock().unwrap().get_mut(what) {
+            operation.cancelled = true;
+        }
+    }
+
+    pub(crate) fn cancel_all(&self) {
+        for operation in self.busy.lock().unwrap().values_mut() {
+            operation.cancelled = true;
+        }
+    }
+
+    pub(crate) fn check_cancelled(&self, what: &str) -> Result<()> {
+        match self.busy.lock().unwrap().get(what) {
+            Some(operation) if operation.cancelled => Err(Code::Cancelled.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn stage(&self, what: &str) -> Value {
+        let busy = self.busy.lock().unwrap();
+        let stage = busy
+            .get(what)
+            .and_then(|operation| operation.stage.as_ref());
+        json!(stage.map(|(name, percent)| json!({ "name": name, "percent": percent })))
+    }
+
+    pub(crate) fn set_stage(&self, what: &str, name: &str, percent: Option<u64>) {
+        let stage = Some((name.to_string(), percent));
+        match self.busy.lock().unwrap().get_mut(what) {
+            Some(operation) if operation.stage != stage => operation.stage = stage,
+            _ => return,
+        }
+        self.events
+            .send(&json!({ "type": "stage", "place": what, "name": name, "percent": percent }));
+    }
+
+    pub(crate) fn set_progress(&self, what: &str, percent: u64) {
+        let name = match self.busy.lock().unwrap().get(what) {
+            Some(Operation {
+                stage: Some((name, _)),
+                ..
+            }) => name.clone(),
+            _ => return,
+        };
+        self.set_stage(what, &name, Some(percent));
+    }
+
+    pub(crate) fn reserve(self: &Arc<Self>, what: &str) -> Result<Reservation> {
         let mut busy = self.busy.lock().unwrap();
-        let blocked = busy.contains(EVERYTHING) || (what == EVERYTHING && !busy.is_empty());
-        if blocked || !busy.insert(what.to_string()) {
+        let is_closing = self.closing.load(Ordering::Relaxed);
+        let blocked =
+            is_closing || busy.contains_key(EVERYTHING) || (what == EVERYTHING && !busy.is_empty());
+        if blocked || busy.contains_key(what) {
             return Err(Error::new(Code::Busy, what));
         }
+        busy.insert(what.to_string(), Operation::default());
         Ok(Reservation {
             app: self.clone(),
             what: what.to_string(),
@@ -95,7 +187,7 @@ impl App {
     }
 
     /// Runs an operation and leaves it in the record.
-    fn record(
+    pub(crate) fn record(
         self: &Arc<Self>,
         kind: &str,
         subject: &str,
@@ -114,10 +206,9 @@ impl App {
         let mut settings = json!({});
         for (name, initial) in &SETTINGS {
             let value = self.store.setting(name)?;
-            settings[*name] = if value.is_null() {
-                initial.clone()
-            } else {
-                value
+            settings[*name] = match value {
+                Value::Null => serde_json::from_str(initial)?,
+                value => value,
             };
         }
         Ok(settings)
@@ -128,6 +219,7 @@ impl App {
             let valid = match name.as_str() {
                 "language" => value.is_null() || languages().any(|language| value == language),
                 "automatic-updates" => value.is_boolean(),
+                "labs-on-close" => value == "save" || value == "keep",
                 _ => false,
             };
             if !valid {
@@ -178,7 +270,7 @@ impl App {
         card["update"] = json!(
             installed.is_some_and(|installed| is_newer(&entry.version, &installed.current.version))
         );
-        card["busy"] = json!(self.busy.lock().unwrap().contains(&entry.key));
+        card["busy"] = json!(self.is_reserved(&entry.key));
         card
     }
 
@@ -296,11 +388,11 @@ impl App {
                     "problem": error.code.name(),
                     "detail": error.detail,
                     "available": update.is_some(),
-                    "busy": self.busy.lock().unwrap().contains(&record.key),
+                    "busy": self.is_reserved(&record.key),
                 }));
             }
         };
-        let overview = progress::overview(&self.store, &content)?;
+        let overview = progress::overview(&self.store, &content, self.environment())?;
         let mut summary = json!({});
         for name in [
             "key",
@@ -323,18 +415,18 @@ impl App {
         let newer =
             |(_, entry): &(_, Entry)| is_newer(&entry.version, &content.installed.current.version);
         summary["update"] = json!(update.filter(newer).map(|(_, entry)| entry.version));
-        summary["busy"] = json!(self.busy.lock().unwrap().contains(&record.key));
+        summary["busy"] = json!(self.is_reserved(&record.key));
         Ok(summary)
     }
 
     pub fn certification(&self, key: &str, language: &str) -> Result<Value> {
         let content = self.content(key, language)?;
-        let mut overview = progress::overview(&self.store, &content)?;
+        let mut overview = progress::overview(&self.store, &content, self.environment())?;
         let available = catalog::find(&self.store, &self.paths, key).ok();
         let newer = available
             .filter(|(_, entry)| is_newer(&entry.version, &content.installed.current.version));
         overview["update"] = json!(newer.map(|(_, entry)| entry.version));
-        overview["busy"] = json!(self.busy.lock().unwrap().contains(key));
+        overview["busy"] = json!(self.is_reserved(key));
         Ok(overview)
     }
 
@@ -361,6 +453,10 @@ impl App {
 
     pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
         let _reservation = self.reserve(key)?;
+        let labs = lab::all(&self.paths)?;
+        if labs.iter().any(|lab| lab.certification == key) {
+            return Err(Error::new(Code::LabsExist, key));
+        }
         let record = library::record(&self.store, key)?;
         self.record("remove", &record.title, |_| {
             install::remove(&self.paths, key)?;
@@ -374,7 +470,9 @@ impl App {
     pub fn progress(&self, language: &str) -> Result<Value> {
         let mut items = Vec::new();
         for record in library::records(&self.store)? {
-            let attempts = practice::history(&self.store, &record.key)?;
+            let mut attempts = practice::history(&self.store, &record.key)?;
+            attempts.extend(exercise::history(&self.store, &record.key)?);
+            attempts.sort_by_key(|attempt| std::cmp::Reverse(attempt["id"].as_i64()));
             if !record.in_library && attempts.is_empty() {
                 continue;
             }

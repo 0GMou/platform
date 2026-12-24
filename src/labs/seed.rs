@@ -1,0 +1,200 @@
+//! What a new machine reads in its first start: its user, the way in for the learner and the program
+//! that answers the application.
+
+use serde_json::{Value, json};
+
+use super::lab::{Lab, Machine};
+use super::{ACCESS_PORT, AGENT_PORT, iso};
+use crate::embedded::BRAND;
+
+const AGENT: &str = include_str!("../../guest/agent.py");
+
+/// Keys of a lab, in the format of SSH.
+pub struct Keys {
+    /// The one with which the learner enters.
+    pub learner: String,
+    /// Private and public keys with which the machines prove which one they are.
+    pub machine: String,
+}
+
+/// The disc for `cloud-init`.
+pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys) -> Vec<u8> {
+    let declared = declared(lab, machine);
+    let user_data = format!("#cloud-config\n{}", user_data(declared, machine, keys));
+    let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
+    iso::build(
+        "cidata",
+        &[
+            ("user-data", user_data.as_bytes()),
+            ("meta-data", meta_data.to_string().as_bytes()),
+            ("network-config", networks(machine).to_string().as_bytes()),
+        ],
+    )
+}
+
+/// The machine as the certification describes it.
+pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
+    let machines = standard::certification::list(&lab.content["lab"]["machines"]);
+    let found = machines.iter().find(|known| known["id"] == machine.id);
+    found.unwrap_or(&Value::Null)
+}
+
+fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
+    let name = BRAND["identifier"].as_str().unwrap_or_default();
+    let folder = format!("/usr/local/lib/{name}");
+    let has_access = declared["learner-access"] != false;
+    let mut user = json!({
+        "name": machine.learner,
+        "gecos": machine.learner,
+        "shell": "/bin/bash",
+        "lock_passwd": true,
+    });
+    if has_access {
+        user["ssh_authorized_keys"] = json!([keys.learner]);
+    }
+    if declared["learner-admin"] != false {
+        user["sudo"] = json!("ALL=(ALL) NOPASSWD:ALL");
+    }
+    let file = |path: String, permissions: &str, content: String| json!({ "path": path, "permissions": permissions, "content": content });
+    let mut files = vec![
+        file(
+            format!("/etc/modules-load.d/{name}.conf"),
+            "0644",
+            "hv_sock\n".into(),
+        ),
+        file(format!("{folder}/agent.py"), "0644", AGENT.into()),
+        file(
+            format!("/etc/systemd/system/{name}-agent.service"),
+            "0644",
+            format!(
+                "[Service]\n\
+                 ExecStart=/usr/bin/python3 {folder}/agent.py {AGENT_PORT}\n\
+                 Restart=always\n\
+                 RestartSec=1\n\
+                 [Install]\n\
+                 WantedBy=multi-user.target\n"
+            ),
+        ),
+    ];
+    let mut units = vec![format!("{name}-agent.service")];
+    if has_access {
+        // Apart from the service of the machine, which can be part of an exercise.
+        let learner = &machine.learner;
+        files.extend([
+            file(format!("{folder}/host_key"), "0600", keys.machine.clone()),
+            file(
+                format!("{folder}/authorized_keys"),
+                "0644",
+                format!("{}\n", keys.learner),
+            ),
+            file(
+                format!("{folder}/sshd_config"),
+                "0644",
+                format!(
+                    "HostKey {folder}/host_key\n\
+                     AuthorizedKeysFile {folder}/authorized_keys\n\
+                     AllowUsers {learner}\n\
+                     PasswordAuthentication no\n\
+                     KbdInteractiveAuthentication no\n\
+                     UsePAM yes\n\
+                     PrintMotd no\n\
+                     AcceptEnv LANG LC_*\n\
+                     Subsystem sftp internal-sftp\n"
+                ),
+            ),
+            file(
+                format!("/etc/systemd/system/{name}-access.socket"),
+                "0644",
+                format!(
+                    "[Socket]\n\
+                     ListenStream=vsock::{ACCESS_PORT}\n\
+                     Accept=yes\n\
+                     [Install]\n\
+                     WantedBy=sockets.target\n"
+                ),
+            ),
+            file(
+                format!("/etc/systemd/system/{name}-access@.service"),
+                "0644",
+                format!(
+                    "[Service]\n\
+                     ExecStart=-/usr/sbin/sshd -i -f {folder}/sshd_config\n\
+                     StandardInput=socket\n\
+                     RuntimeDirectory=sshd\n\
+                     RuntimeDirectoryPreserve=yes\n\
+                     KillMode=process\n"
+                ),
+            ),
+        ]);
+        units.push(format!("{name}-access.socket"));
+    }
+    let enable: Vec<&str> = ["systemctl", "enable", "--now"]
+        .into_iter()
+        .chain(units.iter().map(String::as_str))
+        .collect();
+    json!({
+        "users": [user],
+        "ssh_pwauth": false,
+        "manage_etc_hosts": "localhost",
+        "package_update": false,
+        "write_files": files,
+        "runcmd": [
+            ["modprobe", "hv_sock"],
+            ["systemctl", "daemon-reload"],
+            enable,
+        ],
+    })
+}
+
+fn networks(machine: &Machine) -> Value {
+    if machine.cards.is_empty() {
+        return json!({ "config": "disabled" });
+    }
+    let cards = machine.cards.iter().enumerate().map(|(index, card)| {
+        let pairs: Vec<_> = card
+            .hardware
+            .as_bytes()
+            .chunks(2)
+            .map(String::from_utf8_lossy)
+            .collect();
+        let hardware = pairs.join(":").to_lowercase();
+        let settings = json!({
+            "match": { "macaddress": hardware },
+            "addresses": [card.address],
+            "dhcp4": false,
+            "dhcp6": false,
+            // The machine does not wait for it when it starts.
+            "optional": true,
+        });
+        (format!("card{index}"), settings)
+    });
+    json!({ "version": 2, "ethernets": Value::Object(cards.collect()) })
+}
+
+/// Settings with which the terminal of the learner enters each machine.
+pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
+    let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
+    let accessible = lab.machines.iter().filter(|machine| {
+        declared(lab, machine)["learner-access"] != false && machine.key.is_some()
+    });
+    let hosts = accessible.map(|machine| {
+        format!(
+            "Host {id}\n\
+             \x20 User {user}\n\
+             \x20 HostKeyAlias lab\n\
+             \x20 IdentityFile \"{key}\"\n\
+             \x20 IdentitiesOnly yes\n\
+             \x20 UserKnownHostsFile \"{known}\"\n\
+             \x20 StrictHostKeyChecking yes\n\
+             \x20 ServerAliveInterval 15\n\
+             \x20 LogLevel ERROR\n\
+             \x20 ProxyCommand {proxy}\n",
+            id = machine.id,
+            user = machine.learner,
+            key = path("learner"),
+            known = path("known_hosts"),
+            proxy = proxy(machine),
+        )
+    });
+    hosts.collect()
+}

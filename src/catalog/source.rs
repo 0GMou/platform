@@ -118,14 +118,29 @@ impl Source {
     }
 }
 
+/// Opens a large file. Whoever reads it decides how long to wait.
+pub fn stream(url: &str) -> Result<impl std::io::Read + use<>> {
+    let agent = agent_for(url);
+    let request = agent.get(url).config().timeout_global(None).build();
+    let describe = |code, error: ureq::Error| Error::new(code, format!("{url}: {error}"));
+    match request.call() {
+        Ok(response) => Ok(response.into_body().into_reader()),
+        Err(error @ ureq::Error::StatusCode(_)) => Err(describe(Code::Refused, error)),
+        Err(error) => Err(describe(Code::Offline, error)),
+    }
+}
+
+fn agent_for(url: &str) -> &'static Agent {
+    match url.starts_with("https://") {
+        true => &WEB,
+        false => &THIS_COMPUTER,
+    }
+}
+
 /// Downloads a file, or nothing if it does not exist.
 fn download(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
     let describe = |code, error: ureq::Error| Error::new(code, format!("{url}: {error}"));
-    let agent = match url.starts_with("https://") {
-        true => &*WEB,
-        false => &*THIS_COMPUTER,
-    };
-    let mut response = match agent.get(url).call() {
+    let mut response = match agent_for(url).get(url).call() {
         Ok(response) => response,
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(error @ ureq::Error::StatusCode(_)) => return Err(describe(Code::Refused, error)),

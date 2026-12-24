@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::error::{Code, Error, Result};
 
 /// Each step takes the data from one version to the next. Published steps never change.
-const MIGRATIONS: &[&str] = &[include_str!("1.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("1.sql"), include_str!("2.sql")];
 
 pub const VERSION: usize = MIGRATIONS.len();
 

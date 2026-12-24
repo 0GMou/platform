@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use crate::error::{Code, Error, Result};
+use crate::exercise;
+use crate::labs::support;
 use crate::library::{Content, in_block, sorted, version_state};
 use crate::markdown::{has_title, render};
 use crate::paths::now;
@@ -74,7 +76,12 @@ fn questions_passed(store: &Store, key: &str) -> Result<BTreeMap<String, Option<
 
 fn question_state(passed: &BTreeMap<String, Option<i64>>, set: &str, question: &Value) -> State {
     let current = question["revision"].as_i64().unwrap_or(1);
-    match passed.get(&question_name(set, question)) {
+    state(passed.get(&question_name(set, question)), current)
+}
+
+/// State of an item from the last revision passed, if it has ever been graded.
+fn state(passed: Option<&Option<i64>>, current: i64) -> State {
+    match passed {
         None => State::New,
         Some(None) => State::Failed,
         Some(Some(revision)) if *revision < current => State::Changed,
@@ -84,11 +91,12 @@ fn question_state(passed: &BTreeMap<String, Option<i64>>, set: &str, question: &
 
 /// A certification by blocks, with the state of each item. It has nothing about the modules that
 /// the certification does not use.
-pub fn overview(store: &Store, content: &Content) -> Result<Value> {
+pub fn overview(store: &Store, content: &Content, environment: Option<&str>) -> Result<Value> {
     let (key, resolved) = (&content.key, &content.resolved);
     let read = lessons_read(store, key)?;
     let passed = questions_passed(store, key)?;
     let open = open_attempts(store, key)?;
+    let exercises_passed = exercise::passed(store, key)?;
     let (mut all_done, mut all) = (0, 0);
     let blocks: Vec<Value> = list(&resolved["certification"]["blocks"])
         .iter()
@@ -130,7 +138,16 @@ pub fn overview(store: &Store, content: &Content) -> Result<Value> {
             let exercises: Vec<Value> = in_block(resolved, "exercises", id)
                 .into_iter()
                 .map(|(id, exercise)| {
-                    json!({ "id": id, "title": exercise["title"], "minutes": exercise["minutes"] })
+                    let revision = exercise["revision"].as_i64().unwrap_or(1);
+                    let state = state(exercises_passed.get(id), revision);
+                    count(state.is_done());
+                    json!({
+                        "id": id,
+                        "title": exercise["title"],
+                        "minutes": exercise["minutes"],
+                        "state": state.name(),
+                        "problems": support::problems(resolved, exercise, environment),
+                    })
                 })
                 .collect();
             all_done += done;

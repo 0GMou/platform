@@ -1,0 +1,53 @@
+//! Keys of a lab. They are made with the tools of SSH of the system, which also protect them as its
+//! own client demands.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use super::seed::Keys;
+use crate::error::{Code, Error, Result};
+
+/// Makes the keys of a lab in its folder: the learner's one, and that of its machines, which only
+/// leaves here its public part.
+pub fn create(folder: &Path) -> Result<Keys> {
+    let learner = make(&folder.join("learner"))?;
+    let host = folder.join("host");
+    let public = make(&host)?;
+    let machine = fs::read_to_string(&host)?;
+    fs::remove_file(&host)?;
+    fs::remove_file(host.with_extension("pub"))?;
+    fs::write(folder.join("known_hosts"), format!("lab {public}\n"))?;
+    Ok(Keys { learner, machine })
+}
+
+fn make(file: &Path) -> Result<String> {
+    let mut command = Command::new(program());
+    command
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "lab", "-f"])
+        .arg(file)
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        super::hyperv::WITHOUT_WINDOW,
+    );
+    let missing = |error: &dyn std::fmt::Display| Error::new(Code::NoAccessTool, error);
+    let output = command.output().map_err(|error| missing(&error))?;
+    if !output.status.success() {
+        return Err(missing(&String::from_utf8_lossy(&output.stderr)));
+    }
+    let public = fs::read_to_string(file.with_extension("pub"))?;
+    Ok(public.trim().to_string())
+}
+
+fn program() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let own = super::hyperv::system_program(r"OpenSSH\ssh-keygen.exe");
+        if own.is_file() {
+            return own;
+        }
+    }
+    "ssh-keygen".into()
+}

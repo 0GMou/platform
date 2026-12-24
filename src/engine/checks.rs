@@ -1,0 +1,300 @@
+//! Decides whether a machine is as an exercise asks. The machine only gives facts: what is asked to
+//! it is in `question`, and what they mean is in `judge`.
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::{Value, json};
+use standard::certification::{list, strings};
+use standard::text::Placeholder;
+
+use super::variables::fill_with;
+
+/// Something that is not as it should.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reason {
+    /// Property of the check, with the name it has in the standard.
+    pub property: String,
+    pub expected: String,
+    pub found: String,
+}
+
+/// Properties that are regular expressions.
+const EXPRESSIONS: [&str; 3] = ["matches", "output-matches", "arguments"];
+
+/// Puts the values in an exercise. In a regular expression they only match themselves.
+pub fn fill(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
+    let escaped = |placeholder: Placeholder| Some(regex::escape(&value(placeholder)?));
+    match content {
+        Value::Array(items) => items.iter_mut().for_each(|item| fill(item, value)),
+        Value::Object(entries) => {
+            for (name, item) in entries {
+                match EXPRESSIONS.contains(&name.as_str()) {
+                    true => fill_with(item, &escaped),
+                    false => fill(item, value),
+                }
+            }
+        }
+        other => fill_with(other, value),
+    }
+}
+
+/// What the machine is asked, or nothing if this version cannot check it.
+pub fn question(check: &Value) -> Option<Value> {
+    Some(match check["kind"].as_str()? {
+        "command" => json!({ "do": "run", "command": check["run"] }),
+        "script" => json!({ "do": "script" }),
+        "file" => {
+            let reads = check.get("contains").is_some() || check.get("matches").is_some();
+            json!({ "do": "file", "path": check["path"], "content": reads })
+        }
+        kind @ ("user" | "group" | "service") => json!({ "do": kind, "name": check["name"] }),
+        "port" if check.get("from").is_none() => {
+            let port = check["port"].as_u64();
+            let port = port.or_else(|| check["port"].as_str()?.parse().ok());
+            json!({ "do": "port", "port": port, "protocol": check["protocol"] })
+        }
+        _ => return None,
+    })
+}
+
+/// What is wrong in the answer of the machine. Nothing means that the check passes.
+pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
+    let mut reasons = Vec::new();
+    let mut expect = |property: &str, is_right: bool, found: &Value| {
+        if !is_right {
+            reasons.push(Reason {
+                property: property.to_string(),
+                expected: plain(&check[property]),
+                found: plain(found),
+            });
+        }
+    };
+    let declared = |name: &str| check.get(name).filter(|value| !value.is_null());
+    match check["kind"].as_str().unwrap_or_default() {
+        "command" => {
+            let output = facts["output"].as_str().unwrap_or_default();
+            expect(
+                "exit-code",
+                facts["code"] == check["exit-code"],
+                &facts["code"],
+            );
+            for name in ["output-equals", "output-contains", "output-matches"] {
+                if let Some(expected) = declared(name) {
+                    let expected = plain(expected);
+                    let is_right = match name {
+                        "output-equals" => output.trim() == expected.trim(),
+                        "output-contains" => output.contains(&expected),
+                        _ => matches(&expected, output),
+                    };
+                    expect(name, is_right, &json!(shorten(output.trim())));
+                }
+            }
+        }
+        "script" => {
+            if facts["code"] != 0 {
+                let said =
+                    ["output", "errors"].map(|name| facts[name].as_str().unwrap_or_default());
+                let said = said.concat();
+                reasons.push(Reason {
+                    property: "script".to_string(),
+                    expected: plain(&check["script"]),
+                    found: shorten(said.trim()),
+                });
+            }
+        }
+        "service" => {
+            let running = ["active", "reloading"].contains(&plain(&facts["running"]).as_str());
+            let starts = ["enabled", "enabled-runtime", "alias", "generated"];
+            let enabled = starts.contains(&plain(&facts["enabled"]).as_str());
+            for (name, value) in [("running", running), ("enabled", enabled)] {
+                if let Some(expected) = declared(name) {
+                    expect(name, *expected == value, &facts[name]);
+                }
+            }
+        }
+        "port" => expect("open", facts["open"] == check["open"], &facts["open"]),
+        "file" | "user" | "group" => {
+            let exists = facts["exists"] == true;
+            if check["exists"] == false || !exists {
+                expect(
+                    "exists",
+                    facts["exists"] == check["exists"],
+                    &facts["exists"],
+                );
+                return reasons;
+            }
+            // With these names, the fact is called as the property.
+            let same = [
+                "type", "owner", "group", "target", "uid", "gid", "home", "shell",
+            ];
+            for name in same {
+                if let Some(expected) = declared(name) {
+                    expect(name, plain(expected) == plain(&facts[name]), &facts[name]);
+                }
+            }
+            if let Some(expected) = declared("mode") {
+                let mode = |mode: &Value| plain(mode).trim_start_matches('0').to_string();
+                expect(
+                    "mode",
+                    mode(expected) == mode(&facts["mode"]),
+                    &facts["mode"],
+                );
+            }
+            if let Some(expected) = declared("groups") {
+                let has = |group: &str| strings(&facts["groups"]).any(|found| found == group);
+                let all = strings(expected).all(has);
+                expect("groups", all, &facts["groups"]);
+            }
+            let content = facts["content"].as_str().unwrap_or_default();
+            for name in ["contains", "matches"] {
+                if let Some(expected) = declared(name) {
+                    let expected = plain(expected);
+                    let is_right = match name {
+                        "contains" => content.contains(&expected),
+                        _ => matches(&expected, content),
+                    };
+                    expect(name, is_right, &json!(shorten(content.trim())));
+                }
+            }
+        }
+        _ => expect("kind", false, &Value::Null),
+    }
+    reasons
+}
+
+fn matches(expression: &str, text: &str) -> bool {
+    Regex::new(expression).is_ok_and(|expression| expression.is_match(text))
+}
+
+/// Enough to understand what has happened.
+fn shorten(text: &str) -> String {
+    const LIMIT: usize = 300;
+    let mut short: String = text.chars().take(LIMIT).collect();
+    if text.chars().nth(LIMIT).is_some() {
+        short.push('…');
+    }
+    short
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Array(_) => strings(value).collect::<Vec<_>>().join(", "),
+        other => other.to_string(),
+    }
+}
+
+/// Whether this version can check any part of an objective, and all of it.
+pub fn is_supported(objective: &Value) -> bool {
+    let checks = list(&objective["checks"]);
+    checks.iter().all(|check| question(check).is_some())
+}
+
+/// Points of an exercise and the most it could give. An objective without result does not count.
+pub fn score(exercise: &Value, results: &[Option<bool>]) -> (f64, f64) {
+    let objectives = list(&exercise["objectives"]).iter().zip(results);
+    let (mut points, mut maximum) = (0.0, 0.0);
+    for (objective, result) in objectives {
+        let Some(achieved) = result else { continue };
+        let worth = objective["points"].as_f64().unwrap_or(1.0);
+        maximum += worth;
+        points += if *achieved { worth } else { 0.0 };
+    }
+    if exercise["grading"] == "all-or-nothing" && points < maximum {
+        points = 0.0;
+    }
+    (points, maximum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wrong(check: Value, facts: Value) -> Vec<String> {
+        let reasons = judge(&check, &facts);
+        reasons.into_iter().map(|reason| reason.property).collect()
+    }
+
+    #[test]
+    fn a_file_is_compared_property_by_property() {
+        let facts = json!({
+            "exists": true, "type": "file", "mode": "640", "owner": "root", "group": "adm",
+            "content": "one\ntwo 2\n",
+        });
+        let check = |properties: Value| {
+            let mut check = json!({ "kind": "file", "path": "/x", "exists": true });
+            for (name, value) in properties.as_object().unwrap() {
+                check[name] = value.clone();
+            }
+            wrong(check, facts.clone())
+        };
+        let right = json!({ "type": "file", "mode": "0640", "owner": "root", "contains": "two", "matches": "(?m)^two \\d$" });
+        assert!(check(right).is_empty());
+        let all = json!({ "type": "directory", "mode": "600", "owner": "me", "contains": "six", "matches": "^two" });
+        assert_eq!(check(all), ["type", "owner", "mode", "contains", "matches"]);
+        assert_eq!(check(json!({ "exists": false })), ["exists"]);
+        let missing = json!({ "exists": false });
+        assert_eq!(
+            wrong(
+                json!({ "kind": "file", "exists": true, "mode": "600" }),
+                missing
+            ),
+            ["exists"]
+        );
+    }
+
+    #[test]
+    fn commands_users_services_and_ports() {
+        let command = json!({ "kind": "command", "exit-code": 0, "output-equals": "ext4" });
+        assert!(wrong(command.clone(), json!({ "code": 0, "output": "ext4\n" })).is_empty());
+        let failed = wrong(command, json!({ "code": null, "output": "" }));
+        assert_eq!(failed, ["exit-code", "output-equals"]);
+
+        let user = json!({ "exists": true, "uid": 2001, "groups": ["nora", "harbour"] });
+        let check = json!({ "kind": "user", "exists": true, "uid": "2001", "groups": ["harbour"] });
+        assert!(wrong(check, user.clone()).is_empty());
+        let check = json!({ "kind": "user", "exists": true, "uid": 1, "groups": ["other"] });
+        assert_eq!(wrong(check, user), ["uid", "groups"]);
+
+        let service = json!({ "running": "active", "enabled": "disabled" });
+        let check = json!({ "kind": "service", "running": true, "enabled": true });
+        assert_eq!(wrong(check, service.clone()), ["enabled"]);
+        assert!(wrong(json!({ "kind": "service", "enabled": false }), service).is_empty());
+
+        let port = json!({ "kind": "port", "port": "80", "protocol": "tcp", "open": false });
+        assert_eq!(question(&port).unwrap()["port"], 80);
+        assert_eq!(wrong(port, json!({ "open": true })), ["open"]);
+        assert!(question(&json!({ "kind": "procedure" })).is_none());
+    }
+
+    #[test]
+    fn a_value_in_an_expression_only_matches_itself() {
+        let mut exercise = json!({
+            "statement": "{{var.a}}",
+            "objectives": [{ "checks": [{ "kind": "file", "matches": "^{{var.a}}$", "path": "/{{var.a}}" }] }],
+        });
+        let value = |placeholder: Placeholder| match placeholder {
+            Placeholder::Variable("a") => Some("1.5 {{var.a}}".to_string()),
+            _ => None,
+        };
+        fill(&mut exercise, &value);
+        let check = &exercise["objectives"][0]["checks"][0];
+        assert_eq!(exercise["statement"], "1.5 {{var.a}}");
+        assert_eq!(check["path"], "/1.5 {{var.a}}");
+        let expression = check["matches"].as_str().unwrap();
+        assert!(matches(expression, "1.5 {{var.a}}") && !matches(expression, "1x5 {{var.a}}"));
+        assert_eq!(check.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_cannot_be_checked_does_not_count() {
+        let mut exercise =
+            json!({ "objectives": [{ "points": 2 }, { "points": 1 }, { "points": 5 }] });
+        let results = [Some(true), Some(false), None];
+        assert_eq!(score(&exercise, &results), (2.0, 3.0));
+        exercise["grading"] = json!("all-or-nothing");
+        assert_eq!(score(&exercise, &results), (0.0, 3.0));
+        assert_eq!(score(&exercise, &[Some(true); 3]), (8.0, 8.0));
+    }
+}

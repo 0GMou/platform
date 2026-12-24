@@ -44,6 +44,22 @@ codes! {
     MissingContent "missing-content" 409
     NoPreviousVersion "no-previous-version" 409
     ImpossibleValues "impossible-values" 409
+    // Labs.
+    InvalidImage "invalid-image" 409
+    NoHypervisor "no-hypervisor" 409
+    NoPermission "no-permission" 409
+    NoAccessTool "no-access-tool" 409
+    Hypervisor "hypervisor" 502
+    NoAnswer "no-answer" 502
+    MissingMachine "missing-machine" 409
+    NotSupported "not-supported" 409
+    NotEnoughMemory "not-enough-memory" 409
+    NotEnoughProcessors "not-enough-processors" 409
+    NotEnoughDisk "not-enough-disk" 409
+    StepFailed "step-failed" 409
+    OtherVersion "other-version" 409
+    LabsExist "labs-exist" 409
+    Cancelled "cancelled" 409
     // Backups.
     InvalidBackup "invalid-backup" 400
     NewerData "newer-data" 409

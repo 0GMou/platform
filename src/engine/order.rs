@@ -1,0 +1,108 @@
+//! What has to happen in a scenario before an exercise, from what the exercises declare.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use standard::certification::strings;
+
+use crate::error::{Code, Error, Result};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The scenario has gone past this exercise, and has to be made again with the same values.
+    pub again: bool,
+    /// Exercises to apply before, in order.
+    pub apply: Vec<String>,
+}
+
+/// `exercises` are those of the scenario, by id, and `done` those whose result is in place.
+pub fn plan(exercises: &Value, done: &[String], target: &str) -> Result<Plan> {
+    let mut needed = BTreeSet::new();
+    let mut pending: Vec<&str> = strings(&exercises[target]["requires"]).collect();
+    while let Some(id) = pending.pop() {
+        if needed.insert(id) {
+            pending.extend(strings(&exercises[id]["requires"]));
+        }
+    }
+    let is_done = |id: &str| done.iter().any(|done| done == id);
+    let undone = |id: &str| {
+        let destroyers = done.iter().map(String::as_str);
+        destroyers
+            .filter(|other| *other != id && !needed.contains(other))
+            .any(|other| strings(&exercises[other]["undoes"]).any(|undone| undone == id))
+    };
+    let again = is_done(target) || undone(target) || needed.iter().any(|id| undone(id));
+    let mut left: Vec<&str> = needed.iter().copied().collect();
+    left.retain(|id| again || !is_done(id));
+    let mut apply = Vec::new();
+    while !left.is_empty() {
+        let first = left.iter().position(|id| {
+            let mut others = left.iter().filter(|other| *other != id);
+            !others.any(|other| goes_before(exercises, other, id))
+        });
+        // The standard guarantees that there is an order.
+        let first = first.ok_or_else(|| Error::new(Code::InvalidCertification, target))?;
+        apply.push(left.remove(first).to_string());
+    }
+    Ok(Plan { again, apply })
+}
+
+/// Whether one exercise has to happen before another: the other requires it, or destroys something
+/// that it needs or is.
+fn goes_before(exercises: &Value, one: &str, other: &str) -> bool {
+    let requires =
+        |id: &str, wanted: &str| strings(&exercises[id]["requires"]).any(|r| r == wanted);
+    requires(other, one)
+        || strings(&exercises[other]["undoes"]).any(|undone| undone == one || requires(one, undone))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn exercises() -> Value {
+        json!({
+            "group": { "requires": [], "undoes": [] },
+            "user": { "requires": ["group"], "undoes": [] },
+            "share": { "requires": ["user"], "undoes": [] },
+            "delete": { "requires": ["user"], "undoes": ["user"] },
+            "after": { "requires": ["delete", "share"], "undoes": [] },
+        })
+    }
+
+    fn planned(done: &[&str], target: &str) -> (bool, Vec<String>) {
+        let done: Vec<String> = done.iter().map(|id| id.to_string()).collect();
+        let plan = plan(&exercises(), &done, target).unwrap();
+        (plan.again, plan.apply)
+    }
+
+    fn applied(again: bool, apply: &[&str]) -> (bool, Vec<String>) {
+        (again, apply.iter().map(|id| id.to_string()).collect())
+    }
+
+    #[test]
+    fn what_is_missing_is_applied_in_order() {
+        assert_eq!(planned(&[], "group"), applied(false, &[]));
+        assert_eq!(planned(&[], "share"), applied(false, &["group", "user"]));
+        assert_eq!(planned(&["group"], "share"), applied(false, &["user"]));
+        assert_eq!(
+            planned(&[], "after"),
+            applied(false, &["group", "user", "share", "delete"])
+        );
+    }
+
+    #[test]
+    fn going_back_makes_the_scenario_again() {
+        let done = ["group", "user", "delete"];
+        assert_eq!(planned(&done, "share"), applied(true, &["group", "user"]));
+        assert_eq!(planned(&done, "user"), applied(true, &["group"]));
+        assert_eq!(planned(&["group"], "group"), applied(true, &[]));
+        // What was destroyed on the way to the exercise is not a step back.
+        assert_eq!(
+            planned(&["group", "user", "share", "delete"], "after"),
+            applied(false, &[])
+        );
+    }
+}

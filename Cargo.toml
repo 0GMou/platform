@@ -1,6 +1,6 @@
 [package]
 name = "platform"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Local platform for hands-on learning"
@@ -9,16 +9,24 @@ repository = "https://github.com/0GMou/platform"
 publish = false
 
 [dependencies]
+flate2 = "1.1"
 getrandom = "0.4"
 httparse = "1.10"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 standard = { git = "https://github.com/0GMou/standard", rev = "b3cbc79e72b303f12b4aba33b7cb71f8922ac5d8" }
+tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
 
 [profile.release]
 strip = true

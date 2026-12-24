@@ -1,0 +1,230 @@
+//! The record of each lab. Everything a lab takes from the computer is written here before it is
+//! made, so whatever happens later there is a list of what to delete.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use standard::certification::{list, strings};
+use standard::text::Placeholder;
+
+use crate::embedded::BRAND;
+use crate::engine::variables::Values;
+use crate::error::Result;
+use crate::paths::{Paths, write_whole};
+
+const RECORD: &str = "lab.json";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Lab {
+    pub id: String,
+    /// Key, title and version of the certification from which it was made.
+    pub certification: String,
+    pub title: String,
+    pub version: String,
+    pub language: String,
+    pub scenario: String,
+    /// Copy of its scenario, its lab and their exercises. A later version of the certification does
+    /// not change a lab that already exists.
+    pub content: Value,
+    /// Values of each group of variables.
+    pub values: BTreeMap<String, Values>,
+    pub created: i64,
+    /// Without this, it stopped halfway and has to be deleted.
+    pub complete: bool,
+    pub machines: Vec<Machine>,
+    pub networks: Vec<Network>,
+    /// Exercises whose result is in place.
+    pub done: Vec<String>,
+    pub current: Option<Current>,
+    pub points: Vec<Point>,
+    /// Point to which it has to go back, because a preparation has not ended.
+    pub unsettled: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Machine {
+    /// Identifier in the certification.
+    pub id: String,
+    /// Name in the environment, which nothing else has.
+    pub name: String,
+    /// Identifier in the environment, known when it exists.
+    pub key: Option<String>,
+    pub learner: String,
+    pub memory_mib: u64,
+    pub processors: u64,
+    pub cards: Vec<Card>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Card {
+    pub network: String,
+    pub hardware: String,
+    /// With the size of its network, as `10.20.30.5/24`.
+    pub address: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Network {
+    pub id: String,
+    pub name: String,
+}
+
+/// The exercise that is being done.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Current {
+    pub exercise: String,
+    pub attempt: i64,
+    /// Point just before its preparation.
+    pub start: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Point {
+    pub id: String,
+    /// Those of the application have no title.
+    pub title: Option<String>,
+    pub created: i64,
+    pub done: Vec<String>,
+    pub current: Option<Current>,
+}
+
+/// Start of the name of everything the application makes outside its folder.
+pub fn mark() -> String {
+    format!("{}-", BRAND["identifier"].as_str().unwrap_or_default())
+}
+
+impl Lab {
+    pub fn folder(&self, paths: &Paths) -> PathBuf {
+        paths.labs.join(&self.id)
+    }
+
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        let folder = self.folder(paths);
+        fs::create_dir_all(&folder)?;
+        let content = serde_json::to_vec_pretty(self)?;
+        Ok(write_whole(&folder.join(RECORD), &content)?)
+    }
+
+    /// Leaves out the record, which is the last thing to delete.
+    pub fn remove_files(&self, paths: &Paths) -> Result<()> {
+        let folder = self.folder(paths);
+        for entry in fs::read_dir(&folder)?.flatten() {
+            if entry.file_name() == RECORD {
+                continue;
+            }
+            match entry.file_type()?.is_dir() {
+                true => crate::paths::remove_folder(&entry.path())?,
+                false => crate::paths::patiently(|| fs::remove_file(entry.path()))?,
+            }
+        }
+        Ok(crate::paths::remove_folder(&folder)?)
+    }
+
+    pub fn exercise(&self, id: &str) -> &Value {
+        &self.content["exercises"][id]
+    }
+
+    /// Name of the reservation of its scenario. There is only one lab for each scenario.
+    pub fn place(&self) -> String {
+        place(&self.certification, &self.scenario)
+    }
+
+    /// Values of some groups together.
+    pub fn values_of<'a>(&self, groups: impl Iterator<Item = &'a str>) -> Values {
+        let groups = groups.filter_map(|group| self.values.get(group));
+        groups.flat_map(Values::clone).collect()
+    }
+
+    /// Values that an exercise can use, or those of the scenario.
+    pub fn values_for(&self, exercise: Option<&str>) -> Values {
+        let own = exercise.map_or(&Value::Null, |id| &self.exercise(id)["variables"]);
+        let shared = ["lab", "scenario"].map(|name| strings(&self.content[name]["variables"]));
+        self.values_of(shared.into_iter().flatten().chain(strings(own)))
+    }
+
+    pub fn address(&self, machine: &str) -> Option<String> {
+        let machine = self.machines.iter().find(|known| known.id == machine)?;
+        let address = &machine.cards.first()?.address;
+        address.split('/').next().map(str::to_string)
+    }
+
+    /// Finds the value of what is written between braces.
+    pub fn lookup(&self, values: &Values) -> impl Fn(Placeholder) -> Option<String> {
+        move |placeholder| match placeholder {
+            Placeholder::Variable(name) => values.get(name).cloned(),
+            Placeholder::MachineAddress(id) => self.address(id),
+            _ => None,
+        }
+    }
+
+    /// Forgets the points of the application that nothing uses. Returns which ones.
+    pub fn drop_points(&mut self) -> Vec<String> {
+        let mut used: Vec<String> = self.unsettled.iter().cloned().collect();
+        let named = self.points.iter().filter(|point| point.title.is_some());
+        let currents = named.map(|point| &point.current).chain([&self.current]);
+        used.extend(currents.flatten().map(|current| current.start.clone()));
+        let is_used = |point: &Point| point.title.is_some() || used.contains(&point.id);
+        let unused = self.points.iter().filter(|point| !is_used(point));
+        let unused = unused.map(|point| point.id.clone()).collect();
+        self.points.retain(is_used);
+        unused
+    }
+}
+
+pub fn place(certification: &str, scenario: &str) -> String {
+    format!("lab/{certification}/{scenario}")
+}
+
+/// Every lab with a record, from oldest to newest.
+pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let records = entries.filter_map(|entry| fs::read(entry.path().join(RECORD)).ok());
+    let labs = records.filter_map(|record| serde_json::from_slice::<Lab>(&record).ok());
+    let mut labs: Vec<Lab> = labs.collect();
+    labs.sort_by_key(|lab| lab.created);
+    Ok(labs)
+}
+
+/// Folders without a record. It is written first and deleted last, so they only have files.
+pub fn sweep(paths: &Paths) -> Result<()> {
+    for entry in fs::read_dir(&paths.labs)?.flatten() {
+        if !entry.path().join(RECORD).exists() {
+            let _ = crate::paths::remove_folder(&entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// Memory, processors and disk that a machine cannot go without.
+pub struct Minimum {
+    pub memory_mib: u64,
+    pub processors: u64,
+    pub disk_mib: u64,
+}
+
+pub fn minimum(lab: &Value) -> Minimum {
+    let machines = list(&lab["machines"]).iter();
+    let zero = Minimum {
+        memory_mib: 0,
+        processors: 0,
+        disk_mib: 0,
+    };
+    machines.fold(zero, |total, machine| {
+        let number = |value: &Value| value.as_u64().unwrap_or(0);
+        let extra = list(&machine["extra-disks"]).iter();
+        let extra: u64 = extra.map(|disk| number(&disk["size-gib"])).sum();
+        let memory = number(&machine["memory-mib"]["minimum"]);
+        Minimum {
+            memory_mib: total.memory_mib + memory,
+            // Machines share the processors, so the one that needs the most decides.
+            processors: total.processors.max(number(&machine["cpus"]["minimum"])),
+            // Saving a machine writes its memory.
+            disk_mib: total.disk_mib + (number(&machine["disk-gib"]) + extra) * 1024 + memory,
+        }
+    })
+}

@@ -16,17 +16,25 @@ pub struct Paths {
     pub certifications: PathBuf,
     /// Downloads that are not complete yet.
     pub staging: PathBuf,
+    /// Labs that exist, each one with its machines.
+    pub labs: PathBuf,
+    /// Systems from which the machines are made.
+    pub images: PathBuf,
     /// Copies of the catalogs. Everything here can be downloaded again.
     pub cache: PathBuf,
 }
 
 impl Paths {
     pub fn create(root: &Path) -> io::Result<Self> {
+        // Other programs receive these paths, and compare them.
+        let root = std::path::absolute(root)?;
         let paths = Paths {
             data: root.join("data"),
             backups: root.join("backups"),
             certifications: root.join("certifications"),
             staging: root.join("staging"),
+            labs: root.join("labs"),
+            images: root.join("images"),
             cache: root.join("cache"),
         };
         for folder in [
@@ -34,6 +42,8 @@ impl Paths {
             &paths.backups,
             &paths.certifications,
             &paths.staging,
+            &paths.labs,
+            &paths.images,
             &paths.cache,
         ] {
             fs::create_dir_all(folder)?;

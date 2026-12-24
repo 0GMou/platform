@@ -1,0 +1,204 @@
+//! Talks with the program that each machine has inside, and runs the steps of the certification.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use standard::text::Placeholder;
+
+use super::lab::{Lab, Machine};
+use super::provider::Provider;
+use super::{AGENT_PORT, Work};
+use crate::engine::variables::{Values, fill_with};
+use crate::error::{Code, Error, Result};
+
+/// Extra time to answer, apart from what each order takes.
+const PATIENCE: Duration = Duration::from_secs(30);
+const START_LIMIT: Duration = Duration::from_secs(300);
+const PAUSE: Duration = Duration::from_millis(500);
+
+pub struct Guest<'a> {
+    provider: &'a dyn Provider,
+    lab: &'a Lab,
+    machine: &'a Machine,
+    folder: &'a Path,
+}
+
+impl<'a> Guest<'a> {
+    /// `folder` is that of the lab, with the files of the certification.
+    pub fn new(
+        provider: &'a dyn Provider,
+        lab: &'a Lab,
+        machine: &'a Machine,
+        folder: &'a Path,
+    ) -> Self {
+        Guest {
+            provider,
+            lab,
+            machine,
+            folder,
+        }
+    }
+
+    pub fn ask(&self, request: &Value, content: &[u8]) -> Result<Value> {
+        let silent = |detail: &dyn std::fmt::Display| {
+            Error::new(Code::NoAnswer, format!("{}: {detail}", self.machine.id))
+        };
+        let mut request = request.clone();
+        request["size"] = json!(content.len());
+        let limit = Duration::from_secs(request["timeout"].as_u64().unwrap_or(0));
+        let key = self.machine.key.as_deref().unwrap_or_default();
+        let mut stream = self.provider.connect(key, AGENT_PORT, limit + PATIENCE)?;
+        let message = [request.to_string().as_bytes(), b"\n", content].concat();
+        let sent = stream.write_all(&message).and_then(|()| stream.flush());
+        sent.map_err(|error| silent(&error))?;
+        let mut answer = String::new();
+        let read = BufReader::new(stream).read_line(&mut answer);
+        read.map_err(|error| silent(&error))?;
+        let answer: Value = serde_json::from_str(&answer).map_err(|error| silent(&error))?;
+        match answer["error"].as_str() {
+            Some(error) => Err(Error::new(
+                Code::StepFailed,
+                format!("{}: {error}", self.machine.id),
+            )),
+            None => Ok(answer),
+        }
+    }
+
+    /// Identifier of the current start, which changes every time the machine starts.
+    pub fn boot(&self) -> Result<String> {
+        let answer = self.ask(&json!({ "do": "hello" }), &[])?;
+        Ok(answer["boot"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// Waits until it answers, in a different start from the one given.
+    pub fn wait(&self, work: &Work, previous: Option<&str>) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            work.check()?;
+            match self.boot() {
+                Ok(boot) if previous != Some(&boot) => return Ok(()),
+                Err(error) if start.elapsed() > START_LIMIT => return Err(error),
+                Ok(_) if start.elapsed() > START_LIMIT => {
+                    let detail = format!("{}: it does not restart", self.machine.id);
+                    return Err(Error::new(Code::NoAnswer, detail));
+                }
+                _ => thread::sleep(PAUSE),
+            }
+        }
+    }
+
+    pub fn restart(&self, work: &Work) -> Result<()> {
+        let boot = self.boot()?;
+        self.launch("systemctl reboot")?;
+        self.wait(work, Some(&boot))
+    }
+
+    /// Runs something that leaves the machine without time to answer.
+    pub fn launch(&self, command: &str) -> Result<()> {
+        let command = format!("(sleep 0.5; {command}) > /dev/null 2>&1 &");
+        self.ask(
+            &json!({ "do": "run", "command": command, "timeout": 10 }),
+            &[],
+        )
+        .map(drop)
+    }
+
+    /// Waits until the first configuration has ended, and prevents it from happening again.
+    pub fn settle(&self) -> Result<()> {
+        let command = "cloud-init status --wait --long; code=$?; \
+                       touch /etc/cloud/cloud-init.disabled; [ $code -ne 1 ]";
+        let facts = self.ask(
+            &json!({ "do": "run", "command": command, "timeout": 300 }),
+            &[],
+        )?;
+        self.expect_success("cloud-init", &facts)
+    }
+
+    fn expect_success(&self, what: &str, facts: &Value) -> Result<()> {
+        if facts["code"] == 0 {
+            return Ok(());
+        }
+        let text = |name: &str| facts[name].as_str().unwrap_or_default().trim().to_string();
+        let code = match facts["code"].as_i64() {
+            Some(code) => format!("exit code {code}"),
+            None => "out of time".to_string(),
+        };
+        let detail = format!(
+            "{}: {what}: {code}\n{}\n{}",
+            self.machine.id,
+            text("output"),
+            text("errors")
+        );
+        Err(Error::new(Code::StepFailed, detail.trim()))
+    }
+
+    /// Runs a step of the certification. `step` still has its variables.
+    pub fn step(&self, step: &Value, values: &Values) -> Result<()> {
+        let mut filled = step.clone();
+        fill_with(&mut filled, &self.lab.lookup(values));
+        let text = |name: &str| filled[name].as_str().unwrap_or_default();
+        if !filled["file"].is_null() {
+            let mut content = self.material(text("file"))?;
+            if filled["substitute"] == true {
+                let mut written = String::from_utf8(content)
+                    .map(Value::String)
+                    .map_err(|error| Error::new(Code::StepFailed, error))?;
+                fill_with(&mut written, &self.lab.lookup(values));
+                content = written.as_str().unwrap_or_default().into();
+            }
+            let request = json!({ "do": "write", "path": filled["to"], "mode": filled["mode"], "owner": filled["owner"] });
+            return self.ask(&request, &content).map(drop);
+        }
+        let facts = self.run(&filled, values)?;
+        let what = if filled["run"].is_null() {
+            "script"
+        } else {
+            "run"
+        };
+        self.expect_success(text(what), &facts)
+    }
+
+    /// Runs the command or the script of a step or a check, already filled, and returns what happened.
+    pub fn run(&self, action: &Value, values: &Values) -> Result<Value> {
+        let mut request = json!({
+            "do": "run",
+            "command": action["run"],
+            "timeout": action["timeout-seconds"].as_u64().unwrap_or(60),
+        });
+        if action["as-learner"] == true {
+            request["user"] = json!(self.machine.learner);
+        }
+        let Some(script) = action["script"].as_str() else {
+            return self.ask(&request, &[]);
+        };
+        request["do"] = json!("script");
+        let mut environment = json!({});
+        for (name, value) in values {
+            environment[variable("var", name)] = json!(value);
+        }
+        for (name, value) in action["parameters"].as_object().into_iter().flatten() {
+            let text = value.as_str().map_or(value.to_string(), str::to_string);
+            environment[variable("param", name)] = json!(text);
+        }
+        for machine in &self.lab.machines {
+            let address = self.lab.lookup(values)(Placeholder::MachineAddress(&machine.id));
+            if let Some(address) = address {
+                let name = format!("{}-address", machine.id);
+                environment[variable("machine", &name)] = json!(address);
+            }
+        }
+        request["environment"] = environment;
+        self.ask(&request, &self.material(script)?)
+    }
+
+    fn material(&self, path: &str) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.folder.join(path))?)
+    }
+}
+
+fn variable(scope: &str, name: &str) -> String {
+    format!("{scope}_{name}").to_uppercase().replace('-', "_")
+}

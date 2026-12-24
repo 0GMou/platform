@@ -1,0 +1,250 @@
+//! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, and the
+//! conversations with the machines go through its internal channel.
+
+mod socket;
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+use std::{env, thread};
+
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::provider::{Capacity, Inventory, NewMachine, Provider, Stream};
+use crate::error::{Code, Error, Result};
+
+const SCRIPT: &str = include_str!("worker.ps1");
+pub const WITHOUT_WINDOW: u32 = 0x0800_0000;
+/// A machine that is starting does not refuse the connection: it says nothing.
+const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(120);
+/// Converting a large image reads and writes it whole.
+const PATIENCE_WITH_IMAGES: Duration = Duration::from_secs(3600);
+
+#[derive(Default)]
+pub struct HyperV {
+    worker: Mutex<Option<Worker>>,
+}
+
+struct Worker {
+    process: Child,
+    orders: ChildStdin,
+    answers: Receiver<String>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+pub fn system_program(path: &str) -> PathBuf {
+    let system = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    Path::new(&system).join("System32").join(path)
+}
+
+impl Worker {
+    fn start() -> Result<Self> {
+        let mut process = Command::new(system_program(r"WindowsPowerShell\v1.0\powershell.exe"))
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                SCRIPT,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(WITHOUT_WINDOW)
+            .spawn()
+            .map_err(|error| Error::new(Code::NoHypervisor, error))?;
+        let orders = process.stdin.take().expect("it is piped");
+        let output = BufReader::new(process.stdout.take().expect("it is piped"));
+        let (sender, answers) = channel();
+        thread::spawn(move || {
+            for line in output.lines().map_while(std::io::Result::ok) {
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Worker {
+            process,
+            orders,
+            answers,
+        })
+    }
+
+    fn ask(&mut self, order: &Value, wait: Duration) -> Option<Value> {
+        // Only ASCII, so that the code page of the console does not matter.
+        let mut line = String::new();
+        for unit in order.to_string().encode_utf16() {
+            match u8::try_from(unit) {
+                Ok(byte) if byte.is_ascii() => line.push(char::from(byte)),
+                _ => line.push_str(&format!("\\u{unit:04x}")),
+            }
+        }
+        line.push('\n');
+        self.orders.write_all(line.as_bytes()).ok()?;
+        serde_json::from_str(&self.answers.recv_timeout(wait).ok()?).ok()
+    }
+}
+
+impl HyperV {
+    fn ask(&self, name: &str, mut order: Value, wait: Duration) -> Result<Value> {
+        order["do"] = json!(name);
+        let mut worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        if worker.is_none() {
+            *worker = Some(Worker::start()?);
+        }
+        let answer = worker.as_mut().and_then(|worker| worker.ask(&order, wait));
+        let Some(mut answer) = answer else {
+            // It does not answer or has ended. The next order starts another one.
+            *worker = None;
+            return Err(Error::new(Code::Hypervisor, format!("{name}: no answer")));
+        };
+        match answer["error"].as_str() {
+            Some(error) => Err(Error::new(Code::Hypervisor, format!("{name}: {error}"))),
+            None => Ok(answer["result"].take()),
+        }
+    }
+
+    fn tell(&self, name: &str, order: Value) -> Result<()> {
+        self.ask(name, order, PATIENCE).map(drop)
+    }
+
+    fn read<T: DeserializeOwned>(&self, name: &str, order: Value) -> Result<T> {
+        let answer = self.ask(name, order, PATIENCE)?;
+        let wrong = |error| Error::new(Code::Hypervisor, format!("{name}: {error}"));
+        serde_json::from_value(answer).map_err(wrong)
+    }
+}
+
+impl Provider for HyperV {
+    fn name(&self) -> &'static str {
+        "hyper-v"
+    }
+
+    fn check(&self) -> Result<()> {
+        let state = self.ask("check", json!({}), PATIENCE)?;
+        if state["installed"] != true || state["running"] != true {
+            return Err(Error::new(Code::NoHypervisor, &state));
+        }
+        if state["allowed"] != true {
+            return Err(Error::new(Code::NoPermission, &state));
+        }
+        Ok(())
+    }
+
+    fn capacity(&self, folder: &Path) -> Result<Capacity> {
+        self.read("capacity", json!({ "folder": folder }))
+    }
+
+    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf> {
+        let target = target.with_extension("vhdx");
+        let order = json!({ "disk": disk, "target": target });
+        let imported = self.ask("import", order, PATIENCE_WITH_IMAGES);
+        imported.map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
+        Ok(target)
+    }
+
+    fn create_network(&self, name: &str) -> Result<()> {
+        self.tell("create-network", json!({ "name": name }))
+    }
+
+    fn create_machine(&self, machine: &NewMachine) -> Result<String> {
+        self.read(
+            "create-machine",
+            json!({
+                "name": machine.name,
+                "folder": machine.folder,
+                "base": machine.base,
+                "seed": machine.seed,
+                "memory_mib": machine.memory_mib,
+                "processors": machine.processors,
+                "disk_gib": machine.disk_gib,
+                "extra_disks_gib": machine.extra_disks_gib,
+                "cards": machine.cards,
+                "nested": machine.nested,
+            }),
+        )
+    }
+
+    fn list(&self, prefix: &str) -> Result<Inventory> {
+        // Listing fails when something is deleted at the same time. It does not mean that there is
+        // nothing.
+        let mut tries = 0;
+        loop {
+            match self.read("list", json!({ "prefix": prefix })) {
+                Err(_) if tries < 10 => tries += 1,
+                result => return result,
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn start(&self, machine: &str) -> Result<()> {
+        self.tell("start", json!({ "name": machine }))
+    }
+
+    fn save(&self, machine: &str) -> Result<()> {
+        self.tell("save", json!({ "name": machine }))
+    }
+
+    fn cut_power(&self, machine: &str) -> Result<()> {
+        self.tell("cut-power", json!({ "name": machine }))
+    }
+
+    fn eject(&self, machine: &str) -> Result<()> {
+        self.tell("eject", json!({ "name": machine }))
+    }
+
+    fn add_point(&self, machine: &str, point: &str) -> Result<()> {
+        self.tell("add-point", json!({ "name": machine, "point": point }))
+    }
+
+    fn restore_point(&self, machine: &str, point: &str) -> Result<()> {
+        self.tell("restore-point", json!({ "name": machine, "point": point }))
+    }
+
+    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
+        self.tell("remove-point", json!({ "name": machine, "point": point }))
+    }
+
+    fn remove_machine(&self, machine: &str, folder: &Path) -> Result<()> {
+        self.tell(
+            "remove-machine",
+            json!({ "name": machine, "folder": folder }),
+        )
+    }
+
+    fn remove_network(&self, name: &str) -> Result<()> {
+        self.tell("remove-network", json!({ "name": name }))
+    }
+
+    fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
+        let stream = socket::connect(id, port, PATIENCE_TO_CONNECT)
+            .and_then(|stream| {
+                stream.set_read_timeout(Some(wait))?;
+                stream.set_write_timeout(Some(wait))?;
+                Ok(stream)
+            })
+            .map_err(|error| Error::new(Code::NoAnswer, error))?;
+        Ok(Box::new(stream))
+    }
+
+    fn proxy(&self, machine: &str, port: u32) -> String {
+        let program = system_program("hvc.exe");
+        format!("{} nc -t vsock {machine} {port}", program.display())
+    }
+}
