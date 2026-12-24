@@ -267,7 +267,11 @@ impl Provider for HyperV {
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
-        let program = system_program("hvc.exe");
-        format!("{} nc -t vsock {machine} {port}", program.display())
+        // The terminal of Git gives it to its own shell, which takes each "\" out.
+        let program = system_program("hvc.exe").display().to_string();
+        format!(
+            "\"{}\" nc -t vsock {machine} {port}",
+            program.replace('\\', "/")
+        )
     }
 }

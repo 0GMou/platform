@@ -6,6 +6,7 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
@@ -156,6 +157,35 @@ impl Bench {
         text
     }
 
+    /// The command is the one that the page shows, in each terminal that this computer has.
+    fn enter_from_every_terminal(&self, exercise: &Value) {
+        let access = exercise["lab"]["machines"][0]["access"].as_str().unwrap();
+        let command = format!("{access} hostname");
+        let bash = r"C:\Program Files\Git\bin\bash.exe";
+        let terminals = [("powershell", "-Command"), ("cmd", "/c"), (bash, "-lc")];
+        for (terminal, option) in terminals {
+            if terminal == bash && !Path::new(bash).exists() {
+                self.say("Git is not installed");
+                continue;
+            }
+            let mut program = Command::new(terminal);
+            match terminal {
+                // It does not read its arguments as the others.
+                "cmd" => program.raw_arg(format!("{option} \"{command}\"")),
+                _ => program.args([option, &command]),
+            };
+            let output = program.output().unwrap();
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            self.say(&format!("{terminal}: {text}"));
+            assert_eq!(
+                text,
+                "server",
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
     fn grade(&self, id: &str) -> Value {
         let lab = self.exercise(id)["lab"]["id"].as_str().unwrap().to_string();
         self.app.grade(&lab).unwrap();
@@ -289,6 +319,14 @@ fn the_life_of_a_lab() {
     assert_eq!(power("restart"), "on");
     assert_ne!(boot(&view), again);
     assert_eq!(bench.learner(&view, "cat note"), "one");
+
+    // From any terminal, and also if a version before 0.5 wrote how to enter.
+    bench.enter_from_every_terminal(&view);
+    let settings = folder.join("labs").join(&id).join("ssh");
+    fs::write(&settings, "Host other\n").unwrap();
+    assert_eq!(power("saved"), "saved");
+    assert_eq!(power("on"), "on");
+    bench.enter_from_every_terminal(&view);
 
     // A point of the learner.
     bench.app.save_point(&id, " Antes ").unwrap();

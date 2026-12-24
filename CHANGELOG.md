@@ -19,6 +19,7 @@ Complete labs: several machines and networks, and several labs at the same time.
 - **Linked exercises:** when you pass one, you go on to the next one in the same lab.
 - **Shared memory:** the labs that are on give up the memory that they do not use, and none goes below the minimum of its certification. If another one does not fit, the application says how much is missing and you can choose which one to save.
 - **Internet:** only in the labs that ask for it, without access to the others, to your computer or to your network. It lives with the NAT networks that you already have.
+- **Entering:** the command that the application gives also works in the terminal of Git for Windows.
 - **Grading:** it can check whether a machine reaches another one. The final line break of a file no longer makes a regular expression fail.
 
 The labs of 0.4 still work.
