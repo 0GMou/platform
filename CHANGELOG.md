@@ -2,17 +2,6 @@
 
 [Español](CHANGELOG.es.md)
 
-## Unreleased
-
-New interface, in black, gray and white, with red for the main action, for where you are and for what is wrong.
-
-- **Side menu:** always in sight and in groups, with the sections of the certification that you are using. It can be folded, and in a narrow window it opens over the screen.
-- **Top bar:** it changes from one certification to another, and shows the operations that are running and the labs that are on from any screen.
-- **Home:** what you can go on with, your labs, your certifications and the last things that have happened.
-- **Exercises:** the task and its objectives at one side; the score, "Check" and the machines always in sight at the other. Quizzes follow the same layout.
-- **Labs:** each one has its own screen, with its machines, its networks and its recovery points.
-- **Theme:** dark or light, as you choose.
-
 ## 0.5.0
 
 Complete labs: several machines and networks, and several labs at the same time.
@@ -23,6 +12,15 @@ Complete labs: several machines and networks, and several labs at the same time.
 - **Internet:** only in the labs that ask for it, without access to the others, to your computer or to your network. It lives with the NAT networks that you already have.
 - **Entering:** the command that the application gives also works in the terminal of Git for Windows.
 - **Grading:** it can check whether a machine reaches another one. The final line break of a file no longer makes a regular expression fail.
+
+It also has a new interface, in black, gray and white, with red for the main action, for where you are and for what is wrong.
+
+- **Side menu:** always in sight and in groups, with the sections of the certification that you are using. It can be folded, and in a narrow window it opens over the screen.
+- **Top bar:** it changes from one certification to another, and shows the operations that are running and the labs that are on from any screen.
+- **Home:** what you can go on with, your labs, your certifications and the last things that have happened.
+- **Exercises:** the task and its objectives at one side; the score, "Check" and the machines always in sight at the other. Quizzes follow the same layout.
+- **Labs:** each one has its own screen, with its machines, its networks and its recovery points.
+- **Theme:** dark or light, as you choose.
 
 The labs of 0.4 still work.
 
