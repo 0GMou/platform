@@ -251,3 +251,49 @@ pub fn remove(paths: &Paths, id: &str) -> Result<()> {
 pub fn id(source: &Value) -> String {
     name(source)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::http::{self, Response};
+
+    #[test]
+    fn a_download_is_only_accepted_if_it_is_the_announced_one() {
+        let content = vec![7; 3 * 1024 * 1024];
+        let listener = http::bind(0).unwrap();
+        let url = format!("http://{}/disk", listener.local_addr().unwrap());
+        let served = content.clone();
+        thread::spawn(move || {
+            http::serve(listener, move |_| {
+                Response::new("application/octet-stream", served.clone())
+            })
+        });
+        let folder = std::env::temp_dir().join(unique());
+        let app = App::open_with(&folder, None).unwrap();
+        let bring = |checksum: String, size: u64| {
+            let source = json!({ "url": url, "checksum": checksum, "size-mib": size });
+            let place = "test";
+            let _reservation = app.reserve(place).unwrap();
+            app.record("exercise", "", |task| {
+                let work = Work {
+                    app: &app,
+                    task,
+                    place,
+                };
+                work.stage("download");
+                download(&source, &folder.join("download"), &work)
+            })
+        };
+        let short = format!("sha256:{}", hexadecimal(&Sha256::digest(&content)));
+        let long = format!("sha512:{}", hexadecimal(&Sha512::digest(&content)));
+        bring(short.clone(), 3).unwrap();
+        bring(long.to_uppercase().replace("SHA512", "sha512"), 3).unwrap();
+        assert_eq!(fs::read(folder.join("download")).unwrap(), content);
+        let wrong = bring(short.replace(['1', '2'], "3"), 3);
+        assert_eq!(wrong.unwrap_err().code, Code::InvalidImage);
+        assert_eq!(bring(short, 0).unwrap_err().code, Code::TooLarge);
+        drop(app);
+        let _ = remove_folder(&folder);
+    }
+}

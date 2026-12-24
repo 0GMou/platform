@@ -127,7 +127,7 @@ impl Vhd {
         // The size is not known yet, so there is room for the largest table.
         let table = SIZE_LIMIT / BLOCK as u64 * 4;
         let end = (Self::TABLE_START + table).next_multiple_of(MIB);
-        // The blocks are aligned after the sector that says which parts of them are used.
+        // The first block goes after the sector that says which parts of it are used.
         let end = end + MIB - SECTOR as u64;
         file.seek(SeekFrom::Start(end))?;
         Ok(Vhd {
@@ -316,4 +316,115 @@ fn read_table(file: &mut File, at: u64, entries: usize) -> Result<Vec<u64>> {
         .iter()
         .map(|entry| u64::from_be_bytes(*entry))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::unique;
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let folder = std::env::temp_dir().join(unique());
+            std::fs::create_dir_all(&folder).unwrap();
+            Folder(folder)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// What a machine would read in a disk.
+    fn read_vhd(path: &Path) -> Vec<u8> {
+        let content = std::fs::read(path).unwrap();
+        let small = |at: usize| u32::from_be_bytes(content[at..at + 4].try_into().unwrap());
+        assert_eq!(&content[..8], b"conectix");
+        assert_eq!(content[..SECTOR], content[content.len() - SECTOR..]);
+        assert_eq!(&content[SECTOR..SECTOR + 8], b"cxsparse");
+        let table = Vhd::TABLE_START as usize;
+        let blocks = small(SECTOR + 28) as usize;
+        let read = |index: usize| match small(table + index * 4) {
+            NO_BLOCK => vec![0; BLOCK],
+            sector => {
+                let at = sector as usize * SECTOR;
+                content[at + SECTOR..at + SECTOR + BLOCK].to_vec()
+            }
+        };
+        (0..blocks).flat_map(read).collect()
+    }
+
+    #[test]
+    fn a_raw_disk_keeps_its_content_and_not_its_holes() {
+        let folder = Folder::new();
+        let mut content = vec![0; 3 * BLOCK + 5];
+        content[10] = 1;
+        content[3 * BLOCK + 4] = 2;
+        let target = folder.0.join("disk.vhd");
+        from_raw(&mut &content[..], &target, || Ok(())).unwrap();
+        let disk = read_vhd(&target);
+        assert_eq!(disk.len(), 4 * BLOCK);
+        assert!(disk[..content.len()] == content);
+        assert!(disk[content.len()..].iter().all(|byte| *byte == 0));
+        // Two of the four blocks, and the space for the table.
+        assert!(target.metadata().unwrap().len() < 8 * MIB + 2 * BLOCK as u64);
+        assert!(from_raw(&mut &[][..], &target, || Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_qcow2_disk_is_read_and_cannot_depend_on_another() {
+        use flate2::{Compression, write::DeflateEncoder};
+        let cluster = 1usize << 16;
+        let mut header = vec![0; cluster];
+        let mut put = |at: usize, value: &[u8]| header[at..at + value.len()].copy_from_slice(value);
+        put(0, b"QFI\xfb");
+        put(4, &3u32.to_be_bytes());
+        put(20, &16u32.to_be_bytes());
+        put(24, &(4 * cluster as u64).to_be_bytes());
+        put(36, &1u32.to_be_bytes());
+        put(40, &(cluster as u64).to_be_bytes());
+        // The first table, the second one, a cluster as it is and another one compressed.
+        let mut first = vec![0; cluster];
+        first[..8].copy_from_slice(&((2 * cluster as u64) | (1 << 63)).to_be_bytes());
+        let packed = {
+            let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
+            packed.write_all(&vec![9; cluster]).unwrap();
+            packed.finish().unwrap()
+        };
+        let at = 4 * cluster as u64 + 100;
+        let sectors = (at % 512 + packed.len() as u64 - 1) / 512;
+        let entries = [
+            (3 * cluster as u64) | (1 << 63),
+            0,
+            COMPRESSED | (sectors << 54) | at,
+            (3 * cluster as u64) | ZERO,
+        ];
+        let mut second = vec![0; cluster];
+        for (index, entry) in entries.iter().enumerate() {
+            second[index * 8..index * 8 + 8].copy_from_slice(&entry.to_be_bytes());
+        }
+        let mut last = vec![0; 100];
+        last.extend(packed);
+        last.resize(cluster, 0);
+        let mut content = [header, first, second, vec![5; cluster], last].concat();
+
+        let folder = Folder::new();
+        let (source, target) = (folder.0.join("disk.qcow2"), folder.0.join("disk.vhd"));
+        std::fs::write(&source, &content).unwrap();
+        from_qcow2(&source, &target, || Ok(())).unwrap();
+        let disk = read_vhd(&target);
+        for (index, expected) in [5, 0, 9, 0].into_iter().enumerate() {
+            let part = &disk[index * cluster..(index + 1) * cluster];
+            assert!(part.iter().all(|byte| *byte == expected), "{index}");
+        }
+
+        content[8..16].copy_from_slice(&200u64.to_be_bytes());
+        std::fs::write(&source, &content).unwrap();
+        let refused = from_qcow2(&source, &target, || Ok(())).unwrap_err();
+        assert_eq!(refused.code, Code::InvalidImage);
+    }
 }

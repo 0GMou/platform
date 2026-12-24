@@ -1,0 +1,141 @@
+//! What the tests of the whole application share. Each one uses a part.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
+
+use platform::app::App;
+use platform::http::{self, Response};
+use platform::labs::provider::Provider;
+use platform::paths::key;
+use standard::catalog::INDEX;
+
+/// Copy of the test catalog, served on this computer.
+pub struct Catalog {
+    pub folder: PathBuf,
+    pub address: String,
+    pub online: Arc<AtomicBool>,
+}
+
+impl Catalog {
+    pub fn serve(test: &Path) -> Self {
+        let original = env::var_os("TEST_CATALOG").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../mocks"),
+            PathBuf::from,
+        );
+        assert!(
+            original.join(INDEX).is_file(),
+            "the tests need https://github.com/0GMou/mocks next to this repository, or its path in \
+             TEST_CATALOG"
+        );
+        let folder = test.join("catalog");
+        copy(
+            &original.join("certifications"),
+            &folder.join("certifications"),
+        );
+        fs::copy(original.join("catalog.toml"), folder.join("catalog.toml")).unwrap();
+        fs::copy(original.join(INDEX), folder.join(INDEX)).unwrap();
+
+        let listener = http::bind(0).unwrap();
+        let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let online = Arc::new(AtomicBool::new(true));
+        let (root, is_online) = (folder.clone(), online.clone());
+        thread::spawn(move || {
+            http::serve(listener, move |request| {
+                let failure = |status| Response {
+                    status,
+                    ..Response::new("text/plain", "")
+                };
+                if !is_online.load(Ordering::Relaxed) {
+                    return failure(503);
+                }
+                match fs::read(root.join(request.path.join("/"))) {
+                    Ok(content) => Response::new("application/octet-stream", content),
+                    Err(_) => failure(404),
+                }
+            })
+        });
+        Catalog {
+            folder,
+            address,
+            online,
+        }
+    }
+
+    pub fn key(&self, id: &str) -> String {
+        key(&[&self.address, id])
+    }
+
+    /// Changes a text of a file and publishes the catalog again.
+    pub fn publish(&self, file: &str, from: &str, to: &str) {
+        self.change(file, from, to);
+        let report = standard::catalog::read(&self.folder);
+        fs::write(
+            self.folder.join(INDEX),
+            report.index.expect("a valid catalog"),
+        )
+        .unwrap();
+    }
+
+    pub fn change(&self, file: &str, from: &str, to: &str) {
+        let path = self.folder.join(file);
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains(from), "{file}: {from}");
+        fs::write(path, content.replacen(from, to, 1)).unwrap();
+    }
+}
+
+pub fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        match entry.path().is_dir() {
+            true => copy(&entry.path(), &target),
+            false => drop(fs::copy(entry.path(), target).unwrap()),
+        }
+    }
+}
+
+/// An empty folder for one test.
+pub fn workspace(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// Opens the application without the catalogs of the brand, which are on the internet.
+pub fn open(folder: &Path) -> Arc<App> {
+    open_with(folder, None)
+}
+
+pub fn open_with(folder: &Path, provider: Option<Arc<dyn Provider>>) -> Arc<App> {
+    let app = App::open_with(folder, provider).unwrap();
+    app.store
+        .lock()
+        .execute("DELETE FROM catalogs WHERE address LIKE 'https:%'", [])
+        .unwrap();
+    app
+}
+
+pub fn start(name: &str) -> (Arc<App>, Catalog, PathBuf) {
+    let folder = workspace(name);
+    let catalog = Catalog::serve(&folder);
+    let app = open(&folder.join("app"));
+    app.link(&catalog.address).unwrap();
+    (app, catalog, folder)
+}
+
+pub fn wait(app: &App) {
+    let start = Instant::now();
+    while app.is_busy() {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "it does not finish"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
