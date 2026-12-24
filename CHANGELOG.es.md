@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md)
 
+## 0.6.0
+
+Simulacros de examen completos, de principio a fin.
+
+- **Preparación:** se eligen las preguntas y las tareas, y se crean todas las máquinas antes de que empiece el reloj.
+- **Reloj:** siempre a la vista en la página y, en Windows, en una ventana por encima de las demás. Al acabar el tiempo se entrega solo. Se puede pausar si el examen lo permite.
+- **Ejercicios independientes:** cada uno parte de su propio punto y se conserva como lo dejas al pasar a otro.
+- **Internet:** cortado en las máquinas o, si aceptas, en todo el equipo. Vuelve al entregar y también si la aplicación se cierra a la fuerza.
+- **Entrega:** congela las máquinas, cierra tu acceso y corrige, reiniciando antes si la certificación lo exige. Una máquina que ya no arranca cuenta como tarea sin conseguir.
+- **Resultado:** la nota, los bloques o todo corregido, según lo que muestre el examen real. Los trabajos escritos se revisan con una lista.
+- **Procedimiento:** los ejercicios pueden comprobar qué programas has usado, y limitar algunos. Se avisa antes, y el registro se borra con el laboratorio.
+- **Repetir:** otro simulacro, o el mismo con las mismas preguntas y datos.
+
 ## Sin publicar
 
 Interfaz nueva, en negro, gris y blanco, con el rojo para la acción principal, para saber dónde estás y para lo que va mal.

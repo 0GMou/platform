@@ -4,7 +4,7 @@
 
 Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.5). Tiene teoría, tests, progreso, copias de seguridad y ejercicios en laboratorios de varias máquinas virtuales, en español e inglés. Los simulacros llegan en la 0.6.
+**Estado:** desarrollo inicial (0.6). Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales y simulacros de examen, en español e inglés.
 
 ## Usar
 
@@ -33,7 +33,16 @@ Puede haber varios laboratorios encendidos a la vez:
 - **Memoria:** cada máquina recibe hasta lo ideal que declara su certificación y nunca menos que el mínimo. Si otro laboratorio la necesita, ceden la que no usan. Si aun así no cabe, no se enciende: la aplicación dice cuánta falta y te deja elegir cuál guardar. En **Ajustes** eliges cuánta queda siempre libre para el equipo.
 - **Red:** cada laboratorio tiene sus propias redes, separadas de las demás. Si la certificación pide internet, sus máquinas salen por la red `Default Switch` de Hyper-V, sin ver otros laboratorios, este equipo ni tu red. La aplicación no crea ni cambia ninguna red NAT.
 
-Esta versión comprueba el resultado final, pero no cómo has llegado a él. No puede hacer ejercicios con máquinas Windows, contenedores ni la nube: cada uno dice el motivo.
+Algunos ejercicios también comprueban qué programas usas. Solo entonces, y avisándote antes, las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él.
+
+Esta versión no puede hacer ejercicios con máquinas Windows, contenedores ni la nube: cada uno dice el motivo.
+
+### Simulacros
+
+Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza después, cuando tú digas. Cada ejercicio tiene su propio punto de partida, así que un error en uno no afecta a los demás, y puedes volver a uno anterior tal como lo dejaste. Al entregar, o al acabar el tiempo, las máquinas se congelan, ya no puedes entrar y se corrige. El resultado muestra solo lo que diga la certificación, que puede ser nada, como en el examen real.
+
+- **Tiempo:** en Windows, si el simulacro lo pide, se ve en una ventana pequeña por encima de las demás. Salvo que se pueda pausar, el reloj sigue aunque cierres la aplicación.
+- **Internet:** si el simulacro lo pide, las máquinas se quedan sin internet. Si pide cortarlo en todo el equipo, puedes aceptarlo o no. Lo hace un proceso aparte, que necesita el permiso de administrador y solo sabe hacer eso. Windows deshace el corte en cuanto ese proceso termina, también si la aplicación se cierra a la fuerza.
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 
@@ -75,7 +84,9 @@ cargo run
 | Carpeta | Contenido |
 | --- | --- |
 | `src/engine/` | Valores de las variables y corrección |
+| `src/exam/` | Intentos de los simulacros y su nota |
 | `src/labs/` | Laboratorios. Cada entorno, como `hyperv/`, es una carpeta que implementa `provider.rs` |
+| `src/system/` | Reloj por encima de las demás ventanas y corte de internet |
 | `guest/` | Programa que responde desde dentro de cada máquina |
 | `src/catalog/` | Catálogos vinculados |
 | `src/store/` | Datos del alumno |
@@ -84,7 +95,7 @@ cargo run
 | `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma |
 | `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |
 
-`cargo test` necesita [mocks](https://github.com/0GMou/mocks) junto a este repositorio, y usa máquinas que solo existen en memoria. `cargo test --test hyperv -- --ignored --nocapture` usa máquinas reales en Hyper-V.
+`cargo test` necesita [mocks](https://github.com/0GMou/mocks) junto a este repositorio, y usa máquinas que solo existen en memoria. `cargo test --test hyperv -- --ignored --nocapture` usa máquinas reales en Hyper-V. `cargo test --test cut -- --ignored`, como administrador en Windows, deja el equipo sin internet un momento.
 
 ## Contribuir y seguridad
 

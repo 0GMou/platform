@@ -4,7 +4,7 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, and grades the result automatically.
 
-**Status:** early development (0.5). It has theory, quizzes, progress, backups and exercises in labs of several virtual machines, in Spanish and English. Mock exams arrive in 0.6.
+**Status:** early development (0.6). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines and mock exams, in Spanish and English.
 
 ## Use
 
@@ -33,7 +33,16 @@ Several labs can be on at the same time:
 - **Memory:** each machine gets up to the ideal amount that its certification declares, and never less than the minimum. If another lab needs it, they give up what they do not use. If it still does not fit, it does not start: the application says how much is missing and lets you choose which one to save. In **Settings** you choose how much is always left free for the computer.
 - **Network:** each lab has its own networks, apart from the others. If the certification asks for internet, its machines go out through the `Default Switch` network of Hyper-V, without seeing other labs, this computer or your network. The application does not create or change any NAT network.
 
-This version checks the final state, but not how you got there. It cannot do exercises with Windows machines, containers or the cloud: each one says why.
+Some exercises also check which programs you use. Only then, and telling you before, the machines write down those that you run, with everything that you write after their name. That record does not leave the lab and is deleted with it.
+
+This version cannot do exercises with Windows machines, containers or the cloud: each one says why.
+
+### Mock exams
+
+All the machines are created and every task is prepared first; the clock begins later, when you say so. Each exercise has its own starting point, so a mistake in one does not affect the others, and you can go back to a previous one as you left it. When you hand it in, or when the time ends, the machines are frozen, you can no longer enter and it is graded. The result only shows what the certification says, which can be nothing, as in the real exam.
+
+- **Time:** on Windows, if the exam asks for it, it is shown in a small window above the others. Unless it can be paused, the clock goes on even if you close the application.
+- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, you can accept it or not. A separate process does it, which needs the permission of an administrator and can do nothing else. Windows undoes the cut as soon as that process ends, also if the application is killed.
 
 `platform --help` lists the options, such as using another folder.
 
@@ -75,7 +84,9 @@ cargo run
 | Folder | Content |
 | --- | --- |
 | `src/engine/` | Values of the variables and grading |
+| `src/exam/` | Attempts of the mock exams and their score |
 | `src/labs/` | Labs. Each environment, such as `hyperv/`, is a folder that implements `provider.rs` |
+| `src/system/` | Clock above the other windows, and cut of internet |
 | `guest/` | Program that answers from inside each machine |
 | `src/catalog/` | Linked catalogs |
 | `src/store/` | The learner's data |
@@ -84,7 +95,7 @@ cargo run
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
 
-`cargo test` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. `cargo test --test hyperv -- --ignored --nocapture` uses real ones in Hyper-V.
+`cargo test` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. `cargo test --test hyperv -- --ignored --nocapture` uses real ones in Hyper-V. `cargo test --test cut -- --ignored`, as administrator on Windows, leaves the computer without internet for a moment.
 
 ## Contributing and security
 

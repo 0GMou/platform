@@ -2,6 +2,19 @@
 
 [Español](CHANGELOG.es.md)
 
+## 0.6.0
+
+Complete mock exams, from beginning to end.
+
+- **Preparation:** the questions and the tasks are chosen, and all the machines are created before the clock begins.
+- **Clock:** always in sight in the page and, on Windows, in a window above the others. When the time ends it is handed in by itself. It can be paused if the exam allows it.
+- **Independent exercises:** each one begins at its own point, and stays as you leave it when you go to another.
+- **Internet:** cut in the machines or, if you accept, in the whole computer. It comes back when you hand it in, and also if the application is killed.
+- **Handing in:** it freezes the machines, closes your access and grades, restarting them first if the certification asks for it. A machine that no longer starts counts as a task that is not achieved.
+- **Result:** the score, the blocks or everything corrected, as the real exam shows it. Written works are reviewed with a list.
+- **Procedure:** the exercises can check which programs you have used, and limit some of them. You are told before, and the record is deleted with the lab.
+- **Repeating:** another mock exam, or the same one with the same questions and values.
+
 ## Unreleased
 
 New interface, in black, gray and white, with red for the main action, for where you are and for what is wrong.

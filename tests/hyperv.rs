@@ -15,6 +15,7 @@ use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::error::Code;
+use platform::exam;
 use platform::labs::lab::Lab;
 use platform::paths::key;
 use serde_json::{Value, json};
@@ -990,4 +991,151 @@ fn two_labs_live_together() {
     bench.delete_labs();
     assert_nothing_left(&folder);
     assert_eq!(others(), before);
+}
+
+/// An exam that is being done, with real machines.
+struct Exam {
+    bench: Bench,
+    id: i64,
+}
+
+impl Exam {
+    fn prepare(
+        name: &str,
+        certification: &str,
+        exam: &str,
+        changes: &[(&str, &str, &str)],
+    ) -> Self {
+        let folder = other_folder(name);
+        let catalog = changed_catalog(&folder, changes);
+        let bench = Bench::open_with(&folder, &catalog, certification);
+        if let Some(open) = exam::open(&bench.app.store).unwrap() {
+            bench.app.discard_exam(open.id).unwrap();
+            bench.wait();
+        }
+        bench.say("prepare");
+        let id = bench.app.open_exam(&bench.certification, exam, "es", None);
+        let exam = Exam {
+            id: id.unwrap(),
+            bench,
+        };
+        assert_eq!(exam.look()["phase"], "ready");
+        exam
+    }
+
+    fn look(&self) -> Value {
+        self.bench.wait();
+        let view = self.bench.app.exam_attempt(self.id).unwrap();
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view
+    }
+
+    fn begin(&self) -> Value {
+        self.bench.say("begin");
+        self.bench.app.begin_exam(self.id, false).unwrap();
+        self.look()
+    }
+
+    fn visit(&self, position: usize) -> Value {
+        self.bench.say(&format!("visit {position}"));
+        self.bench.app.visit_exam(self.id, position).unwrap();
+        let view = self.look();
+        self.bench.say("there");
+        view
+    }
+
+    /// Hands it in, and returns the points and the most that they can be of each exercise.
+    fn finish(&self) -> Vec<(f64, f64)> {
+        self.bench.say("hand in");
+        self.bench.app.hand_in(self.id).unwrap();
+        let store = &self.bench.app.store;
+        while exam::clock(store, self.id).unwrap().is_some() {
+            thread::sleep(Duration::from_millis(200));
+            assert!(self.bench.start.elapsed() < Duration::from_secs(1800));
+        }
+        self.bench.wait();
+        let results = exam::read(store, self.id).unwrap().state.results;
+        self.bench.say(&json!(results).to_string());
+        let points = results.values();
+        points
+            .map(|graded| (graded.points, graded.maximum))
+            .collect()
+    }
+}
+
+/// Each exercise has its own machine as it was left, without internet, and the programs that the
+/// learner used are known.
+#[test]
+#[ignore = "needs Hyper-V"]
+fn an_exam_from_beginning_to_end() {
+    let _turn = with_others();
+    let internet = (
+        "single-server/labs/server.toml",
+        "cidr = \"10.30.0.0/24\"",
+        "cidr = \"10.30.0.0/24\"\ninternet = true",
+    );
+    let exam = Exam::prepare("exam", "single-server", "accounts", &[internet]);
+    let bench = &exam.bench;
+    let view = exam.begin();
+    let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+    let value = |name: &str| lab.values["crew"][name].clone();
+    let [team, user, number, folder] = ["team", "user", "number", "folder"].map(value);
+    let reach =
+        "timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null && echo yes || echo no";
+    assert_eq!(bench.learner(&view, reach), "no");
+    bench.learner(&view, &format!("sudo groupadd {team}; echo one > note"));
+
+    let view = exam.visit(1);
+    assert_eq!(bench.learner(&view, "cat note 2>/dev/null; echo ."), ".");
+    assert_eq!(bench.learner(&view, reach), "no");
+    let create = format!("sudo useradd -m -u {number} -G {team} {user}");
+    bench.learner(&view, &create);
+    // Going back, it goes on where it was, without having been restarted.
+    let view = exam.visit(0);
+    assert_eq!(bench.learner(&view, "cat note"), "one");
+    let view = exam.visit(2);
+    let share = format!("sudo install -d -o {user} -g {team} -m 770 {folder}");
+    bench.learner(&view, &share);
+    assert_eq!(bench.learner(&view, reach), "no");
+
+    let points = exam.finish();
+    assert_eq!(points, [(1.0, 1.0), (4.0, 4.0), (1.0, 1.0)]);
+    assert_nothing_left(&bench.folder);
+}
+
+/// Several machines are kept together when handing it in, and restarted to grade them.
+#[test]
+#[ignore = "needs Hyper-V"]
+fn an_exam_of_several_machines_is_graded_after_a_restart() {
+    let _turn = with_others();
+    let tasks = (
+        "small-network/exams/network.toml",
+        "\"copy-notice\", \"publish-notice\", \"name-server\", \"retire-notice\"]\ncount = 3",
+        "\"copy-notice\", \"retire-notice\"]",
+    );
+    let exam = Exam::prepare("exam-several", "small-network", "network", &[tasks]);
+    let bench = &exam.bench;
+    let view = exam.begin();
+    let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+    let copy = format!(
+        "sudo mkdir -p /srv/web && {} | sudo tee /srv/web/notice.txt",
+        read_notice(&lab)
+    );
+    bench.learner_in(&view, 1, &copy);
+    // Going back to the start of an exercise only loses what was done in it.
+    let view = exam.visit(1);
+    bench.learner_in(&view, 1, "sudo systemctl disable --now web");
+    bench.app.restart_task(exam.id).unwrap();
+    let view = exam.look();
+    assert_eq!(
+        bench.learner_in(&view, 1, "systemctl is-active web"),
+        "active"
+    );
+    // It is stopped now, but it starts again with the machine.
+    bench.learner_in(&view, 1, "sudo systemctl stop web");
+
+    let points = exam.finish();
+    assert_eq!(points[0].0, points[0].1);
+    assert_eq!(points[1].0, 0.0);
+    assert_nothing_left(&bench.folder);
 }
