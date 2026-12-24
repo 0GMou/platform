@@ -15,17 +15,6 @@ Simulacros de examen completos, de principio a fin.
 - **Procedimiento:** los ejercicios pueden comprobar qué programas has usado, y limitar algunos. Se avisa antes, y el registro se borra con el laboratorio.
 - **Repetir:** otro simulacro, o el mismo con las mismas preguntas y datos.
 
-## Sin publicar
-
-Interfaz nueva, en negro, gris y blanco, con el rojo para la acción principal, para saber dónde estás y para lo que va mal.
-
-- **Menú lateral:** siempre a la vista y por grupos, con las secciones de la certificación que estás usando. Se puede plegar, y en una ventana estrecha se abre encima.
-- **Barra superior:** cambia de certificación y muestra las operaciones en curso y los laboratorios encendidos desde cualquier pantalla.
-- **Inicio:** con qué puedes continuar, tus laboratorios, tus certificaciones y lo último que ha ocurrido.
-- **Ejercicios:** el enunciado y los objetivos a un lado; la nota, «Corregir» y las máquinas, siempre a la vista al otro. Los tests siguen la misma disposición.
-- **Laboratorios:** cada uno tiene su pantalla, con sus máquinas, sus redes y sus puntos de recuperación.
-- **Tema:** oscuro o claro, a elegir.
-
 ## 0.5.0
 
 Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez.
@@ -36,6 +25,15 @@ Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez
 - **Internet:** solo en los laboratorios que lo piden, sin acceso a los demás, a tu equipo ni a tu red. Convive con las redes NAT que ya tengas.
 - **Entrar:** la orden que da la aplicación funciona también en el terminal de Git para Windows.
 - **Corrección:** se puede comprobar si una máquina llega a otra. El salto de línea final de un archivo ya no hace fallar una expresión regular.
+
+También tiene una interfaz nueva, en negro, gris y blanco, con el rojo para la acción principal, para saber dónde estás y para lo que va mal.
+
+- **Menú lateral:** siempre a la vista y por grupos, con las secciones de la certificación que estás usando. Se puede plegar, y en una ventana estrecha se abre encima.
+- **Barra superior:** cambia de certificación y muestra las operaciones en curso y los laboratorios encendidos desde cualquier pantalla.
+- **Inicio:** con qué puedes continuar, tus laboratorios, tus certificaciones y lo último que ha ocurrido.
+- **Ejercicios:** el enunciado y los objetivos a un lado; la nota, «Corregir» y las máquinas, siempre a la vista al otro. Los tests siguen la misma disposición.
+- **Laboratorios:** cada uno tiene su pantalla, con sus máquinas, sus redes y sus puntos de recuperación.
+- **Tema:** oscuro o claro, a elegir.
 
 Los laboratorios de la 0.4 siguen funcionando.
 
