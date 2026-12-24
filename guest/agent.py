@@ -1,6 +1,7 @@
 # Answers the application from inside the machine, without using its network. It gives facts and runs
 # what it is told to: the application is the one that decides whether a result is right.
-import grp, json, os, pwd, shutil, signal, socket, stat, subprocess, sys, tempfile, threading
+import errno, grp, json, os, platform, pwd, re, shutil, signal, socket, stat, struct, subprocess, sys
+import tempfile, threading
 
 PORT = int(sys.argv[1])
 OUTPUT_LIMIT = 1024 * 1024
@@ -158,9 +159,161 @@ def do_reach(request, _):
 
 def do_hello(_, __):
     with open("/proc/sys/kernel/random/boot_id") as file:
-        return {"boot": file.read().strip()}
+        return {"boot": file.read().strip(), "records": True}
 
 
+class Record:
+    """The programs that people start in their sessions, also with sudo, as the kernel tells them.
+
+    What the system or the application starts is not there, because it belongs to no session. The list
+    is in the disk of the machine, so it goes back with it and is deleted with it."""
+
+    PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procedure")
+    LIMIT = 100_000
+    # The audit of the kernel and its messages, from linux/audit.h.
+    AUDIT = 9
+    SET, ADD_RULE, MARK = 1001, 1011, 1121
+    SYSCALLS = {"x86_64": (59, 322), "aarch64": (221, 281)}
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seen = threading.Condition()
+        self.marks = set()
+        self.listener = None
+        self.count = 0
+        if os.path.exists(self.PATH):
+            try:
+                self.listen()
+            except OSError as error:
+                # Whoever asks for the record will know. Everything else still works.
+                print(error, file=sys.stderr)
+
+    def start(self):
+        self.listen()
+        self.settle()
+        with self.lock, open(self.PATH, "w"):
+            os.chmod(self.PATH, 0o600)
+            self.count = 0
+
+    def stop(self):
+        with self.lock:
+            if os.path.exists(self.PATH):
+                os.remove(self.PATH)
+
+    def read(self, programs):
+        self.settle()
+        with self.lock, open(self.PATH) as file:
+            used = [json.loads(line) for line in file]
+        return [use for use in used if use["program"] in programs]
+
+    def tell(self, kind, content):
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, self.AUDIT) as kernel:
+            kernel.settimeout(10)
+            # 5 is a request that wants an answer.
+            kernel.send(struct.pack("=IHHII", 16 + len(content), kind, 5, 1, 0) + content)
+            answer = kernel.recv(8192)
+        code = -struct.unpack_from("=i", answer, 16)[0]
+        if code not in (0, errno.EEXIST):
+            raise OSError(code, os.strerror(code))
+
+    def listen(self):
+        # Turned on, with room for many programs at once and without making them wait.
+        self.tell(self.SET, struct.pack("=10I", 0x31, 1, 0, 0, 0, 8192, 0, 0, 0, 0))
+        mask = [0] * 64
+        for number in self.SYSCALLS[platform.machine()]:
+            mask[number // 32] |= 1 << number % 32
+        # Always, at the end of the call: only inside a session, and only if it has worked.
+        fields = ((24, 1), (104, 1))
+        rest = [0] * (64 - len(fields))
+        names, values = ([field[part] for field in fields] + rest for part in (0, 1))
+        equal = [0x40000000] * len(fields) + rest
+        rule = struct.pack("=260I", 4, 2, len(fields), *mask, *names, *values, *equal, 0)
+        self.tell(self.ADD_RULE, rule)
+        if self.listener is None:
+            kernel = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, self.AUDIT)
+            kernel.setsockopt(socket.SOL_SOCKET, 33, 16 * 1024 * 1024)  # SO_RCVBUFFORCE
+            kernel.bind((0, 1))
+            self.listener = threading.Thread(target=self.follow, args=(kernel,), daemon=True)
+            self.listener.start()
+
+    def settle(self):
+        """Waits until everything that has already happened is written."""
+        mark = os.urandom(8).hex()
+        self.tell(self.MARK, mark.encode() + b"\0")
+        with self.seen:
+            if not self.seen.wait_for(lambda: mark in self.marks, 10):
+                raise TimeoutError("the record does not advance")
+            self.marks.discard(mark)
+
+    def follow(self, kernel):
+        events = {}
+        while True:
+            try:
+                message = kernel.recv(65536)
+            except OSError as error:
+                if error.errno == errno.ENOBUFS:
+                    continue
+                raise
+            kind = struct.unpack_from("=H", message, 4)[0]
+            content = text(message[16:]).rstrip("\0\n")
+            if kind == self.MARK:
+                with self.seen:
+                    self.marks.update(re.findall(r"[0-9a-f]{16}", content))
+                    self.seen.notify_all()
+                continue
+            found = re.match(r"audit\([\d.]+:(\d+)\): ?(.*)", content, re.DOTALL)
+            if not found:
+                continue
+            number, content = found.groups()
+            if kind == 1309:  # The arguments.
+                events.setdefault(number, {}).setdefault("arguments", []).append(content)
+            elif kind == 1302 and content.startswith("item=0 "):  # The file that was started.
+                events.setdefault(number, {})["path"] = value(content, "name")
+            elif kind == 1320:  # The end.
+                event = events.pop(number, {})
+                if "arguments" in event and event.get("path"):
+                    self.write(event["path"], arguments(event["arguments"]))
+
+    def write(self, path, words):
+        program = os.path.basename(path)
+        # A script appears after the interpreter that reads it.
+        own = path in words[1:] and os.path.basename(words[0]) != program
+        words = words[words.index(path, 1) + 1:] if own else words[1:]
+        with self.lock:
+            if self.count < self.LIMIT and os.path.exists(self.PATH):
+                self.count += 1
+                with open(self.PATH, "a") as file:
+                    file.write(json.dumps({"program": program, "arguments": " ".join(words)}) + "\n")
+
+
+def value(content, name):
+    """A value of the kernel: between quotes, or in hexadecimal if it has something strange."""
+    found = re.search(rf'(?:^|\s){re.escape(name)}=(?:"([^"]*)"|([0-9A-F]+)(?=\s|$))', content)
+    if not found:
+        return ""
+    return found[1] if found[1] is not None else text(bytes.fromhex(found[2]))
+
+
+def arguments(parts):
+    """The arguments of a program. A long one comes in several pieces: a1[0], a1[1]..."""
+    content = " ".join(parts)
+    names = re.findall(r"(?:^|\s)(a(\d+)(?:\[\d+\])?)=", content)
+    words = {}
+    for name, position in names:
+        words[int(position)] = words.get(int(position), "") + value(content, name)
+    return [words[position] for position in sorted(words)] or [""]
+
+
+def do_record(request, _):
+    RECORD.start() if request["on"] else RECORD.stop()
+    return {}
+
+
+def do_procedure(request, _):
+    return {"used": RECORD.read(request["programs"])}
+
+
+RECORD = Record()
 ACTIONS = {name[3:]: action for name, action in list(globals().items()) if name.startswith("do_")}
 
 

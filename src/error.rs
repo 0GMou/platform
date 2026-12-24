@@ -62,6 +62,9 @@ codes! {
     StepFailed "step-failed" 409
     OtherVersion "other-version" 409
     LabsExist "labs-exist" 409
+    // Mock exams.
+    ExamOpen "exam-open" 409
+    NoCut "no-cut" 409
     Cancelled "cancelled" 409
     // Backups.
     InvalidBackup "invalid-backup" 400

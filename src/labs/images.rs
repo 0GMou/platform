@@ -270,7 +270,7 @@ mod tests {
             })
         });
         let folder = std::env::temp_dir().join(unique());
-        let app = App::open_with(&folder, None).unwrap();
+        let app = App::open_with(&folder, None, Box::new(crate::system::Own)).unwrap();
         let bring = |checksum: String, size: u64| {
             let source = json!({ "url": url, "checksum": checksum, "size-mib": size });
             let place = "test";

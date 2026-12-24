@@ -1,0 +1,650 @@
+//! Machines and a desktop that only exist in memory, and a certification to use with them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use platform::app::App;
+use platform::error::{Code, Error, Result};
+use platform::labs::images;
+use platform::labs::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
+use platform::system::{Clock, Cut, Desktop};
+use serde_json::{Value, json};
+
+/// What a machine has inside, as far as the exercises of the tests need.
+#[derive(Clone, Default)]
+pub struct Inside {
+    pub groups: BTreeSet<String>,
+    /// Number and groups of each user.
+    pub users: BTreeMap<String, (String, Vec<String>)>,
+    pub files: BTreeMap<String, String>,
+    pub services: BTreeSet<String>,
+    /// Owner, group and permissions of each folder.
+    pub folders: BTreeMap<String, [String; 3]>,
+    /// Programs that the learner has used, with their arguments. Without it, they are not recorded.
+    pub record: Option<Vec<[String; 2]>>,
+    /// The learner cannot enter anymore.
+    pub is_closed: bool,
+}
+
+impl Inside {
+    /// Returns the exit code. Of what is written in a file, only the last line stays.
+    pub fn run(&mut self, command: &str) -> i64 {
+        if let Some((start, path)) = command.rsplit_once('>')
+            && let Some(text) = start.split('\'').nth(1)
+        {
+            self.files.insert(path.trim().into(), text.into());
+            return 0;
+        }
+        let words: Vec<&str> = command.split_whitespace().collect();
+        match words[..] {
+            ["systemctl", "enable", "--now", service] => {
+                let name = service.trim_end_matches(".service");
+                i64::from(!self.services.insert(name.into()))
+            }
+            ["getent", "hosts", name] => i64::from(!self.hosts().contains(name)),
+            ["groupadd", name] => i64::from(!self.groups.insert(name.into())),
+            ["useradd", "-m", "-u", number, "-G", group, name] => {
+                let user = (number.into(), vec![name.into(), group.into()]);
+                self.users.insert(name.into(), user);
+                i64::from(!self.groups.contains(group))
+            }
+            ["install", "-d", "-o", owner, "-g", group, "-m", mode, path] => {
+                let folder = [owner, group, mode].map(str::to_string);
+                self.folders.insert(path.into(), folder);
+                0
+            }
+            ["systemctl", "disable", ..] if command.contains("-access") => {
+                self.is_closed = true;
+                0
+            }
+            ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
+            _ => 0,
+        }
+    }
+
+    pub fn hosts(&self) -> &str {
+        self.files.get("/etc/hosts").map_or("", String::as_str)
+    }
+
+    pub fn answer(&mut self, request: &Value) -> Value {
+        let text = |name: &str| request[name].as_str().unwrap_or_default();
+        match text("do") {
+            "run" => {
+                let code = self.run(text("command"));
+                json!({ "code": code, "output": self.hosts(), "errors": "" })
+            }
+            "script" => json!({ "code": 0, "output": "", "errors": "" }),
+            "write" => json!({}),
+            "record" => {
+                self.record = (request["on"] == true).then(Vec::new);
+                json!({})
+            }
+            "procedure" => {
+                let asked = request["programs"].as_array().unwrap();
+                let record = self.record.iter().flatten();
+                let used = record.filter(|[program, _]| asked.iter().any(|one| one == program));
+                let used = used.map(
+                    |[program, arguments]| json!({ "program": program, "arguments": arguments }),
+                );
+                json!({ "used": used.collect::<Vec<_>>() })
+            }
+            "service" => {
+                let [running, enabled] = match self.services.contains(text("name")) {
+                    true => ["active", "enabled"],
+                    false => ["inactive", "disabled"],
+                };
+                json!({ "running": running, "enabled": enabled })
+            }
+            "group" => json!({ "exists": self.groups.contains(text("name")) }),
+            "user" => match self.users.get(text("name")) {
+                Some((number, groups)) => {
+                    json!({ "exists": true, "uid": number, "groups": groups })
+                }
+                None => json!({ "exists": false }),
+            },
+            "file" if self.files.contains_key(text("path")) => {
+                json!({ "exists": true, "type": "file", "content": self.files[text("path")] })
+            }
+            "file" if self.folders.contains_key(text("path")) => {
+                let [owner, group, mode] = &self.folders[text("path")];
+                json!({ "exists": true, "type": "directory", "owner": owner, "group": group, "mode": mode })
+            }
+            "file" => {
+                let owner = text("path").strip_prefix("/home/").unwrap_or_default();
+                match self.users.contains_key(owner) {
+                    true => json!({ "exists": true, "type": "directory", "owner": owner }),
+                    false => json!({ "exists": false }),
+                }
+            }
+            other => json!({ "error": other }),
+        }
+    }
+}
+
+pub struct Made {
+    pub id: String,
+    pub power: Power,
+    pub memory_mib: u64,
+    /// The least that it has had while it was on.
+    pub least_mib: u64,
+    pub has_internet: bool,
+    pub is_offline: bool,
+    /// It does not come back when it is restarted.
+    pub breaks: bool,
+    pub starts: u64,
+    pub inside: Inside,
+    pub points: BTreeMap<String, Inside>,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub machines: BTreeMap<String, Made>,
+    pub networks: BTreeSet<String>,
+    /// The machines start, but nothing answers inside.
+    pub silent: bool,
+    pub without_internet: bool,
+    /// Memory of the computer, for the machines and what is always left free.
+    pub memory_mib: Option<u64>,
+    /// What each machine uses of its own.
+    pub used_mib: u64,
+    /// Which machine tried to reach which address.
+    pub reached: Vec<(String, String)>,
+}
+
+impl State {
+    pub fn free_memory(&self) -> u64 {
+        let on = self
+            .machines
+            .values()
+            .filter(|made| made.power == Power::On);
+        let taken: u64 = on.map(|made| made.memory_mib).sum();
+        self.memory_mib.unwrap_or(16 * 1024).saturating_sub(taken)
+    }
+
+    /// The only machine whose name ends like this.
+    pub fn machine(&mut self, id: &str) -> &mut Made {
+        let mut machines = self.machines.iter_mut();
+        let found = machines.find(|(name, _)| name.ends_with(id));
+        found.unwrap().1
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Fake(pub Arc<Mutex<State>>);
+
+impl Fake {
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn change<T>(&self, name: &str, work: impl FnOnce(&mut Made) -> T) -> Result<T> {
+        let mut state = self.state();
+        let machine = state.machines.get_mut(name);
+        Ok(work(
+            machine.ok_or_else(|| Error::new(Code::Hypervisor, name))?,
+        ))
+    }
+
+    /// Something that the learner does in the only machine.
+    pub fn learner(&self, command: &str) {
+        self.learner_in("", command);
+    }
+
+    pub fn learner_in(&self, machine: &str, command: &str) {
+        let mut state = self.state();
+        let machine = state.machine(machine);
+        assert_eq!(machine.power, Power::On);
+        assert!(!machine.inside.is_closed);
+        let code = machine.inside.run(command);
+        assert_eq!(code, 0, "{command}");
+        if let Some(record) = &mut machine.inside.record {
+            let (program, arguments) = command.split_once(' ').unwrap_or((command, ""));
+            record.push([program, arguments].map(str::to_string));
+        }
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let state = self.state();
+        state
+            .machines
+            .keys()
+            .chain(&state.networks)
+            .cloned()
+            .collect()
+    }
+}
+
+impl Provider for Fake {
+    fn name(&self) -> &'static str {
+        "hyper-v"
+    }
+
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn capacity(&self, _: &Path) -> Result<Capacity> {
+        Ok(Capacity {
+            memory_mib: self.state().free_memory(),
+            processors: 8,
+            disk_mib: 1024 * 1024,
+        })
+    }
+
+    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf> {
+        let target = target.with_extension("base");
+        fs::copy(disk, &target)?;
+        Ok(target)
+    }
+
+    fn check_internet(&self) -> Result<()> {
+        match self.state().without_internet {
+            true => Err(Error::new(Code::NoInternet, "")),
+            false => Ok(()),
+        }
+    }
+
+    fn create_network(&self, name: &str) -> Result<()> {
+        self.state().networks.insert(name.into());
+        Ok(())
+    }
+
+    fn create_machine(&self, machine: &NewMachine) -> Result<String> {
+        assert!(machine.base.is_file() && machine.seed.is_file());
+        let mut state = self.state();
+        for (network, _) in &machine.cards {
+            assert!(state.networks.contains(*network));
+        }
+        let id = format!("id of {}", machine.name);
+        let made = Made {
+            id: id.clone(),
+            power: Power::Off,
+            memory_mib: machine.memory_mib,
+            least_mib: u64::MAX,
+            has_internet: machine.internet.is_some(),
+            is_offline: false,
+            breaks: false,
+            starts: 0,
+            inside: Inside::default(),
+            points: BTreeMap::new(),
+        };
+        assert!(state.machines.insert(machine.name.into(), made).is_none());
+        Ok(id)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Inventory> {
+        let state = self.state();
+        let machines = state.machines.iter();
+        let found = machines
+            .filter(|(name, _)| name.starts_with(prefix))
+            .map(|(name, made)| Found {
+                name: name.clone(),
+                id: made.id.clone(),
+                power: made.power,
+                memory_mib: made.memory_mib,
+                points: made.points.keys().cloned().collect(),
+            });
+        let networks = state.networks.iter();
+        Ok(Inventory {
+            machines: found.collect(),
+            networks: networks
+                .filter(|name| name.starts_with(prefix))
+                .cloned()
+                .collect(),
+        })
+    }
+
+    fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
+        for machine in machines {
+            let free = self.state().free_memory();
+            self.change(machine, |made| {
+                made.is_offline = !internet;
+                assert!(made.power != Power::On && made.memory_mib <= free);
+                if made.power == Power::Off {
+                    made.starts += 1;
+                }
+                made.power = Power::On;
+                made.least_mib = made.least_mib.min(made.memory_mib);
+            })?;
+        }
+        Ok(())
+    }
+
+    fn cut_internet(&self, machines: &[&str]) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| {
+                assert!(made.has_internet && made.power == Power::On);
+                made.is_offline = true;
+            })?;
+        }
+        Ok(())
+    }
+
+    fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
+        self.change(machine, |made| {
+            assert!(made.power != Power::Saved);
+            made.memory_mib = memory_mib;
+            if made.power == Power::On {
+                made.least_mib = made.least_mib.min(memory_mib);
+            }
+        })
+    }
+
+    fn save(&self, machines: &[&str]) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| made.power = Power::Saved)?;
+        }
+        Ok(())
+    }
+
+    fn cut_power(&self, machine: &str) -> Result<()> {
+        self.change(machine, |made| made.power = Power::Off)
+    }
+
+    fn eject(&self, machine: &str) -> Result<()> {
+        self.change(machine, |_| ())
+    }
+
+    fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| {
+                made.points.insert(point.into(), made.inside.clone());
+            })?;
+        }
+        Ok(())
+    }
+
+    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        for machine in machines {
+            self.change(machine, |made| {
+                made.inside = made.points[point].clone();
+                made.power = Power::Saved;
+            })?;
+        }
+        Ok(())
+    }
+
+    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
+        self.change(machine, |made| drop(made.points.remove(point)))
+    }
+
+    fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
+        self.state().machines.remove(machine);
+        Ok(())
+    }
+
+    fn remove_network(&self, name: &str) -> Result<()> {
+        self.state().networks.remove(name);
+        Ok(())
+    }
+
+    fn connect(&self, id: &str, _: u32, _: Duration) -> Result<Box<dyn Stream>> {
+        let state = self.state();
+        let mut machines = state.machines.iter();
+        let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
+        match found {
+            Some((name, _)) if !state.silent => Ok(Box::new(Line {
+                fake: self.clone(),
+                machine: name.clone(),
+                asked: Vec::new(),
+                answer: None,
+            })),
+            _ => Err(Error::new(Code::NoAnswer, id)),
+        }
+    }
+
+    fn proxy(&self, machine: &str, port: u32) -> String {
+        format!("connect {machine} {port}")
+    }
+}
+
+/// A connection with the agent of a machine.
+pub struct Line {
+    pub fake: Fake,
+    pub machine: String,
+    pub asked: Vec<u8>,
+    pub answer: Option<Cursor<Vec<u8>>>,
+}
+
+impl Write for Line {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.asked.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Line {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        if self.answer.is_none() {
+            let first = self.asked.split(|byte| *byte == b'\n').next().unwrap();
+            let request: Value = serde_json::from_slice(first)?;
+            let command = request["command"].as_str().unwrap_or_default();
+            if request["do"] == "reach" {
+                let address = request["address"].as_str().unwrap_or_default().to_string();
+                let mut state = self.fake.state();
+                state.reached.push((self.machine.clone(), address));
+                let mut machines = state.machines.values();
+                let open = machines.any(|made| made.inside.services.contains("web"));
+                self.answer = Some(Cursor::new(
+                    format!("{}\n", json!({ "open": open })).into_bytes(),
+                ));
+                drop(state);
+                return self.read(target);
+            }
+            let used = self.fake.state().used_mib;
+            let answer = self.fake.change(&self.machine, |made| {
+                if command.contains("MemAvailable") {
+                    let unused = made.memory_mib.saturating_sub(used);
+                    return json!({ "code": 0, "output": unused.to_string() });
+                }
+                if command.contains("reboot") {
+                    if made.breaks {
+                        return Value::Null;
+                    }
+                    made.starts += 1;
+                }
+                if command.contains("poweroff") {
+                    made.power = Power::Off;
+                }
+                match request["do"] == "hello" {
+                    true => json!({ "boot": made.starts.to_string(), "records": true }),
+                    false => made.inside.answer(&request),
+                }
+            });
+            let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;
+            if answer.is_null() {
+                return Err(io::Error::other("it does not answer"));
+            }
+            self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
+        }
+        self.answer.as_mut().unwrap().read(target)
+    }
+}
+
+/// The computer of the learner, who can refuse to lose the internet.
+#[derive(Clone, Default)]
+pub struct Desk {
+    pub refuses: Arc<AtomicBool>,
+    pub is_cut: Arc<AtomicBool>,
+    pub clock: Arc<Mutex<Option<Clock>>>,
+}
+
+pub struct Off(Arc<AtomicBool>);
+
+impl Cut for Off {
+    fn is_on(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Desktop for Desk {
+    fn has_timer(&self) -> bool {
+        true
+    }
+
+    fn show_timer(&self, clock: Clock) {
+        *self.clock.lock().unwrap() = Some(clock);
+    }
+
+    fn can_cut(&self) -> bool {
+        true
+    }
+
+    fn cut_internet(&self) -> Result<Box<dyn Cut>> {
+        if self.refuses.load(Ordering::Relaxed) {
+            return Err(Code::NoCut.into());
+        }
+        self.is_cut.store(true, Ordering::Relaxed);
+        Ok(Box::new(Off(self.is_cut.clone())))
+    }
+}
+
+/// The application with a certification, whose image is here.
+pub struct Bench {
+    pub fake: Fake,
+    pub desk: Desk,
+    pub app: Arc<App>,
+    pub catalog: super::Catalog,
+    pub folder: PathBuf,
+    pub key: String,
+}
+
+pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
+pub const SERVER: &str = "certifications/single-server/labs/server.toml";
+
+/// With that of a single server.
+pub fn bench(name: &str) -> Bench {
+    bench_with(name, "single-server", &[])
+}
+
+/// `changes` are texts of the files of the catalog, with what replaces them.
+pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench {
+    let folder = super::workspace(name);
+    let catalog = super::Catalog::serve(&folder);
+    // Nothing is downloaded in the tests.
+    catalog.publish(IMAGE, "https://cloud.debian.org", "https://127.0.0.1:1");
+    for (file, from, to) in changes {
+        catalog.publish(file, from, to);
+    }
+
+    let (fake, desk) = (Fake::default(), Desk::default());
+    let app = reopen(&folder, &fake, &desk);
+    app.link(&catalog.address).unwrap();
+    let key = catalog.key(id);
+    app.install(&key).unwrap();
+    super::wait(&app);
+    let bench = Bench {
+        fake,
+        desk,
+        app,
+        catalog,
+        folder,
+        key,
+    };
+    bench.place_image();
+    bench
+}
+
+pub fn reopen(folder: &Path, fake: &Fake, desk: &Desk) -> Arc<App> {
+    let app = super::open_on(
+        &folder.join("app"),
+        Some(Arc::new(fake.clone())),
+        Box::new(desk.clone()),
+    );
+    super::wait(&app);
+    app
+}
+
+impl Bench {
+    /// Leaves the image as if it had been downloaded before.
+    pub fn place_image(&self) {
+        let content = self.app.content(&self.key, "es").unwrap();
+        let source = &content.resolved["images"]["debian"]["sources"][0];
+        let name = images::id(source);
+        let images = &self.app.paths.images;
+        fs::write(images.join(&name).with_extension("base"), "disk").unwrap();
+        fs::write(
+            images.join(&name).with_extension("json"),
+            r#"{"title":"Small"}"#,
+        )
+        .unwrap();
+    }
+
+    pub fn remove_image(&self) {
+        let image = self.app.labs().unwrap()["images"][0]["id"].clone();
+        self.app.remove_image(image.as_str().unwrap()).unwrap();
+    }
+
+    pub fn ask(&self, id: &str, attempt: Option<i64>) {
+        let opened = self.app.open_exercise(&self.key, id, "es", attempt);
+        opened.unwrap();
+    }
+
+    pub fn exercise(&self, id: &str) -> Value {
+        super::wait(&self.app);
+        self.app.exercise(&self.key, id, "es").unwrap()
+    }
+
+    pub fn open(&self, id: &str) -> Value {
+        self.ask(id, None);
+        let view = self.exercise(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view
+    }
+
+    pub fn labs(&self) -> Vec<Value> {
+        super::wait(&self.app);
+        self.app.labs().unwrap()["labs"].as_array().unwrap().clone()
+    }
+
+    pub fn lab(&self) -> String {
+        self.labs()[0]["id"].as_str().unwrap().to_string()
+    }
+
+    pub fn grade(&self, id: &str) -> Value {
+        self.app.grade(&self.lab()).unwrap();
+        let view = self.exercise(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view["attempt"].clone()
+    }
+
+    pub fn value(&self, name: &str) -> String {
+        self.app.lab(&self.lab()).unwrap().values["crew"][name].clone()
+    }
+
+    pub fn create_user(&self) {
+        let [number, team, user] = ["number", "team", "user"].map(|name| self.value(name));
+        self.fake
+            .learner(&format!("useradd -m -u {number} -G {team} {user}"));
+    }
+
+    pub fn state(&self, id: &str) -> Value {
+        let certification = self.app.certification(&self.key, "es").unwrap();
+        let blocks = certification["blocks"].as_array().unwrap().iter();
+        let mut exercises = blocks.flat_map(|block| block["exercises"].as_array().unwrap());
+        exercises.find(|exercise| exercise["id"] == id).unwrap()["state"].clone()
+    }
+
+    pub fn assert_nothing_left(&self) {
+        super::wait(&self.app);
+        assert_eq!(self.fake.names(), Vec::<String>::new());
+        for folder in ["labs", "staging"] {
+            let mut files = fs::read_dir(self.folder.join("app").join(folder)).unwrap();
+            assert!(files.next().is_none(), "{folder}");
+        }
+    }
+}

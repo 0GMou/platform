@@ -88,7 +88,7 @@ impl<'a> Guest<'a> {
                 let found = self.provider.list(name)?.machines;
                 let is_off = |found: &Found| found.name == name && found.power == Power::Off;
                 if found.iter().any(is_off) {
-                    self.provider.start(&[name])?;
+                    self.provider.start(&[name], !self.lab.offline)?;
                 }
             }
             match self.boot() {
@@ -129,6 +129,37 @@ impl<'a> Guest<'a> {
             &[],
         )?;
         self.expect_success("cloud-init", &facts)
+    }
+
+    /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
+    pub fn record(&self, on: bool) -> Result<()> {
+        let hello = || self.ask(&json!({ "do": "hello" }), &[]);
+        if hello()?["records"] != true {
+            if !on {
+                return Ok(());
+            }
+            // The machine was made by a version that did not have the record.
+            let request = json!({ "do": "write", "path": super::seed::agent_path() });
+            self.ask(&request, super::seed::AGENT.as_bytes())?;
+            self.launch(&format!("systemctl restart {}", super::seed::agent_unit()))?;
+            let start = Instant::now();
+            while !hello().is_ok_and(|answer| answer["records"] == true) {
+                if start.elapsed() > PATIENCE {
+                    let detail = format!("{}: it does not record", self.machine.id);
+                    return Err(Error::new(Code::NoAnswer, detail));
+                }
+                thread::sleep(PAUSE);
+            }
+        }
+        self.ask(&json!({ "do": "record", "on": on }), &[])
+            .map(drop)
+    }
+
+    /// Ends the sessions of the learner and does not let new ones begin.
+    pub fn close_access(&self) -> Result<()> {
+        let command = super::seed::close_access();
+        let request = json!({ "do": "run", "command": command, "timeout": 60 });
+        self.expect_success("access", &self.ask(&request, &[])?)
     }
 
     /// Waits until it has a way to the internet, whether or not this computer has it now.

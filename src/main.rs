@@ -43,6 +43,21 @@ struct Options {
 }
 
 fn main() -> ExitCode {
+    // This one runs as administrator, so it does nothing else that anyone could ask for.
+    #[cfg(windows)]
+    if let [option, port, secret] = &env::args().skip(1).collect::<Vec<_>>()[..]
+        && option == platform::system::cut::OPTION
+    {
+        let served = port.parse().is_ok_and(|port| {
+            let served = platform::system::cut::serve(port, secret);
+            served.is_ok()
+        });
+        return if served {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     let options = match read_options(env::args().skip(1)) {
         Ok(Some(options)) => options,
         Ok(None) => return ExitCode::SUCCESS,
@@ -137,6 +152,7 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     write_private(&address_file, &address)?;
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
     show(&address);
+    app.go_on_with_exam()?;
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
     let guard = wait(&app, options.no_browser, root);
@@ -194,7 +210,7 @@ fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> 
     let mut last_seen = Instant::now();
     while !app.closing.load(Ordering::Relaxed) {
         thread::sleep(Duration::from_millis(200));
-        if without_pages || app.is_busy() || app.events.are_listened() {
+        if without_pages || app.is_busy() || app.events.are_listened() || app.has_exam_running() {
             last_seen = Instant::now();
         }
         if guard.is_none() && app.has_labs() {

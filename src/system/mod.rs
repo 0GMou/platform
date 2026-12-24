@@ -1,0 +1,67 @@
+//! What a mock exam needs from the computer and a page cannot do: a clock above every window, and
+//! cutting the internet.
+
+#[cfg(windows)]
+pub mod cut;
+#[cfg(windows)]
+mod timer;
+
+use crate::error::Result;
+
+/// Tells the seconds that are left, or that there is no clock anymore.
+pub type Clock = Box<dyn Fn() -> Option<i64> + Send>;
+
+/// Internet is cut while it exists.
+pub trait Cut: Send + Sync {
+    /// Whether it is still cut. The helper that does it could have been closed.
+    fn is_on(&self) -> bool;
+}
+
+pub trait Desktop: Send + Sync {
+    fn has_timer(&self) -> bool;
+    /// Shows a clock above every window until it has nothing to tell.
+    fn show_timer(&self, clock: Clock);
+
+    fn can_cut(&self) -> bool;
+    /// Leaves the whole computer without internet. The learner has to allow it.
+    fn cut_internet(&self) -> Result<Box<dyn Cut>>;
+}
+
+/// The computer in which the application runs.
+pub struct Own;
+
+#[cfg(windows)]
+impl Desktop for Own {
+    fn has_timer(&self) -> bool {
+        true
+    }
+
+    fn show_timer(&self, clock: Clock) {
+        std::thread::spawn(move || timer::show(clock));
+    }
+
+    fn can_cut(&self) -> bool {
+        true
+    }
+
+    fn cut_internet(&self) -> Result<Box<dyn Cut>> {
+        Ok(Box::new(cut::ask()?))
+    }
+}
+
+#[cfg(not(windows))]
+impl Desktop for Own {
+    fn has_timer(&self) -> bool {
+        false
+    }
+
+    fn show_timer(&self, _: Clock) {}
+
+    fn can_cut(&self) -> bool {
+        false
+    }
+
+    fn cut_internet(&self) -> Result<Box<dyn Cut>> {
+        Err(crate::error::Code::NoCut.into())
+    }
+}

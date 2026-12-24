@@ -17,13 +17,7 @@ pub struct Plan {
 
 /// `exercises` are those of the scenario, by id, and `done` those whose result is in place.
 pub fn plan(exercises: &Value, done: &[String], target: &str) -> Result<Plan> {
-    let mut needed = BTreeSet::new();
-    let mut pending: Vec<&str> = strings(&exercises[target]["requires"]).collect();
-    while let Some(id) = pending.pop() {
-        if needed.insert(id) {
-            pending.extend(strings(&exercises[id]["requires"]));
-        }
-    }
+    let needed = needed(exercises, target);
     let is_done = |id: &str| done.iter().any(|done| done == id);
     let undone = |id: &str| {
         let destroyers = done.iter().map(String::as_str);
@@ -34,25 +28,44 @@ pub fn plan(exercises: &Value, done: &[String], target: &str) -> Result<Plan> {
     let again = is_done(target) || undone(target) || needed.iter().any(|id| undone(id));
     let mut left: Vec<&str> = needed.iter().copied().collect();
     left.retain(|id| again || !is_done(id));
-    let mut apply = Vec::new();
+    let apply = sort(exercises, left)?;
+    Ok(Plan { again, apply })
+}
+
+/// The exercises that have to happen before one, also through others.
+fn needed<'a>(exercises: &'a Value, target: &str) -> BTreeSet<&'a str> {
+    let mut needed = BTreeSet::new();
+    let mut pending: Vec<&str> = strings(&exercises[target]["requires"]).collect();
+    while let Some(id) = pending.pop() {
+        if needed.insert(id) {
+            pending.extend(strings(&exercises[id]["requires"]));
+        }
+    }
+    needed
+}
+
+/// Changes the order of some exercises as little as possible, until each one goes after those that
+/// have to happen before.
+pub fn sort(exercises: &Value, mut left: Vec<&str>) -> Result<Vec<String>> {
+    let mut sorted = Vec::new();
     while !left.is_empty() {
         let first = left.iter().position(|id| {
             let mut others = left.iter().filter(|other| *other != id);
             !others.any(|other| goes_before(exercises, other, id))
         });
         // The standard guarantees that there is an order.
-        let first = first.ok_or_else(|| Error::new(Code::InvalidCertification, target))?;
-        apply.push(left.remove(first).to_string());
+        let first = first.ok_or_else(|| Error::new(Code::InvalidCertification, left.join(", ")))?;
+        sorted.push(left.remove(first).to_string());
     }
-    Ok(Plan { again, apply })
+    Ok(sorted)
 }
 
-/// Whether one exercise has to happen before another: the other requires it, or destroys something
-/// that it needs or is.
+/// Whether one exercise has to happen before another: the other needs it, or destroys something that
+/// it requires or is.
 fn goes_before(exercises: &Value, one: &str, other: &str) -> bool {
     let requires =
         |id: &str, wanted: &str| strings(&exercises[id]["requires"]).any(|r| r == wanted);
-    requires(other, one)
+    needed(exercises, other).contains(one)
         || strings(&exercises[other]["undoes"]).any(|undone| undone == one || requires(one, undone))
 }
 
@@ -90,6 +103,16 @@ mod tests {
         assert_eq!(
             planned(&[], "after"),
             applied(false, &["group", "user", "share", "delete"])
+        );
+    }
+
+    #[test]
+    fn a_list_is_sorted_with_what_it_has() {
+        let sorted = |ids: &[&str]| sort(&exercises(), ids.to_vec()).unwrap();
+        assert_eq!(sorted(&["share", "group"]), ["group", "share"]);
+        assert_eq!(
+            sorted(&["after", "delete", "share", "user"]),
+            ["user", "share", "delete", "after"]
         );
     }
 

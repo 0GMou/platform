@@ -203,7 +203,42 @@ impl Attempt {
     }
 }
 
-/// What the page shows. The right answer of a question only goes with it once it is closed.
+/// The answer of a question that can no longer be changed.
+pub struct Closed<'a> {
+    /// Nothing if it was left blank.
+    pub answer: Option<&'a Value>,
+    pub fraction: Option<f64>,
+}
+
+/// A question for the page. The right answer only goes with it once it is closed.
+pub fn question_view(question: &Value, certification: &str, closed: Option<Closed>) -> Value {
+    let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
+    let mut view = questions::visible(question);
+    view["text"] = html(&view["text"]);
+    for list in ["options", "pairs"] {
+        let items = view.get_mut(list).and_then(Value::as_array_mut);
+        for item in items.into_iter().flatten() {
+            item["text"] = html(&item["text"]);
+        }
+    }
+    if let Some(choices) = view.get_mut("choices") {
+        *choices = list(choices).iter().map(&html).collect();
+    }
+    if let Some(Closed { answer, fraction }) = closed {
+        let (points, maximum) = questions::points(question, fraction);
+        view["result"] = json!({
+            "answer": answer,
+            "fraction": fraction,
+            "points": points,
+            "maximum": maximum,
+            "right": questions::right_answer(question),
+            "explanation": html(&question["explanation"]),
+        });
+    }
+    view
+}
+
+/// What the page shows.
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let html = |text: &Value| match text.as_str() {
@@ -213,31 +248,12 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     let questions = list(&attempt.content["questions"]).iter().enumerate();
     let questions: Vec<Value> = questions
         .map(|(position, question)| {
-            let mut view = questions::visible(question);
-            view["text"] = html(&view["text"]);
-            for list in ["options", "pairs"] {
-                let items = view.get_mut(list).and_then(Value::as_array_mut);
-                for item in items.into_iter().flatten() {
-                    item["text"] = html(&item["text"]);
-                }
-            }
-            if let Some(choices) = view.get_mut("choices") {
-                *choices = list(choices).iter().map(&html).collect();
-            }
             let given = attempt.answers.get(&position);
-            if given.is_some() || attempt.finished.is_some() {
-                let fraction = given.map(|(_, fraction)| *fraction);
-                let (points, maximum) = questions::points(question, fraction);
-                view["result"] = json!({
-                    "answer": given.map(|(answer, _)| answer),
-                    "fraction": fraction,
-                    "points": points,
-                    "maximum": maximum,
-                    "right": questions::right_answer(question),
-                    "explanation": html(&question["explanation"]),
-                });
-            }
-            view
+            let closed = (given.is_some() || attempt.finished.is_some()).then(|| Closed {
+                answer: given.map(|(answer, _)| answer),
+                fraction: given.map(|(_, fraction)| *fraction),
+            });
+            question_view(question, &attempt.certification, closed)
         })
         .collect();
     let values = attempt.content["values"].as_object();

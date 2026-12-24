@@ -2,6 +2,7 @@
 
 mod actions;
 pub mod disk;
+mod exams;
 pub mod guest;
 #[cfg(windows)]
 pub mod hyperv;

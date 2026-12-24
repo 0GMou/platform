@@ -1,0 +1,503 @@
+//! Mock exams from beginning to end, with machines and a desktop that only exist in memory.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::machines::{Bench, bench_with, reopen};
+use common::wait;
+use platform::activity;
+use platform::app::App;
+use platform::engine::questions::right_answer;
+use platform::error::Code;
+use platform::exam::{self, Phase};
+use platform::labs::provider::Power;
+use serde_json::{Value, json};
+
+const ACCOUNTS: &str = "certifications/single-server/exams/accounts.toml";
+const NETWORK: &str = "certifications/small-network/exams/network.toml";
+const TASKS: &str =
+    "\"copy-notice\", \"publish-notice\", \"name-server\", \"retire-notice\"]\ncount = 3";
+
+/// An exam that is ready to begin.
+struct Sitting {
+    bench: Bench,
+    exam: &'static str,
+    id: i64,
+}
+
+fn sit(
+    name: &str,
+    certification: &str,
+    exam: &'static str,
+    changes: &[(&str, &str, &str)],
+) -> Sitting {
+    let bench = bench_with(name, certification, changes);
+    let id = bench.app.open_exam(&bench.key, exam, "es", None).unwrap();
+    let sitting = Sitting { bench, exam, id };
+    wait(sitting.app());
+    let before = sitting.app().exam(&sitting.bench.key, exam, "es").unwrap();
+    assert!(before["problem"].is_null(), "{}", before["problem"]);
+    let view = sitting.view();
+    assert_eq!(
+        (&view["phase"], &view["problem"]),
+        (&json!("ready"), &Value::Null)
+    );
+    sitting
+}
+
+impl Sitting {
+    fn app(&self) -> &std::sync::Arc<App> {
+        &self.bench.app
+    }
+
+    fn view(&self) -> Value {
+        wait(self.app());
+        self.app().exam_attempt(self.id).unwrap()
+    }
+
+    fn begin(&self) -> Value {
+        self.app().begin_exam(self.id, false).unwrap();
+        self.running()
+    }
+
+    fn visit(&self, position: usize) -> Value {
+        self.app().visit_exam(self.id, position).unwrap();
+        self.running()
+    }
+
+    fn running(&self) -> Value {
+        let view = self.view();
+        assert_eq!(
+            (&view["phase"], &view["problem"]),
+            (&json!("running"), &Value::Null)
+        );
+        view
+    }
+
+    fn answer(&self, position: usize, answer: &Value) {
+        self.app().answer_exam(self.id, position, answer).unwrap();
+    }
+
+    fn finish(&self) -> Value {
+        self.app().hand_in(self.id).unwrap();
+        self.done()
+    }
+
+    fn done(&self) -> Value {
+        wait_until(|| {
+            let clock = exam::clock(&self.app().store, self.id).unwrap();
+            clock.is_none() || self.view()["problem"].is_object()
+        });
+        let view = self.view();
+        assert_eq!(view["phase"], "done", "{}", view["problem"]);
+        view["result"].clone()
+    }
+
+    fn content(&self) -> Value {
+        exam::read(&self.app().store, self.id).unwrap().content
+    }
+
+    /// Value of a variable of the only scenario.
+    fn value(&self, name: &str) -> String {
+        let scenarios = self.content()["values"].clone();
+        let groups = scenarios.as_object().unwrap().values();
+        let mut groups = groups.flat_map(|groups| groups.as_object().unwrap().values());
+        let group = groups.find(|group| group[name].is_string()).unwrap();
+        group[name].as_str().unwrap().to_string()
+    }
+
+    /// Moves the end of the time.
+    fn leave_seconds(&self, seconds: i64) {
+        exam::change(&self.app().store, self.id, |attempt| {
+            attempt.state.deadline = Some(platform::paths::now() + seconds);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn power(&self) -> BTreeSet<&'static str> {
+        let state = self.bench.fake.state();
+        let machines = state.machines.values();
+        machines.map(|made| made.power.name()).collect()
+    }
+}
+
+fn wait_until(mut is_ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is_ready() {
+        assert!(start.elapsed() < Duration::from_secs(30));
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_exam_of_exercises_is_done_from_beginning_to_end() {
+    let sitting = sit("exam", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    // Everything is ready, but the clock has not begun and the learner cannot enter.
+    let ready = sitting.view();
+    assert!(ready["items"].is_null() && ready["lab"].is_null() && ready["deadline"].is_null());
+    assert_eq!(sitting.power(), ["saved"].into());
+    let lab = bench.lab();
+    assert!(app.labs().unwrap()["labs"][0]["machines"][0]["access"].is_null());
+    for refused in [
+        app.change_power(&lab, "on"),
+        app.grade(&lab),
+        app.delete_lab(&lab),
+        app.save_point(&lab, "mine"),
+        app.remove(&bench.key),
+        app.open_exam(&bench.key, "accounts", "es", None).map(drop),
+    ] {
+        assert_eq!(refused.unwrap_err().code, Code::ExamOpen);
+    }
+
+    let view = sitting.begin();
+    let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+    assert!((20 * 60 - 5..=20 * 60).contains(&left), "{left}");
+    assert_eq!(view["task"], "create-group");
+    let machine = &view["lab"]["machines"][0];
+    assert!(machine["access"].is_string() && machine["power"] == "on");
+    // Nothing that helps, and nothing that says whether it counts.
+    let text = view["item"].to_string();
+    let team = sitting.value("team");
+    assert!(text.contains(&team) && !text.contains("{{"), "{text}");
+    for hidden in ["solution", "hints", "supported"] {
+        assert!(view["item"][hidden].is_null(), "{hidden}: {text}");
+    }
+    let state = bench.fake.state();
+    assert!(state.machines.values().all(|made| made.is_offline));
+    drop(state);
+
+    // Each exercise begins with what it needs, whatever was done in the others.
+    bench.fake.learner("groupadd another");
+    let view = sitting.visit(1);
+    assert_eq!(view["task"], "create-user");
+    let [number, user, folder] = ["number", "user", "folder"].map(|name| sitting.value(name));
+    let useradd = format!("useradd -m -u {number} -G {team} {user}");
+    bench.fake.learner(&useradd);
+    // Coming back, it is as it was left.
+    sitting.visit(0);
+    let groups = |bench: &Bench| bench.fake.state().machine("").inside.groups.clone();
+    assert!(!groups(bench).contains(&team));
+    bench.fake.learner(&format!("groupadd {team}"));
+    sitting.visit(1);
+    let inside = bench.fake.state().machine("").inside.clone();
+    assert!(inside.users.contains_key(&user) && inside.groups.contains(&team));
+    sitting.visit(2);
+    bench
+        .fake
+        .learner(&format!("install -d -o {user} -g {team} -m 777 {folder}"));
+
+    let result = sitting.finish();
+    let item = |position: usize| &result["items"][position];
+    let points = |position: usize| {
+        (
+            item(position)["points"].as_f64(),
+            item(position)["maximum"].as_f64(),
+        )
+    };
+    assert_eq!(points(0), (Some(1.0), Some(1.0)));
+    assert_eq!(points(1), (Some(4.0), Some(4.0)), "{}", item(1));
+    assert_eq!(points(2), (Some(0.0), Some(1.0)));
+    let reason = &item(2)["objectives"][0]["result"]["reasons"][0];
+    assert_eq!(reason["property"], "mode");
+    assert!(item(2)["solution"].is_string());
+    let score = result["score"].as_f64().unwrap();
+    assert!((score - 500.0 / 6.0).abs() < 0.01, "{score}");
+    assert_eq!(result["passed"], true);
+
+    // Its lab is not needed anymore, and the exam does not count as practice.
+    bench.assert_nothing_left();
+    assert_eq!(bench.state("create-user"), "new");
+    let done = activity::list(&app.store).unwrap();
+    assert!(done.iter().all(|task| task["state"] == "done"), "{done:?}");
+    let history = exam::history(&app.store, &bench.key).unwrap();
+    assert_eq!(history[0]["passed"], true);
+    assert!(app.answer_exam(sitting.id, 0, &json!("late")).is_err());
+}
+
+#[test]
+fn an_exam_can_be_repeated_with_the_same_values() {
+    let sitting = sit("exam-again", "single-server", "accounts", &[]);
+    let app = sitting.app();
+    sitting.begin();
+    let result = sitting.finish();
+    // What was not even opened is worth nothing, but it still counts.
+    assert_eq!(
+        (&result["score"], &result["passed"]),
+        (&json!(0.0), &json!(false))
+    );
+    assert_eq!(result["items"][2]["blank"], true);
+    let before = sitting.content();
+
+    let id = app.open_exam(&sitting.bench.key, sitting.exam, "es", Some(sitting.id));
+    let again = Sitting {
+        id: id.unwrap(),
+        ..sitting
+    };
+    assert_eq!(again.view()["phase"], "ready");
+    assert_eq!(again.content(), before);
+    again.app().discard_exam(again.id).unwrap();
+    again.bench.assert_nothing_left();
+    assert!(exam::open(&again.app().store).unwrap().is_none());
+}
+
+#[test]
+fn an_exam_of_questions_only_goes_forward() {
+    let sitting = sit("exam-questions", "reading-room", "general", &[]);
+    let app = sitting.app();
+    let view = sitting.begin();
+    assert_eq!(view["total"], 6);
+    assert!(view["items"][1]["kind"].is_null());
+    assert!(view["item"]["result"].is_null());
+    let content = sitting.content();
+    for position in 0..6 {
+        let question = &content["items"][position]["question"];
+        if position > 0 {
+            sitting.visit(position);
+        }
+        let right = right_answer(question);
+        let answer = match question["kind"] == "text" {
+            true => &right[0],
+            false => &right,
+        };
+        sitting.answer(position, answer);
+        assert_eq!(&sitting.view()["item"]["given"], answer);
+    }
+    assert!(app.visit_exam(sitting.id, 0).is_err());
+    assert!(app.answer_exam(sitting.id, 0, &json!("x")).is_err());
+    let result = sitting.finish();
+    let score = result["score"].as_f64().unwrap();
+    assert_eq!(score, 1000.0);
+    // Only the blocks, as the exam says.
+    assert!(result["blocks"].as_array().unwrap().len() > 1);
+    assert!(result["items"].is_null());
+}
+
+#[test]
+fn the_time_ends_even_if_nobody_hands_it_in() {
+    let sitting = sit("exam-time", "single-server", "accounts", &[]);
+    sitting.begin();
+    assert!(sitting.app().has_exam_running());
+    let team = sitting.value("team");
+    sitting.bench.fake.learner(&format!("groupadd {team}"));
+    sitting.leave_seconds(0);
+    let result = sitting.done();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    wait_until(|| !sitting.app().has_exam_running());
+    sitting.bench.assert_nothing_left();
+}
+
+#[test]
+fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
+    let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
+    let floating = (
+        NETWORK,
+        "reboot = true",
+        "reboot = true\ntimer = \"floating\"",
+    );
+    let sitting = sit(
+        "exam-network",
+        "small-network",
+        "network",
+        &[tasks, floating],
+    );
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let view = app.exam(&bench.key, "network", "es").unwrap();
+    assert_eq!(
+        (&view["records"], &view["own"]),
+        (&json!(true), &json!(true))
+    );
+
+    // Refusing leaves the exam ready, to begin without that cut.
+    bench.desk.refuses.store(true, Ordering::Relaxed);
+    let refused = app.begin_exam(sitting.id, true).unwrap_err();
+    assert_eq!(refused.code, Code::NoCut);
+    bench.desk.refuses.store(false, Ordering::Relaxed);
+    app.begin_exam(sitting.id, true).unwrap();
+    let view = sitting.running();
+    assert!(bench.desk.is_cut.load(Ordering::Relaxed));
+    assert_eq!(
+        view["cut"],
+        json!({ "possible": true, "accepted": true, "on": true })
+    );
+    let read = |desk: &common::machines::Desk| desk.clock.lock().unwrap().as_ref().unwrap()();
+    assert!(read(&bench.desk).is_some_and(|left| left > 44 * 60));
+    // If the helper is closed, it can be cut again.
+    bench.desk.is_cut.store(false, Ordering::Relaxed);
+    assert_eq!(sitting.view()["cut"]["on"], false);
+    app.cut_again(sitting.id).unwrap();
+    assert_eq!(sitting.view()["cut"]["on"], true);
+
+    // Going back to the start has a limit.
+    bench
+        .fake
+        .learner_in("-web", "echo 'wrong' > /srv/web/notice.txt");
+    for _ in 0..2 {
+        app.restart_task(sitting.id).unwrap();
+        assert!(sitting.running()["restores"].as_u64().unwrap() > 0);
+    }
+    let files = bench.fake.state().machine("-web").inside.files.clone();
+    assert!(!files.contains_key("/srv/web/notice.txt"));
+    app.restart_task(sitting.id).unwrap();
+    assert_eq!(sitting.view()["problem"]["error"], "invalid-request");
+
+    let code = sitting.value("code");
+    let copy = format!("echo 'Notice {code}' > /srv/web/notice.txt");
+    bench.fake.learner_in("-web", &copy);
+    for machine in ["-web", "-client"] {
+        bench.fake.learner_in(machine, "tmux");
+    }
+    sitting.visit(1);
+    bench
+        .fake
+        .learner_in("-web", "systemctl enable --now web.service");
+    let result = sitting.finish();
+    assert!(!bench.desk.is_cut.load(Ordering::Relaxed));
+    assert_eq!(read(&bench.desk), None);
+    // Nothing about the score, but the written work and what was not allowed are known.
+    for hidden in ["score", "passed", "blocks", "items"] {
+        assert!(result[hidden].is_null(), "{hidden}");
+    }
+    assert_eq!(
+        result["breaches"][0]["machines"].as_array().unwrap().len(),
+        2
+    );
+    let until = result["works"][0]["until"].as_i64().unwrap();
+    assert!(until > platform::paths::now() + 14 * 60);
+    let score = exam::read(&app.store, sitting.id).unwrap().state.score;
+    assert!(score["score"].as_f64().unwrap() > 60.0, "{score}");
+    let history = exam::history(&app.store, &bench.key).unwrap();
+    assert!(history[0]["points"].is_null() && history[0]["passed"].is_null());
+    exam::review(&app.store, sitting.id, &json!([[0]])).unwrap();
+    assert_eq!(sitting.view()["result"]["works"][0]["checked"], json!([0]));
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_machine_that_does_not_start_again_is_a_result() {
+    let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
+    let sitting = sit("exam-broken", "small-network", "network", &[tasks]);
+    sitting.begin();
+    sitting.bench.fake.state().machine("-web").breaks = true;
+    sitting.finish();
+    let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
+    let reason = &attempt.state.results[&0].result["objectives"][0]["reasons"][0];
+    assert_eq!(reason["property"], "reboot");
+    assert_eq!(attempt.state.phase, Phase::Done);
+}
+
+#[test]
+fn a_pause_stops_the_clock_and_the_machines() {
+    let pausable = (
+        ACCOUNTS,
+        "duration-minutes = 20",
+        "duration-minutes = 20\npausable = true",
+    );
+    let sitting = sit("exam-pause", "single-server", "accounts", &[pausable]);
+    let app = sitting.app();
+    sitting.begin();
+    sitting.leave_seconds(600);
+    app.pause_exam(sitting.id).unwrap();
+    let view = sitting.view();
+    assert!(view["phase"] == "paused" && view["item"].is_null() && view["lab"].is_null());
+    assert!((598..=600).contains(&view["left"].as_i64().unwrap()));
+    assert_eq!(sitting.power(), ["saved"].into());
+    wait_until(|| !app.has_exam_running());
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-group");
+    assert_eq!(sitting.power(), ["on"].into());
+
+    // Closing the application is also a pause, if the exam allows it.
+    app.stop_labs().unwrap();
+    let bench = &sitting.bench;
+    let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+    again.go_on_with_exam().unwrap();
+    assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
+}
+
+#[test]
+fn an_exam_survives_a_sudden_end_of_the_application() {
+    let sitting = sit("exam-recovery", "single-server", "accounts", &[]);
+    sitting.begin();
+    let bench = &sitting.bench;
+    let team = sitting.value("team");
+    bench.fake.learner(&format!("groupadd {team}"));
+    let deadline = sitting.view()["deadline"].clone();
+    sitting.app().stop_labs().unwrap();
+    wait_until(|| !sitting.app().has_exam_running());
+
+    // The clock did not stop, and the lab is as it was.
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    let view = app.exam_attempt(sitting.id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["deadline"]),
+        (&json!("running"), &deadline)
+    );
+    let lab = view["lab"]["id"].as_str().unwrap().to_string();
+    app.change_power(&lab, "on").unwrap();
+    wait(&app);
+    app.stop_labs().unwrap();
+    wait_until(|| !app.has_exam_running());
+
+    // If it ended meanwhile, it is graded with what there was.
+    sitting.leave_seconds(-60);
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    wait_until(|| exam::clock(&app.store, sitting.id).unwrap().is_none());
+    wait(&app);
+    let result = app.exam_attempt(sitting.id).unwrap()["result"].clone();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    let attempt = exam::read(&app.store, sitting.id).unwrap();
+    assert!(attempt.state.handed.unwrap() <= platform::paths::now() - 60);
+}
+
+#[test]
+fn an_exam_that_cannot_be_prepared_leaves_nothing() {
+    let bench = bench_with("exam-failures", "single-server", &[]);
+    let app = &bench.app;
+    let problem = || {
+        wait(app);
+        assert!(exam::open(&app.store).unwrap().is_none());
+        app.exam(&bench.key, "accounts", "es").unwrap()["problem"].clone()
+    };
+    bench.fake.state().memory_mib = Some(1024 + 511);
+    app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    assert_eq!(problem()["error"], Code::NotEnoughMemory.name());
+    bench.assert_nothing_left();
+    bench.fake.state().memory_mib = None;
+
+    // One that was being prepared when the application ended is forgotten too.
+    app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait_until(|| !bench.fake.state().machines.is_empty());
+    app.stop_labs().unwrap();
+    assert!(problem().is_null());
+    bench.assert_nothing_left();
+    let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+    assert!(again.open_exam_summary().unwrap().is_null());
+}
+
+#[test]
+fn the_limits_of_the_real_machines_are_known_before() {
+    let bench = bench_with("exam-before", "single-server", &[]);
+    let view = bench.app.exam(&bench.key, "accounts", "es").unwrap();
+    assert_eq!(view["needs"]["memory-mib"], 512);
+    assert_eq!(view["needs"]["download-mib"], 0);
+    assert_eq!(view["sections"][0]["items"], 3);
+    assert_eq!(
+        (&view["records"], &view["problems"]),
+        (&json!(true), &json!([]))
+    );
+    let power = bench
+        .fake
+        .state()
+        .machines
+        .values()
+        .any(|made| made.power == Power::On);
+    assert!(!power && view["own"] == false);
+}

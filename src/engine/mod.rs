@@ -2,6 +2,7 @@
 
 pub mod checks;
 pub mod order;
+pub mod procedure;
 pub mod questions;
 pub mod random;
 pub mod variables;

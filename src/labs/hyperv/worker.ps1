@@ -122,7 +122,7 @@ $orders = @{
     start = {
         $machines = @(Find-Machines)
         foreach ($machine in $machines) {
-            $found = Find-Card $machine
+            $found = if ($order.internet) { Find-Card $machine }
             if ($found) { Update-Rules $found }
             $continues = $powers[$machine.State.ToString()] -eq 'saved'
             if ($machine.State -notin 'Running', 'Paused') { Start-VM -VM $machine }
@@ -134,6 +134,7 @@ $orders = @{
         }
         foreach ($machine in $machines) { if ((Find-Machine $machine.Name).State -eq 'Paused') { Resume-VM -VM $machine } }
     }
+    'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
     save = {
         # Frozen all at once, none notices that another one is no longer there.
         $machines = @(Find-Machines | Where-Object State -in 'Running', 'Paused')

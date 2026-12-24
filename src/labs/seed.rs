@@ -7,7 +7,32 @@ use super::lab::{Lab, Machine};
 use super::{ACCESS_PORT, AGENT_PORT, iso};
 use crate::embedded::BRAND;
 
-const AGENT: &str = include_str!("../../guest/agent.py");
+pub const AGENT: &str = include_str!("../../guest/agent.py");
+
+fn name() -> &'static str {
+    BRAND["identifier"].as_str().unwrap_or_default()
+}
+
+fn folder() -> String {
+    format!("/usr/local/lib/{}", name())
+}
+
+pub fn agent_path() -> String {
+    format!("{}/agent.py", folder())
+}
+
+pub fn agent_unit() -> String {
+    format!("{}-agent.service", name())
+}
+
+/// Command that ends the sessions of the learner, and does not let new ones begin even if the machine
+/// starts again.
+pub fn close_access() -> String {
+    let name = name();
+    format!(
+        "systemctl disable --now {name}-access.socket && systemctl stop '{name}-access@*.service'"
+    )
+}
 
 /// Keys of a lab, in the format of SSH.
 pub struct Keys {
@@ -40,8 +65,7 @@ pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
 }
 
 fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
-    let name = BRAND["identifier"].as_str().unwrap_or_default();
-    let folder = format!("/usr/local/lib/{name}");
+    let (name, folder) = (name(), folder());
     let has_access = declared["learner-access"] != false;
     let mut user = json!({
         "name": machine.learner,
@@ -62,9 +86,9 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
             "0644",
             "hv_sock\n".into(),
         ),
-        file(format!("{folder}/agent.py"), "0644", AGENT.into()),
+        file(agent_path(), "0644", AGENT.into()),
         file(
-            format!("/etc/systemd/system/{name}-agent.service"),
+            format!("/etc/systemd/system/{}", agent_unit()),
             "0644",
             format!(
                 "[Service]\n\
@@ -76,7 +100,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
             ),
         ),
     ];
-    let mut units = vec![format!("{name}-agent.service")];
+    let mut units = vec![agent_unit()];
     if has_access {
         // Apart from the service of the machine, which can be part of an exercise.
         let learner = &machine.learner;

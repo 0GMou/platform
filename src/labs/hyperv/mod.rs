@@ -201,8 +201,12 @@ impl Provider for HyperV {
         }
     }
 
-    fn start(&self, machines: &[&str]) -> Result<()> {
-        let started = self.tell("start", json!({ "names": machines }));
+    fn cut_internet(&self, machines: &[&str]) -> Result<()> {
+        self.tell("cut-internet", json!({ "names": machines }))
+    }
+
+    fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
+        let started = self.tell("start", json!({ "names": machines, "internet": internet }));
         started.map_err(|error| {
             let is_memory = NO_MEMORY.iter().any(|sign| error.detail.contains(sign));
             match is_memory {

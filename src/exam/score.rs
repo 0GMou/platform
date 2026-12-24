@@ -1,0 +1,129 @@
+//! The score of a mock exam, as the standard says.
+
+use serde_json::{Value, json};
+use standard::certification::list;
+
+/// What an item gives and the most that it could give. Those that do not count have a maximum of 0.
+pub type Points = (f64, f64);
+
+pub struct Score {
+    /// In the scale of the exam.
+    pub score: f64,
+    pub passed: bool,
+    /// Share of the points in each block of the certification, from 0 to 1, by its id.
+    pub blocks: Vec<(String, f64)>,
+}
+
+/// `points` are those of each item of the attempt. `failed` takes everything away.
+pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
+    let items = || list(&content["items"]).iter().zip(points);
+    let share = |of: &dyn Fn(&Value) -> bool| {
+        let own = items().filter(|(item, _)| of(item));
+        let sum = own.fold((0.0, 0.0), |sum, (_, own)| (sum.0 + own.0, sum.1 + own.1));
+        (sum.1 > 0.0).then(|| (sum.0 / sum.1).max(0.0))
+    };
+    let sections = list(&content["sections"]).iter().enumerate();
+    let weighted: Vec<(f64, f64)> = sections
+        .filter_map(|(position, section)| {
+            let result = share(&|item| item["section"] == position)?;
+            Some((section["weight"].as_f64()?, result))
+        })
+        .collect();
+    let result = match weighted.is_empty() {
+        true => share(&|_| true).unwrap_or(0.0),
+        false => {
+            let total: f64 = weighted.iter().map(|(weight, _)| weight).sum();
+            weighted
+                .iter()
+                .map(|(weight, result)| weight * result)
+                .sum::<f64>()
+                / total
+        }
+    };
+    let result = if failed { 0.0 } else { result };
+    let pass = |name: &str| content["pass"][name].as_f64().unwrap_or(0.0);
+    let (minimum, maximum) = (pass("minimum"), pass("maximum"));
+    let score = minimum + result * (maximum - minimum);
+    let blocks = list(&content["blocks"]).iter().filter_map(|block| {
+        let share = share(&|item| item["block"] == block["id"])?;
+        Some((block["id"].as_str()?.to_string(), share))
+    });
+    Score {
+        score,
+        // The sums of fractions are not exact.
+        passed: score >= pass("score") - (maximum - minimum) * 1e-9,
+        blocks: blocks.collect(),
+    }
+}
+
+impl Score {
+    pub fn view(&self) -> Value {
+        let blocks = self.blocks.iter();
+        json!({
+            "score": self.score,
+            "passed": self.passed,
+            "blocks": blocks.map(|(id, share)| json!({ "id": id, "share": share })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn content(weights: [Option<f64>; 2]) -> Value {
+        json!({
+            "pass": { "score": 700, "minimum": 100, "maximum": 1000 },
+            "sections": weights.map(|weight| weight.map_or(json!({}), |weight| json!({ "weight": weight }))),
+            "blocks": [{ "id": "a" }, { "id": "b" }, { "id": "without" }],
+            "items": [
+                { "section": 0, "block": "a" },
+                { "section": 0, "block": "b" },
+                { "section": 1, "block": "b" },
+            ],
+        })
+    }
+
+    #[test]
+    fn it_follows_the_example_of_the_standard() {
+        let weighted = content([Some(40.0), Some(60.0)]);
+        let found = score(&weighted, &[(1.0, 1.0), (0.0, 1.0), (4.0, 5.0)], false);
+        assert_eq!(found.score.round(), 712.0);
+        assert!(found.passed);
+        assert_eq!(found.blocks[0], ("a".to_string(), 1.0));
+        assert_eq!(found.blocks[1].1, 4.0 / 6.0);
+        assert_eq!(found.blocks.len(), 2);
+    }
+
+    #[test]
+    fn without_weights_all_the_points_go_together() {
+        let content = content([None, None]);
+        let of = |points: &[Points]| score(&content, points, false).score;
+        assert_eq!(of(&[(1.0, 1.0), (0.0, 1.0), (1.0, 2.0)]), 550.0);
+        // A penalty takes points away from the others, but never below the start of the scale.
+        assert_eq!(of(&[(1.0, 1.0), (-1.0, 1.0), (1.0, 2.0)]), 325.0);
+        assert_eq!(of(&[(-1.0, 1.0), (0.0, 1.0), (0.0, 2.0)]), 100.0);
+        let failed = score(&content, &[(1.0, 1.0); 3], true);
+        assert!(failed.score == 100.0 && !failed.passed);
+    }
+
+    #[test]
+    fn a_section_where_nothing_counts_is_left_out() {
+        let content = content([Some(40.0), Some(60.0)]);
+        let found = score(&content, &[(1.0, 1.0), (1.0, 1.0), (0.0, 0.0)], false);
+        assert_eq!(found.score, 1000.0);
+    }
+
+    #[test]
+    fn a_score_just_in_the_mark_passes() {
+        for mark in 1..100 {
+            let content = json!({
+                "pass": { "score": mark, "minimum": 0, "maximum": 100 },
+                "sections": [{}], "blocks": [], "items": [{ "section": 0 }],
+            });
+            let points = f64::from(mark);
+            assert!(score(&content, &[(points, 100.0)], false).passed, "{mark}");
+            assert!(!score(&content, &[(points - 0.01, 100.0)], false).passed);
+        }
+    }
+}

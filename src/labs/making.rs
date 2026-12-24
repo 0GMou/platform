@@ -10,7 +10,7 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::Guest;
-use super::lab::{Card, Lab, Machine, Network, minimum};
+use super::lab::{Card, Lab, Machine, Network, Sitting, minimum};
 use super::provider::{NewMachine, Provider};
 use super::{Work, images, keys, room, seed, support};
 use crate::app::App;
@@ -35,11 +35,13 @@ impl App {
         content: &Content,
         exercise: &str,
         values: Option<Groups>,
+        exam: Option<Sitting>,
         work: &Work,
     ) -> Result<Lab> {
         let provider = self.provider()?;
         provider.check()?;
         let mut lab = self.describe_lab(content, exercise, values, provider)?;
+        lab.exam = exam;
         lab.save(&self.paths)?;
         let made = self.make_lab(content, &mut lab, provider, work);
         if let Err(error) = made {
@@ -134,6 +136,8 @@ impl App {
             current: None,
             points: Vec::new(),
             unsettled: None,
+            exam: None,
+            offline: false,
             id,
         };
         let prefix = lab.prefix();

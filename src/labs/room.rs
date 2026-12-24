@@ -232,7 +232,7 @@ impl App {
         for name in &names {
             work.log(name);
         }
-        provider.start(&names)?;
+        provider.start(&names, !lab.offline)?;
         for ((found, declared, needed, _), extra) in targets {
             let is_fixed = declared["nested-virtualization"] == true;
             if found.power == Power::Saved && *extra > 1 && !is_fixed {

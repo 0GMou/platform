@@ -43,6 +43,32 @@ pub struct Lab {
     pub points: Vec<Point>,
     /// Point to which it has to go back, because a preparation has not ended.
     pub unsettled: Option<String>,
+    /// The mock exam for which it exists. Without it, it is for practice.
+    #[serde(default)]
+    pub exam: Option<Sitting>,
+    /// Its machines do not reach the internet, even if their networks do.
+    #[serde(default)]
+    pub offline: bool,
+}
+
+/// An attempt of a mock exam, with what the lab keeps for it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Sitting {
+    pub attempt: i64,
+    /// Identifier of the exam in the certification.
+    pub exam: String,
+    pub tasks: Vec<Task>,
+}
+
+/// An exercise of a mock exam. Each one goes on from its own starting point, whatever happens in the
+/// others.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Task {
+    pub exercise: String,
+    /// Point in which it is ready to begin.
+    pub start: String,
+    /// Point in which the learner left it the last time.
+    pub end: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -177,9 +203,20 @@ impl Lab {
         &self.content["exercises"][id]
     }
 
-    /// Name of the reservation of its scenario. There is only one lab for each scenario.
+    /// Name of the reservation of its scenario, or of its exam. There is only one lab for practising
+    /// each scenario.
     pub fn place(&self) -> String {
-        place(&self.certification, &self.scenario)
+        match &self.exam {
+            Some(sitting) => exam_place(&self.certification, &sitting.exam),
+            None => place(&self.certification, &self.scenario),
+        }
+    }
+
+    /// Its part in a mock exam. Only for the labs that have it.
+    pub fn sitting(&mut self) -> Result<&mut Sitting> {
+        self.exam
+            .as_mut()
+            .ok_or_else(|| Error::new(Code::NotFound, &self.id))
     }
 
     /// Values of some groups together.
@@ -215,6 +252,10 @@ impl Lab {
         let named = self.points.iter().filter(|point| point.title.is_some());
         let currents = named.map(|point| &point.current).chain([&self.current]);
         used.extend(currents.flatten().map(|current| current.start.clone()));
+        for task in self.exam.iter().flat_map(|sitting| &sitting.tasks) {
+            used.push(task.start.clone());
+            used.extend(task.end.clone());
+        }
         let is_used =
             |point: &Point| !point.pending && (point.title.is_some() || used.contains(&point.id));
         let unused = self.points.iter().filter(|point| !is_used(point));
@@ -226,6 +267,10 @@ impl Lab {
 
 pub fn place(certification: &str, scenario: &str) -> String {
     format!("lab/{certification}/{scenario}")
+}
+
+pub fn exam_place(certification: &str, exam: &str) -> String {
+    format!("exam/{certification}/{exam}")
 }
 
 /// Every lab with a record, from oldest to newest.

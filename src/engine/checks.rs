@@ -2,11 +2,12 @@
 //! it is in `question`, and what they mean is in `judge`.
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::procedure;
 use super::variables::fill_with;
 
 /// Something that is not as it should.
@@ -59,6 +60,7 @@ pub fn question(check: &Value) -> Option<Value> {
                 false => json!({ "do": "reach", "port": port }),
             }
         }
+        "procedure" => json!({ "do": "procedure", "programs": procedure::programs(check) }),
         _ => return None,
     })
 }
@@ -117,6 +119,10 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                     expect(name, *expected == value, &facts[name]);
                 }
             }
+        }
+        "procedure" => {
+            let record = Vec::deserialize(&facts["used"]).unwrap_or_default();
+            reasons = procedure::judge(check, &record);
         }
         "port" => expect("open", facts["open"] == check["open"], &facts["open"]),
         "file" | "user" | "group" => {
@@ -273,7 +279,12 @@ mod tests {
         let port = json!({ "kind": "port", "port": "80", "protocol": "tcp", "open": false });
         assert_eq!(question(&port).unwrap()["port"], 80);
         assert_eq!(wrong(port, json!({ "open": true })), ["open"]);
-        assert!(question(&json!({ "kind": "procedure" })).is_none());
+        let used = json!({ "kind": "procedure", "used": [{ "program": "useradd" }] });
+        assert_eq!(question(&used).unwrap()["programs"], json!(["useradd"]));
+        let facts = json!({ "used": [{ "program": "useradd", "arguments": "-m" }] });
+        assert!(wrong(used.clone(), facts).is_empty());
+        assert_eq!(wrong(used, json!({ "used": [] })), ["used"]);
+        assert!(question(&json!({ "kind": "another" })).is_none());
     }
 
     #[test]

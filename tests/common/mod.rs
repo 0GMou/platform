@@ -1,6 +1,8 @@
 //! What the tests of the whole application share. Each one uses a part.
 #![allow(dead_code)]
 
+pub mod machines;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +13,7 @@ use platform::app::App;
 use platform::http::{self, Response};
 use platform::labs::provider::Provider;
 use platform::paths::key;
+use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
 
 /// Copy of the test catalog, served on this computer.
@@ -113,7 +116,15 @@ pub fn open(folder: &Path) -> Arc<App> {
 }
 
 pub fn open_with(folder: &Path, provider: Option<Arc<dyn Provider>>) -> Arc<App> {
-    let app = App::open_with(folder, provider).unwrap();
+    open_on(folder, provider, Box::new(Own))
+}
+
+pub fn open_on(
+    folder: &Path,
+    provider: Option<Arc<dyn Provider>>,
+    desktop: Box<dyn Desktop>,
+) -> Arc<App> {
+    let app = App::open_with(folder, provider, desktop).unwrap();
     app.store
         .lock()
         .execute("DELETE FROM catalogs WHERE address LIKE 'https:%'", [])

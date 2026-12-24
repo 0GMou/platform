@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use crate::engine::checks;
+use crate::engine::{checks, procedure};
 use crate::error::{Code, Error, Result};
 use crate::labs::lab::Lab;
 use crate::markdown::render;
@@ -139,6 +139,20 @@ pub fn values(store: &Store, id: i64) -> Result<(String, String, Value)> {
     Ok((attempt.exercise, attempt.version, values))
 }
 
+/// The objectives of an exercise, with what each one gave in a grading.
+pub fn objectives_view(exercise: &Value, result: &Value) -> Value {
+    let objectives = list(&exercise["objectives"]).iter().enumerate();
+    let objectives = objectives.map(|(position, objective)| {
+        json!({
+            "title": objective["title"],
+            "points": objective["points"],
+            "supported": checks::is_supported(objective),
+            "result": result["objectives"][position],
+        })
+    });
+    objectives.collect()
+}
+
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let html = |text: &Value| match text.as_str() {
@@ -152,15 +166,6 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         Some(_) => usize::MAX,
         None => attempt.hints,
     };
-    let objectives = list(&content["objectives"]).iter().enumerate();
-    let objectives = objectives.map(|(position, objective)| {
-        json!({
-            "title": objective["title"],
-            "points": objective["points"],
-            "supported": checks::is_supported(objective),
-            "result": attempt.result["objectives"][position],
-        })
-    });
     Ok(json!({
         "id": id,
         "kind": KIND,
@@ -172,7 +177,10 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "statement": html(&content["statement"]),
         "reboot": content["reboot"],
         "grading": content["grading"],
-        "objectives": objectives.collect::<Vec<_>>(),
+        "objectives": objectives_view(content, &attempt.result),
+        "tool-limits": content["tool-limits"],
+        "records": procedure::is_needed(content),
+        "breaches": attempt.result["breaches"],
         "hints": hints.iter().take(seen).map(&html).collect::<Vec<_>>(),
         "hints-total": hints.len(),
         "has-solution": content["solution"].is_string(),

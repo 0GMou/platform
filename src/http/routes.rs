@@ -13,7 +13,7 @@ use super::{Body, Request, Response};
 use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
-use crate::{activity, backup, exercise, install, practice, progress};
+use crate::{activity, backup, exam, exercise, install, practice, progress};
 
 const COOKIE: &str = "session";
 const PAGE: &str = "index.html";
@@ -164,6 +164,13 @@ impl Server {
                 done(app.open_exercise(key, id, language, attempt)?)
             }
 
+            ("GET", ["certifications", key, "exams", id]) => app.exam(key, id, language)?,
+            ("POST", ["certifications", key, "exams", id]) => {
+                let repeated = body()?["attempt"].as_i64();
+                json!({ "id": app.open_exam(key, id, language, repeated)? })
+            }
+            ("GET", ["exam"]) => app.open_exam_summary()?,
+
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
             ("POST", ["labs", id, "power"]) => {
@@ -179,6 +186,9 @@ impl Server {
                 done(())
             }
 
+            (method, ["attempts", id, action @ ..]) if exam::is_one(&app.store, number(id)?)? => {
+                self.exam(method, number(id)?, action, &body)?
+            }
             ("GET", ["attempts", id]) => match exercise::is_one(&app.store, number(id)?)? {
                 true => exercise::view(&app.store, number(id)?)?,
                 false => practice::view(&app.store, number(id)?)?,
@@ -215,6 +225,42 @@ impl Server {
             _ => return Err(Error::new(Code::NotFound, path.join("/"))),
         };
         Ok(Response::json(&result))
+    }
+
+    /// What can be done with an attempt of a mock exam. It always answers how it is left.
+    fn exam(
+        &self,
+        method: &str,
+        id: i64,
+        action: &[&str],
+        body: &dyn Fn() -> Result<Value>,
+    ) -> Result<Value> {
+        let app = &self.app;
+        let position = |body: &Value| -> Result<usize> {
+            let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
+            Ok(position as usize)
+        };
+        match (method, action) {
+            ("GET", []) => {}
+            ("DELETE", []) => {
+                app.discard_exam(id)?;
+                return Ok(done(()));
+            }
+            ("POST", ["start"]) => app.begin_exam(id, body()?["whole-computer"] == true)?,
+            ("POST", ["cut"]) => app.cut_again(id)?,
+            ("POST", ["visit"]) => app.visit_exam(id, position(&body()?)?)?,
+            ("POST", ["answers"]) => {
+                let body = body()?;
+                app.answer_exam(id, position(&body)?, &body["answer"])?;
+            }
+            ("POST", ["restore"]) => app.restart_task(id)?,
+            ("POST", ["pause"]) => app.pause_exam(id)?,
+            ("POST", ["resume"]) => app.resume_exam(id)?,
+            ("POST", ["finish"]) => app.hand_in(id)?,
+            ("POST", ["review"]) => exam::review(&app.store, id, &body()?["checked"])?,
+            _ => return Err(Error::new(Code::NotFound, action.join("/"))),
+        }
+        app.exam_attempt(id)
     }
 
     /// Events for a page, for as long as it is open.

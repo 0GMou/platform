@@ -35,8 +35,11 @@ pub trait Provider: Send + Sync {
     /// Everything whose name starts like this.
     fn list(&self, prefix: &str) -> Result<Inventory>;
 
-    /// Turns on several machines at once. Those that are saved or frozen go on where they were.
-    fn start(&self, machines: &[&str]) -> Result<()>;
+    /// Turns on several machines at once. Those that are saved or frozen go on where they were. Without
+    /// `internet`, what was cut stays cut.
+    fn start(&self, machines: &[&str], internet: bool) -> Result<()>;
+    /// Takes the internet away from some machines that are on.
+    fn cut_internet(&self, machines: &[&str]) -> Result<()>;
     /// Keeps the memory of the machines on the disk and turns them off, all in the same moment.
     fn save(&self, machines: &[&str]) -> Result<()>;
     /// As pulling the plug.

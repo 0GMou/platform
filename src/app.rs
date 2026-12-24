@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{fs, thread};
 
@@ -20,7 +20,8 @@ use crate::labs::{self, lab};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{Paths, now};
 use crate::store::Store;
-use crate::{backup, exercise, install, practice, progress};
+use crate::system::{self, Cut, Desktop};
+use crate::{backup, exam, exercise, install, practice, progress};
 
 const DATA: &str = "data.sqlite";
 /// Settings with their initial values, as JSON.
@@ -48,6 +49,13 @@ pub struct App {
     pub(crate) importing: Mutex<()>,
     /// What failed in each lab the last time.
     pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
+    pub(crate) desktop: Box<dyn Desktop>,
+    /// Only one exam is open at a time.
+    pub(crate) exams: Mutex<()>,
+    /// What keeps the computer without internet.
+    pub(crate) cut: Mutex<Option<Box<dyn Cut>>>,
+    /// Clocks that are running.
+    pub(crate) exam_runs: AtomicUsize,
     pub closing: AtomicBool,
 }
 
@@ -76,11 +84,15 @@ impl Drop for Reservation {
 impl App {
     /// Opens the data and repairs what a previous run could have left halfway.
     pub fn open(root: &Path) -> Result<Arc<Self>> {
-        App::open_with(root, labs::default_provider())
+        App::open_with(root, labs::default_provider(), Box::new(system::Own))
     }
 
-    /// The same with the machines in another environment.
-    pub fn open_with(root: &Path, provider: Option<Arc<dyn Provider>>) -> Result<Arc<Self>> {
+    /// The same with the machines in another environment, and another way to use the computer.
+    pub fn open_with(
+        root: &Path,
+        provider: Option<Arc<dyn Provider>>,
+        desktop: Box<dyn Desktop>,
+    ) -> Result<Arc<Self>> {
         let paths = Paths::create(root)?;
         let store = Arc::new(open_store(&paths)?);
         let app = Arc::new(App {
@@ -93,6 +105,10 @@ impl App {
             room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),
+            desktop,
+            exams: Mutex::default(),
+            cut: Mutex::default(),
+            exam_runs: AtomicUsize::new(0),
             closing: AtomicBool::new(false),
         });
         activity::recover(&app.store)?;
@@ -105,6 +121,7 @@ impl App {
             app.store.set_setting("started", &json!(now()))?;
         }
         backup::save_daily(&app.store, &app.paths)?;
+        app.recover_exams()?;
         app.recover_labs()?;
         Ok(app)
     }
@@ -325,7 +342,12 @@ impl App {
                 };
                 let rejected = installed.rejected.as_ref() == Some(&entry.version);
                 let supported = compatibility(&entry.standard) == Compatibility::Supported;
-                if is_newer(&entry.version, &installed.current.version) && supported && !rejected {
+                let in_exam = exam::refuse_open(&self.store, Some(&entry.key)).is_err();
+                if is_newer(&entry.version, &installed.current.version)
+                    && supported
+                    && !rejected
+                    && !in_exam
+                {
                     let reservation = self.reserve(&entry.key)?;
                     // Its result is in the record.
                     let _ = self.bring(&reservation, &catalog.address, &entry);
@@ -341,6 +363,7 @@ impl App {
     pub fn install(self: &Arc<Self>, key: &str) -> Result<()> {
         let (catalog, entry) = catalog::find(&self.store, &self.paths, key)?;
         entry.check()?;
+        exam::refuse_open(&self.store, Some(key))?;
         let reservation = self.reserve(key)?;
         let app = self.clone();
         thread::spawn(move || {
@@ -448,6 +471,7 @@ impl App {
     }
 
     pub fn roll_back(self: &Arc<Self>, key: &str) -> Result<()> {
+        exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve(key)?;
         let record = library::record(&self.store, key)?;
         self.record("roll-back", &record.title, |_| {
@@ -458,6 +482,7 @@ impl App {
     }
 
     pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
+        exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve(key)?;
         let labs = lab::all(&self.paths)?;
         if labs.iter().any(|lab| lab.certification == key) {
@@ -478,6 +503,7 @@ impl App {
         for record in library::records(&self.store)? {
             let mut attempts = practice::history(&self.store, &record.key)?;
             attempts.extend(exercise::history(&self.store, &record.key)?);
+            attempts.extend(exam::history(&self.store, &record.key)?);
             attempts.sort_by_key(|attempt| std::cmp::Reverse(attempt["id"].as_i64()));
             if !record.in_library && attempts.is_empty() {
                 continue;
@@ -497,14 +523,17 @@ impl App {
     // Copies of the data.
 
     pub fn import(self: &Arc<Self>, copy: &Value) -> Result<()> {
+        exam::refuse_open(&self.store, None)?;
         let _reservation = self.reserve(EVERYTHING)?;
         self.record("restore", "", |_| {
             backup::save(&self.store, &self.paths)?;
             backup::import(&self.store, copy)?;
-            library::recover(&self.store, &self.paths)
+            library::recover(&self.store, &self.paths)?;
+            self.recover_exams()
         })?;
         self.events.changed("settings");
-        Ok(())
+        // The copy could have been made in the middle of one.
+        self.go_on_with_exam()
     }
 
     pub fn close(&self) {
