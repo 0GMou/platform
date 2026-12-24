@@ -68,7 +68,7 @@ function begin(item, key) {
   if (open && !own) {
     return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open}` }, t("exam.go-on")));
   }
-  const notes = [item.records && recorded(), rules.timer === "floating" && h("p", { class: "small soft" }, t("exam.floating"))];
+  const notes = [item.records && recorded(), item.floats && h("p", { class: "small soft" }, t("exam.floating"))];
   if (open) return card({ ...box, side: tag(t("exam.ready"), "good") }, ready(item), notes);
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const prepare = () =>
@@ -157,12 +157,15 @@ export function of(attempt) {
 
 // What has been written and is not saved yet, by attempt.
 let unsaved = null;
+// The last answer written. The page can be drawn again before it is saved.
+let last = {};
 let saving = Promise.resolve();
 const WAIT = 300;
 
 function write(attempt, answer) {
   clearTimeout(unsaved?.timer);
   const { id, position } = attempt;
+  last = { id, position, answer };
   const send = () => {
     unsaved = null;
     // One after another, so that the last one is the one that stays.
@@ -231,8 +234,9 @@ function running(attempt) {
 
 function internet({ id, cut, rules }) {
   if (rules.internet === "allowed") return null;
-  if (!cut.accepted) return h("p", { class: "small soft" }, t("exam.internet.lab-offline"));
-  if (cut.on) return h("p", { class: "small soft" }, t("exam.internet.computer-offline"));
+  if (!cut.accepted || cut.on) {
+    return facts([[t("exam.internet"), t(cut.accepted ? "exam.internet.computer-offline" : "exam.internet.lab-offline")]]);
+  }
   const again = () =>
     run(async () => {
       await post(`attempts/${id}/cut`);
@@ -264,10 +268,15 @@ function places({ items, position, total }, canGo, visit) {
   return h("div", { class: "stack" }, bar(seen, total, label), h("nav", { class: "dots", "aria-label": t("exam.parts") }, items.map(one)));
 }
 
+const isBlank = (value) => value === null || value === "" || (typeof value === "object" && !Object.keys(value).length);
+
 function inQuestion(attempt) {
   const { item, position, total } = attempt;
+  if (last.id === attempt.id && last.position === position) {
+    item.given = last.answer.value();
+    attempt.items[position].answered = !isBlank(item.given);
+  }
   const answer = control(item);
-  const isBlank = (value) => value === null || value === "" || (typeof value === "object" && !Object.keys(value).length);
   const oninput = () => {
     write(attempt, answer);
     // Drawing everything again would take the learner away from what they are writing.
@@ -366,7 +375,7 @@ function done(attempt) {
       result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score),
       h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       button(t("test.repeat"), again),
-      h("p", { class: "small soft" }, t("test.repeat.help")),
+      h("p", { class: "small soft" }, t("exam.repeat.help")),
     ),
   };
 }

@@ -414,8 +414,10 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 /* Exams */
 
 .clock { font-size: 34px; font-weight: 600; line-height: 1.2; }
-:is(.chip, .end) > .clock { font-size: inherit; }
+:is(.chip, .end) .clock { font-size: inherit; }
+.chip:has(.clock) { flex: none; max-width: none; }
 .clock.late { color: var(--bad); }
+@media (min-width: 1161px) { .chip.own { display: none; } }
 .dots button:disabled { cursor: default; }
 
 /* Exercises and labs */

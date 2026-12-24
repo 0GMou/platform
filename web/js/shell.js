@@ -132,11 +132,12 @@ const running = () => known.tasks.filter((task) => task.state === "running");
 function happening() {
   const count = running().length;
   const labs = known.labs.filter((lab) => lab.machines.some((machine) => machine.power === "on"));
-  const chip = (href, image, text) => h("a", { class: "tag chip", href, title: text.textContent ?? text }, icon(image), h("span", {}, text));
+  const chip = (href, image, text, kind = "") => h("a", { class: `tag chip ${kind}`, href, title: text.textContent ?? text }, icon(image), h("span", {}, text));
   const { exam } = known;
   const isOwn = location.pathname === `/attempts/${exam?.id}`;
   return [
-    exam && !isOwn && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam.deadline) : exam.title),
+    // Its own screen shows the time at its side, if it has room for it.
+    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam.deadline) : exam.title, isOwn && "own"),
     count > 0 && chip("/activity", "running", t("menu.running", { count })),
     labs.length === 1 && chip(`/labs/${labs[0].id}`, "labs", labs[0].title),
     labs.length > 1 && chip("/labs", "labs", t("menu.labs-on", { count: labs.length })),

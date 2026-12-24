@@ -63,6 +63,10 @@ impl App {
             ("sections", sections.collect()),
             ("records", json!(records)),
             ("can-cut", json!(self.desktop.can_cut())),
+            (
+                "floats",
+                json!(declared["timer"] == "floating" && self.desktop.has_timer()),
+            ),
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)),
             ("open", json!(open.as_ref().map(|open| open.id))),

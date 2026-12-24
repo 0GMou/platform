@@ -3,15 +3,21 @@
 //! `cargo test --test cut -- --ignored`.
 #![cfg(windows)]
 
-use std::io::{Read, Write};
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::{Catalog, workspace};
 use platform::system::Cut;
 use platform::system::cut::{OPTION, with};
+use serde_json::{Value, json};
 
+static TURN: Mutex<()> = Mutex::new(());
 const WAIT: Duration = Duration::from_secs(3);
 
 /// Cuts it as the application does, but without the question of Windows.
@@ -38,11 +44,17 @@ fn wait_until(is_ready: impl Fn() -> bool) {
     }
 }
 
+fn outside() -> SocketAddr {
+    let mut addresses = "github.com:80".to_socket_addrs().unwrap();
+    addresses.find(SocketAddr::is_ipv4).unwrap()
+}
+
 #[test]
 #[ignore = "it leaves the computer without internet"]
 fn internet_comes_back_however_the_cut_ends() {
-    let mut addresses = "github.com:80".to_socket_addrs().unwrap();
-    let outside = addresses.find(SocketAddr::is_ipv4).unwrap();
+    // One test at a time.
+    let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+    let outside = outside();
     assert!(reaches(&outside));
     let inside = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let inside = inside
@@ -70,4 +82,83 @@ fn internet_comes_back_however_the_cut_ends() {
     drop(second);
     assert!(helper.wait().unwrap().success());
     assert!(reaches(&outside));
+}
+
+/// The whole application, as the learner runs it, with the requests of its page.
+struct Running {
+    process: Child,
+    host: String,
+    session: String,
+}
+
+impl Running {
+    fn ask(&self, method: &str, path: &str, body: &Value) -> Value {
+        let Self { host, session, .. } = self;
+        let body = body.to_string();
+        let mut stream = TcpStream::connect(host).unwrap();
+        write!(
+            stream,
+            "{method} /api/{path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             Cookie: session={session}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
+        let (_, content) = answer.split_once("\r\n\r\n").unwrap();
+        serde_json::from_str(content).unwrap()
+    }
+}
+
+/// The helper starts as Windows starts it. An administrator without the question gets no window.
+#[test]
+#[ignore = "it leaves the computer without internet"]
+fn internet_comes_back_if_the_application_is_killed_in_an_exam() {
+    let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+    let outside = outside();
+    let folder = workspace("cut");
+    let catalog = Catalog::serve(&folder);
+    let exam = "certifications/reading-room/exams/general.toml";
+    let cut = "timer = \"floating\"\ninternet = \"computer-offline\"";
+    catalog.publish(exam, "timer = \"page\"", cut);
+    let mut process = Command::new(env!("CARGO_BIN_EXE_platform"))
+        .args(["--no-browser", "--folder"])
+        .arg(folder.join("app"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    output.read_line(&mut address).unwrap();
+    let address = address.trim().strip_prefix("http://").unwrap();
+    let (host, session) = address.split_once("/?session=").unwrap();
+    let (host, session) = (host.to_string(), session.to_string());
+    let mut app = Running {
+        process,
+        host,
+        session,
+    };
+    let key = catalog.key("reading-room");
+    app.ask("POST", "catalogs", &json!({ "address": catalog.address }));
+    app.ask("POST", &format!("certifications/{key}/install"), &json!({}));
+    let is_installed = || {
+        let certifications = app.ask("GET", "certifications", &json!({}));
+        let mut certifications = certifications.as_array().unwrap().iter();
+        certifications.any(|one| one["key"] == key && one["busy"] == false)
+    };
+    wait_until(is_installed);
+    let prepared = app.ask(
+        "POST",
+        &format!("certifications/{key}/exams/general"),
+        &json!({}),
+    );
+    let start = format!("attempts/{}/start", prepared["id"]);
+    let view = app.ask("POST", &start, &json!({ "whole-computer": true }));
+    assert_eq!(view["cut"]["on"], true);
+    assert!(!reaches(&outside));
+
+    app.process.kill().unwrap();
+    let _ = app.process.wait();
+    wait_until(|| reaches(&outside));
 }
