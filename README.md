@@ -11,6 +11,8 @@ A local, single-user platform for hands-on learning. It reads certifications (co
 1. Download the program from the [releases page](https://github.com/0GMou/platform/releases) and open it. The application appears in the browser and closes with its last tab.
 2. In **Catalog**, link a repository of certifications and install one. After that, it works without internet.
 
+**If Windows does not open the program.** It is not signed yet, so the notice "Windows protected your PC" appears after downloading it. If you downloaded it from the releases page of this repository, choose **More info** and then **Run anyway**. To check first that the file is the original one, compare the result of `Get-FileHash platform-windows-x86-64.zip` in PowerShell with the one in `SHA256SUMS`, on the same page. If the computer has Smart App Control of Windows 11 turned on, it may block the program without offering that option.
+
 | System | Data folder |
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |

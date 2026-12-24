@@ -11,6 +11,8 @@ Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaci
 1. Descarga el programa de la [página de versiones](https://github.com/0GMou/platform/releases) y ábrelo. La aplicación aparece en el navegador y se cierra con su última pestaña.
 2. En **Catálogo**, vincula un repositorio de certificaciones e instala una. Después funciona sin internet.
 
+**Si Windows no abre el programa.** Todavía no está firmado, así que al descargarlo aparece el aviso «Windows protegió su PC». Si lo has descargado de la página de versiones de este repositorio, pulsa **Más información** y después **Ejecutar de todas formas**. Para comprobar antes que el archivo es el original, compara el resultado de `Get-FileHash platform-windows-x86-64.zip` en PowerShell con el de `SHA256SUMS`, en la misma página. Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo sin ofrecer esa opción.
+
 | Sistema | Carpeta de los datos |
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |
