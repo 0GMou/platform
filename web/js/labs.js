@@ -84,14 +84,15 @@ export function machines(lab) {
   const power = (wanted) => () => attempt(() => post(`labs/${lab.id}/power`, { power: wanted }));
   const on = isOn(lab);
   const disabled = lab.busy;
+  const hasMap = lab.machines.length > 1 || lab.networks.length > 1;
   const someOn = lab.machines.some((machine) => machine.power === "on");
   return h(
     "div",
     { class: "stack" },
-    lab.machines.map((machine) => row(machine)),
+    lab.machines.map((machine) => row(machine, !hasMap)),
     lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access")),
     lab.machines.filter(isOpen).map((machine) => command(machine.access)),
-    (lab.machines.length > 1 || lab.networks.length > 1) && map(lab),
+    hasMap && map(lab),
     h(
       "div",
       { class: "row" },
@@ -105,11 +106,11 @@ export function machines(lab) {
   );
 }
 
-function row(machine) {
+function row(machine, hasAddress) {
   const facts = [
     t("labs.memory", { amount: bytes(machine["memory-mib"] * MIB) }),
     t("labs.processors", { count: machine.processors }),
-    ...Object.values(machine.addresses),
+    hasAddress && Object.values(machine.addresses).join(" · "),
     machine.internet && t("labs.internet"),
     !machine.access && t("labs.closed"),
   ];
@@ -123,28 +124,16 @@ function row(machine) {
   );
 }
 
-// Which machine is in which network, and with which address.
+// The networks, with the address of each machine.
 function map(lab) {
-  const cell = (machine, network) => machine.addresses[network.id] ?? "";
-  return remembered(
-    `map ${lab.id}`,
-    t("labs.map"),
+  const inside = (network) => lab.machines.filter((machine) => machine.addresses[network.id]);
+  const facts = (network) => inside(network).map((machine) => [h("dt", {}, machine.id), h("dd", {}, machine.addresses[network.id])]);
+  return lab.networks.map((network) =>
     h(
       "div",
-      { class: "text" },
-      h(
-        "table",
-        {},
-        h("tr", {}, h("th", {}, t("labs.network")), lab.machines.map((machine) => h("th", { scope: "col" }, machine.id))),
-        lab.networks.map((network) =>
-          h(
-            "tr",
-            {},
-            h("th", { scope: "row" }, network.id, h("br"), network.cidr),
-            lab.machines.map((machine) => h("td", {}, cell(machine, network))),
-          ),
-        ),
-      ),
+      { class: "stack tight" },
+      h("p", { class: "small soft" }, t("labs.network", { name: network.id, range: network.cidr })),
+      h("dl", { class: "facts small" }, facts(network)),
     ),
   );
 }
