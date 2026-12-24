@@ -36,9 +36,21 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Pack with the license
+      - name: Collect the licenses of the dependencies
         run: |
           mkdir package
+          cargo metadata --format-version 1 --locked --filter-platform ${{ matrix.target }} |
+            jq -r '.packages[] | select(.source)
+              | [.name, .version, .license, .repository // "-", (.manifest_path | gsub("\\\\"; "/"))] | @tsv' |
+            tr -d '\r' |
+            while IFS=$'\t' read -r name version license repository manifest; do
+              printf '\n==== %s %s\n%s\n%s\n' "$name" "$version" "$license" "$repository"
+              find "$(dirname "$manifest")" -maxdepth 1 -type f \
+                \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cat {} +
+            done > package/dependency-licenses.txt
+          test "$(grep -c '^==== ' package/dependency-licenses.txt)" -gt 20
+      - name: Pack with the licenses
+        run: |
           cp "target/${{ matrix.target }}/release/${{ matrix.program }}" LICENSE brand/typography-license.txt package/
           cd package
           case "${{ matrix.package }}" in
