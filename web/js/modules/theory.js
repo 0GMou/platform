@@ -1,22 +1,26 @@
-import { h, tag } from "../dom.js";
+import { lamp, line, lines } from "../dom.js";
 import { t } from "../i18n.js";
 import { blocks } from "./blocks.js";
 
 export const name = "theory";
-export const available = true;
+
+export const tally = ({ lessons }) => [lessons.filter((lesson) => lesson.read).length, lessons.length];
+
+export function lessonsOf(certification, block, current) {
+  return lines(
+    block.lessons.map((lesson) => {
+      const element = line({
+        href: `/certifications/${certification.key}/lessons/${lesson.id}`,
+        image: lamp(lesson.read ? "good" : "", t(lesson.read ? "lesson.read" : "lesson.unread")),
+        title: lesson.title,
+        text: lesson.minutes && t("minutes", { count: lesson.minutes }),
+      });
+      if (lesson.id === current) element.setAttribute("aria-current", "page");
+      return element;
+    }),
+  );
+}
 
 export function show(certification) {
-  return blocks(
-    certification,
-    (block) =>
-      block.lessons.map((lesson) =>
-        h(
-          "a",
-          { href: `/certifications/${certification.key}/lessons/${lesson.id}` },
-          h("span", { class: "name" }, lesson.title),
-          lesson.minutes && h("span", { class: "soft" }, t("minutes", { count: lesson.minutes })),
-          lesson.read ? tag(t("lesson.read"), "good") : tag(t("lesson.unread")),
-        ),
-      ),
-  );
+  return blocks(certification, name, tally, (block) => lessonsOf(certification, block));
 }

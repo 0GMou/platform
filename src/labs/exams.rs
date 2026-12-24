@@ -62,6 +62,7 @@ impl App {
             ("rules", exam::rules(declared, key)),
             ("sections", sections.collect()),
             ("records", json!(records)),
+            ("can-cut", json!(self.desktop.can_cut())),
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)),
             ("open", json!(open.as_ref().map(|open| open.id))),
@@ -450,9 +451,7 @@ impl App {
     }
 
     pub fn answer_exam(&self, id: i64, position: usize, answer: &Value) -> Result<()> {
-        exam::change(&self.store, id, |attempt| attempt.answer(position, answer))?;
-        self.events.changed("exam");
-        Ok(())
+        exam::change(&self.store, id, |attempt| attempt.answer(position, answer))
     }
 
     /// Keeps how the learner leaves the current exercise. Its lab is only turned off if the next one
@@ -872,6 +871,7 @@ impl App {
             "id": open.id,
             "title": attempt.content["title"],
             "phase": attempt.state.phase,
+            "pausable": attempt.content["pausable"],
             "deadline": attempt.state.deadline,
             "left": attempt.state.left,
         }))

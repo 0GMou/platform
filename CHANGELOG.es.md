@@ -4,12 +4,14 @@
 
 ## Sin publicar
 
-Interfaz nueva, en negro, gris y blanco, con el rojo solo para saber dónde estás y qué va mal.
+Interfaz nueva, en negro, gris y blanco, con el rojo para la acción principal, para saber dónde estás y para lo que va mal.
 
-- **Barra superior:** las secciones están arriba y el contenido usa todo el ancho. En una ventana estrecha se abren con «Menú».
-- **Laboratorios:** una tabla con cada máquina, su estado y su dirección en cada red.
-- **Estados:** cada uno tiene su propia marca, así que se distinguen también sin color.
-- **Avisos:** lo que ocurre en segundo plano se cuenta en una franja en la parte inferior.
+- **Menú lateral:** siempre a la vista y por grupos, con las secciones de la certificación que estás usando. Se puede plegar, y en una ventana estrecha se abre encima.
+- **Barra superior:** cambia de certificación y muestra las operaciones en curso y los laboratorios encendidos desde cualquier pantalla.
+- **Inicio:** con qué puedes continuar, tus laboratorios, tus certificaciones y lo último que ha ocurrido.
+- **Ejercicios:** el enunciado y los objetivos a un lado; la nota, «Corregir» y las máquinas, siempre a la vista al otro. Los tests siguen la misma disposición.
+- **Laboratorios:** cada uno tiene su pantalla, con sus máquinas, sus redes y sus puntos de recuperación.
+- **Tema:** oscuro o claro, a elegir.
 
 ## 0.5.0
 
@@ -19,6 +21,7 @@ Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez
 - **Ejercicios encadenados:** al superar uno, pasas al siguiente en el mismo laboratorio.
 - **Memoria compartida:** los laboratorios encendidos ceden la memoria que no usan, y ninguno baja del mínimo de su certificación. Si no cabe otro, la aplicación dice cuánta falta y puedes elegir cuál guardar.
 - **Internet:** solo en los laboratorios que lo piden, sin acceso a los demás, a tu equipo ni a tu red. Convive con las redes NAT que ya tengas.
+- **Entrar:** la orden que da la aplicación funciona también en el terminal de Git para Windows.
 - **Corrección:** se puede comprobar si una máquina llega a otra. El salto de línea final de un archivo ya no hace fallar una expresión regular.
 
 Los laboratorios de la 0.4 siguen funcionando.

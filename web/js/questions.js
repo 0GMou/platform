@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { h, icon, lamp, plain, rich } from "./dom.js";
+import { h, icon, lamp, plain, rich, tag } from "./dom.js";
 import { t } from "./i18n.js";
 
 export function resultOf(item) {
@@ -15,9 +15,30 @@ export function toneOf(item) {
   return { passed: "good", partial: "notice", failed: "bad", blank: "" }[resultOf(item)];
 }
 
+export function statement(item) {
+  const element = rich(item.text);
+  element.classList.add("statement");
+  return element;
+}
+
+export function feedback(item) {
+  const { right, explanation } = item.result;
+  const { points, maximum } = item.result;
+  const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
+  const accepted = item.kind === "text" && resultOf(item) !== "passed";
+  return h(
+    "div",
+    { class: `message stack tight ${toneOf(item)}`, role: "status" },
+    h("div", { class: "row spread" }, h("strong", {}, tag(t(`question.${resultOf(item)}`), toneOf(item))), h("span", { class: "small" }, worth)),
+    accepted && h("p", {}, t("question.accepted", { answers: right.join(", ") })),
+    explanation && rich(explanation),
+  );
+}
+
 let names = 0;
 
-// Gives the element and how to read the answer. With a result, it shows the correction instead.
+// Gives the element and how to read the answer, which can already have one in `given`. With a result,
+// it shows the correction instead.
 export function control(item) {
   return KINDS[item.kind](item, item.result);
 }
@@ -32,7 +53,7 @@ const KINDS = {
 
 function options(item, result, type) {
   const name = `question-${names++}`;
-  const given = result ? [result.answer ?? []].flat() : [];
+  const given = [(result ? result.answer : item.given) ?? []].flat();
   const right = result ? [result.right].flat() : [];
   const rows = item.options.map((option) => {
     const chosen = given.includes(option.id);
@@ -76,7 +97,7 @@ function order(item, result) {
     });
     return { element: h("ol", { class: "choices" }, rows) };
   }
-  const ids = item.options.map((option) => option.id);
+  const ids = item.given ? [...item.given] : item.options.map((option) => option.id);
   const element = h("ol", { class: "choices" });
   const swap = (from, to, direction) => {
     [ids[from], ids[to]] = [ids[to], ids[from]];
@@ -84,6 +105,7 @@ function order(item, result) {
     // The focus follows the option, to be able to press again.
     const buttons = element.children[to].querySelectorAll("button");
     (buttons[direction].disabled ? buttons[1 - direction] : buttons[direction]).focus();
+    element.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const arrow = (index, step, direction, name) => {
     const properties = {
@@ -128,7 +150,8 @@ function match(item, result) {
         lamp(isRight ? "good" : "bad"),
       );
     }
-    const list = choices.map((choice, index) => h("option", { value: `${index}` }, choice));
+    const given = item.given?.[pair.id];
+    const list = choices.map((choice, index) => h("option", { value: `${index}`, selected: index === given }, choice));
     const properties = { name: pair.id, "aria-label": plain(pair.text) };
     return h(
       "div",
@@ -155,6 +178,6 @@ function text(item, result) {
     disabled: Boolean(result),
   };
   const element = h("input", properties);
-  if (result) element.value = result.answer ?? "";
+  element.value = (result ? result.answer : item.given) ?? "";
   return { element, value: () => element.value };
 }

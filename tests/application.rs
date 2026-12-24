@@ -446,3 +446,19 @@ fn closing_the_last_page_is_noticed_without_any_event() {
     drop(second);
     becomes(false);
 }
+
+#[test]
+fn what_the_learner_chooses_is_kept_only_if_it_is_valid() {
+    let app = open(&workspace("settings"));
+    let choices = [
+        ("theme", json!("light"), json!("blue")),
+        ("menu-folded", json!(true), json!("yes")),
+        ("current-certification", json!("abc"), json!(1)),
+    ];
+    for (name, valid, invalid) in choices {
+        app.change_settings(&json!({ name: valid })).unwrap();
+        let refused = app.change_settings(&json!({ name: invalid }));
+        assert_eq!(refused.unwrap_err().code, Code::InvalidRequest, "{name}");
+        assert_eq!(app.settings().unwrap()[name], valid);
+    }
+}

@@ -1,33 +1,43 @@
 // Language, updates, copies of the data and information about the application.
 
 import { get, patch, post } from "../api.js";
-import { closeApplication, state } from "../app.js";
-import { button, facts, h, sheet } from "../dom.js";
+import { state } from "../app.js";
+import { button, card, facts, h, line, lines } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
-import { attempt, confirm } from "../ui.js";
+import { attempt, confirm, fold } from "../ui.js";
 
 export async function show() {
   const copies = await get("backups");
   return {
     title: t("menu.settings"),
-    live: ["library"],
-    content: h(
-      "div",
-      { class: "stack wide" },
-      h("h1", {}, t("menu.settings")),
-      language(),
-      updates(),
-      labs(),
-      backups(copies),
-      about(),
-    ),
+    live: ["library", "settings"],
+    content: h("div", { class: "halves" }, [
+      h("div", { class: "stack" }, language(), theme(), updates()),
+      h("div", { class: "stack" }, labs(), backups(copies), about()),
+    ]),
   };
 }
 
 const change = (name, value) => attempt(() => patch("settings", { [name]: value }));
 
-function section(title, ...content) {
-  return sheet(h("h2", {}, title), content);
+// One of a few values of a setting, each with its text.
+function choices(name, values, legend) {
+  const options = values.map(([value, text]) => {
+    const properties = {
+      type: "radio",
+      name,
+      id: `${name}-${value}`,
+      checked: state.settings[name] === value,
+      onchange: () => change(name, value),
+    };
+    return h("label", { class: "choice" }, h("input", properties), h("span", {}, text));
+  });
+  return h("fieldset", { class: "choices", "aria-label": legend }, options);
+}
+
+function theme() {
+  const values = [["dark", t("theme.dark")], ["light", t("theme.light")]];
+  return card({ title: t("settings.theme"), image: "light" }, choices("theme", values, t("settings.theme")));
 }
 
 function language() {
@@ -38,35 +48,29 @@ function language() {
   ];
   const onchange = (event) => change("language", event.target.value || null);
   const select = h("select", { id: "language", onchange }, options);
-  return section(t("settings.language"), h("label", { for: "language", class: "soft" }, t("settings.language.help")), h("div", {}, select));
+  return card({ title: t("settings.language"), image: "language" }, h("label", { for: "language", class: "soft" }, t("settings.language.help")), h("div", {}, select));
 }
 
 function updates() {
   const properties = {
     type: "checkbox",
+    id: "automatic-updates",
     checked: state.settings["automatic-updates"],
     onchange: (event) => change("automatic-updates", event.target.checked),
   };
-  return section(
-    t("settings.updates"),
+  return card(
+    { title: t("settings.updates"), image: "catalog" },
     h("label", { class: "choice" }, h("input", properties), h("span", {}, t("settings.updates.automatic"))),
     h("p", { class: "small soft" }, t("settings.updates.help")),
   );
 }
 
 function labs() {
-  const choices = ["save", "keep"].map((value) => {
-    const properties = {
-      type: "radio",
-      name: "labs-on-close",
-      checked: state.settings["labs-on-close"] === value,
-      onchange: () => change("labs-on-close", value),
-    };
-    return h("label", { class: "choice" }, h("input", properties), h("span", {}, t(`settings.labs.${value}`)));
-  });
-  return section(
-    t("menu.labs"),
-    h("fieldset", { class: "choices" }, h("legend", { class: "soft" }, t("settings.labs")), choices),
+  const values = ["save", "keep"].map((value) => [value, t(`settings.labs.${value}`)]);
+  return card(
+    { title: t("menu.labs"), image: "labs" },
+    h("p", { class: "soft" }, t("settings.labs")),
+    choices("labs-on-close", values, t("settings.labs")),
     h("label", { for: "reserve", class: "soft" }, t("settings.reserve")),
     h("div", {}, reserve()),
   );
@@ -99,23 +103,13 @@ function backups(copies) {
       setTimeout(() => URL.revokeObjectURL(address), 60_000);
     });
   const rows = copies.map((copy) =>
-    h(
-      "li",
-      {},
-      h(
-        "div",
-        { class: "item" },
-        h("span", { class: "name" }, date(copy)),
-        button(t("backup.restore"), () => restore(`backups/${copy}`)),
-      ),
-    ),
+    line({ title: date(copy), side: button(t("backup.restore"), () => restore(`backups/${copy}`), "small") }),
   );
-  return section(
-    t("settings.backup"),
+  return card(
+    { title: t("settings.backup"), image: "systems" },
     h("p", { class: "soft" }, t("backup.help")),
-    h("div", { class: "row" }, button(t("backup.export"), save, "main"), button(t("backup.import"), () => input.click()), input),
-    copies.length > 0 &&
-      h("details", {}, h("summary", {}, t("backup.automatic", { count: copies.length })), h("ul", { class: "items" }, rows)),
+    h("div", { class: "row" }, button(t("backup.export"), save), button(t("backup.import"), () => input.click()), input),
+    copies.length > 0 && fold("backups", {}, t("backup.automatic", { count: copies.length }), lines(rows)),
   );
 }
 
@@ -126,15 +120,14 @@ function about() {
     [t("settings.folder"), state.folder],
   ];
   const outside = { target: "_blank", rel: "noopener noreferrer" };
-  return section(
-    t("settings.about"),
+  return card(
+    { title: t("settings.about"), image: "about" },
     facts(list),
     h(
       "p",
-      { class: "row" },
+      { class: "row small" },
       h("a", { href: state.repository, ...outside }, t("settings.source")),
       h("a", { href: "/brand/typography-license.txt", ...outside }, t("settings.typography")),
     ),
-    h("div", {}, button(t("close"), closeApplication)),
   );
 }

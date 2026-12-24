@@ -457,6 +457,8 @@ impl App {
 
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(super) fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
+        // A previous version could have written it in another way.
+        self.write_access(lab)?;
         work.stage("start");
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,

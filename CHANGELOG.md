@@ -4,12 +4,14 @@
 
 ## Unreleased
 
-New interface, in black, gray and white, with red only for where you are and what is wrong.
+New interface, in black, gray and white, with red for the main action, for where you are and for what is wrong.
 
-- **Top bar:** the sections are at the top and the content uses the whole width. In a narrow window, "Menu" opens them.
-- **Labs:** a table with each machine, its state and its address in each network.
-- **States:** each one has its own mark, so they can be told apart without color too.
-- **Notices:** what happens in the background is told in a strip along the bottom.
+- **Side menu:** always in sight and in groups, with the sections of the certification that you are using. It can be folded, and in a narrow window it opens over the screen.
+- **Top bar:** it changes from one certification to another, and shows the operations that are running and the labs that are on from any screen.
+- **Home:** what you can go on with, your labs, your certifications and the last things that have happened.
+- **Exercises:** the task and its objectives at one side; the score, "Check" and the machines always in sight at the other. Quizzes follow the same layout.
+- **Labs:** each one has its own screen, with its machines, its networks and its recovery points.
+- **Theme:** dark or light, as you choose.
 
 ## 0.5.0
 
@@ -19,6 +21,7 @@ Complete labs: several machines and networks, and several labs at the same time.
 - **Linked exercises:** when you pass one, you go on to the next one in the same lab.
 - **Shared memory:** the labs that are on give up the memory that they do not use, and none goes below the minimum of its certification. If another one does not fit, the application says how much is missing and you can choose which one to save.
 - **Internet:** only in the labs that ask for it, without access to the others, to your computer or to your network. It lives with the NAT networks that you already have.
+- **Entering:** the command that the application gives also works in the terminal of Git for Windows.
 - **Grading:** it can check whether a machine reaches another one. The final line break of a file no longer makes a regular expression fail.
 
 The labs of 0.4 still work.

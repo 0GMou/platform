@@ -231,13 +231,7 @@ impl App {
             lab.machines[index].key = Some(key);
             lab.save(&self.paths)?;
         }
-        let access = seed::access(lab, &folder, |machine| {
-            provider.proxy(
-                machine.key.as_deref().unwrap_or_default(),
-                super::ACCESS_PORT,
-            )
-        });
-        fs::write(folder.join("ssh"), access)?;
+        self.write_access(lab)?;
 
         work.stage("start");
         self.start_machines(lab, work)?;
@@ -258,6 +252,17 @@ impl App {
         }
         lab.complete = true;
         lab.save(&self.paths)
+    }
+
+    /// Writes the settings with which the learner enters.
+    pub(super) fn write_access(&self, lab: &Lab) -> Result<()> {
+        let provider = self.provider()?;
+        let folder = lab.folder(&self.paths);
+        let access = seed::access(lab, &folder, |machine| {
+            let key = machine.key.as_deref().unwrap_or_default();
+            provider.proxy(key, super::ACCESS_PORT)
+        });
+        Ok(fs::write(folder.join("ssh"), access)?)
     }
 
     /// Runs some steps of the certification in their machines.
