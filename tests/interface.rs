@@ -8,7 +8,14 @@ use platform::labs::STAGES;
 use platform::labs::support::REASONS;
 
 /// Operations of the record, as they are written in the code.
-const ACTIVITIES: [&str; 19] = [
+const ACTIVITIES: [&str; 26] = [
+    "exam-discard",
+    "exam-grade",
+    "exam-pause",
+    "exam-prepare",
+    "exam-restore",
+    "exam-resume",
+    "exam-task",
     "exercise",
     "grade",
     "install",

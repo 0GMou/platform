@@ -468,7 +468,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     });
     match state.phase {
         Phase::Running => {
-            view["place"] = json!(state.place);
+            view["position"] = json!(state.place);
             view["items"] = attempt.overview();
             view["item"] = attempt.item(state.place);
         }

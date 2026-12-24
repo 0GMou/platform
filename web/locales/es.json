@@ -339,5 +339,17 @@
   "unsupported.cloud": "Necesita un servicio en la nube, y esta versión no los usa todavía.",
   "unsupported.environment": "Necesita Hyper-V, que no está disponible en este equipo o tu usuario no puede usarlo.",
   "unsupported.image": "Usa un sistema que esta versión no puede preparar.",
-  "unsupported.processor": "El procesador de este equipo no puede ejecutar su sistema."
+  "unsupported.processor": "El procesador de este equipo no puede ejecutar su sistema.",
+  "activity.exam-discard": "Descartar el simulacro {subject}",
+  "activity.exam-grade": "Corregir el simulacro {subject}",
+  "activity.exam-pause": "Pausar el simulacro {subject}",
+  "activity.exam-prepare": "Preparar el simulacro {subject}",
+  "activity.exam-restore": "Volver al inicio de un ejercicio de {subject}",
+  "activity.exam-resume": "Continuar el simulacro {subject}",
+  "activity.exam-task": "Abrir un ejercicio de {subject}",
+  "error.exam-open": "Hay un simulacro abierto. Entrégalo o descártalo antes.",
+  "error.no-cut": "No se ha cortado internet en todo el equipo: Windows no ha recibido el permiso.",
+  "reason.used": "Programa usado",
+  "reason.not-used": "Programa no permitido",
+  "reason.in-order": "Orden de los programas"
 }

@@ -14,6 +14,8 @@ use platform::app::App;
 use platform::engine::questions::right_answer;
 use platform::error::Code;
 use platform::exam::{self, Phase};
+use platform::http::routes::{HEARTBEAT, Server};
+use platform::http::{Body, Request};
 use platform::labs::provider::Power;
 use serde_json::{Value, json};
 
@@ -500,4 +502,76 @@ fn the_limits_of_the_real_machines_are_known_before() {
         .values()
         .any(|made| made.power == Power::On);
     assert!(!power && view["own"] == false);
+}
+
+#[test]
+fn a_page_can_do_a_whole_exam() {
+    let bench = bench_with("exam-page", "reading-room", &[]);
+    let server = Server {
+        app: bench.app.clone(),
+        port: 1,
+        session: "secret".into(),
+        heartbeat: HEARTBEAT,
+    };
+    let ask = |method: &str, path: &str, body: Value| -> Value {
+        let headers = [
+            ("host", "127.0.0.1:1"),
+            ("origin", "http://127.0.0.1:1"),
+            ("cookie", "session=secret"),
+        ];
+        let response = server.respond(&Request {
+            method: method.into(),
+            path: path.split('/').map(str::to_string).collect(),
+            query: Vec::new(),
+            headers: headers
+                .map(|(name, value)| (name.into(), value.into()))
+                .into(),
+            body: body.to_string().into_bytes(),
+        });
+        let Body::Whole(content) = response.body else {
+            panic!("{path}");
+        };
+        let answer = serde_json::from_slice(&content).unwrap();
+        assert_eq!(response.status, 200, "{path}: {answer}");
+        answer
+    };
+    let exam = format!("api/certifications/{}/exams/general", bench.key);
+    assert!(ask("GET", "api/exam", json!({})).is_null());
+    assert!(ask("GET", &exam, json!({}))["needs"].is_null());
+    let id = ask("POST", &exam, json!({}))["id"].clone();
+    let attempt = format!("api/attempts/{id}");
+    assert_eq!(ask("GET", &attempt, json!({}))["phase"], "ready");
+    let started = ask("POST", &format!("{attempt}/start"), json!({}));
+    assert_eq!(
+        (&started["phase"], &started["position"]),
+        (&json!("running"), &json!(0))
+    );
+    let summary = ask("GET", "api/exam", json!({}));
+    assert_eq!(
+        (&summary["id"], &summary["deadline"]),
+        (&id, &started["deadline"])
+    );
+    let moved = ask(
+        "POST",
+        &format!("{attempt}/visit"),
+        json!({ "position": 1 }),
+    );
+    assert_eq!(moved["position"], 1);
+    let blank = json!({ "position": 1, "answer": "" });
+    ask("POST", &format!("{attempt}/answers"), blank);
+    let done = ask("POST", &format!("{attempt}/finish"), json!({}));
+    assert_eq!(
+        (&done["phase"], &done["result"]["score"]),
+        (&json!("done"), &json!(100.0))
+    );
+
+    let exams = |app: &App| app.certification(&bench.key, "es").unwrap()["exams"][0].clone();
+    let own = exams(&bench.app);
+    assert_eq!(
+        (&own["attempts"], &own["passed"]),
+        (&json!(1), &json!(false))
+    );
+    let next = ask("POST", &exam, json!({ "attempt": id }))["id"].clone();
+    assert_eq!(exams(&bench.app)["open"], next);
+    ask("DELETE", &format!("api/attempts/{next}"), json!({}));
 }

@@ -339,5 +339,17 @@
   "unsupported.cloud": "It needs a cloud service, and this version does not use them yet.",
   "unsupported.environment": "It needs Hyper-V, which is not available on this computer or your user cannot use it.",
   "unsupported.image": "It uses a system that this version cannot prepare.",
-  "unsupported.processor": "The processor of this computer cannot run its system."
+  "unsupported.processor": "The processor of this computer cannot run its system.",
+  "activity.exam-discard": "Discard the mock exam {subject}",
+  "activity.exam-grade": "Grade the mock exam {subject}",
+  "activity.exam-pause": "Pause the mock exam {subject}",
+  "activity.exam-prepare": "Prepare the mock exam {subject}",
+  "activity.exam-restore": "Take an exercise of {subject} back to its start",
+  "activity.exam-resume": "Resume the mock exam {subject}",
+  "activity.exam-task": "Open an exercise of {subject}",
+  "error.exam-open": "There is a mock exam open. Finish or discard it first.",
+  "error.no-cut": "Internet has not been cut in the whole computer: Windows was not given permission.",
+  "reason.used": "Program used",
+  "reason.not-used": "Program not allowed",
+  "reason.in-order": "Order of the programs"
 }

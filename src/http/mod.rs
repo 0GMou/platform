@@ -22,7 +22,7 @@ pub struct Request {
     /// Parts of the path, decoded.
     pub path: Vec<String>,
     pub query: Vec<(String, String)>,
-    headers: Vec<(String, String)>,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 

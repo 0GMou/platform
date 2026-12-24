@@ -6,13 +6,13 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use crate::error::{Code, Error, Result};
-use crate::exercise;
 use crate::labs::support;
 use crate::library::{Content, in_block, sorted, version_state};
 use crate::markdown::{has_title, render};
 use crate::paths::now;
 use crate::practice::{open_attempts, question_name};
 use crate::store::Store;
+use crate::{exam, exercise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -164,14 +164,21 @@ pub fn overview(store: &Store, content: &Content, environment: Option<&str>) -> 
             })
         })
         .collect();
+    let sat = exam::history(store, key)?;
+    let open = exam::open(store)?.filter(|open| open.certification == *key);
     let exams: Vec<Value> = sorted(resolved, "exams", |_| true)
         .into_iter()
         .map(|(id, exam)| {
+            let own: Vec<_> = sat.iter().filter(|attempt| attempt["exam"] == id).collect();
+            let open = open.as_ref().filter(|open| open.exam == id);
             json!({
                 "id": id,
                 "title": exam["title"],
                 "minutes": exam["duration-minutes"],
                 "pass": exam["pass"],
+                "attempts": own.len(),
+                "passed": own.iter().any(|attempt| attempt["passed"] == true),
+                "open": open.map(|open| open.id),
             })
         })
         .collect();
