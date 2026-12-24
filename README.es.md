@@ -4,7 +4,21 @@
 
 Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.1). Todavía no hay nada que instalar ni usar.
+**Estado:** desarrollo inicial (0.3). Ya instala certificaciones y tiene teoría, tests, progreso y copias de seguridad, en español e inglés. Los laboratorios llegan en la 0.4 y los simulacros en la 0.6; hasta entonces, solo los enumera.
+
+## Usar
+
+1. Descarga el programa de la [página de versiones](https://github.com/0GMou/platform/releases) y ábrelo. La aplicación aparece en el navegador y se cierra con su última pestaña.
+2. En **Catálogo**, vincula un repositorio de certificaciones e instala una. Después funciona sin internet.
+
+| Sistema | Carpeta de los datos |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\learning-platform` |
+| Linux | `~/.local/share/learning-platform` |
+
+`platform --help` muestra las opciones, como usar otra carpeta.
+
+Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
 
 ## Repositorios
 
@@ -36,8 +50,18 @@ La aplicación no sabe nada de ninguna certificación concreta. Todos los catál
 Requiere una versión estable de [Rust](https://www.rust-lang.org/tools/install).
 
 ```sh
-cargo build
+cargo run
 ```
+
+| Carpeta | Contenido |
+| --- | --- |
+| `src/engine/` | Valores de las variables y corrección |
+| `src/catalog/` | Catálogos vinculados |
+| `src/store/` | Datos del alumno |
+| `src/http/` | Servidor local de la interfaz |
+| `web/` | Interfaz. Cada archivo de `web/js/modules/` es una parte que solo aparece cuando una certificación la usa |
+| `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma |
+| `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |
 
 ## Contribuir y seguridad
 
@@ -45,4 +69,4 @@ Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y [SECURITY.md](SECURITY.md). Se apl
 
 ## Licencia
 
-[GNU AGPL 3.0](LICENSE).
+[GNU AGPL 3.0](LICENSE). La tipografía de `brand/` tiene su propia [licencia](brand/typography-license.txt).

@@ -4,7 +4,21 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, and grades the result automatically.
 
-**Status:** early development (0.1). There is nothing to install or use yet.
+**Status:** early development (0.3). It already installs certifications and has theory, quizzes, progress and backups, in Spanish and English. Labs arrive in 0.4 and mock exams in 0.6; until then, it only lists them.
+
+## Use
+
+1. Download the program from the [releases page](https://github.com/0GMou/platform/releases) and open it. The application appears in the browser and closes with its last tab.
+2. In **Catalog**, link a repository of certifications and install one. After that, it works without internet.
+
+| System | Data folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\learning-platform` |
+| Linux | `~/.local/share/learning-platform` |
+
+`platform --help` lists the options, such as using another folder.
+
+To try your own certifications without publishing them, link the folder of your catalog. The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains how to write them.
 
 ## Repositories
 
@@ -36,8 +50,18 @@ The application knows nothing about any specific certification. Every catalog, i
 Requires a stable [Rust](https://www.rust-lang.org/tools/install) toolchain.
 
 ```sh
-cargo build
+cargo run
 ```
+
+| Folder | Content |
+| --- | --- |
+| `src/engine/` | Values of the variables and grading |
+| `src/catalog/` | Linked catalogs |
+| `src/store/` | The learner's data |
+| `src/http/` | Local server of the interface |
+| `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
+| `web/locales/` | One file per language. Adding a file adds the language |
+| `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
 
 ## Contributing and security
 
@@ -45,4 +69,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Both appl
 
 ## License
 
-[GNU AGPL 3.0](LICENSE).
+[GNU AGPL 3.0](LICENSE). The typography in `brand/` has its own [license](brand/typography-license.txt).

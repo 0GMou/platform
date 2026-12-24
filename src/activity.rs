@@ -1,0 +1,147 @@
+//! What happens in the background: a record that is kept, and events for the open pages.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+use rusqlite::Row;
+use serde_json::{Value, json};
+
+use crate::error::{Code, Result};
+use crate::paths::now;
+use crate::store::Store;
+
+const KEPT: usize = 200;
+
+/// Pages that are listening.
+#[derive(Default)]
+pub struct Events {
+    listeners: Mutex<Vec<Sender<String>>>,
+}
+
+impl Events {
+    pub fn listen(&self) -> Receiver<String> {
+        let (sender, receiver) = mpsc::channel();
+        self.listeners.lock().unwrap().push(sender);
+        receiver
+    }
+
+    /// Whether there is any open page. One that has closed counts until the next heartbeat.
+    pub fn are_listened(&self) -> bool {
+        !self.listeners.lock().unwrap().is_empty()
+    }
+
+    pub fn send(&self, event: &Value) {
+        let text = event.to_string();
+        let mut listeners = self.listeners.lock().unwrap();
+        listeners.retain(|listener| listener.send(text.clone()).is_ok());
+    }
+
+    /// Something has changed and the pages must read it again.
+    pub fn changed(&self, what: &str) {
+        self.send(&json!({ "type": "changed", "what": what }));
+    }
+}
+
+/// One operation of the record.
+pub struct Task {
+    id: i64,
+    store: Arc<Store>,
+    events: Arc<Events>,
+}
+
+impl Task {
+    /// `subject` is the name of what it acts on.
+    pub fn start(
+        store: &Arc<Store>,
+        events: &Arc<Events>,
+        kind: &str,
+        subject: &str,
+    ) -> Result<Self> {
+        let id = {
+            let connection = store.lock();
+            connection.execute(
+                "INSERT INTO activity (kind, subject, state, log, started_at)
+                 VALUES (?, ?, 'running', '', ?)",
+                (kind, subject, now()),
+            )?;
+            let id = connection.last_insert_rowid();
+            connection.execute("DELETE FROM activity WHERE id <= ?", [id - KEPT as i64])?;
+            id
+        };
+        events.changed("activity");
+        Ok(Task {
+            id,
+            store: store.clone(),
+            events: events.clone(),
+        })
+    }
+
+    /// Adds a line of technical detail.
+    pub fn log(&self, line: &str) {
+        // Losing a line of the record is no reason to stop the operation.
+        let _ = self.store.lock().execute(
+            "UPDATE activity SET log = log || ? || char(10) WHERE id = ?",
+            (line, self.id),
+        );
+        self.events
+            .send(&json!({ "type": "log", "id": self.id, "line": line }));
+    }
+
+    pub fn progress(&self, done: usize, total: usize) {
+        self.events
+            .send(&json!({ "type": "progress", "id": self.id, "done": done, "total": total }));
+    }
+
+    pub fn finish(self, result: &Result<()>) {
+        let problem = result.as_ref().err();
+        if let Some(error) = problem
+            && !error.detail.is_empty()
+        {
+            self.log(&error.detail);
+        }
+        let state = if problem.is_some() { "failed" } else { "done" };
+        let _ = self.store.lock().execute(
+            "UPDATE activity SET state = ?, problem = ?, finished_at = ? WHERE id = ?",
+            (
+                state,
+                problem.map(|error| error.code.name()),
+                now(),
+                self.id,
+            ),
+        );
+        self.events.changed("activity");
+    }
+}
+
+pub fn list(store: &Store) -> Result<Vec<Value>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT id, kind, subject, state, problem, log, started_at, finished_at
+         FROM activity ORDER BY id DESC",
+    )?;
+    let read = |row: &Row| {
+        Ok(json!({
+            "id": row.get::<_, i64>(0)?,
+            "kind": row.get::<_, String>(1)?,
+            "subject": row.get::<_, String>(2)?,
+            "state": row.get::<_, String>(3)?,
+            "problem": row.get::<_, Option<String>>(4)?,
+            "log": row.get::<_, String>(5)?,
+            "started": row.get::<_, i64>(6)?,
+            "finished": row.get::<_, Option<i64>>(7)?,
+        }))
+    };
+    let items = query
+        .query_map([], read)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(items)
+}
+
+/// Marks what was running when the application stopped. Nothing can be running when it starts.
+pub fn recover(store: &Store) -> Result<()> {
+    store.lock().execute(
+        "UPDATE activity SET state = 'failed', problem = ?, finished_at = ? WHERE state = 'running'",
+        (Code::Interrupted.name(), now()),
+    )?;
+    Ok(())
+}

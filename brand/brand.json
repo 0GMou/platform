@@ -1,0 +1,5 @@
+{
+  "name": "Anvil",
+  "identifier": "learning-platform",
+  "catalogs": ["https://github.com/0GMou/certs"]
+}

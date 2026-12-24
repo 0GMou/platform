@@ -1,0 +1,238 @@
+//! What the learner has done in each certification, compared with its current content.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use standard::certification::list;
+
+use crate::error::{Code, Error, Result};
+use crate::library::{Content, in_block, sorted, version_state};
+use crate::markdown::{has_title, render};
+use crate::paths::now;
+use crate::practice::{open_attempts, question_name};
+use crate::store::Store;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    New,
+    Failed,
+    Passed,
+    /// Passed, and changed by the author since then.
+    Changed,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            State::New => "new",
+            State::Failed => "failed",
+            State::Passed => "passed",
+            State::Changed => "changed",
+        }
+    }
+
+    /// A passed item stays passed when it changes.
+    fn is_done(self) -> bool {
+        matches!(self, State::Passed | State::Changed)
+    }
+}
+
+pub fn set_read(store: &Store, key: &str, lesson: &str, read: bool) -> Result<()> {
+    let connection = store.lock();
+    match read {
+        true => connection.execute(
+            "INSERT OR IGNORE INTO lessons_read (certification, lesson, read_at) VALUES (?, ?, ?)",
+            (key, lesson, now()),
+        )?,
+        false => connection.execute(
+            "DELETE FROM lessons_read WHERE certification = ? AND lesson = ?",
+            (key, lesson),
+        )?,
+    };
+    Ok(())
+}
+
+fn lessons_read(store: &Store, key: &str) -> Result<BTreeSet<String>> {
+    let connection = store.lock();
+    let mut query =
+        connection.prepare_cached("SELECT lesson FROM lessons_read WHERE certification = ?")?;
+    let lessons = query.query_map([key], |row| row.get(0))?;
+    Ok(lessons.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Last revision passed of each question answered, or none if it has never been right.
+fn questions_passed(store: &Store, key: &str) -> Result<BTreeMap<String, Option<i64>>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT question, max(CASE WHEN fraction >= 1 THEN revision END)
+         FROM answers JOIN attempts ON attempts.id = attempt
+         WHERE certification = ? GROUP BY question",
+    )?;
+    let questions = query.query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(questions.collect::<rusqlite::Result<_>>()?)
+}
+
+fn question_state(passed: &BTreeMap<String, Option<i64>>, set: &str, question: &Value) -> State {
+    let current = question["revision"].as_i64().unwrap_or(1);
+    match passed.get(&question_name(set, question)) {
+        None => State::New,
+        Some(None) => State::Failed,
+        Some(Some(revision)) if *revision < current => State::Changed,
+        Some(Some(_)) => State::Passed,
+    }
+}
+
+/// A certification by blocks, with the state of each item. It has nothing about the modules that
+/// the certification does not use.
+pub fn overview(store: &Store, content: &Content) -> Result<Value> {
+    let (key, resolved) = (&content.key, &content.resolved);
+    let read = lessons_read(store, key)?;
+    let passed = questions_passed(store, key)?;
+    let open = open_attempts(store, key)?;
+    let (mut all_done, mut all) = (0, 0);
+    let blocks: Vec<Value> = list(&resolved["certification"]["blocks"])
+        .iter()
+        .map(|block| {
+            let id = block["id"].as_str().unwrap_or_default();
+            let (mut done, mut total) = (0, 0);
+            let mut count = |is_done: bool| {
+                total += 1;
+                done += usize::from(is_done);
+            };
+            let lessons: Vec<Value> = in_block(resolved, "lessons", id)
+                .into_iter()
+                .map(|(id, lesson)| {
+                    count(read.contains(id));
+                    json!({
+                        "id": id,
+                        "title": lesson["title"],
+                        "minutes": lesson["minutes"],
+                        "read": read.contains(id),
+                    })
+                })
+                .collect();
+            let sets: Vec<Value> = in_block(resolved, "questions", id)
+                .into_iter()
+                .map(|(id, set)| {
+                    let states = list(&set["questions"])
+                        .iter()
+                        .map(|question| question_state(&passed, id, question));
+                    let states: Vec<State> = states.collect();
+                    states.iter().for_each(|state| count(state.is_done()));
+                    json!({
+                        "id": id,
+                        "title": set["title"],
+                        "questions": states.iter().map(|state| state.name()).collect::<Vec<_>>(),
+                        "open": open.get(id),
+                    })
+                })
+                .collect();
+            let exercises: Vec<Value> = in_block(resolved, "exercises", id)
+                .into_iter()
+                .map(|(id, exercise)| {
+                    json!({ "id": id, "title": exercise["title"], "minutes": exercise["minutes"] })
+                })
+                .collect();
+            all_done += done;
+            all += total;
+            json!({
+                "id": id,
+                "title": block["title"],
+                "description": block["description"].as_str().map(|text| render(text, key)),
+                "done": done,
+                "total": total,
+                "lessons": lessons,
+                "sets": sets,
+                "exercises": exercises,
+            })
+        })
+        .collect();
+    let exams: Vec<Value> = sorted(resolved, "exams", |_| true)
+        .into_iter()
+        .map(|(id, exam)| {
+            json!({
+                "id": id,
+                "title": exam["title"],
+                "minutes": exam["duration-minutes"],
+                "pass": exam["pass"],
+            })
+        })
+        .collect();
+    let manifest = &resolved["certification"];
+    Ok(json!({
+        "key": key,
+        "catalog": content.installed.catalog,
+        "title": manifest["title"],
+        "description": manifest["description"],
+        "authors": manifest["authors"],
+        "license": manifest["license"],
+        "sources": manifest["sources"],
+        "image": image(content),
+        "language": content.language,
+        "languages": content.languages,
+        "installed": version_state(&content.installed),
+        "modules": resolved["modules"],
+        "done": all_done,
+        "total": all,
+        "blocks": blocks,
+        "exams": exams,
+    }))
+}
+
+/// Address of the image of an installed certification.
+pub fn image(content: &Content) -> Value {
+    let image = content.resolved["certification"]["image"].as_str();
+    json!(image.map(|image| format!("/content/{}/{image}", content.key)))
+}
+
+/// A lesson, with those before and after it.
+pub fn lesson(store: &Store, content: &Content, id: &str) -> Result<Value> {
+    let resolved = &content.resolved;
+    let lesson = resolved["lessons"].get(id);
+    let lesson = lesson.ok_or_else(|| Error::new(Code::NotFound, id))?;
+    let order = crate::library::lessons(resolved);
+    let position = order.iter().position(|(_, other)| *other == id);
+    let neighbour = |position: Option<usize>| {
+        let (_, id) = order.get(position?)?;
+        Some(json!({ "id": id, "title": resolved["lessons"][*id]["title"] }))
+    };
+    let blocks = list(&resolved["certification"]["blocks"]).iter();
+    let block = blocks
+        .into_iter()
+        .find(|block| block["id"] == lesson["block"]);
+    let text = lesson["text"].as_str().unwrap_or_default();
+    Ok(json!({
+        "id": id,
+        "title": lesson["title"],
+        "minutes": lesson["minutes"],
+        "certification": resolved["certification"]["title"],
+        "block": block.map(|block| &block["title"]),
+        "language": content.language,
+        "html": render(text, &content.key),
+        "has-title": has_title(text),
+        "read": lessons_read(store, &content.key)?.contains(id),
+        "previous": neighbour(position.and_then(|position| position.checked_sub(1))),
+        "next": neighbour(position.map(|position| position + 1)),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_passed_question_stays_passed_when_it_changes() {
+        let question = json!({ "id": "q", "revision": 2 });
+        let state = |passed: &[(&str, Option<i64>)]| {
+            let passed = passed
+                .iter()
+                .map(|(name, passed)| (name.to_string(), *passed));
+            question_state(&passed.collect(), "set", &question)
+        };
+        assert_eq!(state(&[]), State::New);
+        assert_eq!(state(&[("set/q", None)]), State::Failed);
+        assert_eq!(state(&[("set/q", Some(1))]), State::Changed);
+        assert_eq!(state(&[("set/q", Some(2))]), State::Passed);
+        assert!(State::Changed.is_done());
+    }
+}

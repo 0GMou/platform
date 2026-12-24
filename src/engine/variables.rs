@@ -1,0 +1,219 @@
+//! Values of the variables that a certification declares.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+use standard::certification::strings;
+use standard::network::Network;
+use standard::text::{self, Placeholder};
+
+use super::random::Random;
+use crate::error::{Code, Error, Result};
+
+pub type Values = BTreeMap<String, String>;
+
+/// Tries for one value, and for the whole group, before saying that it is impossible.
+const TRIES: usize = 200;
+
+/// Generates the values of several groups. `groups` are the tables of `variables/`.
+pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
+    let mut values = Values::new();
+    for group in groups {
+        let Some(group) = group.as_object() else {
+            continue;
+        };
+        let generated = (0..TRIES).find_map(|_| generate_group(group, random));
+        values.extend(generated.ok_or_else(|| {
+            let names: Vec<_> = group.keys().map(String::as_str).collect();
+            Error::new(Code::ImpossibleValues, names.join(", "))
+        })?);
+    }
+    Ok(values)
+}
+
+fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Values> {
+    let mut values = Values::new();
+    let mut networks = BTreeMap::new();
+    // Addresses need the networks, and texts need everything else.
+    for turn in [
+        &["network", "choice", "integer", "string"][..],
+        &["address"],
+        &["text"],
+    ] {
+        for (name, variable) in group {
+            if !turn.contains(&kind(variable)) {
+                continue;
+            }
+            let value = (0..TRIES).find_map(|_| {
+                let value = match kind(variable) {
+                    "text" => compose(group, name, &values),
+                    _ => draw(variable, name, &mut networks, random)?,
+                };
+                is_distinct(group, name, &value, &values).then_some(value)
+            })?;
+            values.insert(name.clone(), value);
+        }
+    }
+    Some(values)
+}
+
+fn kind(variable: &Value) -> &str {
+    variable["type"].as_str().unwrap_or_default()
+}
+
+fn draw(
+    variable: &Value,
+    name: &str,
+    networks: &mut BTreeMap<String, Network>,
+    random: &mut Random,
+) -> Option<String> {
+    let between = |random: &mut Random| {
+        let minimum = i128::from(variable["minimum"].as_i64()?);
+        let maximum = i128::from(variable["maximum"].as_i64()?);
+        let size = u128::try_from(maximum - minimum + 1).ok()?;
+        Some(minimum + random.below(size) as i128)
+    };
+    Some(match kind(variable) {
+        "choice" => plain(random.pick(variable["values"].as_array()?)),
+        "integer" => between(random)?.to_string(),
+        "string" => {
+            let characters: Vec<char> = match variable["characters"].as_str()? {
+                "alphanumeric" => ('a'..='z').chain('A'..='Z').chain('0'..='9').collect(),
+                "hexadecimal" => ('0'..='9').chain('a'..='f').collect(),
+                "digits" => ('0'..='9').collect(),
+                _ => ('a'..='z').collect(),
+            };
+            let length = variable["length"].as_u64()?;
+            (0..length).map(|_| *random.pick(&characters)).collect()
+        }
+        "network" => {
+            let pool = Network::parse(variable["pool"].as_str()?)?;
+            let prefix = variable["prefix"].as_u64()? as u32;
+            let network = pool.subnet(prefix, random.below(pool.subnets(prefix)));
+            networks.insert(name.to_string(), network);
+            network.to_string()
+        }
+        "address" => {
+            let network = networks.get(variable["network"].as_str()?)?;
+            network.address(between(random)? as u128).to_string()
+        }
+        _ => return None,
+    })
+}
+
+/// Text composed from other variables, which can be texts too.
+fn compose(group: &Map<String, Value>, name: &str, values: &Values) -> String {
+    let template = group[name]["value"].as_str().unwrap_or_default();
+    text::replace(template, |placeholder| match placeholder {
+        Placeholder::Variable(other) => Some(match values.get(other) {
+            Some(value) => value.clone(),
+            None => compose(group, other, values),
+        }),
+        _ => None,
+    })
+}
+
+/// `distinct-from` works in both directions, whichever of the two is generated first.
+fn is_distinct(group: &Map<String, Value>, name: &str, value: &str, values: &Values) -> bool {
+    let declares =
+        |from: &str, other: &str| strings(&group[from]["distinct-from"]).any(|name| name == other);
+    values.iter().all(|(other, existing)| {
+        existing != value || !(declares(name, other) || declares(other, name))
+    })
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Puts the values in every text, only once: a value is never read as a template.
+pub fn fill(content: &mut Value, values: &Values) {
+    match content {
+        Value::String(content) => {
+            *content = text::replace(content, |placeholder| match placeholder {
+                Placeholder::Variable(name) => values.get(name).cloned(),
+                _ => None,
+            });
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| fill(item, values)),
+        Value::Object(entries) => entries.values_mut().for_each(|item| fill(item, values)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn group() -> Value {
+        json!({
+            "address": { "type": "address", "network": "front", "minimum": 10, "maximum": 12, "distinct-from": ["other"] },
+            "other": { "type": "address", "network": "front", "minimum": 10, "maximum": 12, "distinct-from": [] },
+            "back": { "type": "network", "pool": "10.0.0.0/23", "prefix": 24, "distinct-from": ["front"] },
+            "front": { "type": "network", "pool": "10.0.0.0/23", "prefix": 24, "distinct-from": [] },
+            "colour": { "type": "choice", "values": ["red", 7], "distinct-from": [] },
+            "code": { "type": "string", "length": 5, "characters": "digits", "distinct-from": [] },
+            "port": { "type": "integer", "minimum": -2, "maximum": 2, "distinct-from": [] },
+            "a-text": { "type": "text", "value": "{{var.link}}!" },
+            "link": { "type": "text", "value": "http://{{var.address}}:{{var.port}} {{param.x}}" },
+        })
+    }
+
+    #[test]
+    fn values_meet_their_limits() {
+        let group = group();
+        for seed in 0..200 {
+            let values = generate(&[&group], &mut Random::new(seed)).unwrap();
+            assert_ne!(values["address"], values["other"]);
+            assert_ne!(values["front"], values["back"]);
+            let start = values["front"].strip_suffix("0/24").unwrap();
+            let position: u8 = values["address"]
+                .strip_prefix(start)
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!((10..=12).contains(&position));
+            assert!(["red", "7"].contains(&values["colour"].as_str()));
+            assert!(values["code"].len() == 5 && values["code"].parse::<u32>().is_ok());
+            assert!((-2..=2).contains(&values["port"].parse::<i32>().unwrap()));
+            let link = format!(
+                "http://{}:{} {{{{param.x}}}}!",
+                values["address"], values["port"]
+            );
+            assert_eq!(values["a-text"], link);
+        }
+    }
+
+    #[test]
+    fn a_seed_repeats_the_values() {
+        let group = group();
+        let generate = |seed| generate(&[&group], &mut Random::new(seed)).unwrap();
+        assert_eq!(generate(5), generate(5));
+        assert_ne!(generate(5), generate(6));
+    }
+
+    #[test]
+    fn impossible_groups_are_reported() {
+        let one = json!({ "type": "choice", "values": ["x"], "distinct-from": ["b"] });
+        let two = json!({ "type": "choice", "values": ["x"], "distinct-from": [] });
+        let group = json!({ "a": one, "b": two });
+        let error = generate(&[&group], &mut Random::new(1)).unwrap_err();
+        assert_eq!(error.code, Code::ImpossibleValues);
+    }
+
+    #[test]
+    fn a_value_is_not_read_as_a_template() {
+        let values = Values::from([
+            ("a".to_string(), "{{var.b}}".to_string()),
+            ("b".to_string(), "no".to_string()),
+        ]);
+        let mut content = json!({ "list": ["{{var.a}} {{var.unknown}}"] });
+        fill(&mut content, &values);
+        assert_eq!(content, json!({ "list": ["{{var.b}} {{var.unknown}}"] }));
+    }
+}

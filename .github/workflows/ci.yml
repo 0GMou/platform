@@ -14,8 +14,15 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # The fictional certifications live in their own repository, as those of any third party.
+      TEST_CATALOG: ${{ github.workspace }}/mocks
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: 0GMou/mocks
+          path: mocks
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked

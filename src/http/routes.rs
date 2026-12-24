@@ -1,0 +1,279 @@
+//! What each address of the application answers, and who can ask.
+
+use std::fs;
+use std::io::Write;
+use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use standard::SUPPORTED_STANDARD;
+
+use super::{Body, Request, Response};
+use crate::app::App;
+use crate::embedded::{self, BRAND, languages};
+use crate::error::{Code, Error, Result};
+use crate::{activity, backup, install, practice, progress};
+
+const COOKIE: &str = "session";
+const PAGE: &str = "index.html";
+const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// The page only loads what the application itself serves.
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
+    img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+    frame-ancestors 'none'";
+/// An image of a certification cannot run anything, even when it is opened alone.
+const CONTENT_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+pub struct Server {
+    pub app: Arc<App>,
+    pub port: u16,
+    /// Secret that only the page opened by the application knows.
+    pub session: String,
+}
+
+impl Server {
+    /// Address that opens the application with permission to use it.
+    pub fn entry(&self) -> String {
+        format!("http://127.0.0.1:{}/?{COOKIE}={}", self.port, self.session)
+    }
+
+    pub fn respond(&self, request: &Request) -> Response {
+        let response = self.route(request);
+        let response = response.unwrap_or_else(|error| Response::error(&error));
+        let has = |name| response.headers.iter().any(|(known, _)| *known == name);
+        let (policy, cache) = (has("Content-Security-Policy"), has("Cache-Control"));
+        let mut response = response
+            .with("X-Content-Type-Options", "nosniff")
+            .with("Referrer-Policy", "no-referrer")
+            .with("Cross-Origin-Resource-Policy", "same-origin");
+        if !policy {
+            response = response.with("Content-Security-Policy", PAGE_POLICY);
+        }
+        if !cache {
+            response = response.with("Cache-Control", "no-store");
+        }
+        response
+    }
+
+    fn route(&self, request: &Request) -> Result<Response> {
+        self.admit(request)?;
+        let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
+        if let (true, Some(session)) = (path.is_empty(), request.query(COOKIE)) {
+            return self.start_session(session);
+        }
+        // The interface itself has no data, so it can explain that the session is missing.
+        let has_session = request.cookie(COOKIE) == Some(&self.session);
+        match path.as_slice() {
+            ["api" | "cards" | "content", ..] if !has_session => Err(Code::NoSession.into()),
+            ["api", path @ ..] => self.api(request, path),
+            ["cards", catalog, name] => self.card(catalog, name),
+            ["content", key, path @ ..] => self.content(key, &path.join("/")),
+            path => Ok(interface(&path.join("/"))),
+        }
+    }
+
+    /// Rejects what another page, open in the same browser, could send.
+    fn admit(&self, request: &Request) -> Result<()> {
+        let refuse = |detail: &str| Err(Error::new(Code::NoSession, detail));
+        let host = request.header("host").unwrap_or_default();
+        let own = format!("127.0.0.1:{}", self.port);
+        if host != own {
+            return refuse("host");
+        }
+        let changes = request.method != "GET";
+        let origin = request.header("origin");
+        if changes && origin != Some(&format!("http://{own}")) {
+            return refuse("origin");
+        }
+        Ok(())
+    }
+
+    /// Changes the secret of the address for a cookie, so that it does not stay in the history.
+    fn start_session(&self, session: &str) -> Result<Response> {
+        if session != self.session {
+            return Ok(interface(PAGE));
+        }
+        let cookie = format!("{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/");
+        let response = Response {
+            status: 303,
+            ..Response::new("text/plain", "")
+        };
+        Ok(response.with("Location", "/").with("Set-Cookie", cookie))
+    }
+
+    fn api(&self, request: &Request, path: &[&str]) -> Result<Response> {
+        let app = &self.app;
+        let language = request.query("language").unwrap_or("en");
+        let body = || -> Result<Value> { Ok(serde_json::from_slice(&request.body)?) };
+        let number = |text: &str| -> Result<i64> {
+            text.parse().map_err(|_| Error::new(Code::NotFound, text))
+        };
+        let result = match (request.method.as_str(), path) {
+            ("GET", ["state"]) => json!({
+                "brand": { "name": BRAND["name"] },
+                "version": env!("CARGO_PKG_VERSION"),
+                "standard": SUPPORTED_STANDARD,
+                "repository": env!("CARGO_PKG_REPOSITORY"),
+                "languages": languages().collect::<Vec<_>>(),
+                "settings": app.settings()?,
+                "folder": app.paths.data.parent().map(|folder| folder.display().to_string()),
+            }),
+            ("PATCH", ["settings"]) => {
+                app.change_settings(&body()?)?;
+                app.settings()?
+            }
+            ("GET", ["events"]) => return Ok(self.events()),
+            ("GET", ["activity"]) => json!(activity::list(&app.store)?),
+            ("POST", ["close"]) => {
+                app.close();
+                done(())
+            }
+
+            ("GET", ["catalogs"]) => app.catalogs(language)?,
+            ("POST", ["catalogs"]) => done(app.link(text(&body()?, "address")?)?),
+            ("POST", ["catalogs", "refresh"]) => done(app.refresh()?),
+            ("DELETE", ["catalogs", key]) => done(app.unlink(key)?),
+
+            ("GET", ["certifications"]) => app.library(language)?,
+            ("GET", ["certifications", key]) => app.certification(key, language)?,
+            ("PATCH", ["certifications", key]) => {
+                done(app.set_content_language(key, &body()?["language"])?)
+            }
+            ("DELETE", ["certifications", key]) => done(app.remove(key)?),
+            ("POST", ["certifications", key, "install"]) => done(app.install(key)?),
+            ("POST", ["certifications", key, "roll-back"]) => done(app.roll_back(key)?),
+            ("GET", ["certifications", key, "lessons", lesson]) => {
+                progress::lesson(&app.store, &app.content(key, language)?, lesson)?
+            }
+            ("PUT", ["certifications", key, "lessons", lesson]) => {
+                let read = body()?["read"] == true;
+                progress::lesson(&app.store, &app.content(key, language)?, lesson)?;
+                done(progress::set_read(&app.store, key, lesson, read)?)
+            }
+            ("POST", ["certifications", key, "sets", set]) => {
+                let content = app.content(key, language)?;
+                json!({ "id": practice::start(&app.store, &content, set)? })
+            }
+
+            ("GET", ["attempts", id]) => practice::view(&app.store, number(id)?)?,
+            ("POST", ["attempts", id, "answers"]) => {
+                let (id, body) = (number(id)?, body()?);
+                let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
+                practice::answer(&app.store, id, position as usize, &body["answer"])?;
+                practice::view(&app.store, id)?
+            }
+            ("POST", ["attempts", id, "finish"]) => {
+                practice::finish(&app.store, number(id)?)?;
+                practice::view(&app.store, number(id)?)?
+            }
+            ("POST", ["attempts", id, "repeat"]) => {
+                json!({ "id": practice::repeat(&app.store, number(id)?)? })
+            }
+            ("GET", ["progress"]) => app.progress(language)?,
+
+            ("GET", ["backup"]) => backup::export(&app.store)?,
+            ("POST", ["backup"]) => {
+                let copy = serde_json::from_slice(&request.body);
+                let copy = copy.map_err(|error| Error::new(Code::InvalidBackup, error))?;
+                done(app.import(&copy)?)
+            }
+            ("GET", ["backups"]) => json!(backup::list(&app.paths)?),
+            ("POST", ["backups", date]) => {
+                done(app.import(&backup::read(&app.paths, number(date)?)?)?)
+            }
+            _ => return Err(Error::new(Code::NotFound, path.join("/"))),
+        };
+        Ok(Response::json(&result))
+    }
+
+    /// Events for a page, for as long as it is open.
+    fn events(&self) -> Response {
+        let receiver = self.app.events.listen();
+        let write = move |output: &mut dyn Write| loop {
+            match receiver.recv_timeout(HEARTBEAT) {
+                Ok(event) => write!(output, "data: {event}\n\n")?,
+                // It also finds out whether the page is still there.
+                Err(RecvTimeoutError::Timeout) => write!(output, ":\n\n")?,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            output.flush()?;
+        };
+        Response {
+            body: Body::Stream(Box::new(write)),
+            ..Response::new("text/event-stream", "")
+        }
+    }
+
+    fn card(&self, catalog: &str, name: &str) -> Result<Response> {
+        if !(is_plain(catalog) && is_plain(name)) {
+            return Err(Error::new(Code::NotFound, name));
+        }
+        image(&self.app.paths.cache.join(catalog).join(name))
+    }
+
+    fn content(&self, key: &str, path: &str) -> Result<Response> {
+        let missing = || Error::new(Code::NotFound, path);
+        let allowed = path.starts_with("assets/") && standard::folder::admits(path);
+        if !(allowed && is_plain(key)) {
+            return Err(missing());
+        }
+        let installed = install::read(&self.app.paths, key).ok_or_else(missing)?;
+        image(&install::folder(&self.app.paths, key, &installed.current).join(path))
+    }
+}
+
+/// The answer of what has nothing to say.
+fn done((): ()) -> Value {
+    json!({})
+}
+
+fn text<'a>(body: &'a Value, name: &str) -> Result<&'a str> {
+    let text = body[name].as_str();
+    text.ok_or_else(|| Error::new(Code::InvalidRequest, name))
+}
+
+fn is_plain(name: &str) -> bool {
+    !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+}
+
+/// Files of the interface. Any other address opens the page, which knows what to show.
+fn interface(path: &str) -> Response {
+    let found = [format!("web/{path}"), path.to_string()]
+        .iter()
+        .find_map(|name| embedded::file(name));
+    let (path, content) = match found {
+        Some(content) => (path, content),
+        None => (
+            PAGE,
+            embedded::file("web/index.html").expect("the page is embedded"),
+        ),
+    };
+    Response::new(kind(path), content).with("Cache-Control", "no-cache")
+}
+
+fn image(path: &std::path::Path) -> Result<Response> {
+    let content = fs::read(path).map_err(|error| Error::new(Code::NotFound, error))?;
+    let kind = kind(&path.to_string_lossy());
+    Ok(Response::new(kind, content)
+        .with("Content-Security-Policy", CONTENT_POLICY)
+        .with("Cache-Control", "no-cache"))
+}
+
+fn kind(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or_default() {
+        "html" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}

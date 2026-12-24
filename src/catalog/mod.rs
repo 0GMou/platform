@@ -1,0 +1,167 @@
+//! The linked catalogs. A copy of each one is kept, so they can be seen without internet.
+
+use std::fs;
+
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+
+use crate::activity::Task;
+use crate::error::{Code, Error, Result};
+use crate::paths::{Paths, digest, key, now, remove_folder, write_whole};
+use crate::store::Store;
+use index::{Entry, Index};
+use source::Source;
+
+pub mod index;
+pub mod source;
+
+const COPY: &str = "index.json";
+const CARD_LIMIT: u64 = 5 * 1024 * 1024;
+
+pub struct Catalog {
+    pub key: String,
+    pub address: String,
+    pub refreshed: Option<i64>,
+    /// Why the last refresh failed.
+    pub problem: Option<String>,
+}
+
+pub fn list(store: &Store) -> Result<Vec<Catalog>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT key, address, refreshed_at, problem FROM catalogs ORDER BY added_at, address",
+    )?;
+    let catalogs = query.query_map([], |row| {
+        Ok(Catalog {
+            key: row.get(0)?,
+            address: row.get(1)?,
+            refreshed: row.get(2)?,
+            problem: row.get(3)?,
+        })
+    })?;
+    Ok(catalogs.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Links a catalog after checking that it can be read.
+pub fn link(store: &Store, paths: &Paths, written: &str) -> Result<()> {
+    let (address, source) = source::parse(written)?;
+    let key = key(&[&address]);
+    let known: Option<i64> = store
+        .lock()
+        .query_row("SELECT 1 FROM catalogs WHERE key = ?", [&key], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if known.is_some() {
+        return Err(Error::new(Code::AlreadyLinked, address));
+    }
+    download(paths, &key, &address, &source)?;
+    remember(store, &address, Some(now()))
+}
+
+/// Writes down a catalog without reading it yet.
+pub fn remember(store: &Store, address: &str, refreshed: Option<i64>) -> Result<()> {
+    store.lock().execute(
+        "INSERT OR IGNORE INTO catalogs (key, address, added_at, refreshed_at) VALUES (?, ?, ?, ?)",
+        (key(&[address]), address, now(), refreshed),
+    )?;
+    Ok(())
+}
+
+/// Its certifications stay in the library, without updates.
+pub fn unlink(store: &Store, paths: &Paths, key: &str) -> Result<()> {
+    let removed = store
+        .lock()
+        .execute("DELETE FROM catalogs WHERE key = ?", [key])?;
+    if removed == 0 {
+        return Err(Error::new(Code::NotFound, key));
+    }
+    Ok(remove_folder(&paths.cache.join(key))?)
+}
+
+/// Reads all the catalogs again. One that fails keeps its last copy.
+pub fn refresh(store: &Store, paths: &Paths, task: &Task) -> Result<()> {
+    let catalogs = list(store)?;
+    let mut failure = None;
+    for (done, catalog) in catalogs.iter().enumerate() {
+        task.progress(done, catalogs.len());
+        task.log(&catalog.address);
+        let result = source::parse(&catalog.address)
+            .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source));
+        let problem = result.as_ref().err().map(|error| error.code.name());
+        store.lock().execute(
+            "UPDATE catalogs SET problem = ?1,
+             refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
+            (problem, now(), &catalog.key),
+        )?;
+        if let Err(error) = result {
+            failure = Some(error);
+        }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+/// Saves the index and the images of the cards.
+fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<()> {
+    let content = source.index()?;
+    let index = Index::parse(address, &content)?;
+    let folder = paths.cache.join(key);
+    fs::create_dir_all(&folder)?;
+    let mut kept = vec![COPY.to_string()];
+    for entry in &index.entries {
+        let Some(image) = entry.image() else { continue };
+        let name = card_name(&image.digest, &image.path);
+        let target = folder.join(&name);
+        kept.push(name);
+        if target.is_file() {
+            continue;
+        }
+        // A card without its image is still useful.
+        let content = source.read(&format!("{}/{}", entry.folder, image.path), CARD_LIMIT);
+        if let Ok(content) = content
+            && digest(&content) == image.digest
+        {
+            write_whole(&target, &content)?;
+        }
+    }
+    write_whole(&folder.join(COPY), &content)?;
+    for file in fs::read_dir(&folder)?.flatten() {
+        if !kept.iter().any(|name| file.file_name() == name.as_str()) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+    Ok(())
+}
+
+fn card_name(digest: &str, path: &str) -> String {
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    format!("{digest}.{extension}")
+}
+
+/// The last copy of a catalog.
+pub fn saved(paths: &Paths, catalog: &Catalog) -> Option<Index> {
+    let content = fs::read(paths.cache.join(&catalog.key).join(COPY)).ok()?;
+    Index::parse(&catalog.address, &content).ok()
+}
+
+/// Finds a certification in the linked catalogs.
+pub fn find(store: &Store, paths: &Paths, certification: &str) -> Result<(Catalog, Entry)> {
+    for catalog in list(store)? {
+        let entries = saved(paths, &catalog).map_or(Vec::new(), |index| index.entries);
+        if let Some(entry) = entries.into_iter().find(|entry| entry.key == certification) {
+            return Ok((catalog, entry));
+        }
+    }
+    Err(Error::new(Code::NotInCatalogs, certification))
+}
+
+/// Address of the image of a card, inside the application.
+pub fn card_address(paths: &Paths, catalog: &str, entry: &Entry) -> Value {
+    let name = entry
+        .image()
+        .map(|image| card_name(&image.digest, &image.path));
+    match name.filter(|name| paths.cache.join(catalog).join(name).is_file()) {
+        Some(name) => json!(format!("/cards/{catalog}/{name}")),
+        None => Value::Null,
+    }
+}

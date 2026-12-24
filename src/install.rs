@@ -1,0 +1,259 @@
+//! Certifications on the disk. Each one has a folder with its versions and a file that says which
+//! one is in use, so an operation that stops halfway changes nothing.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
+use std::{fs, thread};
+
+use serde::{Deserialize, Serialize};
+use standard::certification::{self, Certification};
+use standard::diagnostic::Language;
+
+use crate::activity::Task;
+use crate::catalog::index::Entry;
+use crate::catalog::source::Source;
+use crate::error::{Code, Error, Result};
+use crate::paths::{Paths, digest, patiently, remove_folder, unique, write_whole};
+
+const STATE: &str = "state.json";
+const DOWNLOADS_AT_ONCE: usize = 6;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Installed {
+    pub catalog: String,
+    pub id: String,
+    pub title: String,
+    pub current: Version,
+    pub previous: Option<Version>,
+    /// Version that the learner has rejected by going back. It is not installed on its own.
+    pub rejected: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Version {
+    pub version: String,
+    /// Name of its folder.
+    pub folder: String,
+}
+
+/// What is installed, or none if there is nothing usable.
+pub fn read(paths: &Paths, key: &str) -> Option<Installed> {
+    let content = fs::read(paths.certifications.join(key).join(STATE)).ok()?;
+    let installed: Installed = serde_json::from_slice(&content).ok()?;
+    folder(paths, key, &installed.current)
+        .is_dir()
+        .then_some(installed)
+}
+
+/// Keys of everything installed.
+pub fn list(paths: &Paths) -> Result<Vec<String>> {
+    let entries = fs::read_dir(&paths.certifications)?.flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let mut keys: Vec<_> = names.filter(|key| read(paths, key).is_some()).collect();
+    keys.sort();
+    Ok(keys)
+}
+
+pub fn folder(paths: &Paths, key: &str, version: &Version) -> PathBuf {
+    paths.certifications.join(key).join(&version.folder)
+}
+
+fn write(paths: &Paths, key: &str, installed: &Installed) -> Result<()> {
+    let content = serde_json::to_vec_pretty(installed)?;
+    Ok(write_whole(
+        &paths.certifications.join(key).join(STATE),
+        &content,
+    )?)
+}
+
+/// Downloads a version, checks it and only then puts it in use. The one in use becomes the previous.
+pub fn install(
+    paths: &Paths,
+    catalog: &str,
+    source: &Source,
+    entry: &Entry,
+    task: &Task,
+) -> Result<Installed> {
+    entry.check()?;
+    let staging = paths.staging.join(unique());
+    fs::create_dir_all(&staging)?;
+    let result = download(source, entry, &staging, task)
+        .and_then(|()| check(&staging, entry, task))
+        .and_then(|title| activate(paths, catalog, entry, &staging, title));
+    let _ = remove_folder(&staging);
+    result
+}
+
+fn download(source: &Source, entry: &Entry, target: &Path, task: &Task) -> Result<()> {
+    let next = AtomicUsize::new(0);
+    let failure = Mutex::new(None);
+    let (sender, receiver) = mpsc::channel();
+    thread::scope(|scope| {
+        for _ in 0..DOWNLOADS_AT_ONCE.min(entry.files.len()) {
+            let sender = sender.clone();
+            let (next, failure) = (&next, &failure);
+            scope.spawn(move || {
+                while let Some(file) = entry.files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let result = source
+                        .read(&format!("{}/{}", entry.folder, file.path), file.size)
+                        .and_then(|content| {
+                            if digest(&content) != file.digest {
+                                return Err(Error::new(Code::ChangedContent, &file.path));
+                            }
+                            let path = target.join(&file.path);
+                            fs::create_dir_all(path.parent().unwrap_or(target))?;
+                            Ok(fs::write(path, content)?)
+                        });
+                    if let Err(error) = result {
+                        // The others stop when there are no more files.
+                        next.store(entry.files.len(), Ordering::Relaxed);
+                        failure.lock().unwrap().get_or_insert(error);
+                        return;
+                    }
+                    let _ = sender.send(file);
+                }
+            });
+        }
+        drop(sender);
+        for (done, file) in receiver.iter().enumerate() {
+            task.log(&format!(
+                "{} · {} B · SHA-256 {}",
+                file.path,
+                file.size,
+                &file.digest[..12]
+            ));
+            task.progress(done + 1, entry.files.len());
+        }
+    });
+    match failure.into_inner().unwrap() {
+        // A file that grew is a file that changed.
+        Some(error) if error.code == Code::TooLarge => {
+            Err(Error::new(Code::ChangedContent, error.detail))
+        }
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Reads the whole certification with the rules of the standard. Returns its title.
+fn check(staging: &Path, entry: &Entry, task: &Task) -> Result<String> {
+    let certification = open(staging)?;
+    let manifest = &certification.manifest.value;
+    for (name, expected) in [
+        ("id", &entry.id),
+        ("version", &entry.version),
+        ("standard", &entry.standard),
+    ] {
+        if manifest[name] != expected.as_str() {
+            let detail = format!("{name}: {} != {expected}", manifest[name]);
+            return Err(Error::new(Code::ChangedContent, detail));
+        }
+    }
+    task.log(&format!("{} {}", entry.id, entry.version));
+    Ok(manifest["title"].as_str().unwrap_or(&entry.id).to_string())
+}
+
+pub fn open(folder: &Path) -> Result<Certification> {
+    let report = certification::check(folder);
+    report.certification.ok_or_else(|| {
+        let problems = report.diagnostics.iter().filter(|found| found.is_error());
+        let problems: Vec<_> = problems
+            .map(|found| found.display(Language::default()).to_string())
+            .collect();
+        Error::new(Code::InvalidCertification, problems.join("\n"))
+    })
+}
+
+fn activate(
+    paths: &Paths,
+    catalog: &str,
+    entry: &Entry,
+    staging: &Path,
+    title: String,
+) -> Result<Installed> {
+    let old = read(paths, &entry.key);
+    let current = Version {
+        version: entry.version.clone(),
+        folder: format!("{}-{}", entry.version, unique()),
+    };
+    let target = folder(paths, &entry.key, &current);
+    fs::create_dir_all(paths.certifications.join(&entry.key))?;
+    patiently(|| fs::rename(staging, &target))?;
+    // Installing the same version again repairs it, and there is no reason to go back to it.
+    let previous = old.and_then(|old| match old.current.version == current.version {
+        true => old.previous,
+        false => Some(old.current),
+    });
+    let installed = Installed {
+        catalog: catalog.to_string(),
+        id: entry.id.clone(),
+        title,
+        current,
+        previous,
+        rejected: None,
+    };
+    write(paths, &entry.key, &installed)?;
+    sweep_versions(paths, &entry.key);
+    Ok(installed)
+}
+
+/// Goes back to the previous version, once.
+pub fn roll_back(paths: &Paths, key: &str) -> Result<Installed> {
+    let mut installed = read(paths, key).ok_or_else(|| Error::new(Code::NotFound, key))?;
+    let previous = installed.previous.take();
+    let previous = previous.filter(|version| folder(paths, key, version).is_dir());
+    let previous = previous.ok_or(Code::NoPreviousVersion)?;
+    installed.rejected = Some(installed.current.version);
+    installed.current = previous;
+    write(paths, key, &installed)?;
+    sweep_versions(paths, key);
+    Ok(installed)
+}
+
+pub fn remove(paths: &Paths, key: &str) -> Result<()> {
+    let folder = paths.certifications.join(key);
+    // Without this file it is no longer installed, even if deleting the rest fails.
+    match patiently(|| fs::remove_file(folder.join(STATE))) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let _ = remove_folder(&folder);
+    Ok(())
+}
+
+/// Deletes what an interrupted operation left behind.
+pub fn sweep(paths: &Paths) -> Result<()> {
+    for entry in fs::read_dir(&paths.staging)?.flatten() {
+        let _ = remove_folder(&entry.path());
+    }
+    for entry in fs::read_dir(&paths.certifications)?.flatten() {
+        sweep_versions(paths, &entry.file_name().to_string_lossy());
+    }
+    Ok(())
+}
+
+/// Deletes the versions that are neither in use nor the previous one.
+fn sweep_versions(paths: &Paths, key: &str) {
+    let root = paths.certifications.join(key);
+    let state = fs::read(root.join(STATE)).ok();
+    let installed = state.map(|content| serde_json::from_slice::<Installed>(&content));
+    let kept: Vec<String> = match installed {
+        // It cannot be read: deleting could destroy something recoverable.
+        Some(Err(_)) => return,
+        Some(Ok(installed)) => std::iter::once(installed.current)
+            .chain(installed.previous)
+            .map(|version| version.folder)
+            .collect(),
+        None => Vec::new(),
+    };
+    for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.path().is_dir() && !kept.contains(&name) {
+            let _ = remove_folder(&entry.path());
+        }
+    }
+    if kept.is_empty() {
+        let _ = remove_folder(&root);
+    }
+}

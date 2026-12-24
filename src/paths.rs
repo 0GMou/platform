@@ -1,0 +1,128 @@
+//! Folders of the application, and the few operations with files that several parts share.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{env, fs, io, thread};
+
+use sha2::{Digest, Sha256};
+
+use crate::embedded::BRAND;
+
+/// The learner's data never goes in the same folder as the certifications.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub data: PathBuf,
+    pub backups: PathBuf,
+    pub certifications: PathBuf,
+    /// Downloads that are not complete yet.
+    pub staging: PathBuf,
+    /// Copies of the catalogs. Everything here can be downloaded again.
+    pub cache: PathBuf,
+}
+
+impl Paths {
+    pub fn create(root: &Path) -> io::Result<Self> {
+        let paths = Paths {
+            data: root.join("data"),
+            backups: root.join("backups"),
+            certifications: root.join("certifications"),
+            staging: root.join("staging"),
+            cache: root.join("cache"),
+        };
+        for folder in [
+            &paths.data,
+            &paths.backups,
+            &paths.certifications,
+            &paths.staging,
+            &paths.cache,
+        ] {
+            fs::create_dir_all(folder)?;
+        }
+        Ok(paths)
+    }
+}
+
+/// Folder that each system reserves for the data of a program.
+pub fn default_root() -> Option<PathBuf> {
+    let name = BRAND["identifier"].as_str()?;
+    let from = |variable: &str| env::var_os(variable).map(PathBuf::from);
+    let absolute = |path: &PathBuf| path.is_absolute();
+    let home = || from("HOME").filter(absolute);
+    let base = if cfg!(windows) {
+        from("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library/Application Support"))
+    } else {
+        from("XDG_DATA_HOME")
+            .filter(absolute)
+            .or_else(|| home().map(|home| home.join(".local/share")))
+    };
+    base.map(|base| base.join(name))
+}
+
+/// Writes a file so that a power cut leaves either the old content or the new one.
+pub fn write_whole(path: &Path, content: &[u8]) -> io::Result<()> {
+    let partial = path.with_extension("partial");
+    let mut file = fs::File::create(&partial)?;
+    io::Write::write_all(&mut file, content)?;
+    file.sync_all()?;
+    drop(file);
+    patiently(|| fs::rename(&partial, path))
+}
+
+/// Repeats an operation that an antivirus or an indexer can block for a moment on Windows.
+pub fn patiently<T>(operation: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let mut wait = Duration::from_millis(20);
+    loop {
+        match operation() {
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    && wait < Duration::from_secs(2) =>
+            {
+                thread::sleep(wait);
+                wait *= 2;
+            }
+            result => return result,
+        }
+    }
+}
+
+pub fn remove_folder(path: &Path) -> io::Result<()> {
+    match patiently(|| fs::remove_dir_all(path)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+pub fn digest(content: &[u8]) -> String {
+    hexadecimal(&Sha256::digest(content))
+}
+
+pub fn hexadecimal(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Short and stable name for something identified by its texts, valid in a path and in an address.
+pub fn key(parts: &[&str]) -> String {
+    let mut key = digest(parts.join("\n").as_bytes());
+    key.truncate(16);
+    key
+}
+
+/// A name that nothing else has.
+pub fn unique() -> String {
+    hexadecimal(&random_bytes::<8>())
+}
+
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    bytes
+}
+
+/// Seconds since 1970.
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs() as i64)
+}

@@ -1,0 +1,62 @@
+// Texts of the interface, dates and numbers in the chosen language.
+
+let texts = {};
+let plurals;
+export let language = "en";
+
+// Uses the chosen language, or the first of the browser that exists.
+export async function useLanguage(chosen, available) {
+  const wanted = chosen ? [chosen] : navigator.languages;
+  const base = (tag) => tag.split("-")[0];
+  const found = wanted
+    .map((tag) => available.find((known) => known === tag) ?? available.find((known) => base(known) === base(tag)))
+    .find(Boolean);
+  language = found ?? "en";
+  texts = await (await fetch(`/locales/${language}.json`)).json();
+  plurals = new Intl.PluralRules(language);
+  document.documentElement.lang = language;
+}
+
+// With `count`, the text can have a form for each plural: `name.one`, `name.other`.
+export function t(name, values = {}) {
+  const plural = "count" in values ? texts[`${name}.${plurals.select(values.count)}`] : undefined;
+  const text = plural ?? texts[name] ?? texts[`${name}.other`] ?? name;
+  return text.replace(/\{(\w+)\}/g, (whole, key) => {
+    const value = values[key];
+    return typeof value === "number" ? number(value) : (value ?? whole);
+  });
+}
+
+export function has(name) {
+  return name in texts;
+}
+
+export function number(value, digits = 1) {
+  return new Intl.NumberFormat(language, { maximumFractionDigits: digits }).format(value);
+}
+
+export function percent(done, total) {
+  const value = total ? done / total : 0;
+  return new Intl.NumberFormat(language, { style: "percent" }).format(value);
+}
+
+export function date(seconds) {
+  const format = { dateStyle: "medium", timeStyle: "short" };
+  return new Intl.DateTimeFormat(language, format).format(new Date(seconds * 1000));
+}
+
+export function bytes(value) {
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const format = { style: "unit", unit: units[unit], maximumFractionDigits: value < 10 ? 1 : 0 };
+  return new Intl.NumberFormat(language, format).format(value);
+}
+
+export function languageName(tag) {
+  const name = new Intl.DisplayNames([language], { type: "language" }).of(tag);
+  return name.charAt(0).toLocaleUpperCase(language) + name.slice(1);
+}

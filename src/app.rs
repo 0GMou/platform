@@ -1,0 +1,454 @@
+//! Everything the application can do, for whoever serves the interface.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::{fs, thread};
+
+use serde_json::{Value, json};
+use standard::SUPPORTED_STANDARD;
+use standard::certification::strings;
+
+use crate::activity::{self, Events, Task};
+use crate::catalog::index::{Compatibility, card_texts, compatibility, is_newer};
+use crate::catalog::{self, index::Entry, source};
+use crate::embedded::{BRAND, languages};
+use crate::error::{Code, Error, Result};
+use crate::library::{self, Content, Library, Record};
+use crate::paths::{Paths, now};
+use crate::store::Store;
+use crate::{backup, install, practice, progress};
+
+const DATA: &str = "data.sqlite";
+/// Settings with their initial values.
+const SETTINGS: [(&str, Value); 2] = [
+    // Null follows the browser.
+    ("language", Value::Null),
+    ("automatic-updates", Value::Bool(false)),
+];
+
+pub struct App {
+    pub paths: Paths,
+    pub store: Arc<Store>,
+    pub events: Arc<Events>,
+    library: Library,
+    /// What is being changed now: a certification, or everything.
+    busy: Mutex<BTreeSet<String>>,
+    pub closing: AtomicBool,
+}
+
+const EVERYTHING: &str = "";
+
+/// Keeps something reserved while it exists.
+struct Reservation {
+    app: Arc<App>,
+    what: String,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.app.busy.lock().unwrap().remove(&self.what);
+    }
+}
+
+impl App {
+    /// Opens the data and repairs what a previous run could have left halfway.
+    pub fn open(root: &Path) -> Result<Arc<Self>> {
+        let paths = Paths::create(root)?;
+        let store = Arc::new(open_store(&paths)?);
+        let app = Arc::new(App {
+            paths,
+            store,
+            events: Arc::default(),
+            library: Library::default(),
+            busy: Mutex::default(),
+            closing: AtomicBool::new(false),
+        });
+        activity::recover(&app.store)?;
+        install::sweep(&app.paths)?;
+        library::recover(&app.store, &app.paths)?;
+        if app.store.setting("started")?.is_null() {
+            for address in strings(&BRAND["catalogs"]) {
+                catalog::remember(&app.store, address, None)?;
+            }
+            app.store.set_setting("started", &json!(now()))?;
+        }
+        backup::save_daily(&app.store, &app.paths)?;
+        Ok(app)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        !self.busy.lock().unwrap().is_empty()
+    }
+
+    fn reserve(self: &Arc<Self>, what: &str) -> Result<Reservation> {
+        let mut busy = self.busy.lock().unwrap();
+        let blocked = busy.contains(EVERYTHING) || (what == EVERYTHING && !busy.is_empty());
+        if blocked || !busy.insert(what.to_string()) {
+            return Err(Error::new(Code::Busy, what));
+        }
+        Ok(Reservation {
+            app: self.clone(),
+            what: what.to_string(),
+        })
+    }
+
+    /// Runs an operation and leaves it in the record.
+    fn record(
+        self: &Arc<Self>,
+        kind: &str,
+        subject: &str,
+        work: impl FnOnce(&Task) -> Result<()>,
+    ) -> Result<()> {
+        let task = Task::start(&self.store, &self.events, kind, subject)?;
+        let result = work(&task);
+        task.finish(&result);
+        self.events.changed("library");
+        result
+    }
+
+    // Settings.
+
+    pub fn settings(&self) -> Result<Value> {
+        let mut settings = json!({});
+        for (name, initial) in &SETTINGS {
+            let value = self.store.setting(name)?;
+            settings[*name] = if value.is_null() {
+                initial.clone()
+            } else {
+                value
+            };
+        }
+        Ok(settings)
+    }
+
+    pub fn change_settings(&self, changes: &Value) -> Result<()> {
+        for (name, value) in changes.as_object().into_iter().flatten() {
+            let valid = match name.as_str() {
+                "language" => value.is_null() || languages().any(|language| value == language),
+                "automatic-updates" => value.is_boolean(),
+                _ => false,
+            };
+            if !valid {
+                return Err(Error::new(Code::InvalidRequest, name));
+            }
+            self.store.set_setting(name, value)?;
+        }
+        self.events.changed("settings");
+        Ok(())
+    }
+
+    // Catalogs.
+
+    /// Catalogs with the state of each certification.
+    pub fn catalogs(&self, language: &str) -> Result<Value> {
+        let mut result = Vec::new();
+        for catalog in catalog::list(&self.store)? {
+            let index = catalog::saved(&self.paths, &catalog);
+            let entries = index.iter().flat_map(|index| &index.entries);
+            let cards: Vec<_> = entries
+                .map(|entry| self.card(&catalog.key, entry, language))
+                .collect();
+            result.push(json!({
+                "key": catalog.key,
+                "address": catalog.address,
+                "refreshed": catalog.refreshed,
+                "problem": catalog.problem,
+                "title": index.as_ref().map(|index| &index.title),
+                "description": index.as_ref().map(|index| &index.description),
+                "certifications": cards,
+            }));
+        }
+        Ok(Value::Array(result))
+    }
+
+    fn card(&self, catalog: &str, entry: &Entry, language: &str) -> Value {
+        let installed = install::read(&self.paths, &entry.key);
+        let mut card = entry.card.clone();
+        let texts = card_texts(&card, language);
+        card["title"] = texts["title"].clone();
+        card["description"] = texts["description"].clone();
+        card["key"] = json!(entry.key);
+        card["image"] = catalog::card_address(&self.paths, catalog, entry);
+        card["size"] = json!(entry.size());
+        card["compatibility"] = json!(compatibility(&entry.standard).name());
+        card["supported-standard"] = json!(SUPPORTED_STANDARD);
+        card["installed"] = json!(installed.as_ref().map(library::version_state));
+        card["update"] = json!(
+            installed.is_some_and(|installed| is_newer(&entry.version, &installed.current.version))
+        );
+        card["busy"] = json!(self.busy.lock().unwrap().contains(&entry.key));
+        card
+    }
+
+    pub fn link(self: &Arc<Self>, address: &str) -> Result<()> {
+        let subject = source::parse(address).map_or(address.to_string(), |(address, _)| address);
+        self.record("link", &subject, |_| {
+            catalog::link(&self.store, &self.paths, address)
+        })
+    }
+
+    pub fn unlink(self: &Arc<Self>, key: &str) -> Result<()> {
+        let catalogs = catalog::list(&self.store)?;
+        let catalog = catalogs.into_iter().find(|catalog| catalog.key == key);
+        let catalog = catalog.ok_or_else(|| Error::new(Code::NotFound, key))?;
+        self.record("unlink", &catalog.address, |_| {
+            catalog::unlink(&self.store, &self.paths, key)
+        })
+    }
+
+    /// Reads the catalogs again and, if the learner wants, installs what is new.
+    pub fn refresh(self: &Arc<Self>) -> Result<()> {
+        let reservation = self.reserve("catalogs")?;
+        let app = self.clone();
+        thread::spawn(move || {
+            // One catalog without connection does not prevent updating from the others. What fails
+            // stays in the record.
+            let _ = app.record("refresh", "", |task| {
+                catalog::refresh(&app.store, &app.paths, task)
+            });
+            let settings = app.settings();
+            if settings.is_ok_and(|settings| settings["automatic-updates"] == true) {
+                let _ = app.update_all();
+            }
+            drop(reservation);
+            app.events.changed("library");
+        });
+        Ok(())
+    }
+
+    fn update_all(self: &Arc<Self>) -> Result<()> {
+        for catalog in catalog::list(&self.store)? {
+            let index = catalog::saved(&self.paths, &catalog);
+            for entry in index.into_iter().flat_map(|index| index.entries) {
+                let Some(installed) = install::read(&self.paths, &entry.key) else {
+                    continue;
+                };
+                let rejected = installed.rejected.as_ref() == Some(&entry.version);
+                let supported = compatibility(&entry.standard) == Compatibility::Supported;
+                if is_newer(&entry.version, &installed.current.version) && supported && !rejected {
+                    let reservation = self.reserve(&entry.key)?;
+                    // Its result is in the record.
+                    let _ = self.bring(&reservation, &catalog.address, &entry);
+                    drop(reservation);
+                    self.events.changed("library");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Installs or updates a certification in the background.
+    pub fn install(self: &Arc<Self>, key: &str) -> Result<()> {
+        let (catalog, entry) = catalog::find(&self.store, &self.paths, key)?;
+        entry.check()?;
+        let reservation = self.reserve(key)?;
+        let app = self.clone();
+        thread::spawn(move || {
+            let _ = app.bring(&reservation, &catalog.address, &entry);
+            drop(reservation);
+            app.events.changed("library");
+        });
+        Ok(())
+    }
+
+    fn bring(self: &Arc<Self>, _: &Reservation, address: &str, entry: &Entry) -> Result<()> {
+        let old = install::read(&self.paths, &entry.key);
+        let kind = if old.is_some() { "update" } else { "install" };
+        self.record(kind, entry.title(), |task| {
+            let (_, source) = source::parse(address)?;
+            if old.is_some() {
+                backup::save(&self.store, &self.paths)?;
+            }
+            let installed = install::install(&self.paths, address, &source, entry, task)?;
+            library::add(&self.store, &entry.key, &installed)
+        })
+    }
+
+    // Library.
+
+    pub fn content(&self, key: &str, language: &str) -> Result<Content> {
+        self.library.open(&self.store, &self.paths, key, language)
+    }
+
+    /// Certifications of the learner, with their progress.
+    pub fn library(&self, language: &str) -> Result<Value> {
+        let mut items = Vec::new();
+        for record in library::records(&self.store)? {
+            if record.in_library {
+                items.push(self.summary(&record, language)?);
+            }
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn summary(&self, record: &Record, language: &str) -> Result<Value> {
+        let update = catalog::find(&self.store, &self.paths, &record.key).ok();
+        let content = match self.content(&record.key, language) {
+            Ok(content) => content,
+            // The material is missing after recovering a copy, or it has been damaged.
+            Err(error) => {
+                return Ok(json!({
+                    "key": record.key,
+                    "title": record.title,
+                    "catalog": record.catalog,
+                    "problem": error.code.name(),
+                    "detail": error.detail,
+                    "available": update.is_some(),
+                    "busy": self.busy.lock().unwrap().contains(&record.key),
+                }));
+            }
+        };
+        let overview = progress::overview(&self.store, &content)?;
+        let mut summary = json!({});
+        for name in [
+            "key",
+            "title",
+            "description",
+            "image",
+            "installed",
+            "modules",
+            "done",
+            "total",
+        ] {
+            summary[name] = overview[name].clone();
+        }
+        let blocks = overview["blocks"].as_array().into_iter().flatten();
+        let blocks = blocks.map(|block| {
+            json!({ "title": block["title"], "done": block["done"], "total": block["total"] })
+        });
+        summary["blocks"] = blocks.collect();
+        let newer =
+            |(_, entry): &(_, Entry)| is_newer(&entry.version, &content.installed.current.version);
+        summary["update"] = json!(update.filter(newer).map(|(_, entry)| entry.version));
+        summary["busy"] = json!(self.busy.lock().unwrap().contains(&record.key));
+        Ok(summary)
+    }
+
+    pub fn certification(&self, key: &str, language: &str) -> Result<Value> {
+        let content = self.content(key, language)?;
+        let mut overview = progress::overview(&self.store, &content)?;
+        let available = catalog::find(&self.store, &self.paths, key).ok();
+        let newer = available
+            .filter(|(_, entry)| is_newer(&entry.version, &content.installed.current.version));
+        overview["update"] = json!(newer.map(|(_, entry)| entry.version));
+        overview["busy"] = json!(self.busy.lock().unwrap().contains(key));
+        Ok(overview)
+    }
+
+    pub fn set_content_language(&self, key: &str, language: &Value) -> Result<()> {
+        let content = self.content(key, "")?;
+        let known = |language: &str| content.languages.iter().any(|known| known == language);
+        match language {
+            Value::Null => {}
+            Value::String(language) if known(language) => {}
+            _ => return Err(Error::new(Code::InvalidRequest, "language")),
+        }
+        library::set_language(&self.store, key, language.as_str())
+    }
+
+    pub fn roll_back(self: &Arc<Self>, key: &str) -> Result<()> {
+        let _reservation = self.reserve(key)?;
+        let record = library::record(&self.store, key)?;
+        self.record("roll-back", &record.title, |_| {
+            backup::save(&self.store, &self.paths)?;
+            let installed = install::roll_back(&self.paths, key)?;
+            library::add(&self.store, key, &installed)
+        })
+    }
+
+    pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
+        let _reservation = self.reserve(key)?;
+        let record = library::record(&self.store, key)?;
+        self.record("remove", &record.title, |_| {
+            install::remove(&self.paths, key)?;
+            library::take_out(&self.store, key)
+        })
+    }
+
+    // Progress.
+
+    /// Everything done, also in certifications that are no longer in the library.
+    pub fn progress(&self, language: &str) -> Result<Value> {
+        let mut items = Vec::new();
+        for record in library::records(&self.store)? {
+            let attempts = practice::history(&self.store, &record.key)?;
+            if !record.in_library && attempts.is_empty() {
+                continue;
+            }
+            let mut item = match record.in_library {
+                true => self.summary(&record, language)?,
+                false => json!({ "key": record.key, "title": record.title, "removed": true }),
+            };
+            item["attempts"] = json!(attempts);
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    // Copies of the data.
+
+    pub fn import(self: &Arc<Self>, copy: &Value) -> Result<()> {
+        let _reservation = self.reserve(EVERYTHING)?;
+        self.record("restore", "", |_| {
+            backup::save(&self.store, &self.paths)?;
+            backup::import(&self.store, copy)?;
+            library::recover(&self.store, &self.paths)
+        })?;
+        self.events.changed("settings");
+        Ok(())
+    }
+
+    pub fn close(&self) {
+        self.closing.store(true, Ordering::Relaxed);
+        self.events.send(&json!({ "type": "closed" }));
+    }
+}
+
+/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place.
+fn open_store(paths: &Paths) -> Result<Store> {
+    let file = paths.data.join(DATA);
+    let error = match Store::open(&file) {
+        Ok(store) => return Ok(store),
+        Err(error) => error,
+    };
+    if !is_damaged(&file) {
+        return Err(error);
+    }
+    let aside = paths.data.join(format!("damaged-{}.sqlite", now()));
+    fs::rename(&file, &aside)?;
+    for extra in ["-wal", "-shm"] {
+        let _ = fs::remove_file(paths.data.join(format!("{DATA}{extra}")));
+    }
+    let store = Store::open(&file)?;
+    for date in backup::list(paths)? {
+        let copy = backup::read(paths, date);
+        if copy.and_then(|copy| backup::import(&store, &copy)).is_ok() {
+            break;
+        }
+    }
+    store.lock().execute(
+        "INSERT INTO activity (kind, subject, state, log, started_at, finished_at)
+         VALUES ('recover', '', 'done', ?1, ?2, ?2)",
+        (format!("{error}\n{}\n", aside.display()), now()),
+    )?;
+    Ok(store)
+}
+
+/// Whether the file itself is wrong, and not something passing such as a full disk.
+fn is_damaged(file: &Path) -> bool {
+    use rusqlite::{Connection, ErrorCode, OpenFlags};
+    let check = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(
+        |connection| {
+            connection.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
+        },
+    );
+    match check {
+        Ok(state) => state != "ok",
+        Err(error) => matches!(
+            error.sqlite_error_code(),
+            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+        ),
+    }
+}

@@ -1,0 +1,70 @@
+name: Release
+
+# Publishing a release on GitHub adds the programs to it. Running it by hand only builds them.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            program: platform.exe
+            package: platform-windows-x86-64.zip
+          # Without shared libraries, so that it works on any distribution.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            program: platform
+            package: platform-linux-x86-64.tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.target }}
+      # SQLite and the cryptography of HTTPS are written in C.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Pack with the license
+        run: |
+          mkdir package
+          cp "target/${{ matrix.target }}/release/${{ matrix.program }}" LICENSE brand/typography-license.txt package/
+          cd package
+          case "${{ matrix.package }}" in
+            *.zip) 7z a "../${{ matrix.package }}" . ;;
+            *) tar -czf "../${{ matrix.package }}" * ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.package }}
+          path: ${{ matrix.package }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: packages
+      - run: cd packages && sha256sum * > SHA256SUMS
+      - run: gh release upload "$TAG" packages/*

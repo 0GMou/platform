@@ -1,0 +1,173 @@
+//! Copies of the learner's data in one JSON file that any later version can read.
+
+use std::fs;
+use std::path::PathBuf;
+
+use rusqlite::types::{Value as Cell, ValueRef};
+use rusqlite::{Connection, params_from_iter};
+use serde_json::{Map, Value, json};
+
+use crate::embedded::BRAND;
+use crate::error::{Code, Error, Result};
+use crate::paths::{Paths, now, write_whole};
+use crate::store::{Store, VERSION};
+
+/// In an order in which nothing refers to something that comes later. The record of the activity is
+/// not part of a copy, and neither are the certifications, which can be installed again.
+const TABLES: [&str; 6] = [
+    "settings",
+    "catalogs",
+    "certifications",
+    "lessons_read",
+    "attempts",
+    "answers",
+];
+
+const KEPT: usize = 10;
+const DAY: i64 = 24 * 60 * 60;
+
+pub fn export(store: &Store) -> Result<Value> {
+    let connection = store.lock();
+    let mut tables = Map::new();
+    for table in TABLES {
+        let mut query = connection.prepare(&format!("SELECT * FROM {table}"))?;
+        let columns: Vec<String> = query.column_names().map(str::to_string).collect();
+        let mut rows = query.query([])?;
+        let mut items = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mut item = Map::new();
+            for (index, column) in columns.iter().enumerate() {
+                item.insert(column.clone(), to_json(row.get_ref(index)?)?);
+            }
+            items.push(Value::Object(item));
+        }
+        tables.insert(table.to_string(), Value::Array(items));
+    }
+    Ok(json!({
+        "format": BRAND["identifier"],
+        "version": VERSION,
+        "created": now(),
+        "tables": tables,
+    }))
+}
+
+/// Replaces all the data with that of a copy, or changes nothing if something is wrong.
+pub fn import(store: &Store, backup: &Value) -> Result<()> {
+    let version = backup["version"].as_u64().unwrap_or(0) as usize;
+    if version == 0 || backup["format"] != BRAND["identifier"] {
+        return Err(Code::InvalidBackup.into());
+    }
+    if version > VERSION {
+        let detail = format!("data {version}, application {VERSION}");
+        return Err(Error::new(Code::NewerData, detail));
+    }
+    let updated;
+    let backup = if version < VERSION {
+        // An old copy goes through the same steps as the data of an old application.
+        let old = Store::in_memory(version)?;
+        replace(&mut old.lock(), backup)?;
+        old.migrate(VERSION)?;
+        updated = export(&old)?;
+        &updated
+    } else {
+        backup
+    };
+    replace(&mut store.lock(), backup)
+}
+
+fn replace(connection: &mut Connection, backup: &Value) -> Result<()> {
+    let invalid = |detail: &dyn std::fmt::Display| Error::new(Code::InvalidBackup, detail);
+    let transaction = connection.transaction()?;
+    for table in TABLES.iter().rev() {
+        transaction.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    for table in TABLES {
+        // The names of the columns come from the database, never from the file.
+        let columns: Vec<String> = {
+            let query = transaction.prepare(&format!("SELECT * FROM {table}"))?;
+            query.column_names().map(str::to_string).collect()
+        };
+        let marks = vec!["?"; columns.len()].join(", ");
+        let sql = format!(
+            "INSERT INTO {table} ({}) VALUES ({marks})",
+            columns.join(", ")
+        );
+        let mut insert = transaction.prepare(&sql)?;
+        let rows = backup["tables"][table].as_array();
+        for row in rows.ok_or_else(|| invalid(&table))? {
+            let cells = columns
+                .iter()
+                .map(|column| from_json(&row[column.as_str()]));
+            let cells: Option<Vec<Cell>> = cells.collect();
+            let cells = cells.ok_or_else(|| invalid(&table))?;
+            insert
+                .execute(params_from_iter(cells))
+                .map_err(|error| invalid(&format!("{table}: {error}")))?;
+        }
+    }
+    Ok(transaction.commit()?)
+}
+
+fn to_json(cell: ValueRef) -> Result<Value> {
+    Ok(match cell {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(number) => json!(number),
+        ValueRef::Real(number) => json!(number),
+        ValueRef::Text(_) => json!(cell.as_str().map_err(rusqlite::Error::from)?),
+        ValueRef::Blob(_) => return Err(Error::new(Code::Storage, "blob")),
+    })
+}
+
+fn from_json(value: &Value) -> Option<Cell> {
+    Some(match value {
+        Value::Null => Cell::Null,
+        Value::Number(number) => match number.as_i64() {
+            Some(number) => Cell::Integer(number),
+            None => Cell::Real(number.as_f64()?),
+        },
+        Value::String(text) => Cell::Text(text.clone()),
+        _ => return None,
+    })
+}
+
+/// Saves an automatic copy and deletes the oldest ones.
+pub fn save(store: &Store, paths: &Paths) -> Result<()> {
+    let last = list(paths)?.first().copied().unwrap_or(0);
+    // Two copies in the same second would have the same name.
+    let time = now().max(last + 1);
+    write_whole(&path(paths, time), export(store)?.to_string().as_bytes())?;
+    for old in list(paths)?.into_iter().skip(KEPT) {
+        let _ = fs::remove_file(path(paths, old));
+    }
+    Ok(())
+}
+
+/// Saves a copy if the last one is from another day.
+pub fn save_daily(store: &Store, paths: &Paths) -> Result<()> {
+    match list(paths)?.first() {
+        Some(last) if now() - last < DAY => Ok(()),
+        _ => save(store, paths),
+    }
+}
+
+/// Dates of the automatic copies, from newest to oldest. The date is also their name.
+pub fn list(paths: &Paths) -> Result<Vec<i64>> {
+    let entries = fs::read_dir(&paths.backups)?.flatten();
+    let mut dates: Vec<i64> = entries
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".json")?.parse().ok()
+        })
+        .collect();
+    dates.sort_by(|a, b| b.cmp(a));
+    Ok(dates)
+}
+
+pub fn read(paths: &Paths, date: i64) -> Result<Value> {
+    let content = fs::read(path(paths, date)).map_err(|_| Error::new(Code::NotFound, date))?;
+    serde_json::from_slice(&content).map_err(|error| Error::new(Code::InvalidBackup, error))
+}
+
+fn path(paths: &Paths, date: i64) -> PathBuf {
+    paths.backups.join(format!("{date}.json"))
+}

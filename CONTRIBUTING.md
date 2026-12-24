@@ -26,6 +26,8 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
+The tests need [mocks](https://github.com/0GMou/mocks) next to this repository, or its path in `TEST_CATALOG`.
+
 ## License of contributions
 
 A contribution is licensed under the license of the repository that receives it: Apache 2.0 in `standard`, AGPL 3.0 in the others.

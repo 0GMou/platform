@@ -1,0 +1,17 @@
+//! Local platform for hands-on learning. It knows nothing about any specific certification.
+
+pub mod activity;
+pub mod app;
+pub mod backup;
+pub mod catalog;
+pub mod embedded;
+pub mod engine;
+pub mod error;
+pub mod http;
+pub mod install;
+pub mod library;
+pub mod markdown;
+pub mod paths;
+pub mod practice;
+pub mod progress;
+pub mod store;

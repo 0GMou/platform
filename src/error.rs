@@ -1,0 +1,102 @@
+//! Failures that the learner can see. The interface has a message for each code in every language.
+
+use std::fmt;
+
+macro_rules! codes {
+    ($($variant:ident $name:literal $status:literal)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Code { $($variant),* }
+
+        impl Code {
+            pub const ALL: &[Code] = &[$(Code::$variant),*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(Code::$variant => $name),* }
+            }
+
+            /// Status of the HTTP response.
+            pub fn status(self) -> u16 {
+                match self { $(Code::$variant => $status),* }
+            }
+        }
+    };
+}
+
+codes! {
+    // Requests.
+    InvalidRequest "invalid-request" 400
+    NotFound "not-found" 404
+    NoSession "no-session" 403
+    Busy "busy" 409
+    // Catalogs.
+    InvalidAddress "invalid-address" 400
+    AlreadyLinked "already-linked" 409
+    Offline "offline" 502
+    Refused "refused" 502
+    NoCatalog "no-catalog" 502
+    InvalidIndex "invalid-index" 502
+    // Certifications.
+    IncompatibleStandard "incompatible-standard" 409
+    TooLarge "too-large" 409
+    ChangedContent "changed-content" 502
+    InvalidCertification "invalid-certification" 409
+    NotInCatalogs "not-in-catalogs" 409
+    MissingContent "missing-content" 409
+    NoPreviousVersion "no-previous-version" 409
+    ImpossibleValues "impossible-values" 409
+    // Backups.
+    InvalidBackup "invalid-backup" 400
+    NewerData "newer-data" 409
+    // This computer.
+    Storage "storage" 500
+    Files "files" 500
+    Interrupted "interrupted" 500
+}
+
+#[derive(Debug)]
+pub struct Error {
+    pub code: Code,
+    /// Technical detail, without translation.
+    pub detail: String,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    pub fn new(code: Code, detail: impl fmt::Display) -> Self {
+        Error {
+            code,
+            detail: detail.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}: {}", self.code.name(), self.detail)
+    }
+}
+
+impl From<Code> for Error {
+    fn from(code: Code) -> Self {
+        Error::new(code, "")
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Error::new(Code::Storage, error)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Error::new(Code::Files, error)
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Error::new(Code::InvalidRequest, error)
+    }
+}
