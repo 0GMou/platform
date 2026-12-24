@@ -45,7 +45,7 @@ impl Desktop for Own {
     }
 
     fn cut_internet(&self) -> Result<Box<dyn Cut>> {
-        Ok(Box::new(cut::ask()?))
+        cut::ask()
     }
 }
 

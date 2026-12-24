@@ -55,7 +55,7 @@ impl Cut for Helper {
 }
 
 /// Asks the learner, and returns once internet is cut.
-pub fn ask() -> Result<impl Cut> {
+pub fn ask() -> Result<Box<dyn Cut>> {
     with(|port, secret| {
         // The question needs a thread of its own, as Windows can use it for other things.
         let parameters = format!("{OPTION} {port} {secret}");
@@ -65,7 +65,7 @@ pub fn ask() -> Result<impl Cut> {
 }
 
 /// The same with another way to start the process, which gets a port and a secret.
-pub fn with(start: impl FnOnce(u16, &str) -> io::Result<()>) -> Result<impl Cut> {
+pub fn with(start: impl FnOnce(u16, &str) -> io::Result<()>) -> Result<Box<dyn Cut>> {
     let refuse = |error: io::Error| Error::new(Code::NoCut, error);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
@@ -77,7 +77,7 @@ pub fn with(start: impl FnOnce(u16, &str) -> io::Result<()>) -> Result<impl Cut>
             Ok((stream, _)) => {
                 // Any other program could also connect.
                 if let Ok(helper) = greet(stream, &secret) {
-                    return Ok(helper);
+                    return Ok(Box::new(helper));
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(PAUSE),

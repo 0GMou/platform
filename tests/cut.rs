@@ -15,7 +15,7 @@ use platform::system::cut::{OPTION, with};
 const WAIT: Duration = Duration::from_secs(3);
 
 /// Cuts it as the application does, but without the question of Windows.
-fn cut() -> (impl Cut, Child) {
+fn cut() -> (Box<dyn Cut>, Child) {
     let mut helper = None;
     let cut = with(|port, secret| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_platform"));
