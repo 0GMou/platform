@@ -1001,12 +1001,12 @@ struct Exam {
 
 impl Exam {
     fn prepare(
-        name: &str,
+        folder: &str,
         certification: &str,
-        exam: &str,
+        name: &str,
         changes: &[(&str, &str, &str)],
     ) -> Self {
-        let folder = other_folder(name);
+        let folder = other_folder(folder);
         let catalog = changed_catalog(&folder, changes);
         let bench = Bench::open_with(&folder, &catalog, certification);
         if let Some(open) = exam::open(&bench.app.store).unwrap() {
@@ -1014,11 +1014,16 @@ impl Exam {
             bench.wait();
         }
         bench.say("prepare");
-        let id = bench.app.open_exam(&bench.certification, exam, "es", None);
+        let id = bench.app.open_exam(&bench.certification, name, "es", None);
         let exam = Exam {
             id: id.unwrap(),
             bench,
         };
+        exam.bench.wait();
+        // If it fails, the attempt does not exist anymore.
+        let app = &exam.bench.app;
+        let before = app.exam(&exam.bench.certification, name, "es").unwrap();
+        assert!(before["problem"].is_null(), "{}", before["problem"]);
         assert_eq!(exam.look()["phase"], "ready");
         exam
     }
