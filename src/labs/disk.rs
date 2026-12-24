@@ -311,8 +311,9 @@ fn read_table(file: &mut File, at: u64, entries: usize) -> Result<Vec<u64>> {
     if fill(file, &mut content)? != content.len() {
         return Err(invalid("a table is cut"));
     }
-    let entries = content.chunks_exact(8);
+    let (entries, _) = content.as_chunks();
     Ok(entries
-        .map(|entry| u64::from_be_bytes(entry.try_into().unwrap()))
+        .iter()
+        .map(|entry| u64::from_be_bytes(*entry))
         .collect())
 }

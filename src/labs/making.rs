@@ -1,5 +1,6 @@
 //! Makes a lab from what a certification declares, and deletes it.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -306,6 +307,10 @@ impl App {
         };
         // What an interrupted creation was asking for can appear after it ended.
         let mut turns = if lab.complete { 1 } else { 2 };
+        // If this is also interrupted, the next start ends it.
+        let mut halfway = lab.clone();
+        halfway.complete = false;
+        halfway.save(&self.paths)?;
         loop {
             let result = remove().and_then(|()| {
                 turns -= 1;
@@ -337,9 +342,9 @@ fn complete_values(
     let mut values = given.unwrap_or_default();
     let mut random = Random::new(i64::from_le_bytes(random_bytes()));
     for group in groups {
-        if !values.contains_key(&group) {
-            let generated = variables::generate(&[&declared[&group]], &mut random)?;
-            values.insert(group, generated);
+        if let Entry::Vacant(place) = values.entry(group) {
+            let generated = variables::generate(&[&declared[place.key()]], &mut random)?;
+            place.insert(generated);
         }
     }
     Ok(values)

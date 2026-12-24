@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use standard::text::Placeholder;
 
 use super::lab::{Lab, Machine};
-use super::provider::Provider;
+use super::provider::{Power, Provider};
 use super::{AGENT_PORT, Work};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
@@ -17,6 +17,8 @@ use crate::error::{Code, Error, Result};
 /// Extra time to answer, apart from what each order takes.
 const PATIENCE: Duration = Duration::from_secs(30);
 const START_LIMIT: Duration = Duration::from_secs(300);
+/// How often it is looked at whether a machine that does not answer is still on.
+const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
 
 pub struct Guest<'a> {
@@ -73,11 +75,20 @@ impl<'a> Guest<'a> {
         Ok(answer["boot"].as_str().unwrap_or_default().to_string())
     }
 
-    /// Waits until it answers, in a different start from the one given.
+    /// Waits until it answers, in a different start from the one given. If it was turning off, it is
+    /// turned on again.
     pub fn wait(&self, work: &Work, previous: Option<&str>) -> Result<()> {
         let start = Instant::now();
+        let mut looked = start;
         loop {
             work.check()?;
+            if looked.elapsed() > LOOK {
+                looked = Instant::now();
+                let found = self.provider.list(&self.machine.name)?.machines;
+                if found.iter().any(|found| found.power == Power::Off) {
+                    self.provider.start(&self.machine.name)?;
+                }
+            }
             match self.boot() {
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
                 Err(error) if start.elapsed() > START_LIMIT => return Err(error),
@@ -109,12 +120,21 @@ impl<'a> Guest<'a> {
     /// Waits until the first configuration has ended, and prevents it from happening again.
     pub fn settle(&self) -> Result<()> {
         let command = "cloud-init status --wait --long; code=$?; \
-                       touch /etc/cloud/cloud-init.disabled; [ $code -ne 1 ]";
+                       touch /etc/cloud/cloud-init.disabled; sync; [ $code -ne 1 ]";
         let facts = self.ask(
             &json!({ "do": "run", "command": command, "timeout": 300 }),
             &[],
         )?;
         self.expect_success("cloud-init", &facts)
+    }
+
+    /// Writes everything on its disk, so that it does not depend on what is in its memory.
+    pub fn sync(&self) -> Result<()> {
+        let facts = self.ask(
+            &json!({ "do": "run", "command": "sync", "timeout": 60 }),
+            &[],
+        )?;
+        self.expect_success("sync", &facts)
     }
 
     fn expect_success(&self, what: &str, facts: &Value) -> Result<()> {

@@ -1,23 +1,55 @@
-// An attempt of a set of questions: one question at a time, and the result at the end.
+// An attempt of a set of questions: one question at a time, and the result at the end. That of an
+// exercise is only to review it, because it is done in its own screen.
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { button, h, rich } from "../dom.js";
 import { date, number, t } from "../i18n.js";
+import * as exercise from "../exercise.js";
 import { control, resultOf, toneOf } from "../questions.js";
-import { attempt as run } from "../ui.js";
+import { attempt as run, confirm } from "../ui.js";
 
 // Question being shown, by attempt, so that going back to it does not lose the place.
 const places = new Map();
 
 export async function show({ id }) {
-  return page(await get(`attempts/${id}`));
+  const attempt = await get(`attempts/${id}`);
+  return attempt.kind === "exercise" ? review(attempt) : page(attempt);
 }
 
 function page(attempt) {
   return {
     title: attempt.title,
     content: h("div", { class: "stack wide" }, head(attempt), attempt.finished ? result(attempt) : question(attempt)),
+  };
+}
+
+function review(attempt) {
+  const address = `certifications/${attempt.certification}/exercises/${attempt.exercise}`;
+  const repeat = () =>
+    confirm(t("test.repeat"), t("exercise.repeat.question"), t("test.repeat"), async () => {
+      await post(address, { attempt: attempt.id });
+      await go(`/${address}`);
+    });
+  return {
+    title: attempt.title,
+    content: h(
+      "div",
+      { class: "stack wide" },
+      h(
+        "div",
+        { class: "stack" },
+        h("p", {}, h("a", { href: `/certifications/${attempt.certification}/practice` }, t("exercise.all"))),
+        h("h1", {}, attempt.title),
+        attempt.graded && exercise.score(attempt),
+        h("p", { class: "soft" }, `${date(attempt.graded ?? attempt.started)} · ${t("version", { version: attempt.version })}`),
+        h("div", { class: "row" }, h("a", { class: "button main", href: `/${address}` }, t("exercise.open")), button(t("test.repeat"), repeat)),
+        h("p", { class: "small soft" }, t("test.repeat.help")),
+      ),
+      exercise.statement(attempt),
+      exercise.objectives(attempt),
+      exercise.helps(attempt),
+    ),
   };
 }
 

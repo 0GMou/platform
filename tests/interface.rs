@@ -4,11 +4,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use platform::embedded::{FILES, languages};
 use platform::error::Code;
+use platform::labs::STAGES;
+use platform::labs::support::REASONS;
 
 /// Operations of the record, as they are written in the code.
-const ACTIVITIES: [&str; 9] = [
+const ACTIVITIES: [&str; 19] = [
+    "exercise",
+    "grade",
     "install",
+    "lab-delete",
+    "lab-restart",
+    "lab-save",
+    "lab-start",
+    "lab-stop",
     "link",
+    "point-add",
+    "point-remove",
+    "point-restore",
     "recover",
     "refresh",
     "remove",
@@ -76,6 +88,15 @@ fn every_text_that_is_used_exists() {
         assert!(
             names.contains(format!("activity.{kind}").as_str()),
             "{kind}"
+        );
+    }
+    for stage in STAGES {
+        assert!(names.contains(format!("stage.{stage}").as_str()), "{stage}");
+    }
+    for reason in REASONS {
+        assert!(
+            names.contains(format!("unsupported.{reason}").as_str()),
+            "{reason}"
         );
     }
     let scripts = FILES.iter().filter(|(name, _)| name.ends_with(".js"));

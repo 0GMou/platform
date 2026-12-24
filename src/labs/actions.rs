@@ -408,6 +408,11 @@ impl App {
 
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
     fn turn_off(&self, lab: &Lab, work: &Work) -> Result<()> {
+        let found = self.found(lab)?;
+        // Without what is in its memory, a saved machine would lose what it had not written yet.
+        if found.iter().any(|machine| machine.power == Power::Saved) {
+            self.turn_on(lab, work)?;
+        }
         work.stage("stop");
         let provider = self.provider()?;
         let folder = lab.folder(&self.paths);
@@ -425,8 +430,7 @@ impl App {
                 return Ok(());
             }
             for machine in left {
-                // A saved machine has nothing running that could stop.
-                if machine.power == Power::Saved || start.elapsed() > STOP_LIMIT {
+                if start.elapsed() > STOP_LIMIT {
                     provider.cut_power(&machine.name)?;
                 }
             }
@@ -458,6 +462,18 @@ impl App {
 
     fn add_lab_point(&self, lab: &mut Lab, title: Option<String>, work: &Work) -> Result<String> {
         work.stage("point");
+        let folder = lab.folder(&self.paths);
+        let found = self.found(lab)?;
+        for machine in &lab.machines {
+            let is_on = |found: &Found| found.name == machine.name && found.power == Power::On;
+            if !found.iter().any(is_on) {
+                continue;
+            }
+            // One that does not answer can also be saved as it is.
+            if let Err(error) = Guest::new(self.provider()?, lab, machine, &folder).sync() {
+                work.log(&error.to_string());
+            }
+        }
         let id = unique();
         lab.points.push(Point {
             id: id.clone(),

@@ -75,6 +75,14 @@ export function problem(failure) {
   );
 }
 
+// Details that stay open when the screen is drawn again.
+const open = new Set();
+
+export function remembered(key, title, ...content) {
+  const ontoggle = (event) => (event.target.open ? open.add(key) : open.delete(key));
+  return h("details", { open: open.has(key), ontoggle }, h("summary", { class: "small soft" }, title), content);
+}
+
 // Address of the catalog, only when another item has the same title.
 export function origin(item, items) {
   const repeated = items.some((other) => other !== item && other.title === item.title);

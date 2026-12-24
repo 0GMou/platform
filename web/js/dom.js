@@ -33,6 +33,7 @@ export function plain(html) {
 const SHAPES = {
   library: "M4 4h6v16H4zM10 4h6v16h-6M17 5l3-1 3 15-3 1z",
   catalog: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  labs: "M3 4h18v12H3zM8 20h8M12 16v4M7 8l3 2-3 2",
   progress: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   activity: "M2 12h5l3-8 4 16 3-8h5",
   settings: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4",

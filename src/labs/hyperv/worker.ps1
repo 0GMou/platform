@@ -5,7 +5,15 @@ $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
 $powers = @{ Running = 'on'; Off = 'off'; Saved = 'saved'; FastSaved = 'saved' }
 
-function Find-Machine($name) { Get-VM | Where-Object Name -ceq $name }
+# Listing fails if something that is not even of the application is deleted meanwhile.
+function Read-Steadily($read) {
+    for ($left = 5; ; $left--) {
+        try { return & $read } catch { if ($left -le 0) { throw } }
+        Start-Sleep -Milliseconds 200
+    }
+}
+function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $name } }
+function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
 
 $orders = @{
     check = {
@@ -58,7 +66,7 @@ $orders = @{
         Add-VMDvdDrive -VM $machine -Path $order.seed
         $machine.Id.ToString()
     }
-    list = {
+    list = { Read-Steadily {
         $machines = @(Get-VM | Where-Object { $_.Name.StartsWith($order.prefix, 'Ordinal') } | ForEach-Object {
             $power = $powers[$_.State.ToString()]
             if (-not $power) { $power = 'moving' }
@@ -70,7 +78,7 @@ $orders = @{
         })
         $networks = @(Get-VMSwitch | Where-Object { $_.Name.StartsWith($order.prefix, 'Ordinal') } | ForEach-Object { $_.Name })
         @{ machines = $machines; networks = $networks }
-    }
+    } }
     start = { $machine = Find-Machine $order.name; if ($machine.State -ne 'Running') { Start-VM -VM $machine } }
     save = { $machine = Find-Machine $order.name; if ($machine.State -eq 'Running') { Save-VM -VM $machine } }
     'cut-power' = { $machine = Find-Machine $order.name; if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
@@ -91,7 +99,7 @@ $orders = @{
             Remove-VM -VM $machine -Force
         }
     }
-    'remove-network' = { Get-VMSwitch | Where-Object Name -ceq $order.name | Remove-VMSwitch -Force }
+    'remove-network' = { Find-Network $order.name | Remove-VMSwitch -Force }
 }
 
 while ($null -ne ($line = [Console]::In.ReadLine())) {

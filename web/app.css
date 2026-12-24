@@ -299,6 +299,17 @@ label.choice:not(:has(:disabled)):hover { border-color: var(--accent); }
 .score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; }
 .score strong { font-size: clamp(48px, 9vw, 76px); line-height: 1; }
 
+/* Labs */
+
+.panel { padding: 20px; border: 1px solid var(--line); border-radius: 16px; }
+.beside { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 32px; align-items: start; }
+.command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.command code { flex: 1 1 200px; padding: 10px 12px; border-radius: 10px; background: var(--raised); overflow-wrap: anywhere; }
+.objective { align-items: start; }
+.objective > .icon { margin-top: 2px; }
+.objective code { overflow-wrap: anywhere; }
+ul.plain { padding-inline-start: 20px; }
+
 /* Dialogs and notices */
 
 dialog {
@@ -339,7 +350,7 @@ dialog::backdrop { background: rgb(10 11 20 / 0.6); }
   .shell-nav .short { display: inline; }
   .shell-nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: 54px; padding: 4px; font-size: 13px; line-height: 1.2; text-align: center; }
   main { padding-top: 24px; }
-  .cover { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .cover, .beside { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .cover img { order: -1; }
   .toasts { bottom: 84px; }
   dialog { padding: 20px; }

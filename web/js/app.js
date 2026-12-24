@@ -3,11 +3,14 @@
 import { get, post } from "./api.js";
 import { bar, h, icon } from "./dom.js";
 import { has, t, useLanguage } from "./i18n.js";
+import { OPERATIONS, updateStage } from "./labs.js";
 import { confirm, failed, problem, toast } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
 import * as certification from "./views/certification.js";
+import * as exercise from "./views/exercise.js";
+import * as labs from "./views/labs.js";
 import * as lesson from "./views/lesson.js";
 import * as library from "./views/library.js";
 import * as progress from "./views/progress.js";
@@ -17,6 +20,7 @@ import * as settings from "./views/settings.js";
 const MENU = [
   { path: "/", name: "library", view: library },
   { path: "/catalog", name: "catalog", view: catalog },
+  { path: "/labs", name: "labs", view: labs },
   { path: "/progress", name: "progress", view: progress },
   { path: "/activity", name: "activity", view: activity },
   { path: "/settings", name: "settings", view: settings },
@@ -25,6 +29,7 @@ const MENU = [
 const ROUTES = [
   ...MENU.map(({ path, view }) => [new RegExp(`^${path}$`), view]),
   [/^\/certifications\/(?<key>\w+)\/lessons\/(?<lesson>[\w-]+)$/, lesson],
+  [/^\/certifications\/(?<key>\w+)\/exercises\/(?<exercise>[\w-]+)$/, exercise],
   [/^\/certifications\/(?<key>\w+)(\/(?<module>\w+))?$/, certification],
   [/^\/attempts\/(?<id>\d+)$/, attempt],
 ];
@@ -126,6 +131,17 @@ addEventListener("popstate", () => {
 
 // Changes that happen in the background.
 
+// Seconds between two looks at what can change without the application knowing.
+const LOOK = 10;
+
+setInterval(async () => {
+  const { watch } = shown;
+  if (!watch || document.hidden) return;
+  // If it fails, the events say why.
+  const value = await watch.read().catch(() => watch.value);
+  if (value !== watch.value && shown.watch === watch) draw();
+}, LOOK * 1000);
+
 const pending = new Set();
 let waiting;
 
@@ -143,8 +159,11 @@ function changed(what) {
 
 const announced = new Map();
 // Those that continue after the request, so nothing else tells how they end.
-const IN_BACKGROUND = ["install", "update"];
+const IN_BACKGROUND = ["install", "update", ...OPERATIONS];
 const SILENT = ["refresh", "link", "unlink"];
+
+// Whether the screen that is open already shows it.
+const isShown = (task) => OPERATIONS.includes(task.kind) && shown.live?.includes("labs");
 
 function isTold({ kind, state: result }) {
   return result === "done" ? !SILENT.includes(kind) : IN_BACKGROUND.includes(kind);
@@ -158,7 +177,9 @@ async function announce({ first = false } = {}) {
     known?.element?.remove();
     const name = t(`activity.${task.kind}`, { subject: task.subject });
     let element;
-    if (task.state === "running") {
+    if (isShown(task)) {
+      // Its own screen says it better.
+    } else if (task.state === "running") {
       element = toast([name, h("div", {})], 0);
     } else if (!first && isTold(task)) {
       const text = task.state === "failed" ? t(`error.${task.problem}`) : t("activity.done");
@@ -177,6 +198,7 @@ function listen() {
       const element = announced.get(event.id)?.element;
       element?.lastChild.replaceWith(bar(event.done, event.total, t("activity.state.running")));
     }
+    if (event.type === "stage") updateStage(event);
     if (event.type === "closed") closed();
   };
   let failures = 0;

@@ -17,6 +17,7 @@ export async function show() {
       h("h1", {}, t("menu.settings")),
       language(),
       updates(),
+      labs(),
       backups(copies),
       about(),
     ),
@@ -50,6 +51,22 @@ function updates() {
     t("settings.updates"),
     h("label", { class: "choice" }, h("input", properties), h("span", {}, t("settings.updates.automatic"))),
     h("p", { class: "small soft" }, t("settings.updates.help")),
+  );
+}
+
+function labs() {
+  const choices = ["save", "keep"].map((value) => {
+    const properties = {
+      type: "radio",
+      name: "labs-on-close",
+      checked: state.settings["labs-on-close"] === value,
+      onchange: () => change("labs-on-close", value),
+    };
+    return h("label", { class: "choice" }, h("input", properties), h("span", {}, t(`settings.labs.${value}`)));
+  });
+  return section(
+    t("menu.labs"),
+    h("fieldset", { class: "choices" }, h("legend", { class: "soft" }, t("settings.labs")), choices),
   );
 }
 
