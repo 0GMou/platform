@@ -1,0 +1,8 @@
+[package]
+name = "platform"
+version = "0.1.0"
+edition = "2024"
+description = "Local platform for hands-on learning"
+license = "AGPL-3.0-only"
+repository = "https://github.com/0GMou/platform"
+publish = false
