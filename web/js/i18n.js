@@ -32,7 +32,7 @@ export function has(name) {
 }
 
 export function number(value, digits = 1) {
-  return new Intl.NumberFormat(language, { maximumFractionDigits: digits }).format(value);
+  return new Intl.NumberFormat(language, { maximumFractionDigits: digits, signDisplay: "negative" }).format(value);
 }
 
 export function percent(done, total) {

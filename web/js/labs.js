@@ -5,7 +5,7 @@ import { bar, button, h, icon, tag } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, remembered, toast } from "./ui.js";
 
-const POWERS = { on: ["good", "check"], off: [""], saved: ["notice"], moving: ["", "running"], missing: ["bad", "cross"] };
+const POWERS = { on: ["good"], off: [""], saved: ["notice"], moving: ["", "running"], missing: ["bad"] };
 
 const MIB = 1024 * 1024;
 
@@ -84,67 +84,76 @@ export function machines(lab) {
   const power = (wanted) => () => attempt(() => post(`labs/${lab.id}/power`, { power: wanted }));
   const on = isOn(lab);
   const disabled = lab.busy;
-  const hasMap = lab.machines.length > 1 || lab.networks.length > 1;
   const someOn = lab.machines.some((machine) => machine.power === "on");
   return h(
     "div",
     { class: "stack" },
-    lab.machines.map((machine) => row(machine, !hasMap)),
+    table(lab),
     lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access")),
-    lab.machines.filter(isOpen).map((machine) => command(machine.access)),
-    hasMap && map(lab),
+    lab.machines.filter(isOpen).map(command),
     h(
       "div",
-      { class: "row" },
-      !on && button(t("labs.start"), power("on"), "main", { disabled }),
-      someOn && button(t("labs.save"), power("saved"), "", { disabled }),
-      someOn && button(t("labs.restart"), power("restart"), "", { disabled }),
-      someOn && button(t("labs.stop"), power("off"), "", { disabled }),
+      { class: "row spread" },
+      h(
+        "div",
+        { class: "controls" },
+        !on && button(t("labs.start"), power("on"), "main", { disabled }),
+        someOn && button(t("labs.save"), power("saved"), "", { disabled }),
+        someOn && button(t("labs.restart"), power("restart"), "", { disabled }),
+        someOn && button(t("labs.stop"), power("off"), "", { disabled }),
+      ),
       button(t("labs.delete"), () => askDelete(lab), "danger", { disabled }),
     ),
     points(lab),
   );
 }
 
-function row(machine, hasAddress) {
+const nameOf = (network) => t("labs.network", { name: network.id, range: network.cidr });
+
+// Each machine with its state, and its address in each network.
+function table(lab) {
+  const names = [t("labs.machine"), t("labs.state"), ...lab.networks.map(nameOf)];
+  return h(
+    "div",
+    { class: "machines" },
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, names.map((name) => h("th", { scope: "col" }, name)))),
+      h("tbody", {}, lab.machines.map((machine) => row(machine, lab.networks))),
+    ),
+  );
+}
+
+function row(machine, networks) {
   const facts = [
     t("labs.memory", { amount: bytes(machine["memory-mib"] * MIB) }),
     t("labs.processors", { count: machine.processors }),
-    hasAddress && Object.values(machine.addresses).join(" · "),
     machine.internet && t("labs.internet"),
     !machine.access && t("labs.closed"),
   ];
   const [tone, image] = POWERS[machine.power];
   return h(
-    "div",
-    { class: "row" },
-    h("strong", {}, machine.id),
-    tag(t(`power.${machine.power}`), tone, image),
-    h("span", { class: "small soft" }, facts.filter(Boolean).join(" · ")),
+    "tr",
+    {},
+    h("td", {}, h("strong", {}, machine.id), h("div", { class: "small soft" }, facts.filter(Boolean).join(" · "))),
+    h("td", {}, tag(t(`power.${machine.power}`), tone, image)),
+    networks.map((network) => address(network, machine.addresses[network.id])),
   );
 }
 
-// The networks, with the address of each machine.
-function map(lab) {
-  const inside = (network) => lab.machines.filter((machine) => machine.addresses[network.id]);
-  const facts = (network) => inside(network).map((machine) => [h("dt", {}, machine.id), h("dd", {}, machine.addresses[network.id])]);
-  return lab.networks.map((network) =>
-    h(
-      "div",
-      { class: "stack tight" },
-      h("p", { class: "small soft" }, t("labs.network", { name: network.id, range: network.cidr })),
-      h("dl", { class: "facts small" }, facts(network)),
-    ),
-  );
+// Where the table does not fit, the name of the network goes next to the address.
+function address(network, value) {
+  return h("td", { "data-network": nameOf(network), class: value ? "" : "none" }, value ?? "–");
 }
 
-function command(text) {
+function command({ id, access: text }) {
   const copy = () =>
     attempt(async () => {
       await navigator.clipboard.writeText(text);
       toast(t("labs.copied"));
     });
-  return h("div", { class: "command" }, h("code", {}, text), button(t("copy"), copy));
+  return h("div", { class: "command" }, h("strong", {}, id), h("code", {}, text), button(t("copy"), copy));
 }
 
 function points(lab) {

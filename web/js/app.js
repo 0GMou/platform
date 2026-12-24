@@ -2,7 +2,7 @@
 
 import { get, post } from "./api.js";
 import { bar, h, icon } from "./dom.js";
-import { has, t, useLanguage } from "./i18n.js";
+import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { confirm, failed, problem, toast } from "./ui.js";
 import * as activity from "./views/activity.js";
@@ -63,6 +63,7 @@ export async function draw({ moved = false } = {}) {
   }
   // Another screen has been asked for while this one was loading.
   if (turn !== drawing) return;
+  if (moved) openMenu(false);
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
   main.replaceChildren(...[result.content].flat().filter(Boolean));
@@ -88,16 +89,25 @@ function find(path) {
 }
 
 function drawMenu() {
-  const items = MENU.map(({ path, name }) => {
-    // On a phone there is only room for a short name.
-    const short = has(`menu.${name}.short`) ? t(`menu.${name}.short`) : t(`menu.${name}`);
-    const names = [h("span", { class: "long" }, t(`menu.${name}`)), h("span", { class: "short" }, short)];
-    return h("a", { href: path }, icon(name), names);
-  });
-  const close = h("button", { type: "button", class: "last", onclick: closeApplication }, icon("close"), t("close"));
+  const items = MENU.map(({ path, name }) => h("a", { href: path }, t(`menu.${name}`)));
+  const close = h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close"));
   const brand = h("p", { class: "brand" }, h("img", { src: "/brand/logo.svg", alt: "" }), state.brand.name);
-  nav.replaceChildren(brand, ...items, close);
+  // Only when the window is narrow.
+  const onclick = () => openMenu(!nav.classList.contains("open"));
+  const toggle = h("button", { type: "button", class: "toggle", "aria-expanded": "false", onclick }, t("menu"));
+  nav.replaceChildren(brand, toggle, h("div", { class: "sections" }, items, close));
 }
+
+function openMenu(open) {
+  nav.classList.toggle("open", open);
+  nav.querySelector(".toggle").setAttribute("aria-expanded", `${open}`);
+}
+
+nav.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !nav.classList.contains("open")) return;
+  openMenu(false);
+  nav.querySelector(".toggle").focus();
+});
 
 export function closeApplication() {
   confirm(t("close"), t("close.question"), t("close"), () => post("close"));

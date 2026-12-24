@@ -2,6 +2,15 @@
 
 [Español](CHANGELOG.es.md)
 
+## Unreleased
+
+New interface, in black, gray and white, with red only for where you are and what is wrong.
+
+- **Top bar:** the sections are at the top and the content uses the whole width. In a narrow window, "Menu" opens them.
+- **Labs:** a table with each machine, its state and its address in each network.
+- **States:** each one has its own mark, so they can be told apart without color too.
+- **Notices:** what happens in the background is told in a strip along the bottom.
+
 ## 0.5.0
 
 Complete labs: several machines and networks, and several labs at the same time.

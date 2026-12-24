@@ -3,7 +3,7 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, h, rich } from "../dom.js";
+import { button, h, rich, sheet, tag } from "../dom.js";
 import { date, number, t } from "../i18n.js";
 import * as exercise from "../exercise.js";
 import { control, resultOf, toneOf } from "../questions.js";
@@ -89,12 +89,11 @@ function question(attempt) {
     await post(`attempts/${attempt.id}/finish`);
     await draw();
   });
-  return [
-    dots(questions, place, move),
+  return sheet(
+    side(questions, place, move),
     h(
       "form",
       { class: "question", onsubmit: send },
-      h("p", { class: "soft" }, t("question.position", { position: place + 1, total: questions.length })),
       statement(item),
       answer.element,
       item.result && feedback(item),
@@ -108,6 +107,13 @@ function question(attempt) {
         button(t("test.finish"), finish),
       ),
     ),
+  );
+}
+
+function side(questions, place, move) {
+  return [
+    h("h2", {}, t("question.position", { position: place + 1, total: questions.length })),
+    dots(questions, place, move),
   ];
 }
 
@@ -119,14 +125,16 @@ function last(attempt, place) {
       "div",
       { class: "stack wide" },
       head(attempt),
-      dots(attempt.questions, place),
-      h(
-        "div",
-        { class: "question" },
-        statement(item),
-        control(item).element,
-        feedback(item),
-        h("div", { class: "row" }, button(t("test.see-result"), () => draw({ moved: true }), "main")),
+      sheet(
+        side(attempt.questions, place),
+        h(
+          "div",
+          { class: "question" },
+          statement(item),
+          control(item).element,
+          feedback(item),
+          h("div", { class: "row" }, button(t("test.see-result"), () => draw({ moved: true }), "main")),
+        ),
       ),
     ),
   );
@@ -166,7 +174,7 @@ function feedback(item) {
   return h(
     "div",
     { class: `message stack tight ${toneOf(item)}`, role: "status" },
-    h("div", { class: "row spread" }, h("strong", {}, t(`question.${resultOf(item)}`)), h("span", { class: "small" }, worth)),
+    h("div", { class: "row spread" }, h("strong", {}, tag(t(`question.${resultOf(item)}`), toneOf(item))), h("span", { class: "small" }, worth)),
     accepted && h("p", {}, t("question.accepted", { answers: right.join(", ") })),
     explanation && rich(explanation),
   );
@@ -198,8 +206,11 @@ function result(attempt) {
       ),
       attempt.generated && h("p", { class: "small soft" }, t("test.repeat.help")),
     ),
-    attempt.questions.map((item) =>
-      h("section", { class: "question" }, statement(item), control(item).element, feedback(item)),
+    attempt.questions.map((item, index) =>
+      sheet(
+        h("h2", {}, t("question.position", { position: index + 1, total: attempt.questions.length })),
+        h("div", { class: "question" }, statement(item), control(item).element, feedback(item)),
+      ),
     ),
   ];
 }

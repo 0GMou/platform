@@ -31,18 +31,13 @@ export function plain(html) {
 }
 
 const SHAPES = {
-  library: "M4 4h6v16H4zM10 4h6v16h-6M17 5l3-1 3 15-3 1z",
-  catalog: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-  labs: "M3 4h18v12H3zM8 20h8M12 16v4M7 8l3 2-3 2",
-  progress: "M4 20V10M10 20V4M16 20v-7M22 20H2",
-  activity: "M2 12h5l3-8 4 16 3-8h5",
-  settings: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4",
+  pending: "",
   close: "M12 3v9M6 6a8 8 0 1 0 12 0",
   check: "M4 12l5 6L20 6",
   cross: "M5 5l14 14M19 5L5 19",
   up: "M12 20V4M5 11l7-7 7 7",
   down: "M12 4v16M5 13l7 7 7-7",
-  notice: "M12 4v10M12 18v1",
+  notice: "M12 3v11M12 18v3",
   running: "M12 3a9 9 0 1 0 9 9",
 };
 
@@ -58,17 +53,33 @@ export function icon(name) {
     d: SHAPES[name],
     fill: "none",
     stroke: "currentColor",
-    "stroke-width": "2",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
+    "stroke-width": "3",
   };
   for (const [key, value] of Object.entries(drawing)) path.setAttribute(key, value);
   svg.append(path);
   return svg;
 }
 
-export function tag(text, tone = "", image) {
+// Drawing of the box of each state. Without a tone, the box is empty. With `null` there is no box.
+const LAMPS = { good: "check", bad: "cross", notice: "notice" };
+
+export function tag(text, tone = "", image = LAMPS[tone] ?? "pending") {
   return h("span", { class: `tag ${tone}` }, image && icon(image), text);
+}
+
+export function lamp(tone) {
+  const image = icon(LAMPS[tone] ?? "pending");
+  image.classList.add("lamp");
+  return image;
+}
+
+// A part of a screen: what it is at one side, and its content at the other.
+export function sheet(side, ...content) {
+  return h("section", { class: "sheet" }, h("div", { class: "stack tight" }, side), h("div", { class: "stack" }, content));
+}
+
+export function facts(list) {
+  return h("dl", { class: "facts" }, list.map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
 }
 
 export function bar(done, total, label) {

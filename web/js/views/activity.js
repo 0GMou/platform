@@ -5,7 +5,7 @@ import { h, tag } from "../dom.js";
 import { date, t } from "../i18n.js";
 import { empty, remembered } from "../ui.js";
 
-const STATES = { running: ["", "running"], done: ["good", "check"], failed: ["bad", "cross"] };
+const STATES = { running: ["", "running"], done: ["good"], failed: ["bad"] };
 
 export async function show() {
   const tasks = await get("activity");

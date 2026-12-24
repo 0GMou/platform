@@ -2,7 +2,7 @@
 
 import { get, put } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, h, rich } from "../dom.js";
+import { button, h, rich, sheet } from "../dom.js";
 import { t } from "../i18n.js";
 import { attempt } from "../ui.js";
 
@@ -23,15 +23,11 @@ export async function show({ key, lesson: id }) {
   const facts = [lesson.block, lesson.minutes && t("minutes", { count: lesson.minutes })];
   return {
     title: lesson.title,
-    content: h(
-      "div",
-      { class: "stack wide" },
-      h(
-        "div",
-        { class: "stack tight" },
+    content: sheet(
+      [
         h("p", {}, h("a", { href: `/certifications/${key}` }, lesson.certification)),
-        h("p", { class: "soft" }, facts.filter(Boolean).join(" · ")),
-      ),
+        facts.filter(Boolean).map((fact) => h("p", { class: "soft" }, fact)),
+      ],
       !lesson["has-title"] && h("h1", {}, lesson.title),
       h("article", { lang: lesson.language }, rich(lesson.html)),
       h(

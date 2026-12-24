@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md)
 
+## Sin publicar
+
+Interfaz nueva, en negro, gris y blanco, con el rojo solo para saber dónde estás y qué va mal.
+
+- **Barra superior:** las secciones están arriba y el contenido usa todo el ancho. En una ventana estrecha se abren con «Menú».
+- **Laboratorios:** una tabla con cada máquina, su estado y su dirección en cada red.
+- **Estados:** cada uno tiene su propia marca, así que se distinguen también sin color.
+- **Avisos:** lo que ocurre en segundo plano se cuenta en una franja en la parte inferior.
+
 ## 0.5.0
 
 Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez.

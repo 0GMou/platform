@@ -2,7 +2,7 @@
 
 import { get, patch, post } from "../api.js";
 import { closeApplication, state } from "../app.js";
-import { button, h } from "../dom.js";
+import { button, facts, h, sheet } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
 import { attempt, confirm } from "../ui.js";
 
@@ -27,7 +27,7 @@ export async function show() {
 const change = (name, value) => attempt(() => patch("settings", { [name]: value }));
 
 function section(title, ...content) {
-  return h("section", { class: "stack" }, h("h2", {}, title), content);
+  return sheet(h("h2", {}, title), content);
 }
 
 function language() {
@@ -120,7 +120,7 @@ function backups(copies) {
 }
 
 function about() {
-  const facts = [
+  const list = [
     [t("settings.version"), state.version],
     [t("settings.standard"), state.standard],
     [t("settings.folder"), state.folder],
@@ -128,7 +128,7 @@ function about() {
   const outside = { target: "_blank", rel: "noopener noreferrer" };
   return section(
     t("settings.about"),
-    h("dl", { class: "facts" }, facts.map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])),
+    facts(list),
     h(
       "p",
       { class: "row" },

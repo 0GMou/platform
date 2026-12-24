@@ -1,7 +1,7 @@
 // Results of every certification, also of those that are no longer installed.
 
 import { get } from "../api.js";
-import { bar, h, tag } from "../dom.js";
+import { bar, h, sheet, tag } from "../dom.js";
 import { date, number, percent, t } from "../i18n.js";
 import { empty, origin } from "../ui.js";
 
@@ -21,18 +21,14 @@ export async function show() {
 
 function section(item, items) {
   const title = item.removed ? item.title : h("a", { href: `/certifications/${item.key}` }, item.title);
-  return h(
-    "section",
-    { class: "stack" },
-    h(
-      "div",
-      { class: "row spread" },
+  return sheet(
+    [
       h("h2", {}, title),
-      item.removed && tag(t("progress.removed")),
-      item.total > 0 && h("span", { class: "soft" }, t("progress.percent", { percent: percent(item.done, item.total) })),
-    ),
-    origin(item, items),
-    item.total > 0 && h("div", { class: "cards tight" }, item.blocks.filter((block) => block.total).map(progressOf)),
+      item.total > 0 && h("p", { class: "soft" }, t("progress.percent", { percent: percent(item.done, item.total) })),
+      item.removed && tag(t("progress.removed"), "notice"),
+      origin(item, items),
+    ],
+    item.total > 0 && h("div", { class: "cards" }, item.blocks.filter((block) => block.total).map(progressOf)),
     item.attempts.length > 0 ? attempts(item.attempts) : h("p", { class: "soft" }, t("progress.no-attempts")),
   );
 }
@@ -59,7 +55,7 @@ function attempts(list) {
         attempt.finished
           ? tag(
               t("progress.score", { points: number(attempt.points), maximum: number(attempt.maximum) }),
-              attempt.points >= attempt.maximum ? "good" : "",
+              ...(attempt.points >= attempt.maximum ? ["good"] : ["", null]),
             )
           : tag(t("progress.open"), "notice"),
       ),

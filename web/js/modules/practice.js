@@ -8,8 +8,8 @@ export const available = true;
 const STATES = {
   new: () => tag(t("exercise.state.new")),
   failed: () => tag(t("exercise.state.failed"), "bad"),
-  passed: () => tag(t("exercise.state.passed"), "good", "check"),
-  changed: () => tag(t("exercise.state.changed"), "notice", "notice"),
+  passed: () => tag(t("exercise.state.passed"), "good"),
+  changed: () => tag(t("exercise.state.changed"), "notice"),
 };
 
 export function show(certification) {

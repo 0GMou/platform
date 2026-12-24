@@ -1,6 +1,6 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { h, icon, rich, tag } from "./dom.js";
+import { h, lamp, rich, tag } from "./dom.js";
 import { number, t } from "./i18n.js";
 import { remembered } from "./ui.js";
 
@@ -29,7 +29,7 @@ export function objectives(attempt) {
     return h(
       "li",
       { class: `choice objective ${tone}` },
-      result && icon(result.achieved ? "check" : "cross"),
+      lamp(tone),
       h(
         "div",
         { class: "stack tight grow" },
@@ -60,7 +60,7 @@ function reasons(list, key) {
   const rows = list.map(({ property, expected, found, subject }) =>
     h(
       "div",
-      { class: "stack tight" },
+      { class: "stack tight reason" },
       h("p", {}, h("strong", {}, t(`reason.${property}`)), subject && [" · ", h("code", {}, `${subject}`)]),
       expected && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
       h("p", { class: "small" }, t("reason.found"), " ", found ? h("code", {}, text(found)) : t("reason.nothing")),

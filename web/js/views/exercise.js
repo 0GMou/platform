@@ -2,7 +2,7 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, h } from "../dom.js";
+import { button, facts, h } from "../dom.js";
 import { bytes, date, t } from "../i18n.js";
 import { helps, objectives, score, statement } from "../exercise.js";
 import { lastProblem, machines, signature, working } from "../labs.js";
@@ -26,13 +26,13 @@ export async function show({ key, exercise: id }) {
 }
 
 function head(item, key) {
-  const facts = [item.scenario, item.minutes && t("minutes", { count: item.minutes })];
+  const about = [item.scenario, item.minutes && t("minutes", { count: item.minutes })];
   return h(
     "div",
     { class: "stack" },
     h("p", {}, h("a", { href: `/certifications/${key}/practice` }, t("exercise.all"))),
     h("h1", {}, item.title),
-    h("p", { class: "soft" }, facts.filter(Boolean).join(" · ")),
+    h("p", { class: "soft" }, about.filter(Boolean).join(" · ")),
   );
 }
 
@@ -44,7 +44,7 @@ function before(item, start) {
   }
   const { needs, plan } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
-  const facts = [
+  const costs = [
     [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
     [t("exercise.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
     needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
@@ -60,7 +60,7 @@ function before(item, start) {
     "div",
     { class: "stack" },
     h("p", { class: "lead" }, t(item.lab ? "exercise.uses-lab" : "exercise.makes-lab")),
-    !item.lab && h("dl", { class: "facts" }, facts.map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])),
+    !item.lab && facts(costs),
     warnings.map((text) => h("p", { class: "message" }, text)),
     h("div", {}, button(t("exercise.start"), loses ? ask : () => run(start), "main")),
   );
@@ -89,7 +89,12 @@ function doing(item, key, start) {
         ),
         helps(attempt, hint(attempt)),
       ),
-      h("section", { class: "panel stack" }, h("h2", {}, t(lab.machines.length > 1 ? "lab.machines" : "exercise.machine")), machines(lab)),
+      h(
+        "section",
+        { class: "plate" },
+        h("h2", { class: "strip" }, t(lab.machines.length > 1 ? "lab.machines" : "labs.machine")),
+        h("div", { class: "inside" }, machines(lab)),
+      ),
     ]),
   ];
 }

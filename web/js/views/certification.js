@@ -2,7 +2,7 @@
 
 import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
-import { bar, button, h, tag } from "../dom.js";
+import { bar, button, facts, h, tag } from "../dom.js";
 import { language, languageName, percent, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm } from "../ui.js";
@@ -26,12 +26,16 @@ export async function show({ key, module: chosen }) {
     content: h(
       "div",
       { class: "stack wide" },
-      cover(item),
       h(
-        "nav",
-        { class: "tabs", "aria-label": item.title },
-        tabs,
-        link(DETAILS, t("module.about"), `/certifications/${key}/${DETAILS}`),
+        "div",
+        { class: "plate" },
+        cover(item),
+        h(
+          "nav",
+          { class: "tabs", "aria-label": item.title },
+          tabs,
+          link(DETAILS, t("module.about"), `/certifications/${key}/${DETAILS}`),
+        ),
       ),
       active ? active.show(item) : about(item),
     ),
@@ -60,7 +64,7 @@ function cover(item) {
         !item.busy &&
         h("div", {}, button(t("update.to", { version: item.update }), update, "main")),
     ),
-    h("img", { src: item.image, alt: "" }),
+    h("img", { class: "picture", src: item.image, alt: "" }),
   );
 }
 
@@ -74,7 +78,7 @@ function about(item) {
       t("roll-back"),
       () => post(`certifications/${item.key}/roll-back`),
     );
-  const facts = [
+  const list = [
     [t("install.version"), version],
     [t("install.origin"), item.catalog],
     [t("install.license"), item.license],
@@ -84,7 +88,7 @@ function about(item) {
   return h(
     "div",
     { class: "stack wide" },
-    h("dl", { class: "facts" }, facts.map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])),
+    facts(list),
     item.languages.length > 1 && languages(item),
     h(
       "div",

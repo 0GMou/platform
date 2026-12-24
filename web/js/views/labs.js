@@ -1,7 +1,7 @@
 // Labs that exist in this computer, and the systems from which they are made.
 
 import { get, remove } from "../api.js";
-import { button, h } from "../dom.js";
+import { button, h, sheet } from "../dom.js";
 import { bytes, t } from "../i18n.js";
 import { lastProblem, machines, signature, working } from "../labs.js";
 import { confirm, empty } from "../ui.js";
@@ -27,10 +27,10 @@ function section(lab) {
   const address = current && `/certifications/${lab.certification}/exercises/${current.exercise}`;
   return h(
     "section",
-    { class: "panel stack" },
+    { class: "plate" },
     h(
       "div",
-      { class: "row spread" },
+      { class: "strip row spread" },
       h(
         "div",
         { class: "stack tight grow" },
@@ -39,9 +39,13 @@ function section(lab) {
       ),
       current && h("a", { class: "button", href: address }, t(current.done ? "labs.see" : "labs.continue", { name: current.title })),
     ),
-    lab.busy ? working(lab) : lastProblem(lab),
-    // One that is not complete is being made or deleted.
-    (lab.complete || !lab.busy) && machines(lab),
+    h(
+      "div",
+      { class: "inside stack" },
+      lab.busy ? working(lab) : lastProblem(lab),
+      // One that is not complete is being made or deleted.
+      (lab.complete || !lab.busy) && machines(lab),
+    ),
   );
 }
 
@@ -61,10 +65,8 @@ function systems(images) {
       ),
     ),
   );
-  return h(
-    "section",
-    { class: "stack" },
-    h("div", { class: "stack tight" }, h("h2", {}, t("systems.title")), h("p", { class: "soft" }, t("systems.help"))),
+  return sheet(
+    [h("h2", {}, t("systems.title")), h("p", { class: "soft" }, t("systems.help"))],
     h("ul", { class: "items" }, rows),
   );
 }

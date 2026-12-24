@@ -11,21 +11,22 @@
   color-scheme: light dark;
   --font: "Interface", system-ui, sans-serif;
 
-  --brand: light-dark(#2438c8, #1d2670);
-  --on-brand: #ffffff;
-  --accent: light-dark(#2438c8, #a3b1ff);
-  --on-accent: light-dark(#ffffff, #10153f);
+  /* The bar at the top, and everything that belongs to the terminal of the learner. */
+  --bar: #0a0a0a;
+  --on-bar: #ffffff;
+  --bar-line: #383838;
 
-  --ground: light-dark(#ffffff, #14151c);
-  --raised: light-dark(#f1f2f8, #20222d);
-  --line: light-dark(#d5d8e6, #383b4b);
-  --ink: light-dark(#14151c, #f0f1f7);
-  --soft: light-dark(#555a70, #a9adc2);
+  /* Where the learner is. */
+  --accent: #d1121c;
+  --on-accent: #ffffff;
 
-  --good: light-dark(#0b7446, #5fd39b);
-  --good-ground: light-dark(#def5e9, #16382a);
-  --bad: light-dark(#b3241c, #ff9a90);
-  --bad-ground: light-dark(#fde7e4, #452320);
-  --notice: light-dark(#7a5200, #f3c763);
-  --notice-ground: light-dark(#fff0cc, #3d3216);
+  --ground: light-dark(#e6e6e6, #121212);
+  --plate: light-dark(#ffffff, #1b1b1b);
+  --raised: light-dark(#f0f0f0, #272727);
+  --line: light-dark(#c6c6c6, #3d3d3d);
+  --ink: light-dark(#111111, #f3f3f3);
+  --soft: light-dark(#555555, #a8a8a8);
+
+  /* What is wrong, and what cannot be undone. */
+  --bad: light-dark(#c00f19, #ff665c);
 }

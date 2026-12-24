@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { h, icon, plain, rich } from "./dom.js";
+import { h, icon, lamp, plain, rich } from "./dom.js";
 import { t } from "./i18n.js";
 
 export function resultOf(item) {
@@ -46,7 +46,7 @@ function options(item, result, type) {
       h("input", properties),
       rich(option.text),
       chosen && h("span", { class: "small" }, t("question.text")),
-      tone && icon(tone === "good" ? "check" : "cross"),
+      tone && lamp(tone),
     );
   });
   const element = h(
@@ -71,7 +71,7 @@ function order(item, result) {
         h("span", { class: "place" }, `${index + 1}`),
         rich(texts.get(id)),
         !isRight && result.answer && h("span", { class: "small" }, t("question.your-place", { place: place + 1 })),
-        icon(isRight ? "check" : "cross"),
+        lamp(isRight ? "good" : "bad"),
       );
     });
     return { element: h("ol", { class: "choices" }, rows) };
@@ -125,7 +125,7 @@ function match(item, result) {
         { class: `choice pair ${isRight ? "good" : "bad"}` },
         rich(pair.text),
         h("span", { class: "row grow" }, wrong, h("strong", {}, choices[right])),
-        icon(isRight ? "check" : "cross"),
+        lamp(isRight ? "good" : "bad"),
       );
     }
     const list = choices.map((choice, index) => h("option", { value: `${index}` }, choice));

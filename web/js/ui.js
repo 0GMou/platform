@@ -7,13 +7,9 @@ export function dialog(title, content, actions) {
   const element = h("dialog", { "aria-labelledby": "dialog-title" });
   const close = () => element.close();
   element.append(
-    h(
-      "div",
-      { class: "stack" },
-      h("h2", { id: "dialog-title" }, title),
-      content,
-      h("div", { class: "row" }, actions(close)),
-    ),
+    h("h2", { id: "dialog-title", class: "strip" }, title),
+    h("div", { class: "content" }, content),
+    h("div", { class: "row" }, actions(close)),
   );
   element.addEventListener("close", () => element.remove());
   document.body.append(element);

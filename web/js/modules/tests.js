@@ -23,8 +23,8 @@ export function show(certification) {
         "div",
         { class: "item" },
         h("span", { class: "name" }, set.title),
-        tag(t("test.passed", { done: passed, total }), passed === total ? "good" : "", passed === total && "check"),
-        count("changed") > 0 && tag(t("test.changed", { count: count("changed") }), "notice", "notice"),
+        tag(t("test.passed", { done: passed, total }), passed === total ? "good" : ""),
+        count("changed") > 0 && tag(t("test.changed", { count: count("changed") }), "notice"),
         set.open && h("a", { class: "button main", href: `/attempts/${set.open.id}` }, t("test.continue")),
         button(set.open ? t("test.again") : t("test.start"), () => start(set), set.open ? "" : "main"),
       );

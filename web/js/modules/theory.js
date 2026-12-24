@@ -15,7 +15,7 @@ export function show(certification) {
           { href: `/certifications/${certification.key}/lessons/${lesson.id}` },
           h("span", { class: "name" }, lesson.title),
           lesson.minutes && h("span", { class: "soft" }, t("minutes", { count: lesson.minutes })),
-          lesson.read ? tag(t("lesson.read"), "good", "check") : tag(t("lesson.unread")),
+          lesson.read ? tag(t("lesson.read"), "good") : tag(t("lesson.unread")),
         ),
       ),
   );
