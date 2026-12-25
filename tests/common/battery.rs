@@ -22,7 +22,7 @@ use crate::{common, computer};
 /// One of the tests measures the memory of the computer, so it does not run with the others.
 static MEMORY: RwLock<()> = RwLock::new(());
 
-fn with_others() -> impl Drop {
+pub fn with_others() -> impl Drop {
     MEMORY.read().unwrap_or_else(|broken| broken.into_inner())
 }
 
@@ -30,10 +30,10 @@ fn alone() -> impl Drop {
     MEMORY.write().unwrap_or_else(|broken| broken.into_inner())
 }
 
-struct Bench {
+pub struct Bench {
     folder: PathBuf,
-    app: Arc<App>,
-    certification: String,
+    pub app: Arc<App>,
+    pub certification: String,
     start: Instant,
 }
 
@@ -47,7 +47,7 @@ fn folder() -> PathBuf {
     env::var_os("TEST_FOLDER").map_or_else(own, PathBuf::from)
 }
 
-fn mocks() -> PathBuf {
+pub fn mocks() -> PathBuf {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
     repository.parent().unwrap().join("mocks")
 }
@@ -121,11 +121,11 @@ const LITTLE: &str = "minimum = 512, ideal = 1024";
 const MUCH: &str = "minimum = 2048, ideal = 2048";
 
 impl Bench {
-    fn open(folder: &Path) -> Self {
+    pub fn open(folder: &Path) -> Self {
         Self::open_with(folder, &mocks(), "single-server")
     }
 
-    fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
+    pub fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
         let larger;
         let catalog = match own_disk() {
             Some(disk) if *catalog == mocks() => {
@@ -162,19 +162,19 @@ impl Bench {
         bench
     }
 
-    fn delete_labs(&self) {
+    pub fn delete_labs(&self) {
         for lab in self.labs() {
             self.app.delete_lab(lab["id"].as_str().unwrap()).unwrap();
         }
         self.wait();
     }
 
-    fn say(&self, text: &str) {
+    pub fn say(&self, text: &str) {
         println!("{:7.1} s  {text}", self.start.elapsed().as_secs_f64());
     }
 
     /// Waits until everything has ended, and shows the parts of the work.
-    fn wait(&self) {
+    pub fn wait(&self) {
         let mut last = Value::Null;
         while self.app.is_busy() {
             for lab in self.labs() {
@@ -187,11 +187,11 @@ impl Bench {
         }
     }
 
-    fn labs(&self) -> Vec<Value> {
+    pub fn labs(&self) -> Vec<Value> {
         self.app.labs().unwrap()["labs"].as_array().unwrap().clone()
     }
 
-    fn exercise(&self, id: &str) -> Value {
+    pub fn exercise(&self, id: &str) -> Value {
         let view = self.app.exercise(&self.certification, id, "es").unwrap();
         if !view["problem"].is_null() {
             let done = platform::activity::list(&self.app.store).unwrap();
@@ -201,11 +201,11 @@ impl Bench {
         view
     }
 
-    fn open_exercise(&self, id: &str) -> Value {
+    pub fn open_exercise(&self, id: &str) -> Value {
         self.repeat(id, None)
     }
 
-    fn repeat(&self, id: &str, attempt: Option<i64>) -> Value {
+    pub fn repeat(&self, id: &str, attempt: Option<i64>) -> Value {
         self.say(&format!("open {id}"));
         self.app
             .open_exercise(&self.certification, id, "es", attempt, true)
@@ -215,11 +215,11 @@ impl Bench {
     }
 
     /// Runs something as the learner would, from its own terminal.
-    fn learner(&self, exercise: &Value, command: &str) -> String {
+    pub fn learner(&self, exercise: &Value, command: &str) -> String {
         self.learner_in(exercise, 0, command)
     }
 
-    fn learner_in(&self, exercise: &Value, machine: usize, command: &str) -> String {
+    pub fn learner_in(&self, exercise: &Value, machine: usize, command: &str) -> String {
         let machine = &exercise["lab"]["machines"][machine];
         let access = machine["access"].as_str().unwrap();
         let settings = access.split('"').nth(1).unwrap();
@@ -238,7 +238,7 @@ impl Bench {
     }
 
     /// The command is the one that the page shows, in each terminal that this computer has.
-    fn enter_from_every_terminal(&self, exercise: &Value) {
+    pub fn enter_from_every_terminal(&self, exercise: &Value) {
         let access = exercise["lab"]["machines"][0]["access"].as_str().unwrap();
         let command = format!("{access} hostname");
         for (terminal, mut program) in computer::in_every_terminal(&command) {
@@ -254,7 +254,7 @@ impl Bench {
         }
     }
 
-    fn grade(&self, id: &str) -> Value {
+    pub fn grade(&self, id: &str) -> Value {
         let lab = self.exercise(id)["lab"]["id"].as_str().unwrap().to_string();
         self.app.grade(&lab).unwrap();
         self.wait();
@@ -277,7 +277,7 @@ impl Drop for Bench {
 }
 
 /// What a folder has in this computer, and its files. The other tests can be running.
-fn assert_nothing_left(folder: &Path) {
+pub fn assert_nothing_left(folder: &Path) {
     assert_eq!(computer::states(folder), "");
     assert_eq!(files_left(folder), 0);
     assert_eq!(without_record(), Vec::<String>::new());
@@ -506,6 +506,12 @@ fn the_life_of_a_lab() {
     assert_nothing_left(&folder);
 }
 
+/// Next to the others, without any image.
+pub fn empty_folder(name: &str) -> PathBuf {
+    let name = format!("{}-{name}", computer::ENVIRONMENT);
+    folder().parent().unwrap().join(name)
+}
+
 /// A folder of its own for a test, with the image, which is only downloaded the first time.
 fn other_folder(name: &str) -> PathBuf {
     static TURN: Mutex<()> = Mutex::new(());
@@ -515,10 +521,7 @@ fn other_folder(name: &str) -> PathBuf {
         bench.open_exercise("create-user");
         bench.delete_labs();
     }
-    let other = folder()
-        .parent()
-        .unwrap()
-        .join(format!("{}-{name}", computer::ENVIRONMENT));
+    let other = empty_folder(name);
     fs::create_dir_all(other.join("images")).unwrap();
     for image in fs::read_dir(folder().join("images")).unwrap().flatten() {
         let target = other.join("images").join(image.file_name());

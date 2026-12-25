@@ -523,6 +523,7 @@
   "labs.screen": "Abrir el escritorio",
   "labs.screen.of": "Abrir el escritorio de {name}",
   "labs.expires": "El sistema funciona hasta",
+  "labs.enter.help": "Abre el escritorio, o copia el acceso y pégalo en un terminal.",
   "labs.copy.help": "Copia el acceso y pégalo en un terminal.",
   "labs.usage": "Uso del equipo",
   "labs.usage.memory": "Memoria en uso",

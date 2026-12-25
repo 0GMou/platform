@@ -194,7 +194,7 @@ export function toUse(lab, ...more) {
   };
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
-    canEnter && h("p", { class: "note thin small soft" }, t("labs.copy.help")),
+    canEnter && h("p", { class: "note thin small soft" }, t(lab.machines.some(({ screen }) => screen) ? "labs.enter.help" : "labs.copy.help")),
     machines(lab, enter),
     passwords(lab),
     controls(lab, ...more),
