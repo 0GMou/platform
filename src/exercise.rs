@@ -156,6 +156,11 @@ pub fn objectives_view(exercise: &Value, result: &Value) -> Value {
     objectives.collect()
 }
 
+/// Whether its machines are restarted before grading it. One about their start always does it.
+pub fn restarts(content: &Value) -> bool {
+    content["reboot"] == true || !list(&content["console"]).is_empty()
+}
+
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let html = |text: &Value| match text.as_str() {
@@ -178,7 +183,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "title": content["title"],
         "introduction": html(&content["introduction"]),
         "statement": html(&content["statement"]),
-        "reboot": content["reboot"],
+        "reboot": restarts(content),
         "grading": content["grading"],
         "objectives": objectives_view(content, &attempt.result),
         "tool-limits": content["tool-limits"],

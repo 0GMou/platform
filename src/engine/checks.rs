@@ -48,7 +48,8 @@ pub fn question(check: &Value) -> Option<Value> {
             let reads = check.get("contains").is_some() || check.get("matches").is_some();
             json!({ "do": "file", "path": check["path"], "content": reads })
         }
-        kind @ ("user" | "group" | "service") => json!({ "do": kind, "name": check["name"] }),
+        "user" => json!({ "do": "user", "name": check["name"], "password": check["password"] }),
+        kind @ ("group" | "service") => json!({ "do": kind, "name": check["name"] }),
         // Without a connection, no answer does not say whether it is open.
         "port" if !check["from"].is_null() && check["protocol"] == "udp" => return None,
         "port" => {
@@ -175,6 +176,9 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                     &facts["mode"],
                 );
             }
+            if declared("password").is_some() {
+                expect("password", facts["password"] == true, &Value::Null);
+            }
             if let Some(expected) = declared("groups") {
                 let has = |group: &str| strings(&facts["groups"]).any(|found| found == group);
                 let all = strings(expected).all(has);
@@ -293,6 +297,11 @@ mod tests {
         assert!(wrong(check, user.clone()).is_empty());
         let check = json!({ "kind": "user", "exists": true, "uid": 1, "groups": ["other"] });
         assert_eq!(wrong(check, user), ["uid", "groups"]);
+
+        let check = json!({ "kind": "user", "exists": true, "password": "a b" });
+        let facts = |right: bool| json!({ "exists": true, "password": right });
+        assert!(wrong(check.clone(), facts(true)).is_empty());
+        assert_eq!(wrong(check, facts(false)), ["password"]);
 
         let service = json!({ "running": "active", "enabled": "disabled" });
         let check = json!({ "kind": "service", "running": true, "enabled": true });

@@ -2,7 +2,7 @@
 //! Only one can have it open at once, so the application takes it from the learner when it needs it.
 
 use std::collections::VecDeque;
-use std::fs::{File, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -40,6 +40,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// unlocks them if whoever has it is killed.
 const HELD: &str = "held";
 const OPEN: &str = "terminal";
+/// File of the lab that leaves the learner out of the console of a machine while it is there.
+const CLOSED: &str = "closed";
 
 fn file(folder: &Path, machine: &str, kind: &str) -> io::Result<File> {
     File::create(folder.join(format!("{machine}.{kind}")))
@@ -55,7 +57,22 @@ pub fn hold(folder: &Path, machine: &str) -> Result<Held> {
     Ok(Held(file))
 }
 
+/// Leaves the learner out of the console of a machine until it is opened again.
+pub fn close(folder: &Path, machine: &str) -> io::Result<()> {
+    file(folder, machine, CLOSED).map(drop)
+}
+
+pub fn open(folder: &Path, machine: &str) -> io::Result<()> {
+    match fs::remove_file(folder.join(format!("{machine}.{CLOSED}"))) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 fn is_held(folder: &Path, machine: &str) -> bool {
+    if folder.join(format!("{machine}.{CLOSED}")).exists() {
+        return true;
+    }
     let file = file(folder, machine, HELD);
     file.is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
@@ -127,16 +144,24 @@ pub fn command(program: &Path, root: &Path, environment: &str, machine: &str) ->
 /// What that command does, until the learner leaves or the lab is deleted.
 pub fn enter(root: &Path, environment: &str, machine: &str) -> Result<()> {
     let mut terminal = Terminal::open()?;
-    let entered = Visit::new(root, environment, machine)
-        .and_then(|visit| visit.stay(&mut terminal).map_err(Error::from));
+    let entered =
+        Visit::new(root, environment, machine).and_then(|visit| visit.stay(&mut terminal));
     if let Err(error) = &entered
         && terminal.is_own
     {
         // Its window would close before anyone could read it.
-        terminal.show(format!("\r\n{error}\r\n").as_bytes())?;
+        terminal.show(format!("\r\n{}\r\n", said(error)).as_bytes())?;
         while !terminal.keys.recv().is_ok_and(|keys| !keys.is_empty()) {}
     }
     entered
+}
+
+/// An error as the learner reads it in a terminal, without its code when it is already explained.
+pub fn said(error: &Error) -> String {
+    match error.code {
+        Code::Busy => error.detail.clone(),
+        _ => error.to_string(),
+    }
 }
 
 /// The learner in front of a console.
@@ -335,13 +360,19 @@ mod tests {
     #[test]
     fn the_application_takes_the_console_from_the_learner() {
         let folder = std::env::temp_dir().join(crate::paths::unique());
-        std::fs::create_dir(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
         assert!(!is_held(&folder, "web"));
         let held = hold(&folder, "web").unwrap();
         assert!(is_held(&folder, "web"));
         assert!(!is_held(&folder, "other"));
         drop(held);
         assert!(!is_held(&folder, "web"));
-        std::fs::remove_dir_all(folder).unwrap();
+        close(&folder, "web").unwrap();
+        assert!(is_held(&folder, "web"));
+        for _ in 0..2 {
+            open(&folder, "web").unwrap();
+        }
+        assert!(!is_held(&folder, "web"));
+        fs::remove_dir_all(folder).unwrap();
     }
 }

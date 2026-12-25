@@ -47,6 +47,11 @@ impl Paths {
         Ok(paths)
     }
 
+    /// The folder that has the others.
+    pub fn root(&self) -> &Path {
+        self.data.parent().unwrap_or(&self.data)
+    }
+
     pub fn all(&self) -> [&Path; 7] {
         [
             &self.data,

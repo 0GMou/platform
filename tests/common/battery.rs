@@ -10,10 +10,14 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
+use platform::connections::Connections;
 use platform::error::Code;
 use platform::exam;
+use platform::labs::console::{self, Console};
+use platform::labs::environments::Environments;
 use platform::labs::lab::Lab;
 use platform::paths::key;
+use platform::system::keys;
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
 
@@ -1142,6 +1146,128 @@ fn two_labs_live_together() {
     bench.delete_labs();
     assert_nothing_left(&folder);
     assert_eq!(computer::networks(), before);
+}
+
+/// The learner in front of the console of a machine, as the one that the command of the page opens.
+struct Screen<'a> {
+    bench: &'a Bench,
+    console: Console,
+    seen: String,
+}
+
+impl<'a> Screen<'a> {
+    fn open(bench: &'a Bench, view: &Value) -> Self {
+        let paths = &bench.app.paths;
+        let connections = Connections::new(paths, Box::new(keys::Own));
+        let environments = Environments::of_the_learner(paths, &Arc::new(connections));
+        let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+        let provider = environments.get(&lab.environment).unwrap();
+        let wait = Duration::from_millis(200);
+        let folder = lab.folder(paths);
+        let console = console::take(provider, &folder, &lab.machines[0].name, wait);
+        Screen {
+            bench,
+            console: console.unwrap(),
+            seen: String::new(),
+        }
+    }
+
+    /// Reads until there is a silence.
+    fn read(&mut self) {
+        let mut part = [0; 4096];
+        loop {
+            match self.console.read(&mut part) {
+                Ok(0) => return,
+                Ok(size) => self.seen += &String::from_utf8_lossy(&part[..size]),
+                Err(error) if console::is_silence(&error) => return,
+                Err(error) => panic!("{error}\n{}", self.seen),
+            }
+        }
+    }
+
+    /// The menu of a machine that is starting loses the keys that arrive together.
+    fn press(&mut self, keys: &str) {
+        for key in keys.bytes() {
+            self.console.write_all(&[key]).unwrap();
+            self.console.flush().unwrap();
+            self.read();
+        }
+    }
+
+    /// Waits for a text, and forgets what came before it. If there is something to `press`, it is
+    /// repeated until the text appears.
+    fn wait(&mut self, text: &str, press: Option<&str>) {
+        let start = Instant::now();
+        let mut pressed = start;
+        while !self.seen.contains(text) {
+            if start.elapsed() > Duration::from_secs(180) {
+                panic!("{text} does not appear\n{}", self.seen);
+            }
+            self.read();
+            if let Some(keys) = press
+                && pressed.elapsed() > Duration::from_secs(3)
+            {
+                self.press(keys);
+                pressed = Instant::now();
+            }
+        }
+        self.bench.say(&format!("console: {text}"));
+        self.seen.clear();
+    }
+}
+
+/// What the learner does before there is a system, and in one that does not end its start.
+#[test]
+#[ignore = "needs real machines"]
+fn a_start_is_repaired_from_its_console() {
+    let _turn = with_others();
+    let folder = other_folder("start");
+    let bench = Bench::open_with(&folder, &mocks(), "broken-start");
+    bench.delete_labs();
+    if bench.exercise("recover-root")["problems"] == json!(["console"]) {
+        return;
+    }
+    let view = bench.open_exercise("recover-root");
+    let id = view["lab"]["id"].as_str().unwrap().to_string();
+    let password = bench.app.lab(&id).unwrap().values["keys"]["key"].clone();
+    bench.app.press_power(&id, "server").unwrap();
+    bench.wait();
+
+    let mut screen = Screen::open(&bench, &view);
+    screen.wait("automatically in", None);
+    screen.press("e");
+    // The line of the kernel is the third one from the end. These are the keys of Emacs.
+    let (down, up, end, boot) = ("\x0e", "\x10", "\x05", "\x18");
+    screen.press(&down.repeat(40));
+    screen.press(&up.repeat(3));
+    screen.press(&format!("{end} init=/bin/bash{boot}"));
+    screen.wait("entered", Some("echo en''tered\n"));
+    screen.press(&format!(
+        "mount -o remount,rw / && echo root:{password} | chpasswd && sync && echo chan''ged\n"
+    ));
+    screen.wait("changed", None);
+    drop(screen);
+    let attempt = bench.grade("recover-root");
+    assert_eq!(attempt["points"], attempt["maximum"], "{attempt}");
+    // The learner enters again as always.
+    assert_eq!(
+        bench.learner(&bench.exercise("recover-root"), "hostname"),
+        "server"
+    );
+
+    let view = bench.open_exercise("repair-mounts");
+    let mut screen = Screen::open(&bench, &view);
+    screen.wait("password for maintenance", None);
+    let password = bench.app.lab(&id).unwrap().values["keys"]["key"].clone();
+    screen.press(&format!("{password}\n"));
+    screen.wait("entered", Some("echo en''tered\n"));
+    screen.press("sed -i '/archive/d' /etc/fstab && sync && echo repai''red\n");
+    screen.wait("repaired", None);
+    drop(screen);
+    let attempt = bench.grade("repair-mounts");
+    assert_eq!(attempt["points"], attempt["maximum"], "{attempt}");
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
 }
 
 /// An exam that is being done, with real machines.

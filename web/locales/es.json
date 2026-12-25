@@ -315,6 +315,7 @@
   "reason.reboot": "La máquina no ha vuelto a arrancar",
   "reason.running": "En marcha",
   "reason.script": "Comprobación",
+  "reason.password": "Contraseña",
   "reason.shell": "Intérprete de órdenes",
   "reason.target": "Destino del enlace",
   "reason.type": "Tipo",
@@ -698,5 +699,11 @@
   "console.open": "Consola de {name}. Si no aparece nada, pulsa Intro. Ctrl+] sale de ella.",
   "console.off": "{name} está apagada o arrancando. Lo que muestre aparecerá aquí. Ctrl+] sale.",
   "console.held": "La aplicación está usando esta consola. Volverá a ser tuya cuando termine.",
-  "console.busy": "Esta consola ya está abierta en otro terminal."
+  "console.busy": "Esta consola ya está abierta en otro terminal.",
+  "labs.console": "Solo tienes su consola. Abre un terminal en este equipo y ejecuta:",
+  "labs.console.copy": "Copiar la consola de {name}",
+  "labs.console.help": "Copia la consola y pégala en un terminal. Después apaga y enciende la máquina para ver cómo arranca.",
+  "labs.console.power": "Apagar y encender {name}",
+  "activity.machine-restart": "Apagar y encender una máquina de {subject}",
+  "unsupported.console": "Necesita la consola de una máquina, y solo la tienen este equipo o un servidor con máquinas virtuales."
 }

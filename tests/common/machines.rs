@@ -32,6 +32,7 @@ pub struct Inside {
     pub record: Option<Vec<[String; 2]>>,
     /// The learner cannot enter anymore.
     pub is_closed: bool,
+    pub passwords: BTreeMap<String, String>,
 }
 
 impl Inside {
@@ -43,11 +44,26 @@ impl Inside {
             self.files.insert(path.trim().into(), text.into());
             return 0;
         }
+        if let Some(entry) = command.strip_suffix(" | chpasswd") {
+            let entry = entry.trim_start_matches("echo ").trim_matches(['\'', '"']);
+            let (user, password) = entry.split_once(':').unwrap();
+            self.passwords.insert(user.into(), password.into());
+            return 0;
+        }
         let words: Vec<&str> = command.split_whitespace().collect();
         match words[..] {
+            ["systemctl", "enable", ..] if command.contains("-access") => {
+                self.is_closed = false;
+                0
+            }
             ["systemctl", "enable", "--now", service] => {
                 let name = service.trim_end_matches(".service");
                 i64::from(!self.services.insert(name.into()))
+            }
+            ["findmnt", "--verify", ..] => i64::from(self.is_broken()),
+            ["sed", "-i", .., "/etc/fstab"] => {
+                self.files.remove("/etc/fstab");
+                0
             }
             ["getent", "hosts", name] => i64::from(!self.hosts().contains(name)),
             ["groupadd", name] => i64::from(!self.groups.insert(name.into())),
@@ -72,6 +88,11 @@ impl Inside {
             ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
             _ => 0,
         }
+    }
+
+    /// Whether it waits in its start for a disk that it does not have.
+    pub fn is_broken(&self) -> bool {
+        self.files.contains_key("/etc/fstab")
     }
 
     pub fn hosts(&self) -> &str {
@@ -115,6 +136,10 @@ impl Inside {
                 Some((number, groups)) => {
                     json!({ "exists": true, "uid": number, "groups": groups })
                 }
+                None if text("name") == "root" => {
+                    let password = self.passwords.get("root").map(String::as_str);
+                    json!({ "exists": true, "password": password == Some(text("password")) })
+                }
                 None => json!({ "exists": false }),
             },
             "file" if self.files.contains_key(text("path")) => {
@@ -150,13 +175,14 @@ pub struct Made {
     pub is_mute: bool,
     pub starts: u64,
     pub inside: Inside,
-    pub points: BTreeMap<String, Inside>,
+    /// What was inside in each point, and whether it was off.
+    pub points: BTreeMap<String, (Inside, bool)>,
 }
 
 impl Made {
     fn begin(&mut self) {
         self.starts += 1;
-        self.is_mute = self.hangs > 0;
+        self.is_mute = self.hangs > 0 || self.inside.is_broken();
         self.hangs = self.hangs.saturating_sub(1);
     }
 }
@@ -170,6 +196,7 @@ pub struct State {
     /// How many of the next new machines do not answer in their first start.
     pub mute: u64,
     pub without_internet: bool,
+    pub without_console: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// They are containers, and not whole computers.
@@ -223,6 +250,14 @@ impl Fake {
     /// Something that the learner does in the only machine.
     pub fn learner(&self, command: &str) {
         self.learner_in("", command);
+    }
+
+    /// Something that the learner does in the console of the only machine, wherever its start is.
+    pub fn at_console(&self, command: &str) {
+        let mut state = self.state();
+        let machine = state.machine("");
+        assert_eq!(machine.power, Power::On);
+        assert_eq!(machine.inside.run(command), 0, "{command}");
     }
 
     pub fn learner_in(&self, machine: &str, command: &str) {
@@ -406,7 +441,9 @@ impl Provider for Fake {
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
             self.change(machine, |made| {
-                made.points.insert(point.into(), made.inside.clone());
+                let is_off = made.power == Power::Off;
+                made.points
+                    .insert(point.into(), (made.inside.clone(), is_off));
             })?;
         }
         Ok(())
@@ -415,8 +452,9 @@ impl Provider for Fake {
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
             self.change(machine, |made| {
-                made.inside = made.points[point].clone();
-                made.power = Power::Saved;
+                let (inside, is_off) = made.points[point].clone();
+                made.inside = inside;
+                made.power = if is_off { Power::Off } else { Power::Saved };
             })?;
         }
         Ok(())
@@ -456,6 +494,10 @@ impl Provider for Fake {
 
     fn first_start(&self) -> Option<Duration> {
         Some(Duration::from_secs(2))
+    }
+
+    fn has_console(&self) -> bool {
+        !self.state().without_console
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
@@ -584,6 +626,7 @@ pub struct Bench {
 }
 
 pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
+pub const START: &str = "broken-start";
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 
 /// With that of a single server.
@@ -596,7 +639,9 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    catalog.publish(IMAGE, "https://cloud.debian.org", "https://127.0.0.1:1");
+    for image in [IMAGE, "certifications/broken-start/images/debian.toml"] {
+        catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
+    }
     for (file, from, to) in changes {
         catalog.publish(file, from, to);
     }

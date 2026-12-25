@@ -186,7 +186,7 @@ fn enter_console() -> Option<ExitCode> {
     Some(match entered {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{}", platform::labs::console::said(&error));
             ExitCode::FAILURE
         }
     })

@@ -568,7 +568,7 @@ impl Attempt {
                     "title": exercise["title"],
                     "introduction": html(&exercise["introduction"]),
                     "statement": html(&exercise["statement"]),
-                    "reboot": exercise["reboot"] == true || self.content["reboot"] == true,
+                    "reboot": crate::exercise::restarts(exercise) || self.content["reboot"] == true,
                     "grading": exercise["grading"],
                     "tool-limits": exercise["tool-limits"],
                     "objectives": objectives_view(exercise, &Value::Null),

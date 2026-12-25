@@ -315,6 +315,7 @@
   "reason.reboot": "The machine did not start again",
   "reason.running": "Running",
   "reason.script": "Check",
+  "reason.password": "Password",
   "reason.shell": "Shell",
   "reason.target": "Target of the link",
   "reason.type": "Type",
@@ -698,5 +699,11 @@
   "console.open": "Console of {name}. If nothing appears, press Enter. Ctrl+] leaves it.",
   "console.off": "{name} is off or starting. What it shows will appear here. Ctrl+] leaves.",
   "console.held": "The application is using this console. It will be yours again when it ends.",
-  "console.busy": "This console is already open in another terminal."
+  "console.busy": "This console is already open in another terminal.",
+  "labs.console": "There is only its console. Open a terminal on this computer and run:",
+  "labs.console.copy": "Copy the console of {name}",
+  "labs.console.help": "Copy the console and paste it in a terminal. Then turn the machine off and on to see how it starts.",
+  "labs.console.power": "Turn {name} off and on",
+  "activity.machine-restart": "Turn off and on a machine of {subject}",
+  "unsupported.console": "It needs the console of a machine, and only this computer or a server with virtual machines has it."
 }
