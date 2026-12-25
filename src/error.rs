@@ -79,6 +79,7 @@ codes! {
     CloudBusy "cloud-busy" 409
     OldAnswer "old-answer" 409
     FreeLimit "free-limit" 409
+    NoQuota "no-quota" 409
     CostNotAccepted "cost-not-accepted" 409
     UnclearResources "unclear-resources" 409
     MissingResource "missing-resource" 409
