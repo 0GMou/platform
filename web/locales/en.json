@@ -631,6 +631,7 @@
   "error.no-proxmox": "There is no Proxmox VE 9 or later at that address.",
   "error.no-proxmox-access": "The server does not accept the token or the secret.",
   "error.no-proxmox-permission": "The key lacks a permission on the server. Paste the script in its shell again.",
+  "error.proxmox-lock": "The server has left a machine locked. Run in its shell the command of the technical detail, and try again.",
   "error.cloud": "The cloud has not been able to do the operation.",
   "error.cloud-limit": "Your account does not admit more machines or addresses in this region. Ask Amazon to raise the limit or delete others.",
   "error.no-cloud-access": "The cloud does not accept the key.",

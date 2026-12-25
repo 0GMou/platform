@@ -631,6 +631,7 @@
   "error.no-proxmox": "En esa dirección no hay un Proxmox VE 9 o posterior.",
   "error.no-proxmox-access": "El servidor no acepta el token o el secreto.",
   "error.no-proxmox-permission": "A la clave le falta un permiso en el servidor. Pega de nuevo el script en su consola.",
+  "error.proxmox-lock": "El servidor ha dejado una máquina bloqueada. Ejecuta en su consola la orden del detalle técnico y prueba otra vez.",
   "error.cloud": "La nube no ha podido hacer la operación.",
   "error.cloud-limit": "Tu cuenta no admite más máquinas o direcciones en esta región. Pide a Amazon que suba el límite o borra otras.",
   "error.no-cloud-access": "La nube no acepta la clave.",

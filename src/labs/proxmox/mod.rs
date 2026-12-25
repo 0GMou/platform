@@ -51,6 +51,8 @@ const TO_DISK: server::Fields = &[("todisk", "1")];
 const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
 /// How long the server can fail to list its machines because one of them has just gone.
 const LIST_LIMIT: Duration = Duration::from_secs(10);
+/// How long the system of a machine can take to turn it off.
+const STOP_LIMIT: Duration = Duration::from_secs(60);
 
 pub struct Proxmox {
     root: PathBuf,
@@ -72,6 +74,9 @@ struct Machine {
     power: Power,
     /// Its memory was kept while it was frozen, and the server cannot make it go on from there.
     is_stuck: bool,
+    /// The server gave up while it made it go on. It works, but the server does not let anything be
+    /// done with it, not even turning it off.
+    is_locked: bool,
     memory_mib: u64,
     used_mib: u64,
 }
@@ -79,6 +84,12 @@ struct Machine {
 impl Machine {
     fn path(&self, rest: &str) -> String {
         format!("qemu/{}/{rest}", self.number)
+    }
+
+    /// Only whoever has the server can take the lock away.
+    fn lock_error(&self) -> Error {
+        let detail = format!("{}: qm unlock {}", self.name, self.number);
+        Error::new(Code::ProxmoxLock, detail)
     }
 }
 
@@ -215,6 +226,7 @@ impl Proxmox {
             name: facts["name"].as_str().unwrap_or_default().to_string(),
             power: power(facts),
             is_stuck: facts["qmpstatus"] == "finish-migrate",
+            is_locked: facts["status"] == "running" && facts["lock"] == "suspended",
             memory_mib: match number(&facts["balloon_min"]) {
                 0 => number(&facts["maxmem"]) / MIB,
                 own => own / MIB,
@@ -239,6 +251,9 @@ impl Proxmox {
         if Self::settle(server, &numbers)? {
             // How they were could have changed.
             return Self::find_all(server, names);
+        }
+        if let Some(locked) = found.iter().find(|machine| machine.is_locked) {
+            return Err(locked.lock_error());
         }
         // The application could have ended while it kept a point of several machines.
         let stuck = found.iter().filter(|machine| machine.is_stuck);
@@ -413,6 +428,34 @@ impl Proxmox {
         Ok(used)
     }
 
+    /// The first number that nothing has.
+    fn next_number(server: &Server) -> Result<String> {
+        Ok(match server.get("/cluster/nextid")? {
+            Value::String(number) => number,
+            number => number.to_string(),
+        })
+    }
+
+    /// Turns off a machine that the server does not let turn off: its own system does it.
+    fn ask_to_stop(server: &Server, machine: &Machine) -> Result<()> {
+        let start = Instant::now();
+        let _ = server.ask("POST", &machine.path("agent/shutdown"), &[]);
+        loop {
+            let now = Self::machines(server, &machine.name)?;
+            if !now
+                .iter()
+                .any(|now| now.number == machine.number && now.is_locked)
+            {
+                server.note_off();
+                return Ok(());
+            }
+            if start.elapsed() > STOP_LIMIT {
+                return Err(machine.lock_error());
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
     /// Makes a machine with a number that nothing else has.
     fn make(&self, server: &Server, record: &Path, fields: server::Fields) -> Result<u64> {
         let _turn = self
@@ -421,11 +464,7 @@ impl Proxmox {
             .unwrap_or_else(|broken| broken.into_inner());
         let mut tries = 0;
         loop {
-            let number = server.get("/cluster/nextid")?;
-            let number = match &number {
-                Value::String(number) => number.clone(),
-                number => number.to_string(),
-            };
+            let number = Self::next_number(server)?;
             // Written before it exists, there is always a way to find it.
             fs::write(record, &number)?;
             let own = [&[("vmid", number.as_str())], fields].concat();
@@ -434,6 +473,11 @@ impl Proxmox {
                 Ok(()) => return Ok(number.parse().unwrap_or(0)),
                 // Someone else has taken it in the meantime.
                 Err(error) if error.detail.contains("already exists") && tries < 10 => {}
+                // The key has no permission over a machine that is not of the labs yet.
+                Err(error)
+                    if error.code == Code::NoProxmoxPermission
+                        && tries < 10
+                        && Self::next_number(server)? != number => {}
                 Err(error) => return Err(error),
             }
         }
@@ -815,8 +859,12 @@ impl Provider for Proxmox {
             if found.name != machine {
                 continue;
             }
-            Self::settle(&server, &[found.number])?;
-            if matches!(found.power, Power::On | Power::Moving) {
+            if Self::settle(&server, &[found.number])? {
+                return self.remove_machine(machine, folder);
+            }
+            if found.is_locked {
+                Self::ask_to_stop(&server, &found)?;
+            } else if matches!(found.power, Power::On | Power::Moving) {
                 let _ = server.run("POST", &found.path(STOP), &[]);
             }
             let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];

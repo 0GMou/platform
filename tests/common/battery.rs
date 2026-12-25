@@ -664,76 +664,80 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
 fn a_complete_lab_survives_a_forced_close() {
     let _turn = with_others();
     let operations = ["again", "point", "stop", "delete", "restore"];
-    thread::scope(|scope| {
-        for name in operations {
-            scope.spawn(move || {
-                let folder = other_folder(&format!("complete-{name}"));
-                let (bench, exercise) = target(&folder, true);
-                drop(bench);
-                let exercise = &exercise;
-                for wait in [100, 700, 1500] {
-                    let mut program = Program::start(&folder, exercise);
-                    program.wait();
-                    if program.view()["attempt"].is_null() {
-                        program.open_exercise();
+    // Each one has several machines, and all of them start at the same time.
+    let together = thread::available_parallelism().map_or(1, |all| all.get() / 2);
+    for group in operations.chunks(together.max(1)) {
+        thread::scope(|scope| {
+            for &name in group {
+                scope.spawn(move || {
+                    let folder = other_folder(&format!("complete-{name}"));
+                    let (bench, exercise) = target(&folder, true);
+                    drop(bench);
+                    let exercise = &exercise;
+                    for wait in [100, 700, 1500] {
+                        let mut program = Program::start(&folder, exercise);
                         program.wait();
-                    }
-                    let view = program.view();
-                    let lab = view["lab"]["id"].as_str();
-                    let lab = lab.unwrap_or_else(|| panic!("{name}: {}", view["problem"]));
-                    let lab = format!("labs/{lab}");
-                    let mut point = String::new();
-                    if name == "restore" {
-                        program.send("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
-                        program.wait();
-                        let points = program.view()["lab"]["points"].clone();
-                        point = points[0]["id"].as_str().unwrap().to_string();
-                    }
-                    let (method, path, body) = match name {
-                        "again" => ("POST", program.exercise.clone(), OPEN),
-                        "point" => ("POST", format!("{lab}/points"), r#"{"title":"One"}"#),
-                        "restore" => ("POST", format!("{lab}/points/{point}"), "{}"),
-                        "stop" => ("POST", format!("{lab}/power"), r#"{"power":"off"}"#),
-                        _ => ("DELETE", lab, "{}"),
-                    };
-                    program.send(method, &path, body);
-                    thread::sleep(Duration::from_millis(wait));
-                    let stage = program.view()["stage"]["name"].clone();
-                    program.kill(false);
+                        if program.view()["attempt"].is_null() {
+                            program.open_exercise();
+                            program.wait();
+                        }
+                        let view = program.view();
+                        let lab = view["lab"]["id"].as_str();
+                        let lab = lab.unwrap_or_else(|| panic!("{name}: {}", view["problem"]));
+                        let lab = format!("labs/{lab}");
+                        let mut point = String::new();
+                        if name == "restore" {
+                            program.send("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
+                            program.wait();
+                            let points = program.view()["lab"]["points"].clone();
+                            point = points[0]["id"].as_str().unwrap().to_string();
+                        }
+                        let (method, path, body) = match name {
+                            "again" => ("POST", program.exercise.clone(), OPEN),
+                            "point" => ("POST", format!("{lab}/points"), r#"{"title":"One"}"#),
+                            "restore" => ("POST", format!("{lab}/points/{point}"), "{}"),
+                            "stop" => ("POST", format!("{lab}/power"), r#"{"power":"off"}"#),
+                            _ => ("DELETE", lab, "{}"),
+                        };
+                        program.send(method, &path, body);
+                        thread::sleep(Duration::from_millis(wait));
+                        let stage = program.view()["stage"]["name"].clone();
+                        program.kill(false);
 
-                    let program = Program::start(&folder, exercise);
-                    program.wait();
-                    let view = program.view();
-                    println!(
-                        "{wait:6} ms, {name} during {stage}: lab {}",
-                        !view["lab"].is_null()
-                    );
-                    if name == "delete" {
-                        assert_eq!(view["lab"], Value::Null);
-                        assert_eq!(files_left(&folder), 0);
-                        assert_eq!(computer::states(&folder), "");
-                    } else {
-                        // It can be graded as it is, unless it was between two attempts.
-                        let id = view["lab"]["id"].as_str().unwrap();
-                        if !view["attempt"].is_null() {
-                            program.ask("POST", &format!("labs/{id}/grade"));
+                        let program = Program::start(&folder, exercise);
+                        program.wait();
+                        let view = program.view();
+                        println!(
+                            "{wait:6} ms, {name} during {stage}: lab {}",
+                            !view["lab"].is_null()
+                        );
+                        if name == "delete" {
+                            assert_eq!(view["lab"], Value::Null);
+                            assert_eq!(files_left(&folder), 0);
+                            assert_eq!(computer::states(&folder), "");
+                        } else {
+                            // It can be graded as it is, unless it was between two attempts.
+                            let id = view["lab"]["id"].as_str().unwrap();
+                            if !view["attempt"].is_null() {
+                                program.ask("POST", &format!("labs/{id}/grade"));
+                                program.wait();
+                                let view = program.view();
+                                assert!(view["problem"].is_null(), "{}", view["problem"]);
+                                assert_eq!(view["attempt"]["points"], 0.0);
+                            }
+                            program.open_exercise();
                             program.wait();
                             let view = program.view();
                             assert!(view["problem"].is_null(), "{}", view["problem"]);
-                            assert_eq!(view["attempt"]["points"], 0.0);
                         }
-                        program.open_exercise();
-                        program.wait();
-                        let view = program.view();
-                        assert!(view["problem"].is_null(), "{}", view["problem"]);
+                        program.close();
                     }
-                    program.close();
-                }
-                Bench::open(&folder).delete_labs();
-                assert_nothing_left(&folder);
-            });
-        }
-    });
+                    Bench::open(&folder).delete_labs();
+                    assert_nothing_left(&folder);
+                });
+            }
+        });
+    }
 }
 
 /// A lab with three machines and two networks, in its first exercise.
@@ -1070,6 +1074,8 @@ impl Exam {
         let store = &self.bench.app.store;
         while exam::clock(store, self.id).unwrap().is_some() {
             thread::sleep(Duration::from_millis(200));
+            let view = self.bench.app.exam_attempt(self.id).unwrap();
+            assert!(view["problem"].is_null(), "{}", view["problem"]);
             assert!(self.bench.start.elapsed() < Duration::from_secs(1800));
         }
         self.bench.wait();

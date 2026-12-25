@@ -66,6 +66,7 @@ codes! {
     NoProxmox "no-proxmox" 409
     NoProxmoxAccess "no-proxmox-access" 409
     NoProxmoxPermission "no-proxmox-permission" 409
+    ProxmoxLock "proxmox-lock" 409
     Cloud "cloud" 502
     CloudLimit "cloud-limit" 409
     CostNotAccepted "cost-not-accepted" 409
