@@ -302,7 +302,7 @@ impl Fake {
 }
 
 impl Account for Fake {
-    fn open(&self, _: &str, _: &[String]) -> Result<()> {
+    fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
         self.space(|space| space.is_open = true)
     }
 

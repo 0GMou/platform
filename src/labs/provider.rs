@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::account::Name;
 use super::disk::Format;
 use crate::error::{Code, Error, Result};
 
@@ -66,8 +67,9 @@ pub struct Entry {
 /// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
 /// everything that the application makes for a lab.
 pub trait Account {
-    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted.
-    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()>;
+    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted, or
+    /// if one of `others`, which are not of the lab, would lend its permissions to whoever has the key.
+    fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()>;
     fn enter(&self, prefix: &str) -> Result<Entry>;
     /// Takes away everything from the key, without deleting it.
     fn seal(&self, prefix: &str) -> Result<()>;

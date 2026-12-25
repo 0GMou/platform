@@ -171,11 +171,23 @@ impl App {
         let Some(space) = self.space(lab)? else {
             return Ok(());
         };
-        if space.is_sealed {
+        let was_sealed = space.is_sealed;
+        if was_sealed {
             // What the learner has made meanwhile is not of the lab.
             self.look_at_space(lab, |space| space.is_sealed = false)?;
         }
-        self.account(lab)?.open(&lab.prefix(), &space.kinds)
+        let space = self.space(lab)?.unwrap_or_default();
+        let others: Vec<_> = space.others.iter().chain(&space.unclear).collect();
+        let opened = self
+            .account(lab)?
+            .open(&lab.prefix(), &space.kinds, &others);
+        if let Err(error) = &opened
+            && (was_sealed || error.code == Code::RolesInAccount)
+        {
+            // What the learner makes from here on is not of the lab.
+            let _ = self.seal_space(lab);
+        }
+        opened
     }
 
     /// Nothing else can be made with the key of the lab, and everything that it made is written down.

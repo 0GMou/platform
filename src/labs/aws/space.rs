@@ -2,7 +2,7 @@
 //! that only knows how to make those of the lab, and the application finds them, looks at them and
 //! deletes them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use super::{Amazon, KINDS, NAME, NETWORK};
 use crate::aws::{Aws, IDENTITIES, Key, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
 use crate::client::{self, Trust, encode};
 use crate::error::{Code, Error, Result};
-use crate::labs::account::{gives_keys, manages_keys};
+use crate::labs::account::{Name, gives_keys, manages_keys};
 use crate::labs::lab::mark;
 use crate::labs::provider::{Account, Entry, Resource};
 use crate::system::keys::Secret;
@@ -87,24 +87,51 @@ fn made_here(cloud: &Aws) -> Result<BTreeSet<String>> {
     Ok(found)
 }
 
-/// What has to be done to manage some kinds of things, by what the cloud says about each one.
-fn permissions(cloud: &Aws, kinds: &[String]) -> Result<BTreeSet<String>> {
+/// What the cloud says about some kinds of things.
+struct Needs {
+    /// What has to be done to manage them.
+    permissions: BTreeSet<String>,
+    /// The properties of each kind in which there can be a role.
+    roles: BTreeMap<String, Vec<String>>,
+}
+
+/// Those in which something has the role that it works with.
+fn roles(schema: &Value) -> Vec<String> {
+    let names = schema["properties"].as_object().into_iter().flatten();
+    names
+        .map(|(name, _)| name.clone())
+        .filter(|name| name.contains("Role") || name.contains("InstanceProfile"))
+        .collect()
+}
+
+fn needs(cloud: &Aws, kinds: &[String]) -> Result<Needs> {
     let mut all = BTreeSet::new();
+    let mut with_role = BTreeMap::new();
     if let Some(kind) = kinds.iter().find(|kind| manages_keys(kind)) {
         return Err(Error::new(Code::NotSupported, kind));
     }
     for kind in kinds {
         let fields = [("Type", "RESOURCE"), ("TypeName", kind.as_str())];
         let found = cloud.ask(TYPES, "DescribeType", &fields)?;
-        let handlers = &inside(&found["DescribeTypeResult"]["Schema"])["handlers"];
+        let schema = inside(&found["DescribeTypeResult"]["Schema"]);
+        let handlers = &schema["handlers"];
         let needs_parent = !handlers["list"]["handlerSchema"]["required"].is_null();
         // Nobody could delete it.
         if handlers["list"].is_null() || handlers["delete"].is_null() || needs_parent {
             return Err(Error::new(Code::NotSupported, kind));
         }
-        for handler in handlers.as_object().into_iter().flatten() {
-            all.extend(strings(&handler.1["permissions"]).map(str::to_string));
+        let handlers = handlers.as_object().into_iter().flatten();
+        let asked = handlers.flat_map(|(_, handler)| strings(&handler["permissions"]));
+        let asked: Vec<_> = asked.map(str::to_string).collect();
+        if asked.iter().any(|permission| permission == "iam:PassRole") {
+            let roles = roles(&schema);
+            // The key of a lab cannot give a role to anything, so nobody could make it.
+            if strings(&schema["required"]).any(|name| roles.iter().any(|role| role == name)) {
+                return Err(Error::new(Code::NotSupported, kind));
+            }
+            with_role.insert(kind.clone(), roles);
         }
+        all.extend(asked);
     }
     // With these, the key of the lab could give itself all the others.
     let is_own = |permission: &String| {
@@ -112,7 +139,19 @@ fn permissions(cloud: &Aws, kinds: &[String]) -> Result<BTreeSet<String>> {
         service != "*" && !gives_keys(service)
     };
     all.retain(is_own);
-    Ok(all)
+    Ok(Needs {
+        permissions: all,
+        roles: with_role,
+    })
+}
+
+/// All the properties of something, if it still exists. The list does not say everything about each one.
+fn whole(cloud: &Aws, kind: &str, id: &str) -> Result<Option<Value>> {
+    let asked = json!({ "TypeName": kind, "Identifier": id });
+    match cloud.tell(RESOURCES, "GetResource", &asked) {
+        Err(error) if is_missing(&error) => Ok(None),
+        answer => Ok(Some(inside(&answer?["ResourceDescription"]["Properties"]))),
+    }
 }
 
 /// Changes only in the region of the labs, and looking at whatever the console needs to show it.
@@ -222,8 +261,24 @@ impl Amazon {
 }
 
 impl Account for Amazon {
-    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()> {
+    fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()> {
         let cloud = self.cloud()?;
+        let needs = needs(&cloud, kinds)?;
+        // Changing what one of these runs is acting with the permissions of its role.
+        let mut lend = Vec::new();
+        for (kind, id) in others {
+            let Some(roles) = needs.roles.get(kind).filter(|roles| !roles.is_empty()) else {
+                continue;
+            };
+            let known = whole(&cloud, kind, id)?.unwrap_or_default();
+            let has_role = |role: &String| !known[role].is_null() && known[role] != "";
+            if roles.iter().any(has_role) {
+                lend.push(format!("{kind} {id}"));
+            }
+        }
+        if !lend.is_empty() {
+            return Err(Error::new(Code::RolesInAccount, lend.join(", ")));
+        }
         let settings = self.connections.settings(NAME).unwrap_or_default();
         let account = settings["account"].as_str().unwrap_or_default();
         let name = role(prefix);
@@ -232,7 +287,7 @@ impl Account for Amazon {
             "Action": "sts:AssumeRole",
             "Principal": { "AWS": format!("arn:aws:iam::{account}:root") },
         }] });
-        let policy = policy(&permissions(&cloud, kinds)?, &cloud.region);
+        let policy = policy(&needs.permissions, &cloud.region);
         let fields = [
             ("RoleName", name.as_str()),
             ("AssumeRolePolicyDocument", &trust.to_string()),
@@ -334,14 +389,11 @@ impl Account for Amazon {
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {
         let cloud = self.cloud()?;
         for known in resources.iter().filter(|known| known.kind == kind) {
-            let asked = json!({ "TypeName": kind, "Identifier": known.id });
-            let answer = match cloud.tell(RESOURCES, "GetResource", &asked) {
-                Err(error) if is_missing(&error) => continue,
-                answer => answer?,
+            let Some(properties) = whole(&cloud, kind, &known.id)? else {
+                continue;
             };
-            // The list does not say everything about each one.
             let whole = Resource {
-                properties: inside(&answer["ResourceDescription"]["Properties"]),
+                properties,
                 ..known.clone()
             };
             if has_name(&whole, name) {
