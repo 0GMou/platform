@@ -10,7 +10,7 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::{Guest, START_LIMIT};
-use super::kept::{self, Kept};
+use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
 use super::{Work, given, images, keys, room, seed, unattended};
@@ -111,7 +111,7 @@ impl App {
             .collect();
 
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
-        let kept = kept::id(&content.key, declared, &images, provider, &version)?;
+        let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(declared);
         let missing = images.values().filter(|_| kept.is_none());
@@ -357,11 +357,12 @@ impl App {
             self.set_ground(lab, work)?;
         }
         if kept.is_none() {
-            self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
             let images = lab.content["images"].as_object();
             let images = images.cloned().unwrap_or_default();
             let declared = &lab.content["lab"];
-            let id = kept::id(&content.key, declared, &images, provider, &version)?;
+            // Before the steps: the learner can change meanwhile what they are given.
+            let id = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
+            self.run_steps(lab, &declared["prepare"], None, work)?;
             if let (Some(id), Some(keys)) = (id, &keys) {
                 self.keep_lab(lab, &id, &keys.learner, work)?;
                 work.stage("prepare");

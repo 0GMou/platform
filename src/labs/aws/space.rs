@@ -13,7 +13,7 @@ use super::{Amazon, KINDS, NAME, NETWORK};
 use crate::aws::{Aws, IDENTITIES, Key, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
 use crate::client::{self, Trust, encode};
 use crate::error::{Code, Error, Result};
-use crate::labs::account::manages_keys;
+use crate::labs::account::{gives_keys, manages_keys};
 use crate::labs::lab::mark;
 use crate::labs::provider::{Account, Entry, Resource};
 use crate::system::keys::Secret;
@@ -109,11 +109,9 @@ fn permissions(cloud: &Aws, kinds: &[String]) -> Result<BTreeSet<String>> {
     // With these, the key of the lab could give itself all the others.
     let is_own = |permission: &String| {
         let service = permission.split(':').next().unwrap_or_default();
-        !["iam", "sts", "organizations", "*"].contains(&service)
+        service != "*" && !gives_keys(service)
     };
     all.retain(is_own);
-    // The way in which the application makes what the certification prepares.
-    all.insert("cloudformation:CreateResource".into());
     Ok(all)
 }
 
@@ -124,9 +122,15 @@ fn policy(permissions: &BTreeSet<String>, region: &str) -> Value {
     let looks = services.iter().flat_map(|service| {
         ["Describe*", "Get*", "List*"].map(|action| format!("{service}:{action}"))
     });
+    // The way in which the application makes what the certification prepares.
+    let makes = [
+        "cloudformation:CreateResource",
+        "cloudformation:GetResourceRequestStatus",
+    ];
+    let changes = permissions.iter().map(String::as_str).chain(makes);
     json!({ "Version": "2012-10-17", "Statement": [
         { "Effect": "Allow", "Action": looks.collect::<Vec<_>>(), "Resource": "*" },
-        { "Effect": "Allow", "Action": permissions, "Resource": "*",
+        { "Effect": "Allow", "Action": changes.collect::<Vec<_>>(), "Resource": "*",
           "Condition": { "StringEquals": { "aws:RequestedRegion": region } } },
     ] })
 }
@@ -429,7 +433,8 @@ mod tests {
         let policy = policy(&permissions, "eu-west-1");
         let [looks, changes] = [0, 1].map(|index| &policy["Statement"][index]);
         assert_eq!(strings(&looks["Action"]).count(), 6);
-        assert_eq!(strings(&changes["Action"]).count(), 3);
+        // The three, and the two with which the application makes something.
+        assert_eq!(strings(&changes["Action"]).count(), 5);
         let region = &changes["Condition"]["StringEquals"]["aws:RequestedRegion"];
         assert_eq!(region, "eu-west-1");
     }

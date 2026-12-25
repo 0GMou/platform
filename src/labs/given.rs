@@ -1,23 +1,28 @@
 //! What only the learner has and a lab needs, such as the key of a subscription. It is in the key store
 //! of the system, and only the steps of the labs that ask for it receive it.
 
+use std::time::{Duration, Instant};
+
 use regex::Regex;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::Work;
-use super::guest::Guest;
+use super::guest::{Guest, STEP_LIMIT};
 use super::lab::{self, Lab};
 use crate::app::App;
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
+use crate::paths::unique;
 use crate::system::keys::Secret;
 use crate::{library, markdown};
 
 /// Of each value, in bytes. The store of Windows does not admit much more.
 const LENGTH_LIMIT: usize = 1024;
 /// Time that a machine has to answer before it is deleted. The learner can have broken it.
-const RELEASE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+const ANSWER_LIMIT: Duration = Duration::from_secs(120);
+/// Time that all that is done before deleting a lab can take. Nobody can cancel it.
+const RELEASE_LIMIT: Duration = Duration::from_secs(600);
 
 /// A value for the steps of a lab.
 pub struct Given {
@@ -41,6 +46,13 @@ pub fn mark(connections: &Connections, certification: &str, resolved: &mut Value
         let is_given = connections.settings(&name(certification, id)).is_some();
         datum["given"] = json!(is_given);
     }
+}
+
+/// Changes each time that the learner gives something that a lab asks for, and says nothing of it.
+pub fn turns(connections: &Connections, certification: &str, lab: &Value) -> String {
+    let settings =
+        strings(&lab["learner-data"]).map(|id| connections.settings(&name(certification, id)));
+    json!(settings.collect::<Vec<_>>()).to_string()
 }
 
 /// What a lab asks for, as the certification declares it.
@@ -97,8 +109,10 @@ impl App {
             // What was written is not repeated.
             return Err(Error::new(Code::InvalidData, id));
         }
+        let settings = json!({ "turn": unique() });
         self.connections
-            .save(&name(key, id), json!({}), &Secret::new(value))?;
+            .save(&name(key, id), settings, &Secret::new(value))?;
+        self.remove_kept_with(key, Some(id))?;
         self.events.changed("labs");
         Ok(())
     }
@@ -114,6 +128,7 @@ impl App {
         }) {
             return Err(Error::new(Code::LabsExist, id));
         }
+        self.remove_kept_with(key, Some(id))?;
         self.connections.remove(&name(key, id))?;
         self.events.changed("labs");
         Ok(())
@@ -121,6 +136,7 @@ impl App {
 
     /// With a certification, what it asked for goes away.
     pub(crate) fn forget_all_data(&self, key: &str) -> Result<()> {
+        self.remove_kept_with(key, None)?;
         let names = self.connections.names().into_iter();
         for name in names.filter(|name| name.starts_with(&start_of(key))) {
             self.connections.remove(&name)?;
@@ -160,6 +176,14 @@ impl App {
         // The learner can have cancelled the creation, and this has to be done in any case.
         let apart = Work { place: "", ..*work };
         let work = &apart;
+        let start = Instant::now();
+        let left = || {
+            let left = RELEASE_LIMIT.saturating_sub(start.elapsed());
+            match left.as_secs() {
+                0 => Err(Error::new(Code::NoAnswer, "release")),
+                _ => Ok(left),
+            }
+        };
         if lab.offline {
             self.turn_off(&lab, work)?;
             lab.offline = false;
@@ -171,12 +195,18 @@ impl App {
         for machine in &lab.machines {
             if list(steps).iter().any(|step| step["machine"] == machine.id) {
                 let guest = Guest::new(provider, &lab, machine, &folder);
-                guest.wait_for(work, None, RELEASE_LIMIT)?;
+                guest.wait_for(work, None, ANSWER_LIMIT.min(left()?))?;
                 if machine.internet.is_some() {
                     guest.wait_internet()?;
                 }
             }
         }
-        self.run_steps(&lab, steps, None, work)
+        for step in list(steps) {
+            let mut step = step.clone();
+            let own = step["timeout-seconds"].as_u64().unwrap_or(STEP_LIMIT);
+            step["timeout-seconds"] = json!(own.min(left()?.as_secs()));
+            self.run_steps(&lab, &json!([step]), None, work)?;
+        }
+        Ok(())
     }
 }
