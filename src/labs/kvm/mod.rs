@@ -52,8 +52,25 @@ fn failed(what: &str, detail: impl std::fmt::Display) -> Error {
     Error::new(Code::Hypervisor, format!("{what}: {detail}"))
 }
 
-/// Runs a program and returns what it says.
+/// Does something with disks that a machine that has just ended can still have for an instant.
+fn once_free<T>(mut work: impl FnMut() -> Result<T>) -> Result<T> {
+    let start = Instant::now();
+    loop {
+        match work() {
+            Err(error) if error.detail.contains(" lock") && start.elapsed() < PATIENCE => {
+                thread::sleep(PAUSE);
+            }
+            done => return done,
+        }
+    }
+}
+
 fn run(program: &str, arguments: &[&str]) -> Result<String> {
+    once_free(|| run_now(program, arguments))
+}
+
+/// Runs a program and returns what it says.
+fn run_now(program: &str, arguments: &[&str]) -> Result<String> {
     let mut command = Command::new(program);
     let command = command.args(arguments).stdin(Stdio::null());
     let output = command.output().map_err(|error| failed(program, error))?;
@@ -190,7 +207,7 @@ impl Kvm {
 
     /// The same, in the moment in which it has to go on.
     fn launch_saved(&self, folder: &Path, machine: &Machine) -> Result<Control> {
-        let mut control = self.launch(folder, machine)?;
+        let mut control = once_free(|| self.launch(folder, machine))?;
         if let Some(moment) = &machine.resume
             && let Err(error) = control.work("snapshot-load", machine.moment(moment))
         {
