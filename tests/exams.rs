@@ -152,6 +152,7 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
         app.delete_lab(&lab),
         app.save_point(&lab, "mine"),
         app.remove(&bench.key),
+        app.open_exercise(&bench.key, "create-user", "es", None),
         app.open_exam(&bench.key, "accounts", "es", None).map(drop),
     ] {
         assert_eq!(refused.unwrap_err().code, Code::ExamOpen);
@@ -513,7 +514,7 @@ fn a_page_can_do_a_whole_exam() {
         session: "secret".into(),
         heartbeat: HEARTBEAT,
     };
-    let ask = |method: &str, path: &str, body: Value| -> Value {
+    let try_to = |method: &str, path: &str, body: Value| -> (u16, Value) {
         let headers = [
             ("host", "127.0.0.1:1"),
             ("origin", "http://127.0.0.1:1"),
@@ -531,10 +532,19 @@ fn a_page_can_do_a_whole_exam() {
         let Body::Whole(content) = response.body else {
             panic!("{path}");
         };
-        let answer = serde_json::from_slice(&content).unwrap();
-        assert_eq!(response.status, 200, "{path}: {answer}");
+        (response.status, serde_json::from_slice(&content).unwrap())
+    };
+    let ask = |method: &str, path: &str, body: Value| -> Value {
+        let (status, answer) = try_to(method, path, body);
+        assert_eq!(status, 200, "{path}: {answer}");
         answer
     };
+    let set = bench.app.certification(&bench.key, "es").unwrap()["blocks"][0]["sets"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let set = format!("api/certifications/{}/sets/{set}", bench.key);
+    let practice = format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
     let exam = format!("api/certifications/{}/exams/general", bench.key);
     assert!(ask("GET", "api/exam", json!({})).is_null());
     assert!(ask("GET", &exam, json!({}))["needs"].is_null());
@@ -551,6 +561,15 @@ fn a_page_can_do_a_whole_exam() {
         (&summary["id"], &summary["deadline"]),
         (&id, &started["deadline"])
     );
+    // The tests of the same certification could give away the answers.
+    for path in [
+        set.clone(),
+        format!("{practice}/finish"),
+        format!("{practice}/repeat"),
+    ] {
+        let (_, answer) = try_to("POST", &path, json!({}));
+        assert_eq!(answer["error"], "exam-open", "{path}: {answer}");
+    }
     let moved = ask(
         "POST",
         &format!("{attempt}/visit"),

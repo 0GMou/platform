@@ -59,7 +59,6 @@ const SHAPES = {
   settings: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4",
   language: `${CIRCLE}M3 12h18M12 3c-6 6-6 12 0 18M12 3c6 6 6 12 0 18`,
   bars: "M4 6h16M4 12h16M4 18h16",
-  fold: "M15 6l-6 6 6 6",
   next: "M4 12h15M13 6l6 6-6 6",
   go: "M9 6l6 6-6 6",
   light: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2v2M12 20v2M5 5l1.4 1.4M17.6 17.6L19 19M2 12h2M20 12h2M5 19l1.4-1.4M17.6 6.4L19 5",
@@ -102,6 +101,20 @@ export function tag(text, tone = "", image = LAMPS[tone]) {
 export function lamp(tone, meaning) {
   const properties = meaning && { role: "img", "aria-label": meaning, title: meaning };
   return h("span", { class: `lamp ${tone}`, ...properties }, icon(LAMPS[tone] ?? "pending"));
+}
+
+// The picture of a certification, always whole. What it leaves around takes the color of its corner.
+export function picture(address) {
+  const image = h("img", { class: "picture", src: address, alt: "" });
+  image.addEventListener("load", () => {
+    if (!image.naturalWidth) return;
+    const [width, height] = [16, 9];
+    const canvas = h("canvas", { width, height }).getContext("2d");
+    canvas.drawImage(image, 0, 0, width, height);
+    const [red, green, blue, alpha] = canvas.getImageData(0, 0, 1, 1).data;
+    if (alpha === 255) image.style.background = `rgb(${red} ${green} ${blue})`;
+  });
+  return image;
 }
 
 // A piece of a screen, with its name and what can be done with it at the top.
@@ -148,8 +161,19 @@ export function facts(list) {
   return h("dl", { class: "facts" }, list.filter(Boolean).map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
 }
 
-export function figure(name, value, note) {
-  return h("div", { class: "card figure" }, h("span", { class: "small soft" }, name), h("strong", {}, value), h("span", { class: "small soft" }, note));
+// How much of something is done. All of it is a link to where it is done.
+export function figure({ href, image, name, done, total, value, note }) {
+  return h(
+    "a",
+    { class: "card figure", href },
+    h(
+      "div",
+      { class: "row" },
+      h("span", { class: "sign" }, icon(image)),
+      h("div", { class: "grow" }, h("p", { class: "small soft" }, name), h("strong", {}, value), " ", h("span", { class: "small soft" }, note)),
+    ),
+    bar(done, total, name),
+  );
 }
 
 const share = (done, total) => (total ? (100 * done) / total : 0);
@@ -169,8 +193,9 @@ export function meter(name, value, done, total) {
   return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, name), h("span", { class: "small soft" }, value));
 }
 
-export function ring(done, total, text) {
-  const element = h("div", { class: `ring ${total && done >= total ? "" : "short"}` }, h("strong", {}, text));
+// `failed` is only for what is not enough. What is not finished yet is not wrong.
+export function ring(done, total, text, failed = false) {
+  const element = h("div", { class: `ring ${failed ? "bad" : ""}` }, h("strong", {}, text));
   element.style.setProperty("--done", `${share(done, total)}%`);
   return element;
 }
@@ -182,6 +207,16 @@ export function button(text, onclick, tone = "", extra = {}) {
 // A button with only a drawing. Its name is read aloud, and seen when pointing at it.
 export function tool(image, name, onclick, extra = {}) {
   return h("button", { type: "button", class: "button quiet square", title: name, "aria-label": name, onclick, ...extra }, icon(image));
+}
+
+// Something that is on or off, which can be pressed anywhere in its line. It is read in `control`.
+export function toggle({ title, text, ...properties }) {
+  return h(
+    "label",
+    { class: "line" },
+    h("span", { class: "grow" }, h("span", { class: "name" }, title), text && h("span", { class: "small soft" }, text)),
+    h("input", { type: "checkbox", role: "switch", class: "switch", ...properties }),
+  );
 }
 
 // One of a few ways to see the same thing. `options` gives the value and the name of each one.

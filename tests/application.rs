@@ -452,7 +452,7 @@ fn what_the_learner_chooses_is_kept_only_if_it_is_valid() {
     let app = open(&workspace("settings"));
     let choices = [
         ("theme", json!("light"), json!("blue")),
-        ("menu-folded", json!(true), json!("yes")),
+        ("automatic-updates", json!(true), json!("yes")),
         ("current-certification", json!("abc"), json!(1)),
     ];
     for (name, valid, invalid) in choices {

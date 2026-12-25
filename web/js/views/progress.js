@@ -26,8 +26,12 @@ function one(item, items) {
   return card(
     { title, image: "library", side, flush: true },
     origin(item, items),
-    total > 0 && h("div", { class: "inside stack" }, item.blocks.filter((block) => block.total).map(progressOf)),
-    attempts.length ? table(names, attempts.map(row)) : h("p", { class: "note soft" }, t("progress.no-attempts")),
+    h(
+      "div",
+      { class: "split" },
+      total > 0 && h("div", { class: "inside stack" }, item.blocks.filter((block) => block.total).map(progressOf)),
+      attempts.length ? table(names, attempts.map(row)) : h("p", { class: "note soft" }, t("progress.no-attempts")),
+    ),
   );
 }
 

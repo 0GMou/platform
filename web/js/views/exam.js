@@ -4,10 +4,10 @@
 import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
-import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag } from "../dom.js";
+import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, recorded, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
-import { lastProblem, machines, powers, signature, working } from "../labs.js";
+import { controls, lastProblem, machines, signature, working } from "../labs.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, statement } from "../questions.js";
 import { attempt as run, confirm, fold } from "../ui.js";
@@ -93,12 +93,15 @@ function begin(item, key) {
 // Everything is made. The clock begins when the learner says so.
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
-  const whole = h("input", { type: "checkbox", id: "whole-computer", checked: true });
+  const whole = toggle({ id: "whole-computer", title: t("exam.cut"), text: t("exam.cut.help") });
+  const cuts = () => asks && canCut && whole.control.checked;
+  const begin = async () => {
+    await post(`attempts/${open}/start`, { "whole-computer": cuts() });
+    await go(`/attempts/${open}`);
+  };
+  // Windows may not ask anything, depending on its settings.
   const start = () =>
-    run(async () => {
-      await post(`attempts/${open}/start`, { "whole-computer": asks && canCut && whole.checked });
-      await go(`/attempts/${open}`);
-    });
+    cuts() ? confirm(t("exam.cut"), t("exam.cut.question"), t("exam.cut.start"), begin, "danger") : run(begin);
   const discard = () =>
     confirm(t("exam.discard"), t("exam.discard.question"), t("exam.discard"), async () => {
       await remove(`attempts/${open}`);
@@ -108,7 +111,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
     h("p", {}, t("exam.ready.help", { count: rules["duration-minutes"] })),
     asks &&
       (canCut
-        ? h("label", { class: "choice" }, whole, h("span", { class: "stack tight" }, t("exam.cut"), h("span", { class: "small soft" }, t("exam.cut.help"))))
+        ? h("div", { class: "lines" }, whole)
         : h("p", { class: "message" }, t("exam.cut.impossible"))),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
@@ -211,10 +214,7 @@ function running(attempt) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    content: [
-      (isTask ? inExercise : inQuestion)(attempt),
-      steps,
-    ],
+    content: (isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       busy ? working(attempt, false) : lastProblem(attempt),
       isLost && button(t("exam.open-again"), visit(position), "main"),
@@ -270,7 +270,7 @@ function places({ items, position, total }, canGo, visit) {
 
 const isBlank = (value) => value === null || value === "" || (typeof value === "object" && !Object.keys(value).length);
 
-function inQuestion(attempt) {
+function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
   if (last.id === attempt.id && last.position === position) {
     item.given = last.answer.value();
@@ -291,17 +291,15 @@ function inQuestion(attempt) {
     h(
       "form",
       { onsubmit: (event) => event.preventDefault(), oninput },
-      card({ title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section }, statement(item), answer.element),
+      card({ title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section }, statement(item), answer.element, steps),
     ),
   ];
 }
 
-function inExercise({ item, position, total }) {
+function inExercise({ item, position, total }, steps) {
   return [
-    h("div", { class: "row spread" }, h("h2", {}, item.title), h("span", { class: "small soft" }, `${item.section} · ${t("progress.of", { done: position + 1, total })}`)),
-    task(item),
-    objectives(item),
-    item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")),
+    task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
+    objectives(item, h("div", { class: "note stack" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
   ];
 }
 
@@ -312,7 +310,7 @@ function inside({ lab, restores, rules, busy }, act) {
   return card(
     { title: t("lab.machines"), image: "labs" },
     machines(lab),
-    h("div", { class: "row" }, powers(lab)),
+    controls(lab),
     left !== 0 && button(t("exam.restore"), back, "", { disabled: busy }),
     left !== null && h("p", { class: "small soft" }, t("exam.restores.left", { count: left })),
   );
@@ -328,11 +326,15 @@ function paused(attempt) {
   return {
     content: [
       busy ? working(attempt, false) : lastProblem(attempt),
-      card(
-        { title: t("exam.paused"), image: "exam" },
-        h("span", { class: "clock" }, time(left)),
-        h("p", { class: "soft" }, t("exam.paused.help")),
-        h("div", { class: "row" }, button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }), button(t("exam.finish"), finish, "", { disabled: busy })),
+      h(
+        "div",
+        { class: "tiles mixed" },
+        card(
+          { title: t("exam.paused"), image: "exam" },
+          h("span", { class: "clock" }, time(left)),
+          h("p", { class: "soft" }, t("exam.paused.help")),
+          h("div", { class: "row" }, button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }), button(t("exam.finish"), finish, "", { disabled: busy })),
+        ),
       ),
     ],
   };
@@ -345,10 +347,14 @@ function grading(attempt) {
       await draw();
     });
   return {
-    content: card(
-      { title: t("exam.handed"), image: "exam" },
-      h("p", {}, t("exam.grading")),
-      attempt.busy ? working(attempt, false) : [lastProblem(attempt), h("div", {}, button(t("exam.grade-again"), again, "main"))],
+    content: h(
+      "div",
+      { class: "tiles mixed" },
+      card(
+        { title: t("exam.handed"), image: "exam" },
+        h("p", {}, t("exam.grading")),
+        attempt.busy ? working(attempt, false) : [lastProblem(attempt), h("div", {}, button(t("exam.grade-again"), again, "main"))],
+      ),
     ),
   };
 }
@@ -372,7 +378,7 @@ function done(attempt) {
     ],
     side: card(
       { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
-      result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score),
+      result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score, result.passed),
       h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       button(t("test.repeat"), again),
       h("p", { class: "small soft" }, t("exam.repeat.help")),
@@ -380,11 +386,11 @@ function done(attempt) {
   };
 }
 
-function score(pass, value) {
+function score(pass, value, passed) {
   return h(
     "div",
     { class: "row score" },
-    ring(value, pass.maximum, number(value)),
+    ring(value, pass.maximum, number(value), !passed),
     h("div", { class: "stack tight grow" }, h("strong", {}, t("progress.score", { points: number(value), maximum: number(pass.maximum) })), h("span", { class: "small soft" }, passMark(pass))),
   );
 }
@@ -427,12 +433,12 @@ function works({ id, result }) {
   return result.works.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;
     const points = (work.checklist ?? []).map((text, point) =>
-      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: checked[index].has(point), onchange: mark(index, point) }), h("span", {}, text)),
+      toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
     );
     return card(
       { title: work.title, image: "theory", side: work.until && (isOpen ? clock(work.until) : tag(t("exam.work.over"))) },
       rich(work.instructions),
-      points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), h("div", { class: "choices" }, points)],
+      points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)],
     );
   });
 }

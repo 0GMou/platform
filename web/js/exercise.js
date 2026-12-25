@@ -1,13 +1,13 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { card, h, lamp, rich, ring, section, tag } from "./dom.js";
+import { card, h, lamp, rich, ring, tag } from "./dom.js";
 import { date, number, percent, t } from "./i18n.js";
 import { fold } from "./ui.js";
 
-export function statement(attempt) {
-  return section(
-    t("exercise.statement"),
-    null,
+// `title` and `side` tell it from others, when there are several.
+export function statement(attempt, { title = t("exercise.statement"), side } = {}) {
+  return card(
+    { title, image: "theory", side },
     attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
     rich(attempt.statement),
     limits(attempt),
@@ -35,12 +35,12 @@ export function recorded() {
   return h("p", { class: "message small" }, t("exercise.recorded"));
 }
 
-// Of a graded attempt, or of a finished test.
+// Of a graded attempt, or of a finished test, which has nothing to reach.
 export function score({ points, maximum, graded, finished }) {
   return h(
     "div",
     { class: "row score" },
-    ring(points, maximum, percent(points, maximum)),
+    ring(points, maximum, percent(points, maximum), Boolean(graded) && points < maximum),
     h(
       "div",
       { class: "stack tight grow" },
@@ -50,33 +50,30 @@ export function score({ points, maximum, graded, finished }) {
   );
 }
 
-export function objectives(attempt) {
+// `more` goes after them.
+export function objectives(attempt, more) {
   const items = attempt.objectives.map((objective, position) => {
     const { result, supported } = objective;
     const tone = result ? (result.achieved ? "good" : "bad") : "";
     return h(
       "li",
-      { class: `card objective ${tone}` },
+      { class: "line objective" },
       result ? lamp(tone) : h("span", { class: "lamp" }, `${position + 1}`),
       h(
         "div",
-        { class: "stack tight grow" },
+        { class: "grow" },
         h("p", {}, objective.title),
-        h(
-          "div",
-          { class: "row" },
-          result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
-          supported ? tag(t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
-        ),
         result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
       ),
+      result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
+      supported ? h("span", { class: "small soft" }, t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
     );
   });
-  return section(
-    t("exercise.objectives"),
-    null,
-    h("ol", { class: "objectives" }, items),
-    attempt.grading === "all-or-nothing" && h("p", { class: "small soft" }, t("exercise.all-or-nothing")),
+  return card(
+    { title: t("exercise.objectives"), image: "check", flush: true },
+    h("ol", { class: "lines" }, items),
+    attempt.grading === "all-or-nothing" && h("p", { class: "note small soft" }, t("exercise.all-or-nothing")),
+    more,
   );
 }
 

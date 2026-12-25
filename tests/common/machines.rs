@@ -522,7 +522,7 @@ impl Desktop for Desk {
         true
     }
 
-    fn show_timer(&self, clock: Clock) {
+    fn show_timer(&self, _: String, clock: Clock) {
         *self.clock.lock().unwrap() = Some(clock);
     }
 

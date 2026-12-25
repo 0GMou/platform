@@ -2,7 +2,7 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, facts, h, section, tag } from "../dom.js";
+import { button, facts, h, picture, section, tag } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm, dialog, empty } from "../ui.js";
@@ -27,7 +27,7 @@ function one(catalog) {
       t("catalog.unlink"),
       () => remove(`catalogs/${catalog.key}`),
     );
-  const cards = catalog.certifications.map((item) => h("li", { class: "card" }, card(item, catalog)));
+  const cards = catalog.certifications.map((item) => h("li", { class: "card pictured" }, card(item, catalog)));
   const about = [catalog.title && catalog.address, catalog.refreshed && t("catalog.refreshed", { date: date(catalog.refreshed) })];
   return section(
     catalog.title ?? catalog.address,
@@ -39,18 +39,26 @@ function one(catalog) {
       h("p", { class: "small soft address" }, about.filter(Boolean).join(" · ")),
     ),
     catalog.problem && h("p", { class: "message notice" }, t(`error.${catalog.problem}`)),
-    cards.length ? h("ul", { class: "cards" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
+    cards.length ? h("ul", { class: "tiles" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
   );
 }
 
 function card(item, catalog) {
   const names = modulesOf(item.modules ?? []).map((module) => t(`module.${module.name}`));
   return [
-    item.image ? h("img", { class: "picture", src: item.image, alt: "" }) : h("div", { class: "picture" }),
-    h("h3", {}, item.title),
-    h("p", {}, item.description),
-    h("p", { class: "small soft" }, [t("version", { version: item.version }), ...names].join(" · ")),
-    h("div", { class: "row last" }, actions(item, catalog)),
+    item.image ? picture(item.image) : h("div", { class: "picture" }),
+    h(
+      "div",
+      { class: "stack" },
+      h(
+        "div",
+        { class: "stack tight" },
+        h("h3", {}, item.title),
+        h("p", { class: "small soft" }, [t("version", { version: item.version }), ...names].join(" · ")),
+      ),
+      h("p", { class: "small" }, item.description),
+      h("div", { class: "row last" }, actions(item, catalog)),
+    ),
   ];
 }
 

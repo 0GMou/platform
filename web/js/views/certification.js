@@ -2,49 +2,54 @@
 
 import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, card, facts, figure, h, meter, tag } from "../dom.js";
-import { language, languageName, percent, t } from "../i18n.js";
-import { sum } from "../modules/blocks.js";
+import { button, card, facts, figure, h, lines, meter, tag } from "../dom.js";
+import { language, languageName, t } from "../i18n.js";
+import { overview, sum } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
-import { next } from "../next.js";
+import { hero, stepLine, stepsOf } from "../next.js";
 import { attempt, confirm } from "../ui.js";
+import * as exam from "./exam.js";
 
 export async function show({ key, module: chosen }) {
   const item = await get(`certifications/${key}`);
-  const place = { certification: key, live: ["library"] };
-  if (!chosen) return { ...place, live: ["library", "labs"], title: item.title, text: item.description, ...(await summary(item)) };
-  const module = modulesOf(item.modules).find(({ name }) => name === chosen);
+  const place = { certification: key, live: ["library", "labs"] };
+  const modules = modulesOf(item.modules);
+  const labs = modules.some(({ name }) => name === "practice") ? (await get("labs")).labs : [];
+  const steps = stepsOf(item, labs);
+  if (!chosen) return { ...place, title: item.title, ...summary(item, modules, steps) };
+  const module = modules.find(({ name }) => name === chosen);
+  // There is nothing to choose.
+  if (chosen === "exam" && item.exams.length === 1) return exam.show({ key, exam: item.exams[0].id });
   return {
     ...place,
     trail: [[item.title, `/certifications/${key}`]],
     title: t(`module.${module ? module.name : "about"}`),
-    content: module ? module.show(item) : about(item),
+    ...(module ? { content: module.show(item), side: module.tally && overview(item, module, steps) } : about(item)),
   };
 }
 
-async function summary(item) {
-  const modules = modulesOf(item.modules);
-  const labs = modules.some(({ name }) => name === "practice") ? (await get("labs")).labs : [];
+function summary(item, modules, steps) {
   const update = () => attempt(() => post(`certifications/${item.key}/install`));
   const figures = modules
     .filter((module) => module.tally)
-    .map((module) => {
-      const [done, total] = sum(item.blocks.map(module.tally));
-      return figure(t(`module.${module.name}`), t("progress.of", { done, total }), t(`done.${module.name}`));
+    .map(({ name, tally }) => {
+      const [done, total] = sum(item.blocks.map(tally));
+      const place = { href: `/certifications/${item.key}/${name}`, image: name, name: t(`module.${name}`) };
+      return figure({ ...place, done, total, value: t("progress.of", { done, total }), note: t(`done.${name}`) });
     });
   const blocks = item.blocks.filter((block) => block.total);
+  const more = steps.slice(1);
   return {
     marks: item.busy && tag(t("activity.state.running"), "", "running"),
     actions: item.update && !item.busy && button(t("update.to", { version: item.update }), update, "main"),
     content: [
-      item.total > 0 &&
-        h("div", { class: "figures" }, figure(t("menu.progress"), percent(item.done, item.total), t("done.all")), figures),
-      h(
-        "div",
-        { class: "halves" },
-        next(item, labs, t("next.title")),
-        blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress" }, blocks.map(progressOf)),
-      ),
+      hero(item, steps, h("p", {}, item.description)),
+      more.length > 0 && card({ title: t("next.title"), image: "next", flush: true }, lines(more.map(stepLine))),
+    ],
+    side: blocks.length > 0 && [
+      card({ title: t("progress.blocks"), image: "progress" }, blocks.map(progressOf)),
+      // With only one, it would say the same as all of it.
+      figures.length > 1 && figures,
     ],
   };
 }
@@ -70,17 +75,15 @@ function about(item) {
     item.authors.length && [t("about.authors"), item.authors.join(", ")],
     item.sources.length && [t("about.sources"), item.sources.map(source)],
   ];
-  return card(
-    {},
-    facts(list),
-    item.languages.length > 1 && languages(item),
-    h(
-      "div",
-      { class: "row" },
+  return {
+    content: card({ title: t("module.about"), image: "about" }, facts(list)),
+    side: card(
+      { title: t("about.changes"), image: "settings" },
+      item.languages.length > 1 && languages(item),
       previous && button(t("roll-back.to", { version: previous }), rollBack, "", { disabled: item.busy }),
       button(t("remove"), () => confirmRemoval(item), "danger", { disabled: item.busy }),
     ),
-  );
+  };
 }
 
 function source({ title, url, checked }) {
@@ -98,12 +101,8 @@ function languages(item) {
   const options = item.languages.map((tag) =>
     h("option", { value: tag, selected: tag === item.language }, languageName(tag)),
   );
-  return h(
-    "div",
-    { class: "stack tight" },
-    h("label", { for: "content-language" }, t("about.language")),
-    h("div", {}, h("select", { id: "content-language", onchange: change }, options)),
-  );
+  const select = h("select", { id: "content-language", onchange: change }, options);
+  return h("div", { class: "stack tight" }, h("label", { for: "content-language", class: "small soft" }, t("about.language")), select);
 }
 
 export function confirmRemoval(item) {

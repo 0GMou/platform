@@ -1,9 +1,9 @@
-// A lab: its machines and networks, and at the side everything that can be done with it.
+// A lab: its machines and networks, and everything that can be done with it.
 
 import { get } from "../api.js";
 import { button, card, facts, h, table } from "../dom.js";
 import { bytes, date, t } from "../i18n.js";
-import { askDelete, current, lastProblem, machines, memoryOf, points, powers, signature, stateOf, working } from "../labs.js";
+import { askDelete, current, eachMachine, howToEnter, lastProblem, memoryOf, points, powers, signature, stateOf, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show({ id }) {
@@ -25,24 +25,33 @@ export async function show({ id }) {
     watch: { value: signature([lab]), read: async () => signature(await find()) },
     content: [
       lab.busy ? working(lab) : lastProblem(lab),
-      isWhole && card({ title: t("lab.machines"), image: "labs" }, machines(lab)),
-      lab.networks.length > 0 && card({ title: t("labs.networks"), image: "network", flush: true }, networks(lab)),
-    ],
-    side: isWhole && [
-      lab.exam
-        ? card({ title: t("labs.of-exam"), image: "exam" }, current(lab))
-        : [lab.current && card({ title: t("labs.exercise"), image: "practice" }, h("p", {}, lab.current.title), current(lab)), points(lab)],
-      card(
-        { title: t("module.about"), image: "about" },
-        facts([
-          [t("lab.memory"), bytes(memoryOf(lab))],
-          [t("lab.disk"), bytes(lab.size)],
-          [t("labs.created"), date(lab.created)],
-        ]),
-        !lab.exam && button(t("labs.delete"), () => askDelete(lab), "danger", { disabled: lab.busy }),
-      ),
+      isWhole && [
+        howToEnter(lab),
+        h(
+          "div",
+          { class: "tiles mixed" },
+          eachMachine(lab).map((content) => h("section", { class: "card machine" }, content)),
+          !lab.exam && points(lab),
+          lab.networks.length > 0 && card({ title: t("labs.networks"), image: "network", flush: true }, networks(lab)),
+          about(lab),
+        ),
+      ],
     ],
   };
+}
+
+function about(lab) {
+  return card(
+    { title: t("module.about"), image: "about" },
+    facts([
+      [t("lab.memory"), bytes(memoryOf(lab))],
+      [t("lab.disk"), bytes(lab.size)],
+      [t("labs.created"), date(lab.created)],
+      lab.current && [t("next.exercise"), lab.current.title],
+    ]),
+    (lab.exam || lab.current) && current(lab),
+    !lab.exam && button(t("labs.delete"), () => askDelete(lab), "danger", { disabled: lab.busy }),
+  );
 }
 
 function networks(lab) {

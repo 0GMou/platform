@@ -20,11 +20,22 @@ Complete mock exams, from beginning to end.
 - **Preparation:** the questions and the tasks are chosen, and all the machines are created before the clock begins.
 - **Clock:** always in sight in the page and, on Windows, in a window above the others. When the time ends it is handed in by itself. It can be paused if the exam allows it.
 - **Independent exercises:** each one begins at its own point, and stays as you leave it when you go to another.
-- **Internet:** cut in the machines or, if you accept, in the whole computer. It comes back when you hand it in, and also if the application is killed.
+- **Internet:** cut in the machines or, if you turn it on and confirm it, in the whole computer. It comes back when you hand it in, and also if the application is killed.
 - **Handing in:** it freezes the machines, closes your access and grades, restarting them first if the certification asks for it. A machine that no longer starts counts as a task that is not achieved.
 - **Result:** the score, the blocks or everything corrected, as the real exam shows it. Written works are reviewed with a list.
 - **Procedure:** the exercises can check which programs you have used, and limit some of them. You are told before, and the record is deleted with the lab.
 - **Repeating:** another mock exam, or the same one with the same questions and values.
+
+The interface is tidier:
+
+- **Menu:** always in sight, without folding. It changes from one certification to another.
+- **Screens:** the title is in the top bar, and all follow the same grid: three equal columns, the same gap between boxes, and those next to each other begin at the same height. Each box is as tall as its content asks. The home and the summary of each certification show the next thing to do, with its button.
+- **Look:** rounder corners, on and off switches, and no scroll bar in sight. What goes on fades at the edge.
+
+Fixed:
+
+- **Killing the application:** the labs are saved also when Windows takes a while to release the files of the application, and opening it again at that moment no longer leads to a page that does not answer.
+- **Turning on a lab:** it no longer fails if another machine of Hyper-V is deleted at the same time.
 
 ## 0.5.0
 

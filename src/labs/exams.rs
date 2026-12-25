@@ -608,16 +608,18 @@ impl App {
     /// Hands the exam in when the time ends, and shows the clock meanwhile.
     fn watch_exam(self: &Arc<Self>, id: i64) {
         self.events.changed("exam");
-        let floats =
-            exam::read(&self.store, id).is_ok_and(|own| own.content["timer"] == "floating");
-        if floats {
+        if let Ok(own) = exam::read(&self.store, id)
+            && own.content["timer"] == "floating"
+        {
+            let title = own.content["title"].as_str().unwrap_or(&own.exam);
             let app = Arc::downgrade(self);
-            self.desktop.show_timer(Box::new(move || {
+            let clock = move || {
                 let app = app.upgrade()?;
                 let clock = exam::clock(&app.store, id).ok()??;
                 let runs = clock.phase == Phase::Running && !app.closing.load(Ordering::Relaxed);
                 runs.then(|| clock.seconds())
-            }));
+            };
+            self.desktop.show_timer(title.to_string(), Box::new(clock));
         }
         self.exam_runs.fetch_add(1, Ordering::Relaxed);
         let app = self.clone();

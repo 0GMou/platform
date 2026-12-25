@@ -5,7 +5,7 @@ import { draw, go } from "../app.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
 import { breaches, helps, objectives, recorded, score, statement } from "../exercise.js";
-import { lastProblem, machines, powers, signature, working } from "../labs.js";
+import { controls, lastProblem, machines, signature, working } from "../labs.js";
 import { attempt as run, confirm } from "../ui.js";
 
 export async function show({ key, exercise: id }) {
@@ -52,12 +52,16 @@ function before(item, start) {
   return {
     content: [
       item.busy ? working(item) : lastProblem(item),
-      card(
-        { title: t("lab.title"), image: "labs" },
-        h("p", {}, t(lab ? "exercise.uses-lab" : "exercise.makes-lab")),
-        !lab && facts(costs),
-        warnings.map((text) => h("p", { class: "message" }, text)),
-        !item.busy && h("div", {}, button(t("exercise.start"), loses ? ask : () => run(start), "main big")),
+      h(
+        "div",
+        { class: "tiles mixed" },
+        card(
+          { title: t("lab.title"), image: "labs" },
+          h("p", {}, t(lab ? "exercise.uses-lab" : "exercise.makes-lab")),
+          !lab && facts(costs),
+          warnings.map((text) => h("p", { class: "message" }, text)),
+          !item.busy && button(t("exercise.start"), loses ? ask : () => run(start), "main big"),
+        ),
       ),
     ],
   };
@@ -73,7 +77,7 @@ function doing(item, key, start) {
       card(
         { title: t("lab.machines"), image: "labs", side: h("a", { href: `/labs/${lab.id}` }, t("lab.title")) },
         machines(lab),
-        h("div", { class: "row" }, powers(lab)),
+        controls(lab),
       ),
     ],
   };

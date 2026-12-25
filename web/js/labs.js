@@ -1,7 +1,7 @@
 // Pieces of a lab that several screens share.
 
 import { post, remove } from "./api.js";
-import { bar, button, card, facts, h, icon, line, lines, tag, tool } from "./dom.js";
+import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, toast } from "./ui.js";
 
@@ -91,21 +91,25 @@ export function memoryOf(lab) {
   return lab.machines.reduce((sum, machine) => sum + machine["memory-mib"], 0) * MIB;
 }
 
-export function stateOf(lab) {
-  const { machines: all } = lab;
+// Text and tone of how all of it is.
+function conditionOf({ machines: all }) {
   const [{ power }] = all;
-  if (all.every((machine) => machine.power === power)) return tag(t(`labs.power.${power}`), POWERS[power]);
-  return tag(t("labs.some-on", { on: all.filter(isOn).length, total: all.length }), "notice");
+  if (all.every((machine) => machine.power === power)) return [t(`labs.power.${power}`), POWERS[power]];
+  return [t("labs.some-on", { on: all.filter(isOn).length, total: all.length }), "notice"];
+}
+
+export function stateOf(lab) {
+  return lab.busy ? tag(t("activity.state.running"), "", "running") : tag(...conditionOf(lab));
+}
+
+export function aboutOf(lab) {
+  return [lab["certification-title"], t("labs.machines", { count: lab.machines.length }), t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · ");
 }
 
 // A lab in one line.
 export function summary(lab) {
-  return {
-    image: icon("labs"),
-    title: lab.title,
-    text: [lab["certification-title"], t("labs.machines", { count: lab.machines.length }), t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · "),
-    side: lab.busy ? tag(t("activity.state.running"), "", "running") : stateOf(lab),
-  };
+  const [text, tone] = conditionOf(lab);
+  return { image: lab.busy ? icon("running") : lamp(tone, text), title: lab.title, text: aboutOf(lab) };
 }
 
 export function current(lab) {
@@ -129,27 +133,52 @@ export function powers(lab) {
   ];
 }
 
-// The machines, their addresses and how to enter.
-export function machines(lab) {
-  return [
-    lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access")),
-    h("ul", { class: "machines" }, lab.machines.map((machine) => h("li", {}, one(machine, lab.networks)))),
-  ];
+// The same, at the end of a card.
+export function controls(lab) {
+  const all = powers(lab);
+  return all.length > 0 && h("div", { class: "buttons" }, all);
 }
 
-function one(machine, networks) {
+// The machines, only with how they are.
+export function inside(lab) {
+  const one = ({ id, power, "memory-mib": memory }) =>
+    line({ image: lamp(POWERS[power], t(`power.${power}`)), title: id, side: h("span", { class: "small soft" }, bytes(memory * MIB)) });
+  return lines(lab.machines.map(one));
+}
+
+// The machines, their addresses and how to enter.
+export function machines(lab) {
+  return [howToEnter(lab), h("ul", { class: "machines" }, eachMachine(lab).map((content) => h("li", {}, content)))];
+}
+
+export function howToEnter(lab) {
+  return lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access"));
+}
+
+// What there is to say of each machine.
+export function eachMachine(lab) {
+  const canEnter = lab.machines.some(isOpen);
+  return lab.machines.map((machine) => one(machine, lab.networks, canEnter));
+}
+
+// When some can be entered, the others say why they cannot in the same place.
+function one(machine, networks, canEnter) {
   const about = [
-    t("labs.memory", { amount: bytes(machine["memory-mib"] * MIB) }),
+    bytes(machine["memory-mib"] * MIB),
     t("labs.processors", { count: machine.processors }),
     machine.internet && t("labs.internet"),
-    !machine.access && t("labs.closed"),
   ];
   const addresses = networks.map(({ id }) => machine.addresses[id] && [t("labs.network", { name: id }), h("code", {}, machine.addresses[id])]);
   return [
-    h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
-    h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
+    h(
+      "div",
+      { class: "stack tight" },
+      h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
+      h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
+    ),
+    // Before the networks, which are not the same in all, so that it is in the same place.
+    isOpen(machine) ? command(machine) : canEnter && !machine.access && h("p", { class: "command closed small soft" }, t("labs.closed")),
     addresses.some(Boolean) && facts(addresses),
-    isOpen(machine) && command(machine),
   ];
 }
 
@@ -183,8 +212,8 @@ export function points(lab) {
       title: point.title,
       text: date(point.created),
       side: [
-        button(t("points.restore"), () => back(point), "small", { disabled }),
         tool("cross", t("points.remove", { name: point.title }), () => forget(point), { disabled }),
+        button(t("points.restore"), () => back(point), "small all", { disabled }),
       ],
     }),
   );

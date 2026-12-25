@@ -5,10 +5,11 @@ $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
 $powers = @{ Running = 'on'; Off = 'off'; Saved = 'saved'; FastSaved = 'saved' }
 
-# Listing fails if something that is not even of the application is deleted meanwhile.
+# Reading fails if something that is not even of the application is deleted meanwhile. What a failed
+# attempt had already found does not count.
 function Read-Steadily($read) {
     for ($left = 5; ; $left--) {
-        try { return & $read } catch { if ($left -le 0) { throw } }
+        try { $answer = @(& $read); return $answer } catch { if ($left -le 0) { throw } }
         Start-Sleep -Milliseconds 200
     }
 }
@@ -21,7 +22,8 @@ function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } 
 $internet = 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
 $card = 'internet'
 function Find-Internet { Read-Steadily { Get-VMSwitch | Where-Object Id -eq $internet } }
-function Find-Card($machine) { Get-VMNetworkAdapter -VM $machine | Where-Object Name -ceq $card }
+function Find-Card($machine) { Read-Steadily { Get-VM -Id $machine.Id | Get-VMNetworkAdapter | Where-Object Name -ceq $card } }
+function Find-Point($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $name | Get-VMCheckpoint | Where-Object Name -ceq $order.point } }
 
 # All the machines of the computer share that switch. With these rules, one only hears the switch
 # itself, so it does not see any other machine, and it cannot reach this computer nor its network.
@@ -41,9 +43,9 @@ function Add-Rules($found) {
 }
 # The address of the switch can change when the computer starts.
 function Update-Rules($found) {
-    $own = Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $internet
+    $own = Read-Steadily { Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $internet }
     $own = $own.MacAddress -replace '(..)(?=.)', '$1-'
-    $allowed = @(Get-VMNetworkAdapterAcl -VMNetworkAdapter $found | Where-Object Action -eq 'Allow')
+    $allowed = @(Read-Steadily { Get-VMNetworkAdapterAcl -VMNetworkAdapter $found | Where-Object Action -eq 'Allow' })
     if ($allowed.Count -eq 1 -and $allowed[0].RemoteAddress -eq $own) { return }
     $allowed | Remove-VMNetworkAdapterAcl
     Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress $own -Direction Inbound -Action Allow
@@ -143,7 +145,7 @@ $orders = @{
     }
     resize = { Set-VMMemory -VM (Find-Machine $order.name) -StartupBytes ($order.memory_mib * 1MB) }
     'cut-power' = { $machine = Find-Machine $order.name; if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
-    eject = { Get-VMDvdDrive -VM (Find-Machine $order.name) | Set-VMDvdDrive -Path $null }
+    eject = { Read-Steadily { Get-VM | Where-Object Name -ceq $order.name | Get-VMDvdDrive } | Set-VMDvdDrive -Path $null }
     'add-point' = {
         $machines = @(Find-Machines)
         $running = @($machines | Where-Object State -eq 'Running')
@@ -157,10 +159,14 @@ $orders = @{
     'restore-point' = {
         $machines = @(Find-Machines)
         foreach ($machine in $machines) { if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
-        foreach ($machine in $machines) { Get-VMCheckpoint -VM $machine -Name $order.point | Restore-VMCheckpoint -Confirm:$false }
+        foreach ($machine in $machines) {
+            $point = Find-Point $machine.Name
+            if (-not $point) { throw 'The point does not exist.' }
+            $point | Restore-VMCheckpoint -Confirm:$false
+        }
     }
     'remove-point' = {
-        Get-VMCheckpoint -VM (Find-Machine $order.name) | Where-Object Name -ceq $order.point | Remove-VMCheckpoint -Confirm:$false
+        Find-Point $order.name | Remove-VMCheckpoint -Confirm:$false
     }
     'remove-machine' = {
         foreach ($machine in @(Find-Machine $order.name)) {
