@@ -609,7 +609,7 @@
   "lost.delete.question": "Si usas la aplicación en otro equipo, podría ser uno de sus laboratorios. Se borra esto: {names}.",
   "cost.title": "Este laboratorio cuesta dinero",
   "cost.before": "Se crea en tu cuenta de {name}, que te cobra mientras exista.",
-  "cost.account": "En este ejercicio creas recursos en tu cuenta de {name}. Lo que cuesta depende de lo que crees:",
+  "cost.account": "En este ejercicio creas recursos en tu cuenta de {name}. La certificación también puede crear alguno por su cuenta para prepararlo. Lo que cuesta depende de lo que se cree:",
   "cost.account.help": "Al borrar el laboratorio se borra también lo que hayas creado en él. Hasta entonces sigue costando, también con la aplicación cerrada.",
   "cost.help": "Precios oficiales de tu región, sin impuestos ni tráfico. Las máquinas se apagan al cerrar la aplicación, pero el laboratorio sigue costando hasta que lo borras.",
   "cost.unknown": "No se ha podido saber el precio. {reason}",

@@ -37,6 +37,10 @@ struct Space {
     /// What does not belong to the lab.
     others: BTreeSet<Name>,
     own: BTreeSet<Name>,
+    /// What has just been deleted, while the list goes on having it. Something else can have its name
+    /// later.
+    #[serde(default)]
+    deleted: BTreeSet<Name>,
     /// What appeared while nobody was looking. The learner says of whom it is.
     unclear: BTreeSet<Name>,
     /// Whether the key of the lab cannot make anything now.
@@ -50,9 +54,10 @@ impl Space {
         let found: BTreeSet<Name> = found.iter().map(name).collect();
         self.own.retain(|name| found.contains(name));
         self.unclear.retain(|name| found.contains(name));
+        self.deleted.retain(|name| found.contains(name));
         let is_watched = now - self.seen <= UNSEEN;
         for name in found {
-            let is_known = [&self.others, &self.own, &self.unclear]
+            let is_known = [&self.others, &self.own, &self.unclear, &self.deleted]
                 .iter()
                 .any(|known| known.contains(&name));
             let place = match () {
@@ -67,11 +72,16 @@ impl Space {
         self.seen = now;
     }
 
-    /// What the application has made for the lab, whatever it seemed to be.
-    fn keep(&mut self, made: &Name) {
-        self.others.remove(made);
+    /// What the application has made for the lab. If it was there before, it is not of the lab, and the
+    /// answer is no.
+    fn keep(&mut self, made: &Name) -> bool {
+        if self.others.contains(made) {
+            return false;
+        }
         self.unclear.remove(made);
+        self.deleted.remove(made);
         self.own.insert(made.clone());
+        true
     }
 
     /// What was there before the lab never becomes its own.
@@ -192,13 +202,18 @@ impl App {
         });
         let text = |name: &str| step[name].as_str().unwrap_or_default();
         let kind = text("resource").to_string();
-        let made = self
-            .account(lab)?
-            .make(&kind, text("name"), &step["properties"])?;
+        let made =
+            self.account(lab)?
+                .make(&lab.prefix(), &kind, text("name"), &step["properties"])?;
         let made = (kind, made);
         let start = Instant::now();
         loop {
-            let own = self.look_at_space(lab, |space| space.keep(&made))?;
+            let mut is_new = false;
+            let own = self.look_at_space(lab, |space| is_new = space.keep(&made))?;
+            if !is_new {
+                let detail = format!("{} {}: it already existed", made.0, made.1);
+                return Err(Error::new(Code::Cloud, detail));
+            }
             // The list can take a while to have it, and until then nobody would know of whom it is.
             if own.iter().any(|resource| name(resource) == made) {
                 return Ok(());
@@ -245,7 +260,7 @@ impl App {
             let own: BTreeSet<_> = own.iter().map(name).collect();
             self.look_at_space(lab, |space| {
                 space.own.retain(|name| !own.contains(name));
-                space.others.extend(own);
+                space.deleted.extend(own);
             })?;
         }
     }
@@ -348,7 +363,8 @@ impl App {
             };
             let labs = content.resolved["labs"].as_object().into_iter().flatten();
             let kinds = labs.flat_map(|(_, lab)| strings(&lab["cloud"]["resources"]));
-            services.extend(kinds.filter_map(service));
+            let services_of = kinds.filter(|kind| !manages_keys(kind)).filter_map(service);
+            services.extend(services_of);
         }
         Ok(services)
     }
@@ -357,6 +373,12 @@ impl App {
 /// The one of a kind of things, as the permissions call it.
 fn service(kind: &str) -> Option<String> {
     kind.split("::").nth(1).map(str::to_lowercase)
+}
+
+/// With one of these, a lab could give itself permission for anything else.
+pub(super) fn manages_keys(kind: &str) -> bool {
+    let service = service(kind).unwrap_or_default();
+    ["iam", "sts", "organizations", "sso", "rolesanywhere"].contains(&service.as_str())
 }
 
 fn view((kind, id): &Name) -> Value {
@@ -393,6 +415,32 @@ mod tests {
 
     fn ids(names: &BTreeSet<Name>) -> Vec<&str> {
         names.iter().map(|(_, id)| id.as_str()).collect()
+    }
+
+    #[test]
+    fn what_was_there_before_is_never_made_by_the_lab() {
+        let mut space = Space {
+            others: resources(&["before"]).iter().map(name).collect(),
+            seen: 1000,
+            ..Space::default()
+        };
+        let one = |id: &str| ("network".to_string(), id.to_string());
+        assert!(!space.keep(&one("before")) && space.own.is_empty());
+        assert!(space.keep(&one("made")));
+        // Deleted, the list goes on having it for a while, and after that another one has its name.
+        space.own.clear();
+        space.deleted.insert(one("made"));
+        space.take_in(&resources(&["before", "made"]), 1010);
+        assert!(space.own.is_empty());
+        space.take_in(&resources(&["before"]), 1020);
+        space.take_in(&resources(&["before", "made"]), 1030);
+        assert_eq!(ids(&space.own), ["made"]);
+    }
+
+    #[test]
+    fn a_lab_does_not_manage_keys() {
+        assert!(manages_keys("AWS::IAM::Role") && manages_keys("AWS::SSO::Assignment"));
+        assert!(!manages_keys("AWS::S3::Bucket"));
     }
 
     #[test]

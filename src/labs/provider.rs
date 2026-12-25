@@ -76,8 +76,9 @@ pub trait Account {
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>>;
     /// One of them by its name, with all that is known about it.
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>>;
-    /// Makes something with that name, and returns what identifies it.
-    fn make(&self, kind: &str, name: &str, properties: &Value) -> Result<String>;
+    /// Makes something with that name, and returns what identifies it. It is done with the key of the
+    /// lab, so a certification cannot do anything that the learner has not accepted.
+    fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String>;
     fn remove(&self, resources: &[Resource]) -> Result<()>;
     /// Name of the key of a lab.
     fn key(&self, prefix: &str) -> String;

@@ -609,7 +609,7 @@
   "lost.delete.question": "If you use the application on another computer, it could be one of its labs. This is deleted: {names}.",
   "cost.title": "This lab costs money",
   "cost.before": "It is made in your account of {name}, which charges you while it exists.",
-  "cost.account": "In this exercise you create things in your account of {name}. What it costs depends on what you create:",
+  "cost.account": "In this exercise you create things in your account of {name}. The certification can also create some of them itself to prepare it. What it costs depends on what is created:",
   "cost.account.help": "When you delete the lab, what you have created in it is deleted too. Until then it goes on costing, also with the application closed.",
   "cost.help": "Official prices of your region, without taxes or traffic. The machines are turned off when you close the application, but the lab goes on costing until you delete it.",
   "cost.unknown": "The price could not be found out. {reason}",

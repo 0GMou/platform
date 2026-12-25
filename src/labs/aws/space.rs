@@ -10,11 +10,13 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::{Amazon, KINDS, NAME, NETWORK};
-use crate::aws::{Aws, IDENTITIES, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
+use crate::aws::{Aws, IDENTITIES, Key, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
 use crate::client::{self, Trust, encode};
 use crate::error::{Code, Error, Result};
+use crate::labs::account::manages_keys;
 use crate::labs::lab::mark;
 use crate::labs::provider::{Account, Entry, Resource};
+use crate::system::keys::Secret;
 
 const ROLE: &str = "space";
 const POLICY: &str = "lab";
@@ -88,6 +90,9 @@ fn made_here(cloud: &Aws) -> Result<BTreeSet<String>> {
 /// What has to be done to manage some kinds of things, by what the cloud says about each one.
 fn permissions(cloud: &Aws, kinds: &[String]) -> Result<BTreeSet<String>> {
     let mut all = BTreeSet::new();
+    if let Some(kind) = kinds.iter().find(|kind| manages_keys(kind)) {
+        return Err(Error::new(Code::NotSupported, kind));
+    }
     for kind in kinds {
         let fields = [("Type", "RESOURCE"), ("TypeName", kind.as_str())];
         let found = cloud.ask(TYPES, "DescribeType", &fields)?;
@@ -107,6 +112,8 @@ fn permissions(cloud: &Aws, kinds: &[String]) -> Result<BTreeSet<String>> {
         !["iam", "sts", "organizations", "*"].contains(&service)
     };
     all.retain(is_own);
+    // The way in which the application makes what the certification prepares.
+    all.insert("cloudformation:CreateResource".into());
     Ok(all)
 }
 
@@ -185,6 +192,31 @@ fn finish(cloud: &Aws, mut event: Value) -> Result<Value> {
     }
 }
 
+/// Asks for something with a key that can be new, until the cloud knows it everywhere.
+fn when_known(ask: impl Fn() -> Result<Value>) -> Result<Value> {
+    let start = Instant::now();
+    loop {
+        match ask() {
+            Err(error) if error.code == Code::NoCloudPermission && start.elapsed() < ROLE_LIMIT => {
+                thread::sleep(PAUSE);
+            }
+            answer => return answer,
+        }
+    }
+}
+
+impl Amazon {
+    /// What is needed to use the key of a lab, for an hour.
+    fn credentials(&self, cloud: &Aws, prefix: &str) -> Result<Value> {
+        let settings = self.connections.settings(NAME).unwrap_or_default();
+        let account = settings["account"].as_str().unwrap_or_default();
+        let place = format!("arn:aws:iam::{account}:role/{}", role(prefix));
+        let fields = [("RoleArn", place.as_str()), ("RoleSessionName", ROLE)];
+        let mut given = when_known(|| cloud.ask(SESSIONS, "AssumeRole", &fields))?;
+        Ok(given["AssumeRoleResult"]["Credentials"].take())
+    }
+}
+
 impl Account for Amazon {
     fn open(&self, prefix: &str, kinds: &[String]) -> Result<()> {
         let cloud = self.cloud()?;
@@ -232,23 +264,7 @@ impl Account for Amazon {
 
     fn enter(&self, prefix: &str) -> Result<Entry> {
         let cloud = self.cloud()?;
-        let settings = self.connections.settings(NAME).unwrap_or_default();
-        let account = settings["account"].as_str().unwrap_or_default();
-        let name = role(prefix);
-        let place = format!("arn:aws:iam::{account}:role/{name}");
-        let fields = [("RoleArn", place.as_str()), ("RoleSessionName", ROLE)];
-        let start = Instant::now();
-        let mut given = loop {
-            match cloud.ask(SESSIONS, "AssumeRole", &fields) {
-                Err(error)
-                    if error.code == Code::NoCloudPermission && start.elapsed() < ROLE_LIMIT =>
-                {
-                    thread::sleep(PAUSE);
-                }
-                answer => break answer?,
-            }
-        };
-        let given = given["AssumeRoleResult"]["Credentials"].take();
+        let given = self.credentials(&cloud, prefix)?;
         let text = |name: &str| given[name].as_str().unwrap_or_default();
         let variables = [
             ("AWS_ACCESS_KEY_ID", text("AccessKeyId")),
@@ -331,11 +347,20 @@ impl Account for Amazon {
         Ok(None)
     }
 
-    fn make(&self, kind: &str, name: &str, properties: &Value) -> Result<String> {
+    fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
         let cloud = self.cloud()?;
+        let given = self.credentials(&cloud, prefix)?;
+        let text = |name: &str| given[name].as_str().unwrap_or_default();
+        let key = Key {
+            id: text("AccessKeyId").into(),
+            secret: Secret::new(text("SecretAccessKey")),
+            session: Some(Secret::new(text("SessionToken"))),
+        };
+        let settings = self.connections.settings(NAME).unwrap_or_default();
+        let cloud = Aws::new(key, &cloud.region, settings["endpoint"].as_str());
         let wanted = named(properties, name).to_string();
         let asked = json!({ "TypeName": kind, "DesiredState": wanted });
-        let mut answer = cloud.tell(RESOURCES, "CreateResource", &asked)?;
+        let mut answer = when_known(|| cloud.tell(RESOURCES, "CreateResource", &asked))?;
         let event = finish(&cloud, answer["ProgressEvent"].take())?;
         match event["Identifier"].as_str() {
             Some(id) if event["OperationStatus"] == "SUCCESS" => Ok(id.to_string()),

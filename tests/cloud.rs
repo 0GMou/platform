@@ -395,6 +395,11 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     network(&bench.cloud, "10.99.0.0/16");
     let before = bench.everything();
 
+    // With a role of its own, a certification could do anything in the account.
+    let account = bench.amazon.account().unwrap();
+    let refused = account.open(&bench.prefix, &["AWS::IAM::Role".into()]);
+    assert_eq!(refused.unwrap_err().code, Code::NotSupported);
+
     let folder = common::workspace("cloud-account-lab");
     let catalog = common::Catalog::serve(&folder);
     let open = || open_app(&bench, &folder);
