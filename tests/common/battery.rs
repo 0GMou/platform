@@ -736,12 +736,20 @@ fn a_complete_lab_survives_a_forced_close() {
 
                         let program = Program::start(&folder, exercise);
                         program.wait();
-                        let view = program.view();
+                        let mut view = program.view();
                         println!(
                             "{wait:6} ms, {name} during {stage}: lab {}",
                             !view["lab"].is_null()
                         );
                         if name == "delete" {
+                            // With a slow disk, it can end before it is written that it is being
+                            // deleted. Then nothing has been deleted, and it is asked again.
+                            if let Some(id) = view["lab"]["id"].as_str() {
+                                assert_eq!(view["lab"]["complete"], true);
+                                program.ask("DELETE", &format!("labs/{id}"));
+                                program.wait();
+                                view = program.view();
+                            }
                             assert_eq!(view["lab"], Value::Null);
                             assert_eq!(files_left(&folder), 0);
                             assert_eq!(computer::states(&folder), "");

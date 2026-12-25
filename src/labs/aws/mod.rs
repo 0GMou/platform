@@ -12,7 +12,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
@@ -56,6 +56,8 @@ const LOOK: Duration = Duration::from_secs(30);
 /// Who tells the address with which the learner goes out.
 const MIRROR: &str = "https://checkip.amazonaws.com/";
 
+type Answering = Arc<Mutex<BTreeSet<String>>>;
+
 pub struct Amazon {
     root: PathBuf,
     labs: PathBuf,
@@ -63,6 +65,8 @@ pub struct Amazon {
     connections: Arc<Connections>,
     cloud: Mutex<Option<(Value, Arc<Aws>)>>,
     looked: Mutex<Option<Instant>>,
+    /// Machines that answered the last time that something was said to them.
+    answering: Answering,
     prices: prices::Prices,
 }
 
@@ -172,6 +176,7 @@ impl Amazon {
             connections,
             cloud: Mutex::default(),
             looked: Mutex::default(),
+            answering: Answering::default(),
             prices: prices::Prices::default(),
         }
     }
@@ -1254,8 +1259,12 @@ impl Provider for Amazon {
     }
 
     fn connect(&self, name: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
-        // The tool of SSH does not say why it does not enter.
-        drop(self.reach(name, port)?);
+        // The tool of SSH does not say why it does not enter. But whoever opens many connections
+        // without entering by them is left out for a while by the machine itself.
+        let is_known = answers(&self.answering).contains(name);
+        if !is_known {
+            drop(self.reach(name, port)?);
+        }
         let folder = self.folder_of(name)?;
         let option =
             |name: &str, value: &Path| format!("{name}=\"{}\"", value.display()).replace('\\', "/");
@@ -1295,6 +1304,8 @@ impl Provider for Amazon {
             child,
             input: input.ok_or(Code::NoAnswer)?,
             output: output.ok_or(Code::NoAnswer)?,
+            machine: name.to_string(),
+            answering: self.answering.clone(),
         }))
     }
 
@@ -1326,17 +1337,33 @@ struct Conversation {
     child: Arc<Mutex<Child>>,
     input: ChildStdin,
     output: ChildStdout,
+    machine: String,
+    answering: Answering,
+}
+
+fn answers(answering: &Answering) -> MutexGuard<'_, BTreeSet<String>> {
+    answering
+        .lock()
+        .unwrap_or_else(|broken| broken.into_inner())
 }
 
 impl Read for Conversation {
     fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
-        self.output.read(target)
+        let size = self.output.read(target)?;
+        let mut answering = answers(&self.answering);
+        match size {
+            0 => answering.remove(&self.machine),
+            _ => answering.insert(self.machine.clone()),
+        };
+        Ok(size)
     }
 }
 
 impl Write for Conversation {
     fn write(&mut self, content: &[u8]) -> io::Result<usize> {
-        self.input.write(content)
+        self.input.write(content).inspect_err(|_| {
+            answers(&self.answering).remove(&self.machine);
+        })
     }
 
     fn flush(&mut self) -> io::Result<()> {
