@@ -115,7 +115,11 @@ pub fn remove_machine(_: &Path, name: &str) {
 }
 
 pub fn networks() -> String {
-    SERVER.get("network").unwrap().to_string()
+    let mut found = SERVER.get("network").unwrap();
+    // Each time they come in another order.
+    let all = found.as_array_mut().unwrap();
+    all.sort_by_key(|network| network["iface"].to_string());
+    found.to_string()
 }
 
 pub fn free_memory_mib() -> u64 {

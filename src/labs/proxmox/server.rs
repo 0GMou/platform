@@ -273,6 +273,22 @@ impl Server {
         kind: &str,
         file: &str,
         content: &Path,
+        mut say: impl FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            match self.send_file(kind, file, content, &mut say) {
+                Err(error) if is_busy(&error) && start.elapsed() < BUSY_LIMIT => {}
+                done => return done,
+            }
+        }
+    }
+
+    fn send_file(
+        &self,
+        kind: &str,
+        file: &str,
+        content: &Path,
         say: impl FnMut(u64) -> Result<()>,
     ) -> Result<()> {
         let edge = crate::paths::hexadecimal(&crate::paths::random_bytes::<16>());
