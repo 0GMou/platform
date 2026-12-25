@@ -7,14 +7,18 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::strings;
+use standard::text::{self, Placeholder};
 
 use super::lab::Lab;
 use super::provider::{Account, Entry, Resource};
 use crate::app::App;
+use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::library;
 use crate::paths::{now, write_whole};
@@ -22,6 +26,7 @@ use crate::paths::{now, write_whole};
 const RECORD: &str = "space.json";
 /// Seconds without looking after which what appears could be of someone else.
 const UNSEEN: i64 = 5 * 60;
+const LIST_LIMIT: Duration = Duration::from_secs(60);
 
 /// Kind and identifier.
 pub type Name = (String, String);
@@ -60,6 +65,13 @@ impl Space {
             place.insert(name);
         }
         self.seen = now;
+    }
+
+    /// What the application has made for the lab, whatever it seemed to be.
+    fn keep(&mut self, made: &Name) {
+        self.others.remove(made);
+        self.unclear.remove(made);
+        self.own.insert(made.clone());
     }
 
     /// What was there before the lab never becomes its own.
@@ -164,6 +176,61 @@ impl App {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Makes something in the account, as a step of the certification asks.
+    pub(super) fn make_resource(&self, lab: &Lab, step: &Value, values: &Values) -> Result<()> {
+        if self.space(lab)?.is_some_and(|space| space.is_sealed) {
+            self.open_space(lab)?;
+        }
+        let known = self.known_resources(lab, &step["properties"])?;
+        let lookup = lab.lookup(values);
+        let mut step = step.clone();
+        fill_with(&mut step, &|placeholder| match placeholder {
+            Placeholder::Resource(id) => known.get(id).cloned(),
+            other => lookup(other),
+        });
+        let text = |name: &str| step[name].as_str().unwrap_or_default();
+        let kind = text("resource").to_string();
+        let made = self
+            .account(lab)?
+            .make(&kind, text("name"), &step["properties"])?;
+        let made = (kind, made);
+        let start = Instant::now();
+        loop {
+            let own = self.look_at_space(lab, |space| space.keep(&made))?;
+            // The list can take a while to have it, and until then nobody would know of whom it is.
+            if own.iter().any(|resource| name(resource) == made) {
+                return Ok(());
+            }
+            if start.elapsed() > LIST_LIMIT {
+                return Err(Error::new(Code::Cloud, format!("{} {}", made.0, made.1)));
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// What identifies in the account each resource that some properties name.
+    fn known_resources(&self, lab: &Lab, properties: &Value) -> Result<Values> {
+        let written = properties.to_string();
+        let ids: BTreeSet<_> = text::placeholders(&written)
+            .filter_map(|(placeholder, _)| match placeholder {
+                Placeholder::Resource(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let mut known = Values::new();
+        if ids.is_empty() {
+            return Ok(known);
+        }
+        let own = self.look_at_space(lab, |_| {})?;
+        for id in ids {
+            let missing = || Error::new(Code::MissingResource, id);
+            let (kind, name) = lab.resource(id).ok_or_else(missing)?;
+            let found = self.account(lab)?.find(&own, &kind, &name)?;
+            known.insert(id.to_string(), found.ok_or_else(missing)?.id);
+        }
+        Ok(known)
     }
 
     /// Deletes what the learner has made in a lab.

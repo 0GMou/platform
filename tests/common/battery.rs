@@ -72,12 +72,39 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
     catalog
 }
 
+/// A disk of the learner, to do the same tests with another system.
+fn own_disk() -> Option<PathBuf> {
+    env::var_os("TEST_DISK").map(PathBuf::from)
+}
+
+/// Its machines have what the large systems need to start.
+const LARGE: [(&str, &str, &str); 4] = [
+    ("single-server/labs/server.toml", LITTLE, MUCH),
+    ("small-network/labs/cable.toml", LITTLE, MUCH),
+    ("small-network/labs/network.toml", LITTLE, MUCH),
+    (
+        "small-network/labs/network.toml",
+        "minimum = 512, ideal = 2048",
+        MUCH,
+    ),
+];
+const LITTLE: &str = "minimum = 512, ideal = 1024";
+const MUCH: &str = "minimum = 2048, ideal = 2048";
+
 impl Bench {
     fn open(folder: &Path) -> Self {
         Self::open_with(folder, &mocks(), "single-server")
     }
 
     fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
+        let larger;
+        let catalog = match own_disk() {
+            Some(_) if *catalog == mocks() => {
+                larger = changed_catalog(folder, &LARGE);
+                &larger
+            }
+            _ => catalog,
+        };
         let address = catalog.to_str().unwrap().to_string();
         let bench = Bench {
             folder: folder.to_path_buf(),
@@ -95,6 +122,12 @@ impl Bench {
         bench.wait();
         bench.app.install(&bench.certification).unwrap();
         bench.wait();
+        if let Some(disk) = own_disk() {
+            let disk = disk.to_str().unwrap();
+            let chosen = bench.app.choose_image(&bench.certification, "debian", disk);
+            chosen.unwrap();
+            bench.wait();
+        }
         bench
     }
 
@@ -928,6 +961,39 @@ fn the_exercises_of_several_machines_are_linked() {
     // The last one at once, with everything before it already solved.
     let view = bench.open_exercise("retire-notice");
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
+/// Two machines joined by a link: nobody gives them an address, and they reach each other when the
+/// learner does it.
+#[test]
+#[ignore = "needs real machines"]
+fn a_link_only_joins_its_machines() {
+    let _turn = with_others();
+    let folder = other_folder("link");
+    let bench = Bench::open_with(&folder, &mocks(), "small-network");
+    bench.delete_labs();
+    if computer::ENVIRONMENT == "aws" {
+        // In a cloud, every card has the address that the cloud gives it.
+        assert_eq!(bench.exercise("join-machines")["problems"], json!(["link"]));
+        return;
+    }
+    let view = bench.open_exercise("join-machines");
+    let known = &view["lab"]["machines"][0]["addresses"];
+    assert_eq!(*known, json!({ "cable": null }));
+    let addresses = "ip -4 -brief address | grep -v '^lo' | grep -c /; true";
+    assert_eq!(bench.learner(&view, addresses).trim(), "0");
+    assert_eq!(bench.grade("join-machines")["points"], 0.0);
+    for (machine, address) in ["10.50.0.1", "10.50.0.2"].into_iter().enumerate() {
+        let give = format!(
+            "card=$(ls /sys/class/net | grep -v '^lo$'); sudo ip link set $card up; \
+             sudo ip address add {address}/24 dev $card"
+        );
+        bench.learner_in(&view, machine, &give);
+    }
+    let passed = bench.grade("join-machines");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
 }

@@ -13,7 +13,7 @@ use standard::text::Placeholder;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
 use crate::embedded::BRAND;
-use crate::engine::variables::Values;
+use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, now, write_whole};
 
@@ -53,6 +53,9 @@ pub struct Lab {
     pub points: Vec<Point>,
     /// Point to which it has to go back, because a preparation has not ended.
     pub unsettled: Option<String>,
+    /// Its account was emptied, so what the lab and the scenario prepare in it has to be made again.
+    #[serde(default)]
+    pub bare: bool,
     /// The mock exam for which it exists. Without it, it is for practice.
     #[serde(default)]
     pub exam: Option<Sitting>,
@@ -109,13 +112,14 @@ pub struct Machine {
 pub struct Card {
     pub network: String,
     pub hardware: String,
-    /// With the size of its network, as `10.20.30.5/24`.
+    /// With the size of its network, as `10.20.30.5/24`. It is empty in a link.
     pub address: String,
 }
 
 impl Card {
-    pub fn host(&self) -> &str {
-        host(&self.address)
+    /// The one of a link has no address that the application knows.
+    pub fn host(&self) -> Option<&str> {
+        Some(host(&self.address)).filter(|address| !address.is_empty())
     }
 }
 
@@ -132,8 +136,13 @@ impl Machine {
             let mut others = other.cards.iter();
             others.any(|other| other.network == card.network)
         };
-        let card = self.cards.iter().find(is_shared);
-        Some(card.or(self.cards.first())?.host())
+        let mut shared = self.cards.iter().filter(is_shared);
+        shared.find_map(Card::host).or_else(|| self.address())
+    }
+
+    /// The first of its addresses.
+    pub fn address(&self) -> Option<&str> {
+        self.cards.iter().find_map(Card::host)
     }
 }
 
@@ -205,6 +214,7 @@ impl Lab {
             unsettled: None,
             exam: None,
             offline: false,
+            bare: false,
             cost: None,
         }
     }
@@ -292,7 +302,28 @@ impl Lab {
 
     pub fn address(&self, machine: &str) -> Option<String> {
         let machine = self.machines.iter().find(|known| known.id == machine)?;
-        Some(machine.cards.first()?.host().to_string())
+        machine.address().map(str::to_string)
+    }
+
+    /// Kind and name of what a step makes in the account, by the identifier that the step gives it.
+    pub fn resource(&self, id: &str) -> Option<(String, String)> {
+        let steps = |place: &Value, exercise: Option<&str>| {
+            let steps = ["prepare", "solve"].into_iter();
+            let mut steps = steps.flat_map(|part| list(&place[part]));
+            let mut found = steps.find(|step| step["id"] == id)?.clone();
+            fill_with(&mut found, &self.lookup(&self.values_for(exercise)));
+            let text = |name: &str| found[name].as_str().map(str::to_string);
+            Some((text("resource")?, text("name")?))
+        };
+        let mut shared = ["lab", "scenario"].iter();
+        let exercises = self.content["exercises"].as_object().into_iter().flatten();
+        shared
+            .find_map(|part| steps(&self.content[*part], None))
+            .or_else(|| {
+                exercises
+                    .into_iter()
+                    .find_map(|(id, own)| steps(own, Some(id)))
+            })
     }
 
     /// Finds the value of what is written between braces.

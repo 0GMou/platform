@@ -76,6 +76,8 @@ pub trait Account {
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>>;
     /// One of them by its name, with all that is known about it.
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>>;
+    /// Makes something with that name, and returns what identifies it.
+    fn make(&self, kind: &str, name: &str, properties: &Value) -> Result<String>;
     fn remove(&self, resources: &[Resource]) -> Result<()>;
     /// Name of the key of a lab.
     fn key(&self, prefix: &str) -> String;
@@ -169,7 +171,7 @@ pub trait Provider: Send + Sync {
     /// Fails if it cannot give internet to a machine.
     fn check_internet(&self) -> Result<()>;
 
-    /// `range` is that of its addresses, as `10.20.30.0/24`.
+    /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
@@ -328,7 +330,7 @@ pub struct NewCard<'a> {
     pub network: &'a str,
     /// As twelve hexadecimal digits.
     pub hardware: &'a str,
-    /// With the size of its network.
+    /// With the size of its network. It is empty in a link.
     pub address: &'a str,
 }
 

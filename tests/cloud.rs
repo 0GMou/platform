@@ -406,10 +406,11 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     let policy = amazon["texts"]["policy"].to_string();
     assert!(policy.contains("role/learning-platform-*"), "{policy}");
 
-    let look = |app: &App| {
+    let look_at = |app: &App, exercise: &str| {
         common::wait(app);
-        app.exercise(&key, "create-network", "es").unwrap()
+        app.exercise(&key, exercise, "es").unwrap()
     };
+    let look = |app: &App| look_at(app, "create-network");
     assert_eq!(look(&app)["problems"], json!([]));
     // Nobody knows what it will cost, and it says so before making anything.
     app.open_exercise(&key, "create-network", "es", None, false)
@@ -444,12 +445,13 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
         session: Some(Secret::new(text("AWS_SESSION_TOKEN"))),
     };
     let learner = Aws::new(own, &text("AWS_DEFAULT_REGION"), Some(&bench.endpoint));
-    let grade = |app: &Arc<App>| {
+    let grade_of = |app: &Arc<App>, exercise: &str| {
         app.grade(&id).unwrap();
-        let view = look(app);
+        let view = look_at(app, exercise);
         assert!(view["problem"].is_null(), "{}", view["problem"]);
         view["attempt"]["points"].as_f64().unwrap()
     };
+    let grade = |app: &Arc<App>| grade_of(app, "create-network");
     assert_eq!(grade(&app), 0.0);
     let name = |id: &str, name: &str| {
         let fields = [
@@ -466,8 +468,29 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     let part = learner.machines("CreateSubnet", &fields).unwrap();
     name(part["subnet"]["subnetId"].as_str().unwrap(), "offices");
     assert_eq!(grade(&app), 2.0);
-    let space = look(&app)["lab"]["space"].clone();
-    assert_eq!(list(&space["own"]).len(), 2);
+    // With what was already made when it began.
+    let own = |app: &App| list(&look(app)["lab"]["space"]["own"]).len();
+    assert_eq!(own(&app), 3);
+
+    // Another exercise goes on from the network that the learner has made.
+    let grade = |app: &Arc<App>| grade_of(app, "divide-network");
+    let divide = || {
+        app.open_exercise(&key, "divide-network", "es", None, true)
+            .unwrap();
+        let view = look_at(&app, "divide-network");
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        assert_eq!((grade(&app), own(&app)), (1.0, 4));
+    };
+    divide();
+    let fields = [("VpcId", made.as_str()), ("CidrBlock", "10.20.50.0/24")];
+    let part = learner.machines("CreateSubnet", &fields).unwrap();
+    name(part["subnet"]["subnetId"].as_str().unwrap(), "workshop");
+    assert_eq!((grade(&app), own(&app)), (2.0, 5));
+    // To begin it again, everything that it needs is made again without the learner.
+    divide();
+    let fields = [("Filter.1.Name", "vpc-id"), ("Filter.1.Value.1", &made)];
+    let left = bench.cloud.all("DescribeSubnets", &fields, "subnetSet");
+    assert!(left.unwrap().is_empty());
 
     // What another computer makes meanwhile for its own labs is not touched, and it is known that it is
     // there.
@@ -487,8 +510,7 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
         ("TagSpecification.1.Tag.1.Value", &format!("{other}data")),
     ];
     bench.cloud.machines("CreateVolume", &volume).unwrap();
-    assert_eq!(grade(&app), 2.0);
-    assert_eq!(list(&look(&app)["lab"]["space"]["own"]).len(), 2);
+    assert_eq!((grade(&app), own(&app)), (1.0, 4));
     let names = json!([format!("{other}_space"), format!("{other}data")]);
     let lost = app.lost_labs("cloud:aws").unwrap();
     assert_eq!(lost, json!([{ "id": "0abc1234", "names": names }]));

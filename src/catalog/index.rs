@@ -1,9 +1,9 @@
 //! The index of a catalog. It comes from outside, so everything is checked before using it.
 
 use serde_json::{Value, json};
-use standard::SUPPORTED_STANDARD;
 use standard::certification::list;
 use standard::folder;
+use standard::{SUPPORTED_STANDARD, Support, support};
 
 use crate::error::{Code, Error, Result};
 use crate::paths::key;
@@ -105,12 +105,9 @@ impl Entry {
     }
 
     pub fn check(&self) -> Result<()> {
-        match compatibility(&self.standard) {
-            Compatibility::Supported => {}
-            _ => {
-                let detail = format!("{} != {SUPPORTED_STANDARD}", self.standard);
-                return Err(Error::new(Code::IncompatibleStandard, detail));
-            }
+        if support(&self.standard) != Support::Supported {
+            let detail = format!("{} != {SUPPORTED_STANDARD}", self.standard);
+            return Err(Error::new(Code::IncompatibleStandard, detail));
         }
         if self.size() > SIZE_LIMIT || self.files.len() > FILES_LIMIT {
             let detail = format!("{} files, {} bytes", self.files.len(), self.size());
@@ -133,31 +130,13 @@ impl File {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Compatibility {
-    Supported,
-    /// The application must be updated.
-    Newer,
-    /// The certification must be updated by its author.
-    Older,
-}
-
-impl Compatibility {
-    pub fn name(self) -> &'static str {
-        match self {
-            Compatibility::Supported => "supported",
-            Compatibility::Newer => "newer",
-            Compatibility::Older => "older",
-        }
-    }
-}
-
-/// Before 1.0, each version of the standard is only compatible with itself.
-pub fn compatibility(standard: &str) -> Compatibility {
-    match parts(standard).cmp(&parts(SUPPORTED_STANDARD)) {
-        std::cmp::Ordering::Equal => Compatibility::Supported,
-        std::cmp::Ordering::Greater => Compatibility::Newer,
-        std::cmp::Ordering::Less => Compatibility::Older,
+/// Whether this version can read a certification that declares some version of the standard. When it is
+/// `newer`, the application must be updated, and when it is `older`, its author must update it.
+pub fn compatibility(standard: &str) -> &'static str {
+    match support(standard) {
+        Support::Supported => "supported",
+        Support::Newer => "newer",
+        Support::Older => "older",
     }
 }
 
@@ -212,8 +191,9 @@ mod tests {
     #[test]
     fn versions_are_compared_as_numbers() {
         assert!(is_newer("1.10.0", "1.9.9") && !is_newer("1.0.0", "1.0.0"));
-        assert_eq!(compatibility(SUPPORTED_STANDARD), Compatibility::Supported);
-        assert_eq!(compatibility("0.10"), Compatibility::Newer);
-        assert_eq!(compatibility("0.1"), Compatibility::Older);
+        assert_eq!(compatibility(SUPPORTED_STANDARD), "supported");
+        assert_eq!(compatibility("0.2"), "supported");
+        assert_eq!(compatibility("0.10"), "newer");
+        assert_eq!(compatibility("0.1"), "older");
     }
 }

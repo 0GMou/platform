@@ -202,6 +202,22 @@ class Others:
             for one in backend.describe_subnets()
         }
 
+    def make(self, backend, kind, wanted):
+        """What fails also says it later, and not when it is asked for."""
+        token = f"request-{len(self.requests)}"
+        event = {"TypeName": kind, "RequestToken": token, "Operation": "CREATE"}
+        try:
+            if kind == "AWS::EC2::VPC":
+                made = backend.create_vpc(wanted["CidrBlock"])
+            else:
+                made = backend.create_subnet(wanted["VpcId"], wanted["CidrBlock"])
+            made.add_tags({tag["Key"]: tag["Value"] for tag in wanted.get("Tags", [])})
+            self.requests[token] = event | {"OperationStatus": "SUCCESS", "Identifier": made.id}
+        except Exception as error:
+            failure = {"OperationStatus": "FAILED", "ErrorCode": "InvalidRequest"}
+            self.requests[token] = event | failure | {"StatusMessage": str(error)}
+        return event | {"OperationStatus": "IN_PROGRESS"}
+
     def answer(self, backend, action, asked):
         if action == "GetProducts":
             filters = {one["Field"]: one["Value"] for one in asked["Filters"]}
@@ -216,6 +232,8 @@ class Others:
         if action == "GetResourceRequestStatus":
             return {"ProgressEvent": self.requests[asked["RequestToken"]]}
         kind, name = asked["TypeName"], asked.get("Identifier")
+        if action == "CreateResource":
+            return {"ProgressEvent": self.make(backend, kind, json.loads(asked["DesiredState"]))}
         things = self.things(backend, kind)
         if action == "ListResources":
             # Only what identifies each one is always there.

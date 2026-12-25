@@ -196,7 +196,7 @@ fn a_download_that_does_not_match_installs_nothing() {
 fn a_certification_of_another_standard_is_shown_but_not_installed() {
     let (app, catalog, _) = start("incompatible");
     let index = fs::read_to_string(catalog.folder.join(INDEX)).unwrap();
-    let index = index.replace("\"standard\": \"0.2\"", "\"standard\": \"0.9\"");
+    let index = index.replace("\"standard\": \"0.", "\"standard\": \"9.");
     fs::write(catalog.folder.join(INDEX), index).unwrap();
     refresh(&app);
     assert_eq!(

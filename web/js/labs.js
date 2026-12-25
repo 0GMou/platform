@@ -197,6 +197,13 @@ export function toUse(lab, ...more) {
   );
 }
 
+// The address of a machine in a network, or why there is none to say.
+export function address(machine, network) {
+  const known = machine.addresses[network];
+  if (known) return h("code", {}, known);
+  return h("span", { class: "soft" }, t(network in machine.addresses ? "labs.network.link" : "labs.network.none"));
+}
+
 // A machine, with everything that there is to say of it.
 export function whole(machine, { networks, machines }) {
   const about = [
@@ -204,7 +211,7 @@ export function whole(machine, { networks, machines }) {
     t("labs.processors", { count: machine.processors }),
     machine.internet && t("labs.internet"),
   ];
-  const addresses = networks.map(({ id }) => [t("labs.network", { name: id }), machine.addresses[id] ? h("code", {}, machine.addresses[id]) : h("span", { class: "soft" }, t("labs.network.none"))]);
+  const addresses = networks.map(({ id }) => [t("labs.network", { name: id }), address(machine, id)]);
   const state = tag(t(`power.${machine.power}`), POWERS[machine.power]);
   // Every machine has the same lines, so that nothing is moved when they are turned on or off.
   const way = machine.access ? "labs.access" : "labs.access.none";

@@ -152,6 +152,7 @@ impl App {
             unsettled: None,
             exam: None,
             offline: false,
+            bare: false,
             cost: None,
             id,
         };
@@ -278,9 +279,7 @@ impl App {
             }
         }
         work.stage("prepare");
-        for part in ["lab", "scenario"] {
-            self.run_steps(lab, &lab.content[part]["prepare"], None, work)?;
-        }
+        self.prepare_ground(lab, work)?;
         lab.complete = true;
         lab.save(&self.paths)
     }
@@ -299,7 +298,15 @@ impl App {
         Ok(fs::write(folder.join("ssh"), access)?)
     }
 
-    /// Runs some steps of the certification in their machines.
+    /// What every exercise of a lab finds.
+    pub(super) fn prepare_ground(&self, lab: &Lab, work: &Work) -> Result<()> {
+        for part in ["lab", "scenario"] {
+            self.run_steps(lab, &lab.content[part]["prepare"], None, work)?;
+        }
+        Ok(())
+    }
+
+    /// Runs some steps of the certification in their machines, or in the account.
     pub(super) fn run_steps(
         &self,
         lab: &Lab,
@@ -311,6 +318,10 @@ impl App {
         let values = lab.values_for(exercise);
         for step in list(steps) {
             work.check()?;
+            if step["resource"].is_string() {
+                self.make_resource(lab, step, &values)?;
+                continue;
+            }
             let machine = lab.machine(&step["machine"])?;
             Guest::new(self.provider_of(lab)?, lab, machine, &folder).step(step, &values)?;
         }
@@ -463,10 +474,18 @@ fn describe_machines(
             let networks = list(&declared["networks"]);
             let network = networks
                 .iter()
-                .find(|network| network["id"] == card["network"]);
-            let range = network
-                .and_then(|network| network["cidr"].as_str())
+                .find(|network| network["id"] == card["network"])
                 .ok_or_else(wrong)?;
+            let mut own = Card {
+                network: card["network"].as_str().unwrap_or_default().to_string(),
+                hardware: hardware(),
+                address: String::new(),
+            };
+            if network["kind"] == "link" {
+                cards.push(own);
+                continue;
+            }
+            let range = network["cidr"].as_str().ok_or_else(wrong)?;
             let network = network::Network::parse(range).ok_or_else(wrong)?;
             let address = match card["address"].as_str() {
                 Some(address) => address_in(network, address)?,
@@ -477,11 +496,8 @@ fn describe_machines(
             };
             taken.insert(address.clone());
             let size = range.split('/').next_back().unwrap_or_default();
-            cards.push(Card {
-                network: card["network"].as_str().unwrap_or_default().to_string(),
-                hardware: hardware(),
-                address: format!("{address}/{size}"),
-            });
+            own.address = format!("{address}/{size}");
+            cards.push(own);
         }
         let id = machine["id"].as_str().unwrap_or_default();
         described.push(Machine {

@@ -240,6 +240,11 @@ impl App {
         work: &Work,
     ) -> Result<String> {
         work.stage("prepare");
+        if lab.bare {
+            self.prepare_ground(lab, work)?;
+            lab.bare = false;
+            lab.save(&self.paths)?;
+        }
         for other in before {
             work.log(other);
             let exercise = lab.exercise(other).clone();
@@ -787,6 +792,12 @@ impl App {
         self.empty_space(lab)?;
         lab.done = point.done;
         lab.current = point.current;
+        if !lab.content["lab"]["cloud"].is_null() {
+            // Nothing is left in the account of what was already done.
+            lab.done.clear();
+            lab.current = None;
+            lab.bare = true;
+        }
         lab.unsettled = None;
         lab.save(&self.paths)
     }

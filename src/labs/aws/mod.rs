@@ -108,6 +108,7 @@ pub fn policy(services: &BTreeSet<String>) -> Value {
             "cloudformation:DescribeType",
             "cloudformation:ListResources",
             "cloudformation:GetResource",
+            "cloudformation:CreateResource",
             "cloudformation:DeleteResource",
             "cloudformation:GetResourceRequestStatus",
         ]);

@@ -549,6 +549,33 @@ fn only_a_network_that_asks_for_it_has_internet() {
 }
 
 #[test]
+fn a_link_joins_machines_and_gives_them_no_address() {
+    let file = "certifications/single-server/certification.toml";
+    let card = "interfaces = [{ network = \"office\", address = \"10.30.0.10\" }]";
+    let cards = "interfaces = [{ network = \"cable\" }, { network = \"office\", address = \"10.30.0.10\" }]\n\n[[networks]]\nid = \"cable\"\nkind = \"link\"";
+    let bench = bench_with(
+        "link",
+        "single-server",
+        &[
+            (file, "standard = \"0.2\"", "standard = \"0.3\""),
+            (SERVER, card, cards),
+        ],
+    );
+    let view = bench.open("create-user");
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let machine = &view["lab"]["machines"][0];
+    let addresses = json!({ "cable": null, "office": "10.30.0.10" });
+    assert_eq!(machine["addresses"], addresses);
+    assert_eq!(bench.fake.state().networks.len(), 2);
+
+    // An environment that decides the addresses cannot make it.
+    bench.fake.state().is_container = true;
+    let problems = bench.exercise("create-user")["problems"].clone();
+    let mut problems = problems.as_array().unwrap().iter();
+    assert!(problems.any(|problem| problem == "link"));
+}
+
+#[test]
 fn a_point_that_was_interrupted_is_forgotten() {
     let bench = bench("pending");
     bench.open("create-user");
@@ -662,7 +689,9 @@ fn only_the_files_that_the_certification_admits_are_used() {
          url = \"https://example.com/\"\nformat = \"qcow2\"\ninstructions = \"Sign in.\"\n\
          admitted = [{{ name = \"official-1.raw\", checksum = \"sha256:{admitted}\" }}]\n\n[[sources]]"
     );
+    let file = "certifications/single-server/certification.toml";
     let changes = [
+        (file, "standard = \"0.2\"", "standard = \"0.3\""),
         (IMAGE, "[[sources]]", source.as_str()),
         (IMAGE, "\"hyper-v\", \"kvm\"", "\"kvm\""),
     ];

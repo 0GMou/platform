@@ -4,7 +4,7 @@ import { get } from "../api.js";
 import { costs, nameOf } from "../costs.js";
 import { button, card, facts, h } from "../dom.js";
 import { bytes, date, t } from "../i18n.js";
-import { askDelete, current, inAccount, lastProblem, leftovers, memoryOf, points, powers, signature, stateOf, titleOf, whole, working } from "../labs.js";
+import { address, askDelete, current, inAccount, lastProblem, leftovers, memoryOf, points, powers, signature, stateOf, titleOf, whole, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show({ id }) {
@@ -53,13 +53,13 @@ function about(lab) {
 
 // Each network, with the machines that it joins hanging from it.
 function networks(lab) {
-  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), h("code", {}, machine.addresses[id]));
+  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id));
   const one = (network) =>
     h(
       "div",
       { class: "network" },
       h("p", { class: "row spread" }, h("span", { class: "name" }, network.id), h("code", { class: "soft" }, network.cidr)),
-      h("ul", {}, lab.machines.filter((machine) => machine.addresses[network.id]).map((machine) => node(machine, network))),
+      h("ul", {}, lab.machines.filter((machine) => network.id in machine.addresses).map((machine) => node(machine, network))),
     );
   return card({ title: t("labs.networks"), image: "network", size: "grows" }, h("div", { class: "networks" }, lab.networks.map(one)));
 }

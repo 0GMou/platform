@@ -19,6 +19,8 @@ use crate::labs::provider::{Account, Entry, Resource};
 const ROLE: &str = "space";
 const POLICY: &str = "lab";
 const PAUSE: Duration = Duration::from_secs(3);
+/// Some things take several minutes to be made or deleted.
+const REQUEST_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// What is deleted can need that something else is deleted before.
 const DELETE_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// A new key takes a while to be known everywhere.
@@ -132,23 +134,49 @@ fn has_name(resource: &Resource, name: &str) -> bool {
         || tags.any(|tag| tag["Key"] == "Name" && tag["Value"] == name)
 }
 
+/// The properties with which something is made, with its name in one of those places.
+fn named(properties: &Value, name: &str) -> Value {
+    let mut whole = Resource {
+        kind: String::new(),
+        id: String::new(),
+        properties: match properties.is_object() {
+            true => properties.clone(),
+            false => json!({}),
+        },
+    };
+    if !has_name(&whole, name) {
+        let mut tags = list(&whole.properties["Tags"]).to_vec();
+        tags.push(json!({ "Key": "Name", "Value": name }));
+        whole.properties["Tags"] = json!(tags);
+    }
+    whole.properties
+}
+
 fn delete(cloud: &Aws, resource: &Resource) -> Result<()> {
     let asked = json!({ "TypeName": resource.kind, "Identifier": resource.id });
-    let mut event = match cloud.tell(RESOURCES, "DeleteResource", &asked) {
+    let event = match cloud.tell(RESOURCES, "DeleteResource", &asked) {
         Err(error) if is_missing(&error) => return Ok(()),
         answer => answer?["ProgressEvent"].take(),
     };
+    let event = finish(cloud, event)?;
+    match event["OperationStatus"] == "SUCCESS" || event["ErrorCode"] == "NotFound" {
+        true => Ok(()),
+        false => Err(failure(&event, &resource.kind, &resource.id)),
+    }
+}
+
+fn failure(event: &Value, kind: &str, name: &str) -> Error {
+    let said = event["StatusMessage"].as_str().unwrap_or_default();
+    Error::new(Code::Cloud, format!("{kind} {name}: {said}"))
+}
+
+/// Waits until something that was asked for ends, well or badly. Returns the last that is known of it.
+fn finish(cloud: &Aws, mut event: Value) -> Result<Value> {
     let start = Instant::now();
     loop {
-        match event["OperationStatus"].as_str().unwrap_or_default() {
-            "SUCCESS" => return Ok(()),
-            "PENDING" | "IN_PROGRESS" if start.elapsed() < DELETE_LIMIT => {}
-            _ if event["ErrorCode"] == "NotFound" => return Ok(()),
-            _ => {
-                let said = event["StatusMessage"].as_str().unwrap_or_default();
-                let detail = format!("{} {}: {said}", resource.kind, resource.id);
-                return Err(Error::new(Code::Cloud, detail));
-            }
+        let status = event["OperationStatus"].as_str().unwrap_or_default();
+        if !["PENDING", "IN_PROGRESS"].contains(&status) || start.elapsed() > REQUEST_LIMIT {
+            return Ok(event);
         }
         thread::sleep(PAUSE);
         let asked = json!({ "RequestToken": event["RequestToken"] });
@@ -303,6 +331,18 @@ impl Account for Amazon {
         Ok(None)
     }
 
+    fn make(&self, kind: &str, name: &str, properties: &Value) -> Result<String> {
+        let cloud = self.cloud()?;
+        let wanted = named(properties, name).to_string();
+        let asked = json!({ "TypeName": kind, "DesiredState": wanted });
+        let mut answer = cloud.tell(RESOURCES, "CreateResource", &asked)?;
+        let event = finish(&cloud, answer["ProgressEvent"].take())?;
+        match event["Identifier"].as_str() {
+            Some(id) if event["OperationStatus"] == "SUCCESS" => Ok(id.to_string()),
+            _ => Err(failure(&event, kind, name)),
+        }
+    }
+
     fn remove(&self, resources: &[Resource]) -> Result<()> {
         let cloud = self.cloud()?;
         let mut left: Vec<_> = resources.iter().collect();
@@ -378,5 +418,10 @@ mod tests {
         ));
         let other = resource(json!({ "Tags": [{ "Key": "Team", "Value": "lumen" }] }));
         assert!(!has_name(&other, "lumen"));
+        let made = named(&other.properties, "lumen");
+        assert_eq!(list(&made["Tags"]).len(), 2);
+        assert!(has_name(&resource(made), "lumen"));
+        let bucket = json!({ "BucketName": "lumen" });
+        assert_eq!(named(&bucket, "lumen"), bucket);
     }
 }

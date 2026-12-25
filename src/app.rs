@@ -11,7 +11,7 @@ use standard::SUPPORTED_STANDARD;
 use standard::certification::strings;
 
 use crate::activity::{self, Events, Task};
-use crate::catalog::index::{Compatibility, card_texts, compatibility, is_newer};
+use crate::catalog::index::{card_texts, compatibility, is_newer};
 use crate::catalog::{self, index::Entry, source};
 use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
@@ -299,7 +299,7 @@ impl App {
         card["key"] = json!(entry.key);
         card["image"] = catalog::card_address(&self.paths, catalog, entry);
         card["size"] = json!(entry.size());
-        card["compatibility"] = json!(compatibility(&entry.standard).name());
+        card["compatibility"] = json!(compatibility(&entry.standard));
         card["supported-standard"] = json!(SUPPORTED_STANDARD);
         card["installed"] = json!(installed.as_ref().map(library::version_state));
         card["update"] = json!(
@@ -353,7 +353,7 @@ impl App {
                     continue;
                 };
                 let rejected = installed.rejected.as_ref() == Some(&entry.version);
-                let supported = compatibility(&entry.standard) == Compatibility::Supported;
+                let supported = compatibility(&entry.standard) == "supported";
                 let in_exam = exam::refuse_open(&self.store, Some(&entry.key)).is_err();
                 if is_newer(&entry.version, &installed.current.version)
                     && supported

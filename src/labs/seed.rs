@@ -313,7 +313,10 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
             "optional": true,
         })
     };
-    let private = machine.cards.iter().enumerate().map(|(index, own)| {
+    // Those of a link are left as they are, because giving them an address is up to the exercise.
+    let private = machine.cards.iter().enumerate();
+    let private = private.filter(|(_, own)| own.host().is_some());
+    let private = private.map(|(index, own)| {
         let settings = card(&own.hardware, &[&own.address]);
         (format!("card{index}"), settings)
     });
