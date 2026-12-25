@@ -101,6 +101,10 @@ impl Inside {
             "run" if text("command").starts_with("journalctl") => {
                 json!({ "code": 0, "output": "the first start", "errors": "" })
             }
+            // Whether the account of a domain works.
+            "run" if text("command").contains("AccountDisabled") => {
+                json!({ "code": 0, "output": "True\r\n", "errors": "" })
+            }
             "run" => {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })

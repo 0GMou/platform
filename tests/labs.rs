@@ -1065,7 +1065,8 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
     let lab = bench.labs()[0].clone();
     assert!(lab["problem"].is_null());
     assert_eq!(lab["expires"], 2_000_000_000);
-    bench.grade("create-account");
+    let passed = bench.grade("create-account");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
     bench.app.delete_lab(&id).unwrap();
     bench.assert_nothing_left();
 }
