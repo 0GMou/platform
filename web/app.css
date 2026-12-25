@@ -500,6 +500,13 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .text blockquote { margin-inline: 0; padding: 12px 16px; background: var(--raised); border-radius: 12px; }
 .text blockquote > p { margin: 0; }
 .text img { display: block; width: min(100%, 560px); border-radius: 12px; }
+.text video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 12px; }
+.text audio { display: block; width: 100%; }
+.text blockquote.message { display: grid; gap: 4px; }
+.text blockquote:is(.warning, .caution) { background: var(--accent-soft); border-color: var(--bad); }
+.copyable { position: relative; }
+.text .copyable pre { margin: 0; padding-inline-end: 52px; }
+.copyable > .button { position: absolute; inset: 5px 5px auto auto; background: var(--sunken); }
 
 .pager { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: center; padding-top: 20px; border-top: 1px solid var(--line); }
 .pager > div { display: grid; gap: 4px; }

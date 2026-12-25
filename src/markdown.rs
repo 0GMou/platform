@@ -2,14 +2,26 @@
 
 use std::collections::BTreeMap;
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd, html};
+use standard::folder::{self, Asset};
+use standard::text::OPTIONS;
 
-/// `certification` is the key used in the addresses of its lessons and images.
+/// `certification` is the key used in the addresses of its lessons and files.
 pub fn render(text: &str, certification: &str) -> String {
-    let mut events: Vec<Event> = Parser::new_ext(text, Options::ENABLE_TABLES)
-        .map(|event| match event {
+    let mut events = Vec::new();
+    let mut parser = Parser::new_ext(text, OPTIONS);
+    while let Some(event) = parser.next() {
+        events.push(match event {
             Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
             Event::Start(Tag::Link { dest_url, .. }) => link(&dest_url, certification),
+            Event::Start(Tag::Image {
+                dest_url, title, ..
+            }) if matches!(folder::asset(&dest_url), Asset::Video | Asset::Sound) => {
+                let inside = parser.by_ref();
+                let inside = inside.take_while(|event| *event != Event::End(TagEnd::Image));
+                let name = plain(&inside.collect::<Vec<_>>());
+                Event::InlineHtml(player(&dest_url, &title, &name, certification).into())
+            }
             Event::Start(Tag::Image {
                 link_type,
                 dest_url,
@@ -22,8 +34,8 @@ pub fn render(text: &str, certification: &str) -> String {
                 id,
             }),
             other => other,
-        })
-        .collect();
+        });
+    }
     name_headings(&mut events);
     let mut output = String::new();
     html::push_html(&mut output, events.into_iter());
@@ -37,15 +49,42 @@ pub fn render(text: &str, certification: &str) -> String {
     output
 }
 
+/// What plays a video or a sound. It never starts by itself.
+fn player(path: &str, subtitles: &str, name: &str, certification: &str) -> String {
+    let tag = match folder::asset(path) {
+        Asset::Video => "video",
+        _ => "audio",
+    };
+    let address = |path| escape(&asset(path, certification));
+    let track = match subtitles {
+        "" => String::new(),
+        path => format!("<track kind=\"subtitles\" src=\"{}\">", address(path)),
+    };
+    format!(
+        "<{tag} controls preload=\"metadata\" src=\"{}\" aria-label=\"{}\">{track}</{tag}>",
+        address(path),
+        escape(name)
+    )
+}
+
+/// Text of some events, without its format.
+fn plain(events: &[Event]) -> String {
+    let texts = events.iter().filter_map(|event| match event {
+        Event::Text(text) | Event::Code(text) => Some(text.as_ref()),
+        _ => None,
+    });
+    texts.collect()
+}
+
 fn link<'a>(url: &str, certification: &str) -> Event<'a> {
     let (path, fragment) = url.split_once('#').unwrap_or((url, ""));
-    let lesson = path
-        .strip_prefix("lessons/")
-        .and_then(|path| path.strip_suffix(".md"));
-    let html = if let Some(lesson) = lesson {
+    let html = if let Some(page) = page(path) {
         let hash = if fragment.is_empty() { "" } else { "#" };
-        let to = format!("/certifications/{certification}/lessons/{lesson}{hash}{fragment}");
+        let to = format!("/certifications/{certification}/{page}{hash}{fragment}");
         format!("<a href=\"{}\">", escape(&to))
+    } else if is_download(path) {
+        let to = format!("/content/{certification}/{path}");
+        format!("<a href=\"{}\" download>", escape(&to))
     } else if path.is_empty() {
         format!("<a href=\"{}\">", escape(url))
     } else if url.starts_with("https://") || url.starts_with("http://") {
@@ -57,9 +96,40 @@ fn link<'a>(url: &str, certification: &str) -> Event<'a> {
     Event::InlineHtml(html.into())
 }
 
+/// Page of a lesson, an exercise or an exam. The sets of questions share one.
+fn page(path: &str) -> Option<String> {
+    let (folder, name) = path.split_once('/')?;
+    let (id, extension) = name.rsplit_once('.')?;
+    match (folder, extension) {
+        ("lessons", "md") | ("exercises" | "exams", "toml") => Some(format!("{folder}/{id}")),
+        ("questions", "toml") => Some("tests".into()),
+        _ => None,
+    }
+}
+
+/// Path of a file without the folder of its translation, if it is something that the learner sees or
+/// downloads.
+fn original(path: &str) -> Option<&str> {
+    let is_open = folder::is_loose(path) && folder::admits(path);
+    let original = match path.strip_prefix("translations/") {
+        Some(translated) => translated.split_once('/')?.1,
+        None => path,
+    };
+    (is_open && !original.starts_with("scripts/")).then_some(original)
+}
+
+/// Whether the learner can have a file of a certification.
+pub fn is_open(path: &str) -> bool {
+    original(path).is_some()
+}
+
+pub fn is_download(path: &str) -> bool {
+    original(path).is_some_and(|path| path.starts_with("files/"))
+}
+
 /// Address of something of the folder `assets/`. Anything else has none.
 pub fn asset(path: &str, certification: &str) -> String {
-    match path.starts_with("assets/") {
+    match is_open(path) && !is_download(path) {
         true => format!("/content/{certification}/{path}"),
         false => String::new(),
     }
@@ -72,15 +142,9 @@ fn name_headings(events: &mut [Event]) {
         if !matches!(events[start], Event::Start(Tag::Heading { .. })) {
             continue;
         }
-        let text: String = events[start..]
-            .iter()
-            .take_while(|event| !matches!(event, Event::End(TagEnd::Heading(_))))
-            .filter_map(|event| match event {
-                Event::Text(text) | Event::Code(text) => Some(text.as_ref()),
-                _ => None,
-            })
-            .collect();
-        let name = slug(&text);
+        let is_end = |event: &Event| matches!(event, Event::End(TagEnd::Heading(_)));
+        let end = events[start..].iter().position(is_end).unwrap_or_default();
+        let name = slug(&plain(&events[start..start + end]));
         let times = used.entry(name.clone()).or_default();
         let name = match *times {
             0 => name,
@@ -113,7 +177,7 @@ fn escape(text: &str) -> String {
 
 /// Whether a text already starts with its own title.
 pub fn has_title(text: &str) -> bool {
-    let first = Parser::new_ext(text, Options::ENABLE_TABLES).next();
+    let first = Parser::new_ext(text, OPTIONS).next();
     let level = match first {
         Some(Event::Start(Tag::Heading { level, .. })) => Some(level),
         _ => None,
@@ -153,6 +217,45 @@ mod tests {
         }
         assert!(!render("![a](https://example.org/a.png)", "k").contains("example.org"));
         assert!(render("![a](assets/a.svg)", "k").contains("src=\"/content/k/assets/a.svg\""));
+    }
+
+    #[test]
+    fn videos_have_a_player_and_files_are_downloaded() {
+        let video = render(
+            "![The *a < b*](assets/a.webm \"translations/es/assets/a.vtt\") b",
+            "k",
+        );
+        let expected = "<p><video controls preload=\"metadata\" src=\"/content/k/assets/a.webm\" \
+                        aria-label=\"The a &lt; b\"><track kind=\"subtitles\" \
+                        src=\"/content/k/translations/es/assets/a.vtt\"></video> b</p>\n";
+        assert_eq!(video, expected);
+        assert!(render("![a](assets/a.ogg)", "k").contains("<audio controls"));
+        let download = render("[a](translations/es/files/a.txt)", "k");
+        assert!(download.contains("\"/content/k/translations/es/files/a.txt\" download>"));
+        for hidden in [
+            "scripts/a.sh",
+            "translations/es/scripts/a.sh",
+            "files/../a",
+            "labs/a.toml",
+        ] {
+            assert!(
+                !render(&format!("[a]({hidden})"), "k").contains("href"),
+                "{hidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn links_lead_to_everything_that_can_be_done() {
+        let output = render(
+            "[a](exercises/one.toml) [b](exams/two.toml) [c](questions/three.toml)",
+            "k",
+        );
+        for page in ["exercises/one", "exams/two", "tests"] {
+            let link = format!("href=\"/certifications/k/{page}\"");
+            assert!(output.contains(&link), "{output}");
+        }
+        assert!(render("> [!TIP]\n> a", "k").contains("class=\"markdown-alert-tip\""));
     }
 
     #[test]

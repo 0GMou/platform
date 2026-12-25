@@ -23,7 +23,7 @@ rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "0a30bebe6b56a2ad8457a23471b4c559a39eb099" }
+standard = { git = "https://github.com/0GMou/standard", rev = "b9bf3f4a3d18dc0e22aee70f62492a05a150716d" }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
