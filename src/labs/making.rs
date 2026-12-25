@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::Guest;
+use super::guest::{Guest, START_LIMIT};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
 use super::{Work, images, keys, room, seed};
@@ -53,23 +53,34 @@ impl App {
         };
         let preferred = &self.settings()?["environment"];
         let provider = environments.choose(&content.resolved, declared, preferred)?;
-        let mut lab = self.describe_lab(content, exercise, values, provider)?;
-        lab.exam = exam;
-        if provider.is_paid() {
-            lab.cost = accept_cost(&lab, provider, accepts_cost)?;
-        }
-        let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
-        provider.check_room(&needed)?;
-        lab.save(&self.paths)?;
-        let made = self.make_lab(content, &mut lab, provider, work);
-        if let Err(error) = made {
+        let mut values = values;
+        // Now and then the system of a new machine does not get to answer. The learner has not used it
+        // yet, so everything is made again, once and with more time.
+        let limits = provider.first_start().into_iter().chain([START_LIMIT]);
+        for limit in limits {
+            let mut lab = self.describe_lab(content, exercise, values, provider)?;
+            lab.exam = exam.clone();
+            if provider.is_paid() {
+                lab.cost = accept_cost(&lab, provider, accepts_cost)?;
+            }
+            let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
+            provider.check_room(&needed)?;
+            lab.save(&self.paths)?;
+            let Err(error) = self.make_lab(content, &mut lab, provider, limit, work) else {
+                return Ok(lab);
+            };
             // If something is left, the record stays and it is deleted in the next start.
-            if let Err(left) = self.destroy_lab(&lab, work) {
+            let destroyed = self.destroy_lab(&lab, work);
+            if let Err(left) = &destroyed {
                 work.log(&left.to_string());
             }
-            return Err(error);
+            if error.code != Code::NoAnswer || destroyed.is_err() || limit == START_LIMIT {
+                return Err(error);
+            }
+            work.log(&format!("{error}; it is made again"));
+            values = Some(lab.values);
         }
-        Ok(lab)
+        unreachable!("the last time returns")
     }
 
     /// Decides everything about the lab before touching the environment.
@@ -175,6 +186,7 @@ impl App {
         content: &Content,
         lab: &mut Lab,
         provider: &dyn Provider,
+        limit: Duration,
         work: &Work,
     ) -> Result<()> {
         let folder = lab.folder(&self.paths);
@@ -267,7 +279,16 @@ impl App {
         self.start_machines(lab, work)?;
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
-            guest.wait(work, None)?;
+            if let Err(error) = guest.wait_for(work, None, limit) {
+                if error.code == Code::NoAnswer && provider.first_start().is_some() {
+                    // Only to know what happened to it.
+                    match guest.turn_again(work, limit / 2) {
+                        Ok(()) => guest.log_last_start(work),
+                        Err(error) => work.log(&error.to_string()),
+                    }
+                }
+                return Err(error);
+            }
             work.stage("configure");
             guest.settle()?;
             if machine.internet.is_some() {

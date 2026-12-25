@@ -81,6 +81,9 @@ impl Inside {
     pub fn answer(&mut self, request: &Value) -> Value {
         let text = |name: &str| request[name].as_str().unwrap_or_default();
         match text("do") {
+            "run" if text("command").starts_with("journalctl") => {
+                json!({ "code": 0, "output": "the first start", "errors": "" })
+            }
             "run" => {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
@@ -141,11 +144,21 @@ pub struct Made {
     pub least_mib: u64,
     pub has_internet: bool,
     pub is_offline: bool,
-    /// It does not come back when it is restarted.
-    pub breaks: bool,
+    /// Its next starts do not get to the end, as many as this.
+    pub hangs: u64,
+    /// Nothing answers inside until it is turned off and on.
+    pub is_mute: bool,
     pub starts: u64,
     pub inside: Inside,
     pub points: BTreeMap<String, Inside>,
+}
+
+impl Made {
+    fn begin(&mut self) {
+        self.starts += 1;
+        self.is_mute = self.hangs > 0;
+        self.hangs = self.hangs.saturating_sub(1);
+    }
 }
 
 #[derive(Default)]
@@ -154,6 +167,8 @@ pub struct State {
     pub networks: BTreeSet<String>,
     /// The machines start, but nothing answers inside.
     pub silent: bool,
+    /// How many of the next new machines do not answer in their first start.
+    pub mute: u64,
     pub without_internet: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
@@ -294,6 +309,8 @@ impl Provider for Fake {
             assert!(state.networks.contains(card.network));
         }
         let id = format!("id of {}", machine.name);
+        let is_mute = state.mute > 0;
+        state.mute = state.mute.saturating_sub(1);
         let made = Made {
             id: id.clone(),
             power: Power::Off,
@@ -301,7 +318,8 @@ impl Provider for Fake {
             least_mib: u64::MAX,
             has_internet: machine.internet.is_some(),
             is_offline: false,
-            breaks: false,
+            hangs: u64::from(is_mute),
+            is_mute: false,
             starts: 0,
             inside: Inside::default(),
             points: BTreeMap::new(),
@@ -341,7 +359,7 @@ impl Provider for Fake {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);
                 if made.power == Power::Off {
-                    made.starts += 1;
+                    made.begin();
                 }
                 made.power = Power::On;
                 made.least_mib = made.least_mib.min(made.memory_mib);
@@ -426,7 +444,7 @@ impl Provider for Fake {
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         match found {
-            Some((name, _)) if !state.silent => Ok(Box::new(Line {
+            Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),
                 machine: name.clone(),
                 asked: Vec::new(),
@@ -434,6 +452,10 @@ impl Provider for Fake {
             })),
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
+    }
+
+    fn first_start(&self) -> Option<Duration> {
+        Some(Duration::from_secs(2))
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
@@ -490,12 +512,6 @@ impl Read for Line {
                     let unused = made.memory_mib.saturating_sub(used);
                     return json!({ "code": 0, "output": unused.to_string() });
                 }
-                if command.contains("reboot") {
-                    if made.breaks {
-                        return Value::Null;
-                    }
-                    made.starts += 1;
-                }
                 if command.contains("poweroff") {
                     made.power = Power::Off;
                 }
@@ -507,9 +523,6 @@ impl Read for Line {
                 }
             });
             let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;
-            if answer.is_null() {
-                return Err(io::Error::other("it does not answer"));
-            }
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)
