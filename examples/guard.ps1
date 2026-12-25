@@ -22,7 +22,7 @@ function Enter-Application {
 
 function Open-Application {
     try { return Enter-Application } catch { Say "It does not answer, so it is opened: $_" }
-    $null = Invoke-CimMethod Win32_Process Create @{ CommandLine = "`"$Program`" --folder `"$Data`" --no-browser" }
+    $null = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$Program`" --folder `"$Data`" --no-browser" }
     foreach ($try in 1..60) {
         Start-Sleep 5
         try { return Enter-Application } catch { }
