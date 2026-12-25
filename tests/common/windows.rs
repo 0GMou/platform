@@ -151,7 +151,7 @@ fn windows_domain_from_beginning_to_end() {
     assert_address(&bench, &view, 0, "192.168.79.10");
     assert_address(&bench, &view, 1, "192.168.79.20");
     let domain = "(Get-CimInstance Win32_ComputerSystem).Domain";
-    assert_eq!(bench.learner_in(&view, 1, domain), "vela.example");
+    assert_eq!(bench.learner_in(&view, 1, domain), "vela.test");
     assert_eq!(bench.grade("create-account")["points"], 0.0);
     bench.learner_in(
         &view,
