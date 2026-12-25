@@ -3,7 +3,7 @@
 //! however that happens, and it ends when the application does.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::channel;
@@ -49,24 +49,34 @@ impl Drop for Helper {
     }
 }
 
-/// Where a program is. That of an administrator is not usually among those of the learner.
-fn find(program: &str) -> Option<PathBuf> {
-    let own = env::var_os("PATH").unwrap_or_default();
-    let own = env::split_paths(&own).collect::<Vec<_>>().into_iter();
-    let folders = own.chain(["/usr/sbin", "/usr/bin", "/sbin"].map(PathBuf::from));
-    let mut found = folders.map(|folder| folder.join(program));
+/// What is going to run as administrator is only looked for where only an administrator writes.
+fn cutter() -> Option<PathBuf> {
+    let folders = [
+        "/usr/sbin",
+        "/usr/bin",
+        "/sbin",
+        "/run/current-system/sw/bin",
+    ];
+    let mut found = folders.iter().map(|folder| Path::new(folder).join("nft"));
+    found.find(|path| path.is_file())
+}
+
+fn asker() -> Option<PathBuf> {
+    let folders = env::var_os("PATH").unwrap_or_default();
+    let mut found = env::split_paths(&folders).map(|folder| folder.join(ASK));
     found.find(|path| path.is_file())
 }
 
 pub fn is_possible() -> bool {
-    find(ASK).is_some() && find("nft").is_some()
+    asker().is_some() && cutter().is_some()
 }
 
 /// Asks the learner, and returns once internet is cut.
 pub fn ask() -> Result<Box<dyn Cut>> {
-    let program = |name: &str| find(name).ok_or_else(|| Error::new(Code::NoCut, name));
-    let mut command = Command::new(program(ASK)?);
-    command.arg(program("nft")?).arg(OPTION);
+    let missing = |name: &'static str| move || Error::new(Code::NoCut, name);
+    let mut command = Command::new(asker().ok_or_else(missing(ASK))?);
+    command.arg(cutter().ok_or_else(missing("nft"))?);
+    command.arg(OPTION);
     with(command)
 }
 

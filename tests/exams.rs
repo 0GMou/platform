@@ -592,7 +592,7 @@ fn a_page_can_do_a_whole_exam() {
             headers: headers
                 .map(|(name, value)| (name.into(), value.into()))
                 .into(),
-            body: body.to_string().into_bytes(),
+            content: body.to_string().into_bytes().into(),
         });
         let Body::Whole(content) = response.body else {
             panic!("{path}");

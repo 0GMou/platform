@@ -17,6 +17,8 @@ use crate::error::{Code, Error, Result};
 
 const PATIENCE: Duration = Duration::from_secs(120);
 const PAUSE: Duration = Duration::from_millis(10);
+/// The most that is read of what a program says. What runs in a container could never stop.
+const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 /// Where a container with internet cannot go: this computer, its network and the other labs.
 const PRIVATE: [&str; 6] = [
     "10.0.0.0/8",
@@ -87,44 +89,8 @@ impl Engine {
         input: &[u8],
         limit: Duration,
     ) -> Result<Said> {
-        let program = self.program();
-        let wrong =
-            |error: io::Error| Error::new(Code::NoContainers, format!("{program}: {error}"));
-        let mut command = self.command(arguments);
-        let mut process = command.stdin(Stdio::piped()).spawn().map_err(wrong)?;
-        let mut stdin = process.stdin.take().expect("it is piped");
-        let input = input.to_vec();
-        // It can end without having read it.
-        thread::spawn(move || stdin.write_all(&input));
-        fn collect(mut source: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-            thread::spawn(move || {
-                let mut content = Vec::new();
-                let _ = source.read_to_end(&mut content);
-                content
-            })
-        }
-        let output = collect(process.stdout.take().expect("it is piped"));
-        let errors = collect(process.stderr.take().expect("it is piped"));
-        let start = Instant::now();
-        let mut pause = Duration::from_millis(1);
-        let code = loop {
-            if let Some(status) = process.try_wait().map_err(wrong)? {
-                break Some(status.code().unwrap_or(-1));
-            }
-            if start.elapsed() > limit {
-                let _ = process.kill();
-                let _ = process.wait();
-                break None;
-            }
-            thread::sleep(pause);
-            pause = (pause * 2).min(PAUSE);
-        };
-        let errors = errors.join().unwrap_or_default();
-        Ok(Said {
-            code,
-            output: output.join().unwrap_or_default(),
-            errors: String::from_utf8_lossy(&errors).trim().to_string(),
-        })
+        run(self.command(arguments), input, limit)
+            .map_err(|error| Error::new(Code::NoContainers, format!("{}: {error}", self.program())))
     }
 
     /// Runs an order that has to end well, and returns what it says.
@@ -293,39 +259,37 @@ impl Engine {
     /// without a way to anything that is not the internet if it is going to have it. The container
     /// cannot undo it, because it is not the administrator of its network.
     pub fn arrange(self, name: &str, container: &Container) -> Result<()> {
-        let mut orders = Vec::new();
-        if container.is_open {
-            let cards = container.cards.iter().enumerate();
-            orders.extend(
-                cards.map(|(index, (_, address))| format!("addr add {address} dev eth{index}")),
-            );
-        }
-        if container.has_internet {
-            // The other ones of this computer are already among the private ones.
-            let own = own_addresses().into_iter();
-            let own = own.filter(|own| !own.is_private() && !own.is_loopback());
-            let hidden = PRIVATE.map(str::to_string).into_iter();
-            let hidden = hidden.chain(own.map(|own| own.to_string()));
-            orders.extend(hidden.map(|range| format!("route replace blackhole {range}")));
-        }
+        let orders = orders(container);
         if orders.is_empty() {
             return Ok(());
         }
         let process = self.ask(&["inspect", "--format", "{{.State.Pid}}", name])?;
-        let enter = format!("nsenter --target {} --net ip", process.trim());
-        let orders = orders.iter().map(|order| format!("{enter} {order}"));
-        let script = orders.collect::<Vec<_>>().join(" && ");
-        if is_root() {
-            let output = Command::new("sh").args(["-c", &script]).output()?;
-            return match output.status.success() {
-                true => Ok(()),
-                false => Err(Error::new(
-                    Code::Hypervisor,
-                    String::from_utf8_lossy(&output.stderr).trim(),
-                )),
-            };
+        // They are read as orders of `ip`, and never by a shell of this computer.
+        let enter = [
+            "nsenter",
+            "--target",
+            process.trim(),
+            "--net",
+            "ip",
+            "-batch",
+            "-",
+        ];
+        let said = match is_root() {
+            true => {
+                let mut command = Command::new(enter[0]);
+                command.args(&enter[1..]);
+                run(command, orders.as_bytes(), PATIENCE)?
+            }
+            false => self.run(
+                &[&["unshare"], &enter[..]].concat(),
+                orders.as_bytes(),
+                PATIENCE,
+            )?,
+        };
+        match said.code {
+            Some(0) => Ok(()),
+            _ => Err(Error::new(Code::Hypervisor, format!("ip: {}", said.errors))),
         }
-        self.ask(&["unshare", "sh", "-c", &script]).map(drop)
     }
 
     // What no longer exists is already deleted.
@@ -354,6 +318,66 @@ impl Engine {
             _ => Ok(()),
         }
     }
+}
+
+/// Runs a program with something to read, and does not wait more than the limit.
+fn run(mut command: Command, input: &[u8], limit: Duration) -> io::Result<Said> {
+    command.stdin(Stdio::piped());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut process = command.spawn()?;
+    let mut stdin = process.stdin.take().expect("it is piped");
+    let input = input.to_vec();
+    // It can end without having read it.
+    thread::spawn(move || stdin.write_all(&input));
+    fn collect(source: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+        thread::spawn(move || {
+            let mut content = Vec::new();
+            let _ = source.take(OUTPUT_LIMIT).read_to_end(&mut content);
+            content
+        })
+    }
+    let output = collect(process.stdout.take().expect("it is piped"));
+    let errors = collect(process.stderr.take().expect("it is piped"));
+    let start = Instant::now();
+    let mut pause = Duration::from_millis(1);
+    let code = loop {
+        if let Some(status) = process.try_wait()? {
+            break Some(status.code().unwrap_or(-1));
+        }
+        if start.elapsed() > limit {
+            let _ = process.kill();
+            let _ = process.wait();
+            break None;
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(PAUSE);
+    };
+    let errors = errors.join().unwrap_or_default();
+    Ok(Said {
+        code,
+        output: output.join().unwrap_or_default(),
+        errors: String::from_utf8_lossy(&errors).trim().to_string(),
+    })
+}
+
+/// What `ip` has to do in the network of a container, one order in each line.
+fn orders(container: &Container) -> String {
+    let mut orders = String::new();
+    if container.is_open {
+        for (index, (_, address)) in container.cards.iter().enumerate() {
+            orders += &format!("address add {address} dev eth{index}\n");
+        }
+    }
+    if container.has_internet {
+        // The other ones of this computer are already among the private ones.
+        let own = own_addresses().into_iter();
+        let own = own.filter(|own| !own.is_private() && !own.is_loopback());
+        let hidden = PRIVATE.map(str::to_string).into_iter();
+        for range in hidden.chain(own.map(|own| own.to_string())) {
+            orders += &format!("route replace blackhole {range}\n");
+        }
+    }
+    orders
 }
 
 #[cfg(unix)]

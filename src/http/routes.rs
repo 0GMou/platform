@@ -18,6 +18,9 @@ use crate::{activity, backup, exam, exercise, install, practice, progress};
 
 const COOKIE: &str = "session";
 const PAGE: &str = "index.html";
+/// The most that the page sends, apart from a copy of the data.
+const CONTENT_LIMIT: u64 = 4 * 1024 * 1024;
+const COPY_LIMIT: u64 = 512 * 1024 * 1024;
 /// How often a page without events is checked to be still there.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
@@ -109,7 +112,10 @@ impl Server {
     fn api(&self, request: &Request, path: &[&str]) -> Result<Response> {
         let app = &self.app;
         let language = request.query("language").unwrap_or("en");
-        let body = || -> Result<Value> { Ok(serde_json::from_slice(&request.body)?) };
+        let body = || -> Result<Value> {
+            let content = request.content.read(CONTENT_LIMIT)?;
+            Ok(serde_json::from_slice(&content)?)
+        };
         let number = |text: &str| -> Result<i64> {
             text.parse().map_err(|_| Error::new(Code::NotFound, text))
         };
@@ -224,9 +230,8 @@ impl Server {
 
             ("GET", ["backup"]) => backup::export(&app.store)?,
             ("POST", ["backup"]) => {
-                let copy = serde_json::from_slice(&request.body);
-                let copy = copy.map_err(|error| Error::new(Code::InvalidBackup, error))?;
-                done(app.import(&copy)?)
+                let copy = request.content.read(COPY_LIMIT)?;
+                done(app.import(&backup::from_outside(&copy)?)?)
             }
             ("GET", ["backups"]) => json!(backup::list(&app.paths)?),
             ("POST", ["backups", date]) => {

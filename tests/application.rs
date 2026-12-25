@@ -277,9 +277,17 @@ fn a_backup_recovers_everything_on_another_computer() {
     broken["tables"]["answers"][0]["attempt"] = json!(999);
     let mut newer = copy.clone();
     newer["version"] = json!(99);
+    // The keys are names of folders that are written and deleted.
+    let with_key = |table: &str| {
+        let mut copy = copy.clone();
+        copy["tables"][table][0]["key"] = json!("../../other");
+        copy
+    };
     for (copy, code) in [
         (json!({}), Code::InvalidBackup),
         (broken, Code::InvalidBackup),
+        (with_key("catalogs"), Code::InvalidBackup),
+        (with_key("certifications"), Code::InvalidBackup),
         (newer, Code::NewerData),
     ] {
         assert_eq!(other.import(&copy).unwrap_err().code, code);

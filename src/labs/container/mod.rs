@@ -24,6 +24,9 @@ use engine::Engine;
 pub use inside::{UNUSED_MEMORY, welcome};
 
 const RECORD: &str = "container";
+/// The most programs that a container can have at once. Without it, one could leave the computer without
+/// room for any other.
+const PROGRAMS: &str = "2048";
 /// Time that the programs of a container have to end by themselves.
 const GRACE: &str = "3";
 
@@ -154,6 +157,8 @@ impl Containers {
             &memory,
             "--cpus",
             &processors,
+            "--pids-limit",
+            PROGRAMS,
         ]
         .map(str::to_string)
         .to_vec();

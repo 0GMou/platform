@@ -1,6 +1,6 @@
 //! Talks with the program that each machine has inside, and runs the steps of the certification.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,6 +20,8 @@ const START_LIMIT: Duration = Duration::from_secs(300);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
+/// Longest answer. The program that answers never says so much, but the machine could change it.
+const ANSWER_LIMIT: u64 = 64 * 1024 * 1024;
 
 pub struct Guest<'a> {
     provider: &'a dyn Provider,
@@ -58,7 +60,7 @@ impl<'a> Guest<'a> {
         let sent = stream.write_all(&message).and_then(|()| stream.flush());
         sent.map_err(|error| silent(&error))?;
         let mut answer = String::new();
-        let read = BufReader::new(stream).read_line(&mut answer);
+        let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
         read.map_err(|error| silent(&error))?;
         let answer: Value = serde_json::from_str(&answer).map_err(|error| silent(&error))?;
         match answer["error"].as_str() {

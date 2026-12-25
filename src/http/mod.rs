@@ -1,6 +1,9 @@
 //! A small web server for this computer only. Each request has its own thread and connection.
 
-use std::io::{self, Read, Write};
+use std::cell::RefCell;
+use std::io::{self, Cursor, Read, Write};
+#[cfg(target_os = "linux")]
+use std::net::SocketAddr;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +17,8 @@ use crate::error::{Code, Error};
 pub mod routes;
 
 const HEAD_LIMIT: usize = 16 * 1024;
-const BODY_LIMIT: usize = 512 * 1024 * 1024;
+/// What is left unread up to here is read before closing, or the page could lose the answer.
+const LEFT_LIMIT: u64 = 1024 * 1024;
 const CONNECTIONS_LIMIT: usize = 64;
 
 pub struct Request {
@@ -23,7 +27,47 @@ pub struct Request {
     pub path: Vec<String>,
     pub query: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+    pub content: Content,
+}
+
+/// What comes after the head. It is only read when someone who can ask for it is going to use it, so
+/// another page cannot fill the memory.
+pub struct Content {
+    size: u64,
+    left: RefCell<Box<dyn Read>>,
+}
+
+impl Content {
+    fn new(size: u64, source: impl Read + 'static) -> Self {
+        Content {
+            size,
+            left: RefCell::new(Box::new(source.take(size))),
+        }
+    }
+
+    /// All of it, up to a size.
+    pub fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
+        if self.size > limit {
+            return Err(Error::new(Code::TooLarge, self.size));
+        }
+        let mut content = Vec::new();
+        self.left.borrow_mut().read_to_end(&mut content)?;
+        match content.len() as u64 == self.size {
+            true => Ok(content),
+            false => Err(Error::new(Code::InvalidRequest, "body")),
+        }
+    }
+
+    fn discard(&self) -> io::Result<()> {
+        let mut left = self.left.borrow_mut();
+        io::copy(&mut (&mut *left).take(LEFT_LIMIT), &mut io::sink()).map(drop)
+    }
+}
+
+impl From<Vec<u8>> for Content {
+    fn from(content: Vec<u8>) -> Self {
+        Content::new(content.len() as u64, Cursor::new(content))
+    }
 }
 
 type Writer = dyn FnOnce(&mut dyn Write) -> io::Result<()> + Send;
@@ -119,18 +163,15 @@ impl Request {
                 path,
                 query,
                 headers: headers.collect(),
-                body: received[end..].to_vec(),
+                content: Vec::new().into(),
             };
-            let length = match request.header("content-length").map(str::parse::<usize>) {
+            let size = match request.header("content-length").map(str::parse) {
                 None => 0,
-                Some(Ok(length)) if length <= BODY_LIMIT => length,
-                Some(_) => return invalid("content-length"),
+                Some(Ok(size)) => size,
+                Some(Err(_)) => return invalid("content-length"),
             };
-            let missing = length.saturating_sub(request.body.len());
-            stream.take(missing as u64).read_to_end(&mut request.body)?;
-            if request.body.len() != length {
-                return invalid("body");
-            }
+            let begun = Cursor::new(received[end..].to_vec());
+            request.content = Content::new(size, begun.chain(stream.try_clone()?));
             return Ok(Ok(request));
         }
     }
@@ -175,6 +216,9 @@ pub fn serve(
     let respond = Arc::new(respond);
     let connections = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
+        if !is_from_the_learner(&stream) {
+            continue;
+        }
         if connections.load(Ordering::Relaxed) >= CONNECTIONS_LIMIT {
             continue;
         }
@@ -188,12 +232,58 @@ pub fn serve(
     }
 }
 
+/// Whether whoever connects is the same user. In Linux the others can see with which address the browser
+/// was opened, and that address gives access to the application.
+#[cfg(target_os = "linux")]
+fn is_from_the_learner(stream: &TcpStream) -> bool {
+    let (Ok(peer), Ok(own)) = (stream.peer_addr(), stream.local_addr()) else {
+        return false;
+    };
+    // SAFETY: it only returns a number.
+    let user = unsafe { libc::geteuid() };
+    match std::fs::read_to_string("/proc/net/tcp") {
+        // The administrator can do anything anyway.
+        Ok(sockets) => owner(&sockets, peer, own).is_some_and(|owner| owner == user || owner == 0),
+        Err(_) => true,
+    }
+}
+
+/// In the other systems nobody else can see it.
+#[cfg(not(target_os = "linux"))]
+fn is_from_the_learner(_: &TcpStream) -> bool {
+    true
+}
+
+/// The user that has one of the ends of a conversation, in the list of the kernel. Once it is closed it
+/// belongs to nobody, and it is written as if it were of the administrator.
+#[cfg(target_os = "linux")]
+fn owner(sockets: &str, from: SocketAddr, to: SocketAddr) -> Option<u32> {
+    const ESTABLISHED: &str = "01";
+    let written = |place: SocketAddr| match place {
+        SocketAddr::V4(place) => {
+            let address = u32::from_ne_bytes(place.ip().octets());
+            Some(format!("{address:08X}:{:04X}", place.port()))
+        }
+        SocketAddr::V6(_) => None,
+    };
+    let (from, to) = (written(from)?, written(to)?);
+    sockets.lines().find_map(|line| {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let is_it = *parts.get(1)? == from && parts[2] == to && parts[3] == ESTABLISHED;
+        is_it.then(|| parts.get(7)?.parse().ok())?
+    })
+}
+
 fn attend(mut stream: TcpStream, respond: &dyn Fn(&Request) -> Response) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     stream.set_nodelay(true)?;
     let response = match Request::read(&mut stream)? {
-        Ok(request) => respond(&request),
+        Ok(request) => {
+            let response = respond(&request);
+            request.content.discard()?;
+            response
+        }
         Err(error) => Response::error(&error),
     };
     let mut head = format!("HTTP/1.1 {} -\r\nConnection: close\r\n", response.status);
@@ -217,6 +307,61 @@ fn attend(mut stream: TcpStream, respond: &dyn Fn(&Request) -> Response) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn whoever_connects_is_known() {
+        let listener = bind(0).unwrap();
+        let place = listener.local_addr().unwrap();
+        let client = TcpStream::connect(place).unwrap();
+        let (server, peer) = listener.accept().unwrap();
+        assert!(is_from_the_learner(&server));
+        drop(client);
+        assert!(!is_from_the_learner(&server));
+
+        let list = |state: &str, user: u32| {
+            let (from, to) = (peer.port(), place.port());
+            format!(
+                "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n   \
+                 0: 0100007F:{to:04X} 0100007F:{from:04X} 01 0:0 00:0 0 7 0 1\n   \
+                 1: 0100007F:{from:04X} 0100007F:{to:04X} {state} 0:0 00:0 0 {user} 0 2\n"
+            )
+        };
+        assert_eq!(owner(&list("01", 1000), peer, place), Some(1000));
+        assert_eq!(owner(&list("05", 0), peer, place), None);
+        assert_eq!(owner("", peer, place), None);
+    }
+
+    #[test]
+    fn what_is_sent_is_only_read_when_it_is_used() {
+        let listener = bind(0).unwrap();
+        let place = listener.local_addr().unwrap();
+        thread::spawn(|| {
+            serve(listener, |request| match request.path.is_empty() {
+                true => Response::new("text/plain", "unread"),
+                false => match request.content.read(8) {
+                    Ok(content) => Response::new("text/plain", content),
+                    Err(error) => Response::error(&error),
+                },
+            })
+        });
+        let ask = |path: &str, size: u64, content: &str| {
+            let mut stream = TcpStream::connect(place).unwrap();
+            write!(
+                stream,
+                "POST {path} HTTP/1.1\r\nContent-Length: {size}\r\n\r\n{content}"
+            )
+            .unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        assert!(ask("/a", 5, "whole").ends_with("whole"));
+        assert!(ask("/a", 9, "too large").contains("too-large"));
+        assert!(ask("/", 5, "whole").ends_with("unread"));
+        let cut = Content::new(5, Cursor::new("cut"));
+        assert_eq!(cut.read(8).unwrap_err().code, Code::InvalidRequest);
+    }
 
     #[test]
     fn addresses_are_decoded() {

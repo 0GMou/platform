@@ -474,7 +474,10 @@ fn describe_machines(
                 .ok_or_else(wrong)?;
             let network = network::Network::parse(range).ok_or_else(wrong)?;
             let address = match card["address"].as_str() {
-                Some(address) => address.to_string(),
+                // With a value of the certification it can be any text, and it goes in orders that run in
+                // this computer.
+                Some(address) if network.admits(address) => address.to_string(),
+                Some(address) => return Err(Error::new(Code::InvalidCertification, address)),
                 None => (FIRST_ADDRESS.min(network.last_host())..=network.last_host())
                     .map(|position| network.address(position).to_string())
                     .find(|address| !taken.contains(address))

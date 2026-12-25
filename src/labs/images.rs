@@ -14,7 +14,7 @@ use standard::certification::{list, strings};
 
 use super::disk::Format;
 use super::provider::Provider;
-use super::{Work, disk, proxmox};
+use super::{Work, computer, disk, proxmox};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, remove_folder, unique};
@@ -131,6 +131,10 @@ fn bring(
     let own = id(source, provider.name());
     if source["kind"] == "container" || source["kind"] == "cloud" {
         let reference = text("reference");
+        // The program that downloads it would take it as one of its options.
+        if reference.starts_with('-') {
+            return Err(Error::new(Code::InvalidImage, reference));
+        }
         work.log(reference);
         return keep(provider.pull(reference, &staging.join(own), &mut |line| {
             if !line.is_empty() {
@@ -145,7 +149,10 @@ fn bring(
 
     work.stage("unpack");
     let packaging = source["packaging"].as_str().unwrap_or("none");
-    let check = || work.check();
+    let check = || {
+        work.check()?;
+        computer::check_disk(staging)
+    };
     let format = text("format");
     let wanted = provider.format();
     let disk = staging.join("disk").with_extension(match (format, wanted) {
@@ -157,15 +164,19 @@ fn bring(
         "raw" => disk::unpack(&packed, packaging, |read| {
             disk::from_raw(read, &disk, wanted, check)
         })?,
-        "vhd" | "vhdx" => copy_unpacked(&packed, packaging, &disk, work)?,
+        "vhd" | "vhdx" => {
+            copy_unpacked(&packed, packaging, &disk, check)?;
+            // It could depend on another file, of this computer or of another one.
+            disk::check_vhd(&disk, format == "vhdx")?;
+        }
         "qcow2" if wanted == Format::Qcow2 => {
-            copy_unpacked(&packed, packaging, &disk, work)?;
+            copy_unpacked(&packed, packaging, &disk, check)?;
             // It could depend on another file of the server.
             disk::check_qcow2(&disk)?;
         }
         "qcow2" => {
             let unpacked = staging.join("disk.qcow2");
-            copy_unpacked(&packed, packaging, &unpacked, work)?;
+            copy_unpacked(&packed, packaging, &unpacked, check)?;
             disk::from_qcow2(&unpacked, &disk, check)?;
             fs::remove_file(unpacked)?;
         }
@@ -181,12 +192,17 @@ fn bring(
     keep(provider.import(&disk, &staging.join(own), &mut say)?)
 }
 
-fn copy_unpacked(packed: &Path, packaging: &str, target: &Path, work: &Work) -> Result<()> {
+fn copy_unpacked(
+    packed: &Path,
+    packaging: &str,
+    target: &Path,
+    check: impl Fn() -> Result<()>,
+) -> Result<()> {
     disk::unpack(packed, packaging, |read| {
         let mut file = File::create(target)?;
         let mut chunk = vec![0; 1024 * 1024];
         loop {
-            work.check()?;
+            check()?;
             match read.read(&mut chunk)? {
                 0 => return Ok(file.sync_all()?),
                 size => file.write_all(&chunk[..size])?,

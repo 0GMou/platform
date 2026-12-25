@@ -47,13 +47,10 @@ impl Paths {
             &paths.cache,
         ] {
             fs::create_dir_all(folder)?;
+            // What the learner does is only for them, and the keys of the machines are there.
+            #[cfg(unix)]
+            fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         }
-        // The keys of the machines are there, and the way in to them.
-        #[cfg(unix)]
-        fs::set_permissions(
-            &paths.labs,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )?;
         Ok(paths)
     }
 }

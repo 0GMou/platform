@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, now, write_whole};
+use crate::paths::{Paths, key, now, write_whole};
 use crate::store::{Store, VERSION};
 
 /// In an order in which nothing refers to something that comes later. The record of the activity is
@@ -49,6 +49,33 @@ pub fn export(store: &Store) -> Result<Value> {
         "created": now(),
         "tables": tables,
     }))
+}
+
+/// Reads a copy that the learner brings, which anyone could have made.
+pub fn from_outside(content: &[u8]) -> Result<Value> {
+    let invalid = |error| Error::new(Code::InvalidBackup, error);
+    let mut copy: Value = serde_json::from_slice(content).map_err(invalid)?;
+    if let Some(catalogs) = copy["tables"]["catalogs"].as_array_mut() {
+        // Looking in a folder of another computer is enough for Windows to tell it who the learner is.
+        // They can link it again.
+        catalogs.retain(|catalog| {
+            let address = catalog["address"].as_str().unwrap_or_default();
+            !address.starts_with(r"\\") && !address.starts_with("//")
+        });
+    }
+    Ok(copy)
+}
+
+/// Whether a row could have been written by the application. The keys are names of folders, so another
+/// one could lead out of those of the application.
+fn is_own(table: &str, row: &Value) -> bool {
+    let text = |name: &str| row[name].as_str().unwrap_or_default();
+    match table {
+        "catalogs" => text("key") == key(&[text("address")]),
+        "certifications" => text("key") == key(&[text("catalog"), text("id")]),
+        // Those of the others are of a certification.
+        _ => true,
+    }
 }
 
 /// Replaces all the data with that of a copy, or changes nothing if something is wrong.
@@ -95,6 +122,9 @@ fn replace(connection: &mut Connection, backup: &Value) -> Result<()> {
         let mut insert = transaction.prepare(&sql)?;
         let rows = backup["tables"][table].as_array();
         for row in rows.ok_or_else(|| invalid(&table))? {
+            if !is_own(table, row) {
+                return Err(invalid(&format!("{table}: {}", row["key"])));
+            }
             let cells = columns
                 .iter()
                 .map(|column| from_json(&row[column.as_str()]));

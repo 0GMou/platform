@@ -6,7 +6,8 @@ use std::path::Path;
 use std::thread::available_parallelism;
 
 use super::provider::Capacity;
-use crate::error::Result;
+use super::room;
+use crate::error::{Code, Result};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -17,6 +18,14 @@ pub fn capacity(folder: &Path) -> Result<Capacity> {
         processors: available_parallelism()?.get() as u64,
         disk_mib: free_disk(folder)?,
     })
+}
+
+/// Space in MiB that is left for the learner while something of unknown size is written.
+const DISK_RESERVE: u64 = 2048;
+
+/// Fails before a disk is full. What is compressed can say anything of its size.
+pub fn check_disk(folder: &Path) -> Result<()> {
+    room::check(Code::NotEnoughDisk, DISK_RESERVE, free_disk(folder)?)
 }
 
 #[cfg(target_os = "linux")]
