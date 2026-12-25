@@ -88,6 +88,8 @@ $found = Ask @{ do = 'run'; command = "'ñandú'"; timeout = 60 }
 Expect 'a command says what it writes' ($found.code -eq 0 -and $found.output.Trim() -eq 'ñandú')
 Expect 'a wrong order fails' ((Ask @{ do = 'run'; command = 'Get-Item C:\nothing'; timeout = 60 }).code -eq 1)
 Expect 'a program says how it ends' ((Ask @{ do = 'run'; command = 'cmd /c exit 7'; timeout = 60 }).code -eq 7)
+$found = Ask @{ do = 'script'; timeout = 60 } "`$ErrorActionPreference = 'Stop'; Get-NetAdapter nothing; 'after'"
+Expect 'a script stops with the errors of the modules too' ($found.code -eq 1 -and $found.output -notlike '*after*')
 $found = Ask @{ do = 'script'; timeout = 60; environment = @{ WHO = 'x y' } } 'Write-Output $env:WHO; exit 3'
 Expect 'a script receives its values' ($found.code -eq 3 -and $found.output.Trim() -eq 'x y')
 $start = Get-Date

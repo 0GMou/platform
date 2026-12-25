@@ -208,8 +208,10 @@ class Agent : ServiceBase
 
     // As PowerShell does with a command: that of the last program, or whether the last order worked.
     const string LastCode = "if ($?) { exit 0 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 }\r\n";
-    // What the scripts write is read as UTF-8, and what they show of their progress is not an error.
-    const string Before = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding; $ProgressPreference = 'SilentlyContinue'; & '{0}'; exit $LASTEXITCODE\r\n";
+    // What the scripts write is read as UTF-8, and what they show of their progress is not an error. They
+    // run in this scope, because the orders of the modules, as those of the network, only stop with an
+    // error if it is said here.
+    const string Before = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding; $ProgressPreference = 'SilentlyContinue'; . '{0}'; exit $LASTEXITCODE\r\n";
 
     static Facts RunText(byte[] script, Facts request)
     {
