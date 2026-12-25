@@ -49,7 +49,7 @@ pub fn hold_access() -> String {
     let name = name();
     let socket = format!("{name}-access.socket");
     format!(
-        "systemctl stop {socket} '{name}-access@*.service'; \
+        "systemctl stop {socket}; systemctl stop '{name}-access@*.service'; \
          (sleep 60; systemctl --quiet is-enabled {socket} && systemctl start {socket}) > /dev/null 2>&1 &"
     )
 }
