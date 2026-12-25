@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Cloud, hold};
 use crate::aws::signature::stamp;
@@ -165,7 +165,7 @@ impl Others {
 }
 
 /// Whether something was made long enough ago for the cloud to count it.
-pub fn is_settled(one: &serde_json::Value) -> bool {
+pub fn is_settled(one: &Value) -> bool {
     let made = one["timeCreated"].as_str().unwrap_or("9");
     let made: String = made.chars().filter(|c| !"-:".contains(*c)).collect();
     // Both begin with the same digits, from the year to the second.
@@ -176,28 +176,59 @@ pub fn is_settled(one: &serde_json::Value) -> bool {
 /// Whether each limit of the cloud is of each part of the region, or of all of it.
 pub type Limits = Mutex<BTreeMap<String, bool>>;
 
+/// What the cloud limits of each thing that is free: its service and its name there.
+const LIMITED: [(&str, &str); 4] = [
+    ("compute", "standard-a1-core-count"),
+    ("compute", "standard-a1-memory-count"),
+    ("block-storage", "total-storage-gb"),
+    ("block-storage", "backup-count"),
+];
+
 /// What the whole account has in its main region. Those that are off are also here.
 pub fn everything(cloud: &Cloud) -> Result<Amount> {
-    let used = |service, name| used(cloud, service, name);
+    let used = |(service, name)| -> Result<u64> {
+        let each = availability(cloud, service, name, &cloud.account)?;
+        let used = each.iter().map(|part| part["used"].as_u64());
+        // Without knowing it, nothing could be said to be free.
+        used.sum::<Option<u64>>()
+            .ok_or_else(|| Error::new(Code::Cloud, format!("{service}: {name}")))
+    };
+    let [processors, memory, disk, copies] = LIMITED;
     Ok(Amount {
-        processors: used("compute", "standard-a1-core-count")?,
-        memory_gib: used("compute", "standard-a1-memory-count")?,
-        disk_gib: used("block-storage", "total-storage-gb")?,
-        copies: used("block-storage", "backup-count")?,
+        processors: used(processors)?,
+        memory_gib: used(memory)?,
+        disk_gib: used(disk)?,
+        copies: used(copies)?,
     })
 }
 
-fn used(cloud: &Cloud, service: &str, name: &str) -> Result<u64> {
-    // Without knowing it, nothing could be said to be free.
-    let unknown = || Error::new(Code::Cloud, format!("{service}: {name}"));
-    let account = ("compartmentId", cloud.account.as_str());
+/// Fails unless Oracle itself refuses to the labs whatever is not free. The learner can have taken away
+/// what the script prepared for that.
+pub fn check_quotas(cloud: &Cloud) -> Result<()> {
+    for ((service, name), (_, most)) in LIMITED.into_iter().zip(ALL.each()) {
+        for part in availability(cloud, service, name, &cloud.place)? {
+            // It is only there when there is a quota.
+            let quota = part["effectiveQuotaValue"].as_f64();
+            if quota.is_none_or(|quota| quota > most as f64) {
+                let found = quota.map_or("-".into(), |quota| quota.to_string());
+                return Err(Error::new(Code::NoQuota, format!("{name}: {found}")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What there is of something in a part of the account, in each part of the region if it is counted so.
+fn availability(cloud: &Cloud, service: &str, name: &str, place: &str) -> Result<Vec<Value>> {
     let known = hold(&cloud.limits).get(name).copied();
     let is_of_each = match known {
         Some(known) => known,
         None => {
+            let account = ("compartmentId", cloud.account.as_str());
             let fields = [account, ("serviceName", service), ("name", name)];
             let found = cloud.oci.all(LIMITS, "/limitDefinitions", &fields)?;
             let found = found.iter().find(|one| one["name"] == name);
+            let unknown = || Error::new(Code::Cloud, format!("{service}: {name}"));
             let is_of_each = found.ok_or_else(unknown)?["scopeType"] == "AD";
             hold(&cloud.limits).insert(name.into(), is_of_each);
             is_of_each
@@ -205,18 +236,17 @@ fn used(cloud: &Cloud, service: &str, name: &str) -> Result<u64> {
     };
     let path = format!("/services/{service}/limits/{name}/resourceAvailability");
     let ask = |domain: Option<&String>| {
-        let mut fields = vec![account];
+        let mut fields = vec![("compartmentId", place)];
         fields.extend(domain.map(|domain| ("availabilityDomain", domain.as_str())));
-        let answer = cloud.oci.get(LIMITS, &path, &fields)?;
-        answer["used"].as_u64().ok_or_else(unknown)
+        cloud.oci.get(LIMITS, &path, &fields)
     };
     match is_of_each {
         true => cloud
             .domains()?
             .iter()
             .map(|domain| ask(Some(domain)))
-            .sum(),
-        false => ask(None),
+            .collect(),
+        false => Ok(vec![ask(None)?]),
     }
 }
 

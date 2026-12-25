@@ -712,6 +712,7 @@
   "error.cloud-limit": "Your account does not admit more machines or addresses in this region. Ask there to raise the limit or delete others.",
   "error.cloud-busy": "Oracle has no free Arm machines in your region now. Try again later.",
   "error.free-limit": "It does not fit in what your account has for free, and nothing that is paid for has been made.",
+  "error.no-quota": "The quotas with which Oracle itself refuses what is paid for are not in your account, and nothing has been made. In “Servers and cloud”, paste the script of Oracle Cloud again and connect the account with its new line.",
   "error.old-answer": "That line is of a previous script. Copy the script again, paste it in Cloud Shell and use the line that it shows.",
   "error.no-cloud-access": "The cloud does not accept the key.",
   "error.no-cloud-permission": "The key lacks a permission in your account. Copy the permissions or the script again in “Servers and cloud”.",

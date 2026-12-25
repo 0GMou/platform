@@ -434,6 +434,51 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
 }
 
+/// If Oracle would not refuse what is paid for, nothing is made nor turned on, and it can be deleted.
+#[test]
+#[ignore = "needs what behaves like the cloud"]
+fn without_quotas_nothing_is_made() {
+    let bench = Bench::new("oracle-quotas");
+    let oracle = &bench.oracle;
+    let free = json!({ "processors": 2, "memory": 12, "disk": 200, "copies": 5 });
+    let say = |quotas: &Value| {
+        let asked = json!({ "place": bench.place, "quotas": quotas });
+        tell(&bench.endpoint, "quotas", &asked);
+    };
+    oracle
+        .create_network(&bench.name("front"), "10.30.0.0/24")
+        .unwrap();
+    let make = |name: &str, address| bench.make(name, "front", address, (1, 1024), &[]);
+    let kinds = ["processors", "memory", "disk", "copies"];
+    for (kind, quota) in kinds.into_iter().flat_map(|kind| {
+        let more = free[kind].as_u64().unwrap() + 1;
+        [(kind, Value::Null), (kind, json!(more))]
+    }) {
+        let mut quotas = free.clone();
+        quotas[kind] = quota;
+        say(&quotas);
+        let error = make("web", "10.30.0.9/24").unwrap_err();
+        assert_eq!(error.code, Code::NoQuota, "{quotas}");
+    }
+    assert_eq!(bench.all("/instances"), Vec::<Value>::new());
+
+    // A smaller one is of the learner, and Oracle will say it.
+    let mut quotas = free.clone();
+    quotas["disk"] = json!(100);
+    say(&quotas);
+    make("web", "10.30.0.9/24").unwrap();
+    let name = bench.name("web");
+    oracle.start(&[&name], true).unwrap();
+    oracle.save(&[&name]).unwrap();
+    say(&json!({}));
+    let error = oracle.start(&[&name], true).unwrap_err();
+    assert_eq!(error.code, Code::NoQuota);
+    let error = oracle.add_point(&[&name], "one").unwrap_err();
+    assert_eq!(error.code, Code::NoQuota);
+    bench.remove(LAB);
+    assert_eq!(bench.everything(), BTreeMap::new());
+}
+
 /// Without a connection in the middle of making a lab, what there already was is deleted when there is
 /// one, without asking again.
 #[test]

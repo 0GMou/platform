@@ -11,8 +11,8 @@ It needs the library (`start.sh` says which one) and, with machines, to be root,
 its UEFI, dnsmasq, socat and ip.
 
 What is only of the tests is in `/test/`: who can ask (`keys`), what the rest of an account has
-(`others`), the parts of a region without room (`full`), and whether anything has gone beyond what is free
-at any time (`charged`).
+(`others`), the quotas of a part of it (`quotas`), the parts of a region without room (`full`), and
+whether anything has gone beyond what is free at any time (`charged`).
 """
 
 import base64
@@ -207,7 +207,7 @@ class Oracle:
         self.lock = threading.RLock()
         self.things, self.keys, self.once = {}, {}, {}
         self.others, self.full, self.used, self.charged = {}, {}, {}, []
-        self.accounts, self.asked = {}, 0
+        self.accounts, self.quotas, self.asked = {}, {}, 0
 
     def all(self, kind, **wanted):
         found = [one for one in self.things.values() if one.kind == kind and not one.is_gone]
@@ -419,12 +419,26 @@ class Oracle:
         known, scope, what = self.LIMITS[name]
         if service != known or (scope == "AD") != ("availabilityDomain" in query):
             raise Refused(400, "InvalidParameter", "availabilityDomain")
+        if query["compartmentId"] in self.accounts:
+            quota = self.quota(query["compartmentId"], name, what)
+            return {"used": 0, "available": 1000} | ({} if quota is None else {"effectiveQuotaValue": float(quota)})
         if query["compartmentId"] not in self.accounts.values():
             raise missing()
         # Everything is in the first one.
         is_here = scope != "AD" or query["availabilityDomain"].endswith("-1")
         used = self.known_use(query["compartmentId"])[what] if is_here else 0
         return {"used": int(used), "available": 1000, "fractionalUsage": float(used)}
+
+    def quota(self, place, name, what):
+        """The one that the tests have said, or the one that the account has for that part of it."""
+        if place in self.quotas:
+            return self.quotas[place].get(what)
+        own = re.escape(self.look("Compartment", place).facts["name"])
+        for quota in self.all("Quota"):
+            for statement in quota.facts["statements"]:
+                if found := re.fullmatch(rf"set [a-z-]+ quota {name} to (\d+) in compartment {own}", statement):
+                    return int(found[1])
+        return None
 
     # Networks.
 
@@ -670,8 +684,11 @@ class Oracle:
             account, _, _ = asked["who"].split("/")
             self.keys[asked["who"]] = asked["public"]
             self.accounts[asked["place"]] = account
+            self.quotas[asked["place"]] = dict(FREE)
         elif what == "others":
             self.others[asked["account"]] = asked["used"]
+        elif what == "quotas":
+            self.quotas[asked["place"]] = asked["quotas"]
         elif what == "full":
             self.full[asked["place"]] = asked["domains"]
 
