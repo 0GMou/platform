@@ -67,8 +67,12 @@ jobs:
           sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
-      - if: matrix.test == 'kvm' || matrix.test == 'hyper-v'
+      - if: matrix.test == 'kvm'
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1
+      # These two need the switch that gives internet, which a Windows Server does not have. A computer
+      # with Windows runs them.
+      - if: matrix.test == 'hyper-v'
+        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip an_exam_from_beginning_to_end --skip two_labs_live_together
       # The first one that answers is used.
       - if: matrix.test == 'docker'
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
