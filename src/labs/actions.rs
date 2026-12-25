@@ -632,8 +632,8 @@ impl App {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         // Hyper-V sometimes takes minutes to bring back a machine that restarts by itself, or never does
-        // it. Those that are paid could change their address if they were turned off.
-        if !provider.is_paid() {
+        // it. In a cloud, turning it off is slower and changes its address.
+        if provider.first_start().is_some() {
             self.stop_machines(lab)?;
             return self.wake(lab, work);
         }

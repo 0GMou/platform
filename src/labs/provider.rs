@@ -265,10 +265,10 @@ pub trait Provider: Send + Sync {
     }
     /// Time that a new machine has to answer. Now and then the system of one does not get to the end,
     /// and then it is made again or, if the learner has already worked in it, turned off and on.
-    /// Without it, it is only waited for.
+    /// Without it, its power is left alone and it is only waited for, as in a cloud.
     fn first_start(&self) -> Option<Duration> {
-        let is_free = self.kind() == Kind::Computer && !self.is_paid();
-        is_free.then_some(Duration::from_secs(120))
+        let is_here = self.kind() == Kind::Computer && !self.is_remote();
+        is_here.then_some(Duration::from_secs(120))
     }
     /// Whether the clock of a machine that goes on where it was is put right by itself.
     fn keeps_clock(&self) -> bool {

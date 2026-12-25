@@ -157,10 +157,13 @@ impl<'a> Guest<'a> {
         .map(drop)
     }
 
-    /// Asks its system to start again, and returns the identifier of the start that ends.
+    /// Asks it to start again, and returns the identifier of the start that ends.
     pub fn launch_restart(&self) -> Result<String> {
         let boot = self.boot()?;
-        self.launch("systemctl reboot")?;
+        // The wait turns on again the one that the environment stops.
+        if !self.provider.stop(&self.machine.name)? {
+            self.launch("systemctl reboot")?;
+        }
         Ok(boot)
     }
 
