@@ -10,6 +10,9 @@ use std::{io, thread};
 
 use standard::network::Network;
 
+use super::super::computer::own_addresses;
+use super::super::lab::host;
+use super::Container;
 use crate::error::{Code, Error, Result};
 
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -197,19 +200,39 @@ impl Engine {
         Ok(["--volume".into(), format!("{path}:/etc/hosts{mark}")])
     }
 
+    /// Whether the application gives the containers their addresses, because the engine does not let two
+    /// labs have the same ones. An administrator has the firewall of the computer in between, which
+    /// only lets the engine through.
+    pub fn is_open(self) -> bool {
+        self.can_change_networks() && !is_root()
+    }
+
+    /// Whether the application can change the network of a container by itself.
+    fn can_change_networks(self) -> bool {
+        let has = |program: &str| {
+            let mut command = Command::new(program);
+            let command = command.arg("-V").stdin(Stdio::null());
+            command.output().is_ok_and(|output| output.status.success())
+        };
+        self == Engine::Podman && cfg!(target_os = "linux") && has("ip") && has("nsenter")
+    }
+
     /// Arguments with which a container is made in its networks. Docker only admits the first one.
-    pub fn networks(self, cards: &[(String, String)]) -> Vec<String> {
+    pub fn networks(self, cards: &[(String, String)], is_open: bool) -> Vec<String> {
         let Some((first, address)) = cards.first() else {
             return vec!["--network".into(), "none".into()];
         };
         match self {
             Engine::Podman => {
-                let each = cards.iter();
-                let each = each.map(|(network, address)| format!("{network}:ip={address}"));
+                let each = cards.iter().enumerate();
+                let each = each.map(|(index, (network, address))| match is_open {
+                    true => format!("{network}:interface_name=eth{index}"),
+                    false => format!("{network}:ip={}", host(address)),
+                });
                 each.flat_map(|network| ["--network".to_string(), network])
                     .collect()
             }
-            Engine::Docker => ["--network", first, "--ip", address]
+            Engine::Docker => ["--network", first, "--ip", host(address)]
                 .map(str::to_string)
                 .to_vec(),
         }
@@ -225,6 +248,11 @@ impl Engine {
 
     /// Makes a network without internet. The engine keeps the last address for itself.
     pub fn create_network(self, name: &str, range: &str) -> Result<()> {
+        if self.is_open() {
+            let order = ["network", "create", "--internal", "--disable-dns"];
+            let order = [&order[..], &["--ipam-driver", "none", name]].concat();
+            return self.ask(&order).map(drop);
+        }
         let network = Network::parse(range);
         let network = network.ok_or_else(|| Error::new(Code::InvalidCertification, range))?;
         let own = network.address(network.last_host()).to_string();
@@ -260,26 +288,36 @@ impl Engine {
 
     /// Docker would need an administrator to keep a container away from the network of the learner.
     pub fn check_internet(self) -> Result<()> {
-        let has = |program: &str| {
-            let mut command = Command::new(program);
-            let command = command.arg("-V").stdin(Stdio::null());
-            command.output().is_ok_and(|output| output.status.success())
-        };
-        match self == Engine::Podman && cfg!(target_os = "linux") && has("ip") && has("nsenter") {
+        match self.can_change_networks() {
             true => Ok(()),
             false => Err(Error::new(Code::NoContainerInternet, self.program())),
         }
     }
 
-    /// Takes away from a container that is on the way to everything that is not the internet. It cannot
-    /// undo it, because it is not the administrator of its network.
-    pub fn protect(self, name: &str) -> Result<()> {
+    /// Leaves the network of a container that has just started as it should be: with its addresses, and
+    /// without a way to anything that is not the internet if it is going to have it. The container
+    /// cannot undo it, because it is not the administrator of its network.
+    pub fn arrange(self, name: &str, container: &Container) -> Result<()> {
+        let mut orders = Vec::new();
+        if container.is_open {
+            let cards = container.cards.iter().enumerate();
+            let cards =
+                cards.map(|(index, (_, address))| format!("addr add {address} dev eth{index}"));
+            orders.extend(cards);
+        }
+        if container.has_internet {
+            let own = own_addresses().into_iter().filter(|own| !own.is_loopback());
+            let hidden = PRIVATE.map(str::to_string).into_iter();
+            let hidden = hidden.chain(own.map(|own| own.to_string()));
+            orders.extend(hidden.map(|range| format!("route add blackhole {range}")));
+        }
+        if orders.is_empty() {
+            return Ok(());
+        }
         let process = self.ask(&["inspect", "--format", "{{.State.Pid}}", name])?;
-        let routes = PRIVATE.join(" ");
-        let script = format!(
-            "for range in {routes}; do nsenter --target {} --net ip route add blackhole $range || exit 1; done",
-            process.trim()
-        );
+        let enter = format!("nsenter --target {} --net ip", process.trim());
+        let orders = orders.iter().map(|order| format!("{enter} {order}"));
+        let script = orders.collect::<Vec<_>>().join(" && ");
         if is_root() {
             let output = Command::new("sh").args(["-c", &script]).output()?;
             return match output.status.success() {
@@ -296,10 +334,13 @@ impl Engine {
     // What no longer exists is already deleted.
 
     pub fn remove(self, name: &str) -> Result<()> {
-        self.remove_with(
-            &["rm", "--force", "--volumes", name],
-            &["container", "inspect", name],
-        )
+        let mut order = vec!["rm", "--force", "--volumes"];
+        // Podman waits for its programs to end.
+        if self == Engine::Podman {
+            order.extend(["--time", "0"]);
+        }
+        order.push(name);
+        self.remove_with(&order, &["container", "inspect", name])
     }
 
     pub fn remove_image(self, name: &str) -> Result<()> {
@@ -336,19 +377,21 @@ mod tests {
     #[test]
     fn each_engine_connects_the_networks_in_its_own_way() {
         let card = |network: &str, address: &str| (network.to_string(), address.to_string());
-        let cards = [card("front", "10.0.1.5"), card("back", "10.0.2.5")];
+        let cards = [card("front", "10.0.1.5/24"), card("back", "10.0.2.5/24")];
         let podman = [
             "--network",
             "front:ip=10.0.1.5",
             "--network",
             "back:ip=10.0.2.5",
         ];
-        assert_eq!(Engine::Podman.networks(&cards), podman);
+        assert_eq!(Engine::Podman.networks(&cards, false), podman);
+        let open = Engine::Podman.networks(&cards, true);
+        assert_eq!(open[3], "back:interface_name=eth1");
         assert_eq!(Engine::Podman.later_networks(&cards), []);
         let docker = ["--network", "front", "--ip", "10.0.1.5"];
-        assert_eq!(Engine::Docker.networks(&cards), docker);
+        assert_eq!(Engine::Docker.networks(&cards, false), docker);
         assert_eq!(Engine::Docker.later_networks(&cards), &cards[1..]);
-        assert_eq!(Engine::Docker.networks(&[]), ["--network", "none"]);
+        assert_eq!(Engine::Docker.networks(&[], false), ["--network", "none"]);
         assert_eq!(Engine::Docker.later_networks(&[]), []);
     }
 }

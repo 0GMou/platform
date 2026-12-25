@@ -147,7 +147,7 @@ pub struct NewCard<'a> {
     pub network: &'a str,
     /// As twelve hexadecimal digits.
     pub hardware: &'a str,
-    /// Without the size of its network.
+    /// With the size of its network.
     pub address: &'a str,
 }
 

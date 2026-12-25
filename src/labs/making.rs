@@ -219,7 +219,7 @@ impl App {
                 Some(NewCard {
                     network: &networks(&card.network)?.name,
                     hardware: &card.hardware,
-                    address: card.host(),
+                    address: &card.address,
                 })
             });
             let extra = list(&declared["extra-disks"]).iter();

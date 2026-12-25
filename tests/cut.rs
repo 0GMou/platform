@@ -47,7 +47,11 @@ fn cut() -> (Box<dyn Cut>, impl FnOnce()) {
         Ok(())
     });
     let mut helper: Child = helper.unwrap();
-    (cut.unwrap(), move || helper.kill().unwrap())
+    let kill = move || {
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+    };
+    (cut.unwrap(), kill)
 }
 
 fn reaches(address: &SocketAddr) -> bool {

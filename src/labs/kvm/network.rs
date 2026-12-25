@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, process, thread};
 
+use super::super::computer::own_addresses;
 use super::machine::{self, OUTSIDE, network_socket};
 
 /// Option with which the application starts this process. It is not for people.
@@ -194,7 +195,7 @@ fn attend(
     network.lock().unwrap().leave(port);
 }
 
-/// The addresses of this computer. One of them could be public, and be reached through the internet.
+/// The addresses of this computer, which can change.
 #[derive(Clone, Default)]
 struct OwnAddresses {
     read: Option<Instant>,
@@ -204,20 +205,11 @@ struct OwnAddresses {
 impl OwnAddresses {
     fn contains(&mut self, address: Ipv4Addr) -> bool {
         if self.read.is_none_or(|read| read.elapsed() > FRESH) {
-            let routes = fs::read_to_string("/proc/net/fib_trie").unwrap_or_default();
-            self.addresses = own_addresses(&routes);
+            self.addresses = own_addresses();
             self.read = Some(Instant::now());
         }
         self.addresses.contains(&address)
     }
-}
-
-/// In that file, the kind of an address goes in the line after it.
-fn own_addresses(routes: &str) -> Vec<Ipv4Addr> {
-    let lines = routes.lines().zip(routes.lines().skip(1));
-    let own = lines.filter(|(_, kind)| kind.trim() == "/32 host LOCAL");
-    own.filter_map(|(line, _)| line.trim().strip_prefix("|-- ")?.parse().ok())
-        .collect()
 }
 
 const DHCP: u16 = 67;
@@ -332,14 +324,6 @@ mod tests {
         for size in 0..34 {
             assert!(!goes(&packet(TCP, [1, 1, 1, 1], 443)[..size]), "{size}");
         }
-    }
-
-    #[test]
-    fn the_addresses_of_this_computer_are_known() {
-        let routes = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 203.0.113.0\n        /24 link UNICAST\n     \
-                      |-- 203.0.113.7\n        /32 host LOCAL\n     |-- 203.0.113.255\n        \
-                      /32 link BROADCAST\n";
-        assert_eq!(own_addresses(routes), [Ipv4Addr::new(203, 0, 113, 7)]);
     }
 
     #[test]

@@ -109,10 +109,14 @@ pub struct Card {
 }
 
 impl Card {
-    /// Its address without the size of the network.
     pub fn host(&self) -> &str {
-        self.address.split('/').next().unwrap_or_default()
+        host(&self.address)
     }
+}
+
+/// An address without the size of its network.
+pub fn host(address: &str) -> &str {
+    address.split('/').next().unwrap_or_default()
 }
 
 impl Machine {

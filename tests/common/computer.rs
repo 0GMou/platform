@@ -11,6 +11,13 @@ mod system {
     use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::process::{Child, Command};
+    use std::sync::Arc;
+
+    use platform::app::App;
+
+    pub fn open(folder: &Path) -> Arc<App> {
+        App::open(folder).unwrap()
+    }
 
     pub const ENVIRONMENT: &str = "hyperv";
     pub const SSH: &str = r"C:\Windows\System32\OpenSSH\ssh.exe";
@@ -97,6 +104,21 @@ mod system {
     use std::net::TcpListener;
     use std::path::Path;
     use std::process::{Child, Command};
+    use std::sync::Arc;
+
+    use platform::app::App;
+    use platform::labs::environments::Environments;
+    use platform::labs::kvm::{Kvm, network};
+    use platform::paths::Paths;
+    use platform::system::Own;
+
+    /// The application starts itself to carry the networks, and here it is the test that runs.
+    pub fn open(folder: &Path) -> Arc<App> {
+        let program = env!("CARGO_BIN_EXE_platform").into();
+        let kvm = Kvm::with_program(&Paths::create(folder).unwrap(), program);
+        let environments = Environments::new(vec![Arc::new(kvm)]);
+        App::open_with(folder, environments, Box::new(Own)).unwrap()
+    }
 
     pub const ENVIRONMENT: &str = "kvm";
     pub const SSH: &str = "ssh";
@@ -221,12 +243,11 @@ mod system {
             next += 1;
         }
         for (number, words) in processes() {
-            let is_apart = words[0].contains("qemu-system") || words.contains(&CARRIER.into());
+            let is_apart = words[0].contains("qemu-system")
+                || words.iter().any(|word| word == network::OPTION);
             if found.contains(&number) && !is_apart {
                 run("kill", &["-9", &number.to_string()]);
             }
         }
     }
-
-    const CARRIER: &str = platform::labs::kvm::network::OPTION;
 }

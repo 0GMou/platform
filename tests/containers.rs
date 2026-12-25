@@ -226,17 +226,17 @@ fn a_container_from_beginning_to_end() {
             .open_exercise(&bench.key, "write-note", "es", None);
         opened.unwrap();
         thread::sleep(Duration::from_millis(wait));
-        let labs = bench.app.labs().unwrap()["labs"].clone();
-        let id = labs[0]["id"].as_str().unwrap_or("nothing").to_string();
-        if let Some(place) = labs[0]["place"].as_str() {
-            println!("{wait} ms: {}", labs[0]["stage"]);
+        let lab = bench.app.labs().unwrap()["labs"][0].clone();
+        println!("{wait} ms: {}", lab["stage"]);
+        if let Some(place) = lab["place"].as_str() {
             bench.app.cancel(place);
         }
         finish(&bench.app);
-        if bench.app.labs().unwrap()["labs"] != json!([]) {
-            bench.delete(&id);
+        // It could have ended before.
+        match bench.app.labs().unwrap()["labs"][0]["id"].as_str() {
+            Some(lab) => bench.delete(lab),
+            None => assert_eq!(bench.left("learning-platform"), Vec::<String>::new()),
         }
-        assert_eq!(bench.left(&id), Vec::<String>::new());
     }
     bench.app.remove_image(image.as_str().unwrap()).unwrap();
 }

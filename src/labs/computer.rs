@@ -1,6 +1,7 @@
 //! What this computer has free, for the environments that take it from here.
 
 use std::io;
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::thread::available_parallelism;
 
@@ -46,6 +47,26 @@ fn free_disk(folder: &Path) -> Result<u64> {
     Ok(facts.f_bavail as u64 * facts.f_frsize as u64 / MIB)
 }
 
+/// The addresses of this computer. One of them could be public, and be reached through the internet.
+#[cfg(target_os = "linux")]
+pub fn own_addresses() -> Vec<Ipv4Addr> {
+    addresses(&std::fs::read_to_string("/proc/net/fib_trie").unwrap_or_default())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn own_addresses() -> Vec<Ipv4Addr> {
+    Vec::new()
+}
+
+/// In that file, the kind of an address goes in the line after it.
+#[cfg(any(target_os = "linux", test))]
+fn addresses(routes: &str) -> Vec<Ipv4Addr> {
+    let lines = routes.lines().zip(routes.lines().skip(1));
+    let own = lines.filter(|(_, kind)| kind.trim() == "/32 host LOCAL");
+    own.filter_map(|(line, _)| line.trim().strip_prefix("|-- ")?.parse().ok())
+        .collect()
+}
+
 #[cfg(windows)]
 fn free_memory() -> Result<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -88,5 +109,13 @@ mod tests {
     fn this_computer_has_something_free() {
         let free = capacity(&std::env::temp_dir()).unwrap();
         assert!(free.memory_mib > 0 && free.processors > 0 && free.disk_mib > 0);
+    }
+
+    #[test]
+    fn the_addresses_of_this_computer_are_known() {
+        let routes = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 203.0.113.0\n        /24 link UNICAST\n     \
+                      |-- 203.0.113.7\n        /32 host LOCAL\n     |-- 203.0.113.255\n        \
+                      /32 link BROADCAST\n";
+        assert_eq!(addresses(routes), [Ipv4Addr::new(203, 0, 113, 7)]);
     }
 }

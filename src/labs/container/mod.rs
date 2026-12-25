@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::computer;
+use super::lab::host;
 use super::provider::{Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, write_whole};
@@ -44,6 +45,8 @@ struct Container {
     processors: u64,
     /// Name of each network and its address in it.
     cards: Vec<(String, String)>,
+    /// It is the application who gives it its addresses, in each start.
+    is_open: bool,
     has_internet: bool,
     /// It is only connected to the internet once it cannot reach the network of the learner.
     is_connected: bool,
@@ -155,7 +158,7 @@ impl Containers {
         .map(str::to_string)
         .to_vec();
         arguments.extend(engine.own_hosts(&hosts)?);
-        let networks = engine.networks(&container.cards);
+        let networks = engine.networks(&container.cards, container.is_open);
         arguments.extend(networks);
         arguments.push(container.image.clone());
         engine.ask(&arguments)?;
@@ -164,7 +167,7 @@ impl Containers {
                 "network",
                 "connect",
                 "--ip",
-                address,
+                host(address),
                 network,
                 &container.name,
             ];
@@ -184,6 +187,13 @@ impl Containers {
             .ask(&["network", order, &outside, &container.name])?;
         container.is_connected = on;
         container.save(folder)
+    }
+
+    fn give_memory(&self, container: &Container) -> Result<()> {
+        let memory = format!("{}m", container.memory_mib);
+        let order = ["update", "--memory", &memory, "--memory-swap", &memory];
+        let order = [&order[..], &[&container.name]].concat();
+        self.engine()?.ask(&order).map(drop)
     }
 
     /// Freezes the containers that are on while something is done.
@@ -223,6 +233,10 @@ fn name(facts: &Value) -> &str {
     // Docker writes a bar before it.
     let name = facts["Name"].as_str().unwrap_or_default();
     name.trim_start_matches('/')
+}
+
+fn memory(facts: &Value) -> u64 {
+    facts["HostConfig"]["Memory"].as_u64().unwrap_or(0) / (1024 * 1024)
 }
 
 fn power(facts: &Value) -> Power {
@@ -313,6 +327,7 @@ impl Provider for Containers {
             memory_mib: machine.memory_mib,
             processors: machine.processors,
             cards: cards.collect(),
+            is_open: engine.is_open(),
             has_internet: machine.internet.is_some(),
             is_connected: false,
             stale: Vec::new(),
@@ -355,7 +370,10 @@ impl Provider for Containers {
             name: name(facts).to_string(),
             id: name(facts).to_string(),
             power: power(facts),
-            memory_mib: facts["HostConfig"]["Memory"].as_u64().unwrap_or(0) / (1024 * 1024),
+            memory_mib: match self.find(name(facts)) {
+                Ok((_, container)) => container.memory_mib,
+                Err(_) => memory(facts),
+            },
             points: points.remove(name(facts)).unwrap_or_default(),
         });
         Ok(Inventory {
@@ -370,15 +388,26 @@ impl Provider for Containers {
         for facts in self.facts(machines)? {
             let name = name(&facts);
             let (folder, mut container) = self.find(name)?;
-            self.connect_outside(&folder, &mut container, false)?;
             match power(&facts) {
                 Power::On => {}
                 Power::Moving => drop(engine.ask(&["unpause", name])?),
-                _ => drop(engine.ask(&["start", name])?),
+                _ => {
+                    self.connect_outside(&folder, &mut container, false)?;
+                    engine.ask(&["start", name])?;
+                    let arranged = engine.arrange(name, &container);
+                    let arranged = arranged.and_then(|()| match memory(&facts) {
+                        own if own == container.memory_mib => Ok(()),
+                        _ => self.give_memory(&container),
+                    });
+                    if let Err(error) = arranged {
+                        // On, it would be taken as one that is ready.
+                        engine.ask(&["kill", name])?;
+                        return Err(error);
+                    }
+                }
             }
-            if container.has_internet && internet {
-                engine.protect(name)?;
-                self.connect_outside(&folder, &mut container, true)?;
+            if container.has_internet {
+                self.connect_outside(&folder, &mut container, internet)?;
             }
         }
         Ok(())
@@ -420,18 +449,12 @@ impl Provider for Containers {
     }
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
-        let memory = format!("{memory_mib}m");
-        let arguments = [
-            "update",
-            "--memory",
-            &memory,
-            "--memory-swap",
-            &memory,
-            machine,
-        ];
-        self.engine()?.ask(&arguments)?;
         let (folder, mut container) = self.find(machine)?;
         container.memory_mib = memory_mib;
+        // Otherwise it receives it when it starts.
+        if self.facts(&[machine])?.first().map(power) != Some(Power::Off) {
+            self.give_memory(&container)?;
+        }
         container.save(&folder)
     }
 

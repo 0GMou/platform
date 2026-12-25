@@ -85,7 +85,7 @@ impl Bench {
         let address = catalog.to_str().unwrap().to_string();
         let bench = Bench {
             folder: folder.to_path_buf(),
-            app: App::open(folder).unwrap(),
+            app: computer::open(folder),
             certification: key(&[&address, certification]),
             start: Instant::now(),
         };
