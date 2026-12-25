@@ -30,6 +30,8 @@ const INTERRUPT: &[u8] = b"\x03";
 pub struct Shell {
     prompt: Regex,
     error: Option<Regex>,
+    /// What looks like an error and is not.
+    notice: Option<Regex>,
     begin: Vec<String>,
     /// Commands that keep its configuration when it is turned off.
     pub save: Vec<String>,
@@ -58,15 +60,17 @@ impl Shell {
         let shell = &image["shell"];
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         let pair = |own: &Value| [text(&own["user"]), text(&own["password"])];
+        let optional = |name: &str| match &shell[name] {
+            Value::Null => Ok(None),
+            written => expression(written).map(Some),
+        };
         let own = Some(&image["credentials"]).filter(|own| own.is_object());
         let answers = list(&shell["answers"]).iter();
         let answers = answers.map(|one| Ok((expression(&one["when"])?, text(&one["write"]))));
         Ok(Shell {
             prompt: expression(&shell["prompt"])?,
-            error: match shell["error"].is_null() {
-                true => None,
-                false => Some(expression(&shell["error"])?),
-            },
+            error: optional("error")?,
+            notice: optional("notice")?,
             begin: strings(&shell["begin"]).map(str::to_string).collect(),
             configuration: text(&shell["configuration"]),
             save: strings(&shell["save"]).map(str::to_string).collect(),
@@ -174,8 +178,9 @@ impl<'a> Console<'a> {
     }
 
     fn is_wrong(&self, output: &str) -> bool {
-        let error = self.shell.error.as_ref();
-        error.is_some_and(|error| output.lines().any(|line| error.is_match(line)))
+        let is = |known: &Option<Regex>, line| known.as_ref().is_some_and(|one| one.is_match(line));
+        let mut lines = output.lines();
+        lines.any(|line| is(&self.shell.error, line) && !is(&self.shell.notice, line))
     }
 
     /// Runs some commands, one in each line, and returns the same facts as the program that other
@@ -599,7 +604,9 @@ mod tests {
                 (Some(">"), "enable") => self.mode = Some("#"),
                 (Some("#"), "enable" | "terminal length 0") => {}
                 (Some("#"), "configure terminal") => self.mode = Some("(config)#"),
-                (Some("(config)#"), "vlan 10") => {}
+                (Some("(config)#"), "vlan 10") => {
+                    self.say("% Use 'show vlan' to see it\r\n");
+                }
                 (Some("(config)#"), "end") => {
                     self.mode = Some("#");
                     // The notice comes after the prompt.
@@ -625,6 +632,7 @@ mod tests {
             "prompt": r"^[\w.-]+(\([\w-]+\))?[>#]$",
             "begin": ["enable", "terminal length 0"],
             "error": "^% ",
+            "notice": "^% Use ",
             "answers": [{ "when": r"\[yes/no\]: $", "write": "no" }],
         }});
         assert!(Shell::is_in(&image));
