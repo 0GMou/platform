@@ -151,6 +151,8 @@ pub struct State {
     /// The machines start, but nothing answers inside.
     pub silent: bool,
     pub without_internet: bool,
+    /// The program inside is that of a version that did not record the programs of the learner.
+    pub is_old: bool,
     /// They are containers, and not whole computers.
     pub is_container: bool,
     /// The program that makes them does not answer.
@@ -470,7 +472,10 @@ impl Read for Line {
                 drop(state);
                 return self.read(target);
             }
-            let used = self.fake.state().used_mib;
+            let (used, is_old) = {
+                let state = self.fake.state();
+                (state.used_mib, state.is_old)
+            };
             let answer = self.fake.change(&self.machine, |made| {
                 if command.contains("MemAvailable") {
                     let unused = made.memory_mib.saturating_sub(used);
@@ -485,9 +490,11 @@ impl Read for Line {
                 if command.contains("poweroff") {
                     made.power = Power::Off;
                 }
-                match request["do"] == "hello" {
-                    true => json!({ "boot": made.starts.to_string(), "records": true }),
-                    false => made.inside.answer(&request),
+                match request["do"].as_str() {
+                    Some("hello") if is_old => json!({ "boot": made.starts.to_string() }),
+                    Some("hello") => json!({ "boot": made.starts.to_string(), "records": true }),
+                    Some("procedure") if is_old => json!({ "error": "KeyError: 'procedure'" }),
+                    _ => made.inside.answer(&request),
                 }
             });
             let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;

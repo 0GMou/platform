@@ -734,7 +734,7 @@ impl App {
                 self.go_to_task(&mut lab, &task, end, work)?;
                 let silent = self.wake(&lab, work)?;
                 self.close_access(&lab, work);
-                let usage = self.usage(&lab, limits, &silent)?;
+                let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
                 let (result, points, maximum) =
                     self.examine(&lab, &task.exercise, reboot, silent, work)?;
                 let graded = Graded {
@@ -765,7 +765,7 @@ impl App {
     /// that is a result, and not a failure. Returns those, and why.
     fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
         work.stage("start");
-        self.start_machines(lab, work)?;
+        let started = self.start_machines(lab, work)?;
         let folder = lab.folder(&self.paths);
         let mut silent = BTreeMap::new();
         for machine in &lab.machines {
@@ -776,6 +776,13 @@ impl App {
                 result => result?,
             }
         }
+        let answers = |name: &String| {
+            lab.machines
+                .iter()
+                .any(|one| one.name == *name && !silent.contains_key(&one.id))
+        };
+        let started: Vec<_> = started.into_iter().filter(answers).collect();
+        self.wait_links(lab, &started, work)?;
         Ok(silent)
     }
 

@@ -233,6 +233,10 @@ pub trait Provider: Send + Sync {
     fn cost(&self, _machines: &[Needs]) -> Result<Option<Cost>> {
         Ok(None)
     }
+    /// Whether the cards of a machine that has just been turned on lose their connection for a while.
+    fn drops_links(&self) -> bool {
+        false
+    }
     /// Whether the clock of a machine that goes on where it was is put right by itself.
     fn keeps_clock(&self) -> bool {
         true

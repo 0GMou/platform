@@ -12,6 +12,8 @@ pub const AGENT: &str = include_str!("../../guest/agent.py");
 const LINE: &str = include_str!("../../guest/line.py");
 const PIPE: &str = include_str!("../../guest/pipe.py");
 const WAY: &str = include_str!("../../guest/way.sh");
+/// It is sent when it is needed, so that the machines of any version can run it.
+pub const LINKS: &str = include_str!("../../guest/links.py");
 
 /// Address of the card by which a machine is reached, when it does not go to the internet.
 pub const ENTRANCE: &str = "02FFFFFFFFFF";
@@ -286,6 +288,9 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
         json!({
             "match": { "macaddress": hardware },
             "addresses": addresses,
+            // Losing the connection for a moment does not take away its address, nor the routes that
+            // the learner has added.
+            "ignore-carrier": !addresses.is_empty(),
             // Only the card that goes to the internet receives its address from outside.
             "dhcp4": addresses.is_empty(),
             "dhcp6": false,

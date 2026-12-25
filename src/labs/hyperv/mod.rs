@@ -281,6 +281,10 @@ impl Provider for HyperV {
         Channel::Direct(Some("hv_sock"))
     }
 
+    fn drops_links(&self) -> bool {
+        true
+    }
+
     fn proxy(&self, machine: &str, port: u32) -> String {
         // The terminal of Git gives it to its own shell, which takes each "\" out.
         let program = system_program("hvc.exe").display().to_string();

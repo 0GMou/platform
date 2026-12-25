@@ -85,6 +85,11 @@ impl Bench {
             certification: key(&[&address, certification]),
             start: Instant::now(),
         };
+        // A run that failed can have left one, and nothing can be done meanwhile.
+        if let Some(open) = exam::open(&bench.app.store).unwrap() {
+            exam::forget(&bench.app.store, open.id).unwrap();
+            bench.delete_labs();
+        }
         let _ = bench.app.link(&address);
         bench.app.refresh().unwrap();
         bench.wait();
@@ -187,6 +192,15 @@ impl Bench {
             attempt["points"], attempt["maximum"]
         ));
         attempt
+    }
+}
+
+/// A test that fails does not leave its machines on, because the others need the memory.
+impl Drop for Bench {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.app.stop_labs();
+        }
     }
 }
 
@@ -593,13 +607,29 @@ fn a_forced_close_leaves_nothing() {
 
 fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     let mut program = Program::start(folder, exercise);
-    program.open_exercise();
-    while files_left(folder) == 0 {
-        thread::sleep(Duration::from_millis(10));
-    }
-    thread::sleep(Duration::from_millis(wait));
-    let view = program.view();
-    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let start = Instant::now();
+    let view = loop {
+        program.open_exercise();
+        let mut view = program.view();
+        while files_left(folder) == 0 && view["problem"].is_null() {
+            assert!(start.elapsed() < Duration::from_secs(300), "{view}");
+            thread::sleep(Duration::from_millis(10));
+            view = program.view();
+        }
+        if view["problem"].is_null() {
+            thread::sleep(Duration::from_millis(wait));
+            view = program.view();
+        }
+        if view["problem"].is_null() {
+            break view;
+        }
+        // The other tests are other applications, which do not give their memory to this one.
+        let is_full = view["problem"]["error"] == "not-enough-memory";
+        let is_late = start.elapsed() > Duration::from_secs(300);
+        assert!(is_full && !is_late, "{}", view["problem"]);
+        program.wait();
+        thread::sleep(Duration::from_secs(1));
+    };
     let stage = view["stage"]["name"].clone();
     program.kill(guarded);
     let start = Instant::now();
@@ -774,7 +804,8 @@ fn several_machines_stay_together() {
     assert_eq!(bench.learner_in(&view, 0, "ip route show default"), "");
     let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
 
-    // A connection that is open goes on after freezing them all, and after saving them.
+    // A connection that is open goes on after freezing them all, and after saving them. The network
+    // works from the first moment.
     let boots = |view: &Value| -> Vec<String> {
         let boot = |machine| bench.learner_in(view, machine, "cat /proc/sys/kernel/random/boot_id");
         (0..2).map(boot).collect()
@@ -814,8 +845,15 @@ fn several_machines_stay_together() {
         .restore_point(&id, point.as_str().unwrap())
         .unwrap();
     bench.wait();
+    let has_network = |what: &str| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(12) {
+            assert_eq!(bench.learner_in(&view, 1, &read), notice, "{what}");
+        }
+    };
     let is_as_it_was = |what: &str| match computer::KEEPS_MEMORY {
         true => {
+            has_network(what);
             goes_on(what);
             assert_eq!(boots(&view), before);
         }
@@ -1027,10 +1065,6 @@ impl Exam {
         let folder = other_folder(folder);
         let catalog = changed_catalog(&folder, changes);
         let bench = Bench::open_with(&folder, &catalog, certification);
-        if let Some(open) = exam::open(&bench.app.store).unwrap() {
-            bench.app.discard_exam(open.id).unwrap();
-            bench.wait();
-        }
         bench.say("prepare");
         let id = bench.app.open_exam(&bench.certification, name, "es", None);
         let exam = Exam {
@@ -1150,17 +1184,7 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     let bench = &exam.bench;
     let view = exam.begin();
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
-    // With many machines just turned on, the other one can take a while to answer.
     let read = read_notice(&lab);
-    let start = Instant::now();
-    while bench.learner_in(&view, 1, &read).is_empty() {
-        let errors = read.replace(" 2>/dev/null", " 2>&1 | tail -n 1");
-        let error = bench.learner_in(&view, 1, &errors);
-        assert!(start.elapsed() < Duration::from_secs(120), "{error}");
-        thread::sleep(Duration::from_secs(1));
-    }
-    let seconds = start.elapsed().as_secs_f64();
-    println!("storage answers in {seconds:.1} s");
     let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
     assert_ne!(bench.learner_in(&view, 1, &copy), "");
     // Going back to the start of an exercise only loses what was done in it.
