@@ -112,12 +112,23 @@ ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:443
 END
 systemctl daemon-reload
 systemctl enable --now "$door.socket"
+is_ready() {
+    answer=$(curl --insecure --silent --show-error https://127.0.0.1/api/v0/system_information 2>&1) || true
+    grep --quiet '"ready": *true' <<< "$answer"
+}
 for _ in $(seq 120); do
-    if curl --insecure --silent https://127.0.0.1/api/v0/system_information | grep --quiet '"ready": *true'; then
+    if is_ready; then
         echo "Done"
         exit 0
     fi
     sleep 5
 done
-echo "It does not start."
+echo "It does not start. This is what is known:"
+echo "$answer"
+export SYSTEMD_COLORS=0 SYSTEMD_PAGER=
+systemctl --failed --plain --no-legend || true
+systemctl list-units --all --plain --no-legend 'virl2*' 'nfs*' 'rpc*' 'libvirt*' 'docker*' || true
+systemctl list-jobs || true
+journalctl --boot --priority warning --no-pager --lines 150 || true
+journalctl --boot --unit 'virl2*' --no-pager --lines 150 || true
 exit 1
