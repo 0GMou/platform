@@ -1,0 +1,22 @@
+# Privacidad
+
+[English](PRIVACY.md)
+
+La aplicación no recoge nada sobre ti, no tiene cuentas propias y no envía nada a sus autores. Tu progreso, tus respuestas y tus ajustes solo están en tu equipo.
+
+Solo se conecta con otros para lo que tú le pides:
+
+| Con | Cuándo | Qué recibe |
+| --- | --- | --- |
+| Los catálogos que vinculas, como los de GitHub | Al abrir la aplicación, al vincular uno o al buscar novedades | Tu dirección IP, como cualquier página |
+| Quien ofrece el sistema de un laboratorio: su página de descargas o su registro de contenedores | La primera vez que haces un ejercicio con ese sistema | Tu dirección IP |
+| Tu servidor Proxmox | Si lo conectas | Tu clave, y lo que necesitan los laboratorios |
+| Tu cuenta en una nube | Si la conectas | Tus peticiones, firmadas con tu clave, y lo que necesitan los laboratorios |
+| `checkip.amazonaws.com` | Si creas laboratorios en una nube | Tu dirección IP: solo desde ella se podrá entrar en tus máquinas |
+
+- **Claves:** solo están en el almacén de credenciales de tu sistema. Ninguna certificación las recibe.
+- **Programas que usas en un laboratorio:** si un ejercicio los comprueba, lo avisa antes. El registro no sale de tu equipo y se borra con el laboratorio.
+- **Certificaciones:** sus laboratorios ejecutan lo que han escrito sus autores, dentro de las máquinas del laboratorio. Si una certificación pide internet, esas máquinas pueden conectarse con otros.
+- **Borrarlo:** en **Ajustes**, **Borrar todo**.
+
+Si la instalas desde la Microsoft Store, Microsoft también puede recoger datos, como con cualquier aplicación de su tienda. Lo explica en su [declaración de privacidad](https://privacy.microsoft.com/privacystatement).

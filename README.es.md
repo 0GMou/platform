@@ -4,11 +4,11 @@
 
 Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo, en tu servidor o en tu cuenta en la nube y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.8). Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales o contenedores, en este equipo o en otros, y simulacros de examen, en español e inglés.
+**Estado:** desarrollo inicial (0.9). Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales o contenedores, en este equipo o en otros, y simulacros de examen, en español e inglés.
 
 ## Usar
 
-1. Todavía no hay descarga: la habrá con la versión 1.0. Hasta entonces, [compila la aplicación](#compilar). Al abrirla aparece en el navegador y se cierra con su última pestaña.
+1. Todavía no hay descarga: la habrá con la versión 1.0, en este repositorio y también en la Microsoft Store. Hasta entonces, [compila la aplicación](#compilar). Al abrirla aparece en el navegador y se cierra con su última pestaña.
 2. En **Catálogo**, vincula un repositorio de certificaciones e instala una. Después funciona sin internet.
 
 **Si Windows no abre el programa.** Todavía no está firmado. Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo aunque lo hayas compilado tú.
@@ -17,6 +17,10 @@ Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaci
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |
 | Linux | `~/.local/share/learning-platform` |
+
+**Para desinstalarla,** elige antes **Ajustes**, **Borrar todo**: borra los laboratorios de este equipo, de tu servidor y de la nube, y después todo lo demás. Si solo quitas el programa, tu progreso se queda en la carpeta de los datos, y las máquinas de tus laboratorios donde están. `platform --erase` hace lo mismo sin abrirla.
+
+Qué envía y a quién está en [Privacidad](PRIVACY.es.md).
 
 ### Laboratorios
 
@@ -30,7 +34,7 @@ Cada ejercicio usa el entorno que necesita, y cada laboratorio se queda en el su
 | Proxmox | Cualquiera | Un servidor con Proxmox VE 9 o posterior |
 | AWS | Cualquiera | Una cuenta. Amazon te cobra lo que usen los laboratorios |
 
-**Hyper-V.** Se prepara una sola vez, en PowerShell **como administrador**:
+**Hyper-V.** El instalador lo prepara si quieres. Sin él, se prepara una sola vez, en PowerShell **como administrador**:
 
 1. Activa Hyper-V: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
 2. Permite que tu usuario lo use: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
@@ -86,6 +90,19 @@ Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza d
 
 Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
 
+### Descarga directa o Microsoft Store
+
+Es el mismo programa, con el mismo código. La descarga directa es la principal, y la Store es para quien prefiera instalarlo desde allí:
+
+| | Descarga directa | Microsoft Store |
+| --- | --- | --- |
+| Actualizaciones | Instalando la versión nueva | Automáticas |
+| Preparar Hyper-V | El instalador, si quieres | A mano, con los pasos de arriba |
+| Cortar internet en todo el equipo durante un simulacro | Sí | No, solo el de las máquinas: la Store no admite programas que pidan permiso de administrador |
+| Carpeta de los datos | `%LOCALAPPDATA%\learning-platform` | `%USERPROFILE%\.learning-platform` |
+
+Cada una tiene sus propios datos. Para pasar de una a otra, guarda una copia en **Ajustes** y recupérala en la otra.
+
 ## Repositorios
 
 | Repositorio | Contenido |
@@ -134,6 +151,7 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | `src/catalog/` | Catálogos vinculados |
 | `src/store/` | Datos del alumno |
 | `src/http/` | Servidor local de la interfaz |
+| `installer/` | Instaladores de Windows y Linux, el paquete para la Microsoft Store y sus pruebas |
 | `web/` | Interfaz. Cada archivo de `web/js/modules/` es una parte que solo aparece cuando una certificación la usa |
 | `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma |
 | `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |

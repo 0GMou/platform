@@ -4,11 +4,11 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, on your server or in your account in the cloud, and grades the result automatically.
 
-**Status:** early development (0.8). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers, on this computer or on others, and mock exams, in Spanish and English.
+**Status:** early development (0.9). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers, on this computer or on others, and mock exams, in Spanish and English.
 
 ## Use
 
-1. There is no download yet: there will be one with version 1.0. Until then, [build the application](#build). When you open it, it appears in the browser and closes with its last tab.
+1. There is no download yet: there will be one with version 1.0, in this repository and also in the Microsoft Store. Until then, [build the application](#build). When you open it, it appears in the browser and closes with its last tab.
 2. In **Catalog**, link a repository of certifications and install one. After that, it works without internet.
 
 **If Windows does not open the program.** It is not signed yet. If the computer has Smart App Control of Windows 11 turned on, it may block the program even if you have built it yourself.
@@ -17,6 +17,10 @@ A local, single-user platform for hands-on learning. It reads certifications (co
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |
 | Linux | `~/.local/share/learning-platform` |
+
+**To uninstall it,** first choose **Settings**, **Delete everything**: it deletes the labs of this computer, of your server and of the cloud, and then everything else. If you only take the program out, your progress stays in the data folder, and the machines of your labs where they are. `platform --erase` does the same without opening it.
+
+What it sends and to whom is in [Privacy](PRIVACY.md).
 
 ### Labs
 
@@ -30,7 +34,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | Proxmox | Any | A server with Proxmox VE 9 or later |
 | AWS | Any | An account. Amazon charges you for what the labs use |
 
-**Hyper-V.** It is prepared once, in PowerShell **as administrator**:
+**Hyper-V.** The installer prepares it if you want. Without it, it is prepared once, in PowerShell **as administrator**:
 
 1. Turn Hyper-V on: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
 2. Let your user use it: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
@@ -86,6 +90,19 @@ All the machines are created and every task is prepared first; the clock begins 
 
 To try your own certifications without publishing them, link the folder of your catalog. The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains how to write them.
 
+### Direct download or Microsoft Store
+
+It is the same program, with the same code. The direct download is the main one, and the Store is for whoever prefers to install it from there:
+
+| | Direct download | Microsoft Store |
+| --- | --- | --- |
+| Updates | Installing the new version | Automatic |
+| Prepare Hyper-V | The installer, if you want | By hand, with the steps above |
+| Cut the internet of the whole computer in a mock exam | Yes | No, only that of the machines: the Store does not admit programs that ask for the permission of an administrator |
+| Data folder | `%LOCALAPPDATA%\learning-platform` | `%USERPROFILE%\.learning-platform` |
+
+Each one has its own data. To go from one to the other, save a copy in **Settings** and restore it in the other one.
+
 ## Repositories
 
 | Repository | Content |
@@ -134,6 +151,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `src/catalog/` | Linked catalogs |
 | `src/store/` | The learner's data |
 | `src/http/` | Local server of the interface |
+| `installer/` | Installers of Windows and Linux, the package for the Microsoft Store and their tests |
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |

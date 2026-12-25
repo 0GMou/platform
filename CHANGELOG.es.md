@@ -2,6 +2,26 @@
 
 [English](CHANGELOG.md)
 
+## 0.9.0
+
+Revisión de seguridad, instaladores y kit de autor completo.
+
+- **Instalador de Windows:** cierra la versión anterior guardando sus laboratorios, prepara Hyper-V si quieres y avisa antes de desinstalar si quedan laboratorios.
+- **Instalador de Linux:** para tu usuario, sin ser administrador.
+- **Microsoft Store:** el mismo programa en su paquete. Ninguno de los tres se ha publicado todavía.
+- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, las imágenes, las claves y tu progreso.
+- **Kit de autor:** un ejemplo completo, toda la guía en un solo texto para una IA, y cómo probar una certificación antes de publicarla. Está en [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md).
+
+Corregido en la revisión de seguridad:
+
+- **Órdenes en tu equipo:** con Podman en Linux, una certificación maliciosa podía ejecutar órdenes fuera de su contenedor mediante la dirección de una máquina.
+- **Copias de seguridad:** una copia manipulada podía hacer que la aplicación escribiera o borrara en otras carpetas al recuperarla.
+- **Otros usuarios del equipo:** en Linux podían entrar en la aplicación mientras estaba abierta. Las carpetas de los datos ahora solo son tuyas.
+- **Imágenes:** se rechaza un disco que dependa de otro archivo del equipo, y no se termina de descomprimir uno que llenaría el disco.
+- **Límites:** para lo que envía una página sin permiso, para lo que responde una máquina y para los programas de un contenedor.
+
+Los laboratorios de la 0.8 siguen funcionando.
+
 ## 0.8.0
 
 Laboratorios en otros equipos: un servidor Proxmox VE, o una cuenta de AWS.

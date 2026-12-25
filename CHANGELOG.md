@@ -2,6 +2,26 @@
 
 [Español](CHANGELOG.es.md)
 
+## 0.9.0
+
+Security review, installers and a complete author kit.
+
+- **Installer of Windows:** it closes the previous version saving its labs, prepares Hyper-V if you want, and warns before uninstalling if there are labs left.
+- **Installer of Linux:** for your user, without being administrator.
+- **Microsoft Store:** the same program in its package. None of the three has been published yet.
+- **Delete everything:** in Settings, before uninstalling. It deletes the labs wherever they are, the images, the keys and your progress.
+- **Author kit:** a complete example, the whole guide in a single text for an AI, and the way to try a certification before publishing it. It is in [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.md).
+
+Fixed in the security review:
+
+- **Orders in your computer:** with Podman on Linux, a malicious certification could run orders outside its container by means of the address of a machine.
+- **Backups:** a manipulated copy could make the application write or delete in other folders when restoring it.
+- **Other users of the computer:** on Linux they could enter the application while it was open. The folders of the data are now only yours.
+- **Images:** a disk that depends on another file of the computer is rejected, and one that would fill the disk when it is unpacked is not finished.
+- **Limits:** for what a page sends without permission, for what a machine answers and for the programs of a container.
+
+The labs of 0.8 still work.
+
 ## 0.8.0
 
 Labs on other computers: a server of Proxmox VE, or an account of AWS.
