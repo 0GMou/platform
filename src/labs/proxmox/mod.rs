@@ -26,7 +26,7 @@ use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use line::Line;
-use server::{Address, Server, name, volume};
+use server::{Address, Server, is_gone, name, volume};
 
 pub const NAME: &str = "proxmox";
 /// What prepares a server, or leaves it as it was.
@@ -49,6 +49,8 @@ const STOP: &str = "status/stop";
 const TO_DISK: server::Fields = &[("todisk", "1")];
 /// How long it waits for what the server was already doing with a machine.
 const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
+/// How long the server can fail to list its machines because one of them has just gone.
+const LIST_LIMIT: Duration = Duration::from_secs(10);
 
 pub struct Proxmox {
     root: PathBuf,
@@ -63,10 +65,13 @@ pub struct Proxmox {
 }
 
 /// A machine as the server describes it.
+#[derive(Clone)]
 struct Machine {
     number: u64,
     name: String,
     power: Power,
+    /// Its memory was kept while it was frozen, and the server cannot make it go on from there.
+    is_stuck: bool,
     memory_mib: u64,
     used_mib: u64,
 }
@@ -194,17 +199,28 @@ impl Proxmox {
 
     /// Machines whose name starts like this. The key only sees those of the labs.
     fn machines(server: &Server, prefix: &str) -> Result<Vec<Machine>> {
-        let found = server.ask("GET", "qemu", &[("full", "1")])?;
+        let start = Instant::now();
+        let found = loop {
+            match server.ask("GET", "qemu", &[("full", "1")]) {
+                // Another one was being deleted while the server looked at them.
+                Err(error) if is_gone(&error) && start.elapsed() < LIST_LIMIT => {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                found => break found?,
+            }
+        };
         let number = |value: &Value| value.as_u64().unwrap_or(0);
         let found = list(&found).iter().map(|facts| Machine {
             number: number(&facts["vmid"]),
             name: facts["name"].as_str().unwrap_or_default().to_string(),
             power: power(facts),
+            is_stuck: facts["qmpstatus"] == "finish-migrate",
             memory_mib: match number(&facts["balloon_min"]) {
                 0 => number(&facts["maxmem"]) / MIB,
                 own => own / MIB,
             },
-            used_mib: number(&facts["mem"]) / MIB,
+            // What the system inside says that it uses is less than what it has already taken.
+            used_mib: number(&facts["memhost"]).max(number(&facts["mem"])) / MIB,
         });
         Ok(found
             .filter(|machine| machine.name.starts_with(prefix))
@@ -220,11 +236,18 @@ impl Proxmox {
         };
         let found: Vec<Machine> = names.iter().map(find).collect::<Result<_>>()?;
         let numbers: Vec<_> = found.iter().map(|machine| machine.number).collect();
-        match Self::settle(server, &numbers)? {
+        if Self::settle(server, &numbers)? {
             // How they were could have changed.
-            true => Self::find_all(server, names),
-            false => Ok(found),
+            return Self::find_all(server, names);
         }
+        // The application could have ended while it kept a point of several machines.
+        let stuck = found.iter().filter(|machine| machine.is_stuck);
+        let stuck: Vec<_> = stuck.cloned().collect();
+        if stuck.is_empty() {
+            return Ok(found);
+        }
+        Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
+        Self::find_all(server, names)
     }
 
     /// Waits until the server has ended what it was doing with some machines, such as what an
@@ -323,10 +346,7 @@ impl Proxmox {
         let saved: Vec<Machine> = machines
             .iter()
             .filter(|machine| machine.power == Power::Saved)
-            .map(|machine| Machine {
-                name: machine.name.clone(),
-                ..*machine
-            })
+            .cloned()
             .collect();
         if saved.is_empty() {
             return work();
@@ -341,6 +361,33 @@ impl Proxmox {
         // Frozen all at once, none notices that another one is no longer there.
         Self::run_all(server, machines, "status/suspend", &[])?;
         Self::run_all(server, machines, "status/suspend", TO_DISK)
+    }
+
+    /// Makes a point of several machines that are on. The server keeps each one when it ends copying
+    /// it, and what one of them had already received from another one would be missing in the other.
+    /// Frozen before, all of them are kept as they were at the same time.
+    fn add_common_point(
+        server: &Server,
+        machines: &[Machine],
+        fields: server::Fields,
+    ) -> Result<()> {
+        Self::run_all(server, machines, "status/suspend", &[])?;
+        let done = Self::run_all(server, machines, "snapshot", fields);
+        let names: Vec<_> = machines.iter().map(|one| one.name.as_str()).collect();
+        // It takes them out of where the server leaves them, whether or not there is a point.
+        let machines = Self::find_all(server, &names)?;
+        Self::go_on(server, &machines)?;
+        done
+    }
+
+    /// Makes machines that are saved or frozen go on where they were.
+    fn go_on(server: &Server, machines: &[Machine]) -> Result<()> {
+        let those = |power: Power| -> Vec<Machine> {
+            let those = machines.iter().filter(|machine| machine.power == power);
+            those.cloned().collect()
+        };
+        Self::run_all(server, &those(Power::Saved), START, &[])?;
+        Self::run_all(server, &those(Power::Moving), "status/resume", &[])
     }
 
     /// Numbers of the networks that are being used, or are going to be.
@@ -649,19 +696,18 @@ impl Provider for Proxmox {
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         let server = self.server()?;
         let machines = Self::find_all(&server, machines)?;
-        let (frozen, others): (Vec<_>, Vec<_>) = machines
-            .into_iter()
-            .partition(|machine| machine.power == Power::Moving);
-        let (saved, off): (Vec<_>, Vec<_>) = others
-            .into_iter()
+        let (saved, others): (Vec<_>, Vec<_>) = machines
+            .iter()
+            .cloned()
             .partition(|machine| machine.power == Power::Saved);
         // A saved one does not admit changes until it is on. What was cut stayed so when it was saved.
-        for machine in frozen.iter().chain(&off) {
+        for machine in &others {
             Self::connect_outside(&server, machine, internet)?;
         }
+        let is_frozen = |machine: &Machine| machine.power == Power::Moving;
+        let off: Vec<_> = others.into_iter().filter(|one| !is_frozen(one)).collect();
         Self::run_all(&server, &off, START, &[])?;
-        Self::run_all(&server, &saved, START, &[])?;
-        Self::run_all(&server, &frozen, "status/resume", &[])?;
+        Self::go_on(&server, &machines)?;
         for machine in &saved {
             Self::connect_outside(&server, machine, internet)?;
         }
@@ -711,12 +757,18 @@ impl Provider for Proxmox {
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
         let server = self.server()?;
         let machines = Self::find_all(&server, machines)?;
+        let (off, on): (Vec<_>, Vec<_>) = machines
+            .iter()
+            .cloned()
+            .partition(|machine| machine.power == Power::Off);
         Self::awake(&server, &machines, || {
-            // The server stops each one for a moment. If they were already frozen, it could not make
-            // them go on afterwards.
             let point = point_name(point);
             let fields = [("snapname", point.as_str()), ("vmstate", "1")];
-            Self::run_all(&server, &machines, "snapshot", &fields)
+            if on.len() < 2 {
+                return Self::run_all(&server, &machines, "snapshot", &fields);
+            }
+            Self::run_all(&server, &off, "snapshot", &fields)?;
+            Self::add_common_point(&server, &on, &fields)
         })
     }
 

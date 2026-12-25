@@ -54,6 +54,11 @@ fn is_busy(error: &Error) -> bool {
     error.detail.contains("can't lock file") && error.detail.contains("got timeout")
 }
 
+/// Whether the server has failed because a machine went away while it looked at all of them.
+pub fn is_gone(error: &Error) -> bool {
+    error.detail.contains("Configuration file") && error.detail.contains("does not exist")
+}
+
 /// Pairs of names and values.
 pub type Fields<'a> = &'a [(&'a str, &'a str)];
 

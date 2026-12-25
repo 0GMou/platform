@@ -678,8 +678,10 @@ fn a_complete_lab_survives_a_forced_close() {
                         program.open_exercise();
                         program.wait();
                     }
-                    let lab = program.view()["lab"].clone();
-                    let lab = format!("labs/{}", lab["id"].as_str().unwrap());
+                    let view = program.view();
+                    let lab = view["lab"]["id"].as_str();
+                    let lab = lab.unwrap_or_else(|| panic!("{name}: {}", view["problem"]));
+                    let lab = format!("labs/{lab}");
                     let mut point = String::new();
                     if name == "restore" {
                         program.send("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);

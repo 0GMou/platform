@@ -623,14 +623,16 @@ impl App {
     ) -> Result<String> {
         work.stage("point");
         let folder = lab.folder(&self.paths);
+        let provider = self.provider_of(lab)?;
         let found = self.found(lab)?;
-        for machine in &lab.machines {
-            let is_on = |found: &Found| found.name == machine.name && found.power == Power::On;
-            if !found.iter().any(is_on) {
-                continue;
-            }
+        let is_on = |machine: &&Machine| {
+            let is_it = |found: &Found| found.name == machine.name && found.power == Power::On;
+            found.iter().any(is_it)
+        };
+        let on: Vec<_> = lab.machines.iter().filter(is_on).cloned().collect();
+        for machine in &on {
             // One that does not answer can also be saved as it is.
-            if let Err(error) = Guest::new(self.provider_of(lab)?, lab, machine, &folder).sync() {
+            if let Err(error) = Guest::new(provider, lab, machine, &folder).sync() {
                 work.log(&error.to_string());
             }
         }
@@ -644,9 +646,15 @@ impl App {
             current: lab.current.clone(),
         });
         lab.save(&self.paths)?;
-        if let Err(error) = self.provider_of(lab)?.add_point(&lab.names(), &id) {
+        if let Err(error) = provider.add_point(&lab.names(), &id) {
             self.tidy_points(lab)?;
             return Err(error);
+        }
+        if !provider.keeps_clock() {
+            for machine in &on {
+                // It could have been frozen for a while.
+                let _ = Guest::new(provider, lab, machine, &folder).set_clock();
+            }
         }
         if let Some(point) = lab.points.last_mut() {
             point.pending = false;
