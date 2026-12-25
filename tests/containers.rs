@@ -383,13 +383,15 @@ fn own_addresses() -> Vec<String> {
         .collect()
 }
 
-/// Podman can give a container the internet without the network of the learner. Docker cannot, so it
-/// is refused before making anything.
+/// Podman can give a container the internet without the network of the learner. Docker cannot, nor an
+/// administrator, so it is refused before making anything.
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn a_container_only_gets_the_internet() {
     let bench = pair("container-internet", "internet = true");
-    if bench.engine == "docker" {
+    let user = Command::new("id").arg("-u").output();
+    let is_administrator = user.is_ok_and(|user| user.stdout == b"0\n");
+    if bench.engine == "docker" || is_administrator {
         let opened = bench.app.open_exercise(&bench.key, "look", "es", None);
         let code = opened.map_or_else(
             |error| error.code.name().to_string(),

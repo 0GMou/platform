@@ -202,7 +202,7 @@
   "error.no-access-tool": "The OpenSSH client is missing, and it is used to enter the machines.",
   "error.no-answer": "A machine does not answer.",
   "error.network-in-use": "Another lab with containers, or another network of this computer, already uses the same addresses. Delete that lab and try again.",
-  "error.no-container-internet": "A container needs internet, and without access to your network it can only have it on Linux with Podman and the tools “ip” and “nsenter”.",
+  "error.no-container-internet": "A container needs internet, and without access to your network it can only have it on Linux with Podman, the tools “ip” and “nsenter”, and without opening the application as administrator.",
   "error.no-containers": "Podman or Docker is needed to make containers, and neither of them answers.",
   "error.no-environment": "The lab was made in an environment that this computer does not have.",
   "error.no-hypervisor": "Hyper-V is not available on this computer.",

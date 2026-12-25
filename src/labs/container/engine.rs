@@ -200,15 +200,9 @@ impl Engine {
         Ok(["--volume".into(), format!("{path}:/etc/hosts{mark}")])
     }
 
-    /// Whether the application gives the containers their addresses, because the engine does not let two
-    /// labs have the same ones. An administrator has the firewall of the computer in between, which
-    /// only lets the engine through.
+    /// Whether the application can change the network of a container by itself. Then it also gives it its
+    /// addresses, because the engine does not let two labs have the same ones.
     pub fn is_open(self) -> bool {
-        self.can_change_networks() && !is_root()
-    }
-
-    /// Whether the application can change the network of a container by itself.
-    fn can_change_networks(self) -> bool {
         let has = |program: &str| {
             let mut command = Command::new(program);
             let command = command.arg("-V").stdin(Stdio::null());
@@ -286,9 +280,10 @@ impl Engine {
             .map(drop)
     }
 
-    /// Docker would need an administrator to keep a container away from the network of the learner.
+    /// With Docker, or with an administrator, the network of the containers is that of this computer,
+    /// and they would reach it.
     pub fn check_internet(self) -> Result<()> {
-        match self.can_change_networks() {
+        match self.is_open() && !is_root() {
             true => Ok(()),
             false => Err(Error::new(Code::NoContainerInternet, self.program())),
         }
@@ -301,15 +296,17 @@ impl Engine {
         let mut orders = Vec::new();
         if container.is_open {
             let cards = container.cards.iter().enumerate();
-            let cards =
-                cards.map(|(index, (_, address))| format!("addr add {address} dev eth{index}"));
-            orders.extend(cards);
+            orders.extend(
+                cards.map(|(index, (_, address))| format!("addr add {address} dev eth{index}")),
+            );
         }
         if container.has_internet {
-            let own = own_addresses().into_iter().filter(|own| !own.is_loopback());
+            // The other ones of this computer are already among the private ones.
+            let own = own_addresses().into_iter();
+            let own = own.filter(|own| !own.is_private() && !own.is_loopback());
             let hidden = PRIVATE.map(str::to_string).into_iter();
             let hidden = hidden.chain(own.map(|own| own.to_string()));
-            orders.extend(hidden.map(|range| format!("route add blackhole {range}")));
+            orders.extend(hidden.map(|range| format!("route replace blackhole {range}")));
         }
         if orders.is_empty() {
             return Ok(());

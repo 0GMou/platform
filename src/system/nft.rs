@@ -2,7 +2,7 @@
 //! the system asks the learner. The table has an owner: Linux deletes it when that process ends,
 //! however that happens, and it ends when the application does.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -79,7 +79,7 @@ pub fn with(mut command: Command) -> Result<Box<dyn Cut>> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(refuse)?;
-    let mut errors = process.stderr.take().expect("it is piped");
+    let errors = process.stderr.take().expect("it is piped");
     let output = process.stdout.take().expect("it is piped");
     let stdin = process.stdin.as_mut().expect("it is piped");
     // If it has already ended, what it says explains it better.
@@ -96,11 +96,15 @@ pub fn with(mut command: Command) -> Result<Box<dyn Cut>> {
         lines.for_each(drop);
     });
     thread::spawn(move || {
-        let mut detail = [0; 1024];
-        let size = errors.read(&mut detail).unwrap_or(0);
-        let detail = String::from_utf8_lossy(&detail[..size]);
-        let _ = refused.send(Err(detail.trim().to_string()));
-        let _ = io::copy(&mut errors, &mut io::sink());
+        // It can also complain about the terminal, which does not matter.
+        let mut detail = String::new();
+        for line in BufReader::new(errors).lines().map_while(io::Result::ok) {
+            detail.push_str(&line);
+            if line.contains("Error") {
+                let _ = refused.send(Err(line));
+            }
+        }
+        let _ = refused.send(Err(detail));
     });
     let helper = Helper(Mutex::new(process));
     match said.recv() {

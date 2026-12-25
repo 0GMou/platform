@@ -202,7 +202,7 @@
   "error.no-access-tool": "Falta el cliente OpenSSH, que se usa para entrar en las máquinas.",
   "error.no-answer": "Una máquina no responde.",
   "error.network-in-use": "Otro laboratorio de contenedores, u otra red de este equipo, ya usa las mismas direcciones. Borra ese laboratorio y prueba de nuevo.",
-  "error.no-container-internet": "Un contenedor necesita internet, y sin acceso a tu red solo se le puede dar en Linux con Podman y las herramientas «ip» y «nsenter».",
+  "error.no-container-internet": "Un contenedor necesita internet, y sin acceso a tu red solo se le puede dar en Linux con Podman, las herramientas «ip» y «nsenter», y sin abrir la aplicación como administrador.",
   "error.no-containers": "Se necesita Podman o Docker para hacer contenedores, y ninguno de los dos responde.",
   "error.no-environment": "El laboratorio se hizo en un entorno que este equipo no tiene.",
   "error.no-hypervisor": "Hyper-V no está disponible en este equipo.",
