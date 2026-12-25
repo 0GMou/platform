@@ -51,6 +51,11 @@ export function score({ points, maximum, graded, finished }) {
   );
 }
 
+// The same place before it is graded, so that nothing is moved when the points arrive.
+export function ungraded() {
+  return h("div", { class: "row score" }, ring(0, 1, "–"), h("p", { class: "small soft grow" }, t("exercise.help")));
+}
+
 // Another attempt with the values of this one.
 export function repeating(text, repeat) {
   return card({ title: t("test.once-more"), image: "tests" }, h("p", { class: "soft" }, text), button(t("test.repeat"), repeat));
