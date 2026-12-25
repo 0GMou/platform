@@ -58,6 +58,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           installer\windows\test.ps1 installer\windows\setup.exe
           Move-Item installer\windows\setup.exe ${{ matrix.package }}
+          installer\windows\store.ps1 package platform-windows-store.msix
+          git clone --quiet --depth 1 https://github.com/0GMou/mocks "$env:RUNNER_TEMP\mocks"
+          installer\windows\test-store.ps1 platform-windows-store.msix "$env:RUNNER_TEMP\mocks"
       - if: runner.os == 'Linux'
         run: |
           cp brand/brand.json brand/logo.svg installer/linux/install.sh package/
@@ -69,13 +72,23 @@ jobs:
           path: ${{ matrix.package }}
           if-no-files-found: error
           retention-days: 7
+      # It goes to the Store by hand, which signs it. Without its signature it cannot be installed.
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: store
+          path: platform-windows-store.msix
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: build
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
+      attestations: write
       contents: write
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -87,5 +100,11 @@ jobs:
         with:
           merge-multiple: true
           path: packages
+          pattern: platform-*
+      # Signs which code and which workflow each one comes from, in a public record that is never deleted.
+      # Anyone can check it: gh attestation verify <file> -R <this repository>
+      - uses: actions/attest@v4
+        with:
+          subject-path: packages/*
       - run: cd packages && sha256sum * > SHA256SUMS
       - run: gh release upload "$TAG" packages/*

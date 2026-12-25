@@ -13,8 +13,8 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, thread};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -36,6 +36,7 @@ use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, key};
 use crate::system::keys::Secret;
+use crate::system::package;
 use sizes::Size;
 
 pub const NAME: &str = "cloud:aws";
@@ -164,7 +165,7 @@ fn enter(settings: &Value, secret: Secret) -> Aws {
 
 impl Amazon {
     pub fn new(paths: &Paths, connections: Arc<Connections>) -> Self {
-        let own = env::current_exe().unwrap_or_default();
+        let own = package::program();
         Amazon::with_program(paths, connections, own)
     }
 

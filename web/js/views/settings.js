@@ -124,5 +124,5 @@ function about() {
 
 function erase() {
   const ask = () => confirm(t("erase"), t("erase.question"), t("erase"), () => post("erase"), "danger");
-  return card({ title: t("erase"), image: "remove" }, h("p", { class: "small soft" }, t("erase.help")), button(t("erase"), ask, "danger"));
+  return card({ title: t("erase"), image: "cross" }, h("p", { class: "small soft" }, t("erase.help")), button(t("erase"), ask, "danger"));
 }

@@ -6,6 +6,7 @@ pub mod cut;
 pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod nft;
+pub mod package;
 #[cfg(windows)]
 mod timer;
 
@@ -44,7 +45,8 @@ impl Desktop for Own {
     }
 
     fn can_cut(&self) -> bool {
-        true
+        // The Store does not admit programs that ask for the permission of an administrator.
+        package::family().is_none()
     }
 
     fn cut_internet(&self) -> Result<Box<dyn Cut>> {

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The package for the Microsoft Store. store.ps1 writes what is between "@". It only asks to be a
+     program as any other of Windows: nothing in it needs an administrator. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 rescap">
+  <Identity Name="@identity@" Publisher="@publisher@" Version="@version@.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>@name@</DisplayName>
+    <PublisherDisplayName>@publisher-name@</PublisherDisplayName>
+    <Logo>logo-50.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en" />
+    <Resource Language="es" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="platform.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="@name@" Description="@name@" BackgroundColor="transparent"
+        Square150x150Logo="logo-150.png" Square44x44Logo="logo-44.png" />
+      <Extensions>
+        <!-- The terminal of the learner calls it by this name to enter the machines. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="platform.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="@identifier@.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

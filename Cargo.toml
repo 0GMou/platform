@@ -21,7 +21,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "632e7ba70e164060429ad8c8d5942ea8ecabc1e5" }
+standard = { git = "https://github.com/0GMou/standard", rev = "57bdcc5ebf99c2efada4258b518d2900b6bc91c2" }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
@@ -37,6 +37,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",

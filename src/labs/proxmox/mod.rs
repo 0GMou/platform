@@ -11,8 +11,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, thread};
 
 use serde_json::Value;
 use standard::certification::list;
@@ -26,6 +26,7 @@ use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
+use crate::system::package;
 use line::Line;
 use server::{Address, Server, is_gone, name, volume};
 
@@ -178,7 +179,7 @@ fn point_name(point: &str) -> String {
 
 impl Proxmox {
     pub fn new(paths: &Paths, connections: Arc<Connections>) -> Self {
-        let own = env::current_exe().unwrap_or_default();
+        let own = package::program();
         Proxmox::with_program(paths, connections, own)
     }
 

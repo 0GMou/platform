@@ -7,6 +7,7 @@ use std::{env, fs, io, thread};
 use sha2::{Digest, Sha256};
 
 use crate::embedded::BRAND;
+use crate::system::package;
 
 /// The learner's data never goes in the same folder as the certifications.
 #[derive(Clone, Debug)]
@@ -65,6 +66,11 @@ pub fn default_root() -> Option<PathBuf> {
     let from = |variable: &str| env::var_os(variable).map(PathBuf::from);
     let absolute = |path: &PathBuf| path.is_absolute();
     let home = || from("HOME").filter(absolute);
+    if package::family().is_some() {
+        // Hyper-V would not find the disks among the data of the applications. Here the progress is
+        // not deleted with the program either.
+        return from("USERPROFILE").map(|home| home.join(format!(".{name}")));
+    }
     let base = if cfg!(windows) {
         from("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
