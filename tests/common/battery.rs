@@ -409,7 +409,9 @@ fn the_life_of_a_lab() {
 
     // The image is in use.
     let images = bench.app.labs().unwrap()["images"].clone();
-    let image = images[0]["id"].as_str().unwrap();
+    let mut images = images.as_array().unwrap().iter();
+    let image = images.find(|image| image["used"] == true).unwrap();
+    let image = image["id"].as_str().unwrap();
     assert_eq!(
         bench.app.remove_image(image).unwrap_err().code,
         Code::LabsExist
@@ -1246,6 +1248,43 @@ fn an_exam_from_beginning_to_end() {
     bench.learner(&view, &share);
     assert_eq!(bench.learner(&view, reach), "no");
 
+    let points = exam.finish();
+    assert_eq!(points, [(1.0, 1.0), (4.0, 4.0), (1.0, 1.0)]);
+    assert_nothing_left(&bench.folder);
+}
+
+/// All the exercises happen in the same machine, which is restarted once to grade them.
+#[test]
+#[ignore = "needs real machines"]
+fn an_exam_on_the_same_machine() {
+    // Without it there are no mock exams.
+    if !computer::KEEPS_MEMORY {
+        return;
+    }
+    let _turn = with_others();
+    let format = (
+        "single-server/certification.toml",
+        "standard = \"0.2\"",
+        "standard = \"0.3\"",
+    );
+    let shared = (
+        "single-server/exams/accounts.toml",
+        "feedback = \"full\"",
+        "feedback = \"full\"\nshared-machines = true\nreboot = true",
+    );
+    let exam = Exam::prepare("shared", "single-server", "accounts", &[format, shared]);
+    let bench = &exam.bench;
+    let view = exam.begin();
+    let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+    let value = |name: &str| lab.values["crew"][name].clone();
+    let [team, user, number, folder] = ["team", "user", "number", "folder"].map(value);
+    bench.learner(&view, &format!("sudo groupadd {team}"));
+    let view = exam.visit(1);
+    let create = format!("sudo useradd -m -u {number} -G {team} {user}");
+    bench.learner(&view, &create);
+    // Without opening the last one.
+    let share = format!("sudo install -d -o {user} -g {team} -m 770 {folder}");
+    bench.learner(&view, &share);
     let points = exam.finish();
     assert_eq!(points, [(1.0, 1.0), (4.0, 4.0), (1.0, 1.0)]);
     assert_nothing_left(&bench.folder);
