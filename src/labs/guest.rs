@@ -16,7 +16,7 @@ use crate::error::{Code, Error, Result};
 
 /// Extra time to answer, apart from what each order takes.
 const PATIENCE: Duration = Duration::from_secs(30);
-const START_LIMIT: Duration = Duration::from_secs(300);
+pub const START_LIMIT: Duration = Duration::from_secs(300);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -79,6 +79,10 @@ impl<'a> Guest<'a> {
     /// Waits until it answers, in a different start from the one given. If it was turning off, it is
     /// turned on again.
     pub fn wait(&self, work: &Work, previous: Option<&str>) -> Result<()> {
+        self.wait_for(work, previous, START_LIMIT)
+    }
+
+    pub fn wait_for(&self, work: &Work, previous: Option<&str>, limit: Duration) -> Result<()> {
         let start = Instant::now();
         let mut looked = start;
         loop {
@@ -94,14 +98,27 @@ impl<'a> Guest<'a> {
             }
             match self.boot() {
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
-                Err(error) if start.elapsed() > START_LIMIT => return Err(error),
-                Ok(_) if start.elapsed() > START_LIMIT => {
+                Err(error) if start.elapsed() > limit => return Err(error),
+                Ok(_) if start.elapsed() > limit => {
                     let detail = format!("{}: it does not restart", self.machine.id);
                     return Err(Error::new(Code::NoAnswer, detail));
                 }
                 _ => thread::sleep(PAUSE),
             }
         }
+    }
+
+    /// What a new machine that does not answer says of that start, once it is turned off and on.
+    pub fn explain(&self, work: &Work) -> Result<String> {
+        let name = self.machine.name.as_str();
+        self.provider.cut_power(name)?;
+        self.provider.start(&[name], !self.lab.offline)?;
+        self.wait_for(work, None, self.provider.first_start() / 2)?;
+        let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
+        let request = json!({ "do": "run", "command": command, "timeout": 30 });
+        let facts = self.ask(&request, &[])?;
+        self.expect_success("journalctl", &facts)?;
+        Ok(facts["output"].as_str().unwrap_or_default().to_string())
     }
 
     /// Runs something that leaves the machine without time to answer.

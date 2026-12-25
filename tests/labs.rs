@@ -205,6 +205,39 @@ fn what_fails_leaves_nothing() {
 }
 
 #[test]
+fn a_new_machine_that_does_not_answer_is_made_again() {
+    let bench = bench("mute");
+    bench.fake.state().mute = 1;
+    let view = bench.open("create-user");
+    let lab = &view["lab"];
+    assert_eq!(
+        (&lab["complete"], &view["problem"]),
+        (&json!(true), &Value::Null)
+    );
+    let labs = bench.app.labs().unwrap()["labs"].clone();
+    assert_eq!(labs.as_array().unwrap().len(), 1);
+    assert_eq!(bench.fake.state().machines.len(), 1);
+    // It says that it happened, and what the machine said of that start.
+    let last = activity::list(&bench.app.store).unwrap().remove(0);
+    let log = last["log"].as_str().unwrap();
+    assert!(
+        log.contains("the first start") && log.contains("id of"),
+        "{log}"
+    );
+
+    // The machines of the learner are never made again.
+    let id = lab["id"].clone();
+    bench.app.change_power(id.as_str().unwrap(), "off").unwrap();
+    wait(&bench.app);
+    bench.fake.state().silent = true;
+    bench.app.change_power(id.as_str().unwrap(), "on").unwrap();
+    thread::sleep(Duration::from_secs(3));
+    bench.fake.state().silent = false;
+    wait(&bench.app);
+    assert_eq!(bench.app.labs().unwrap()["labs"][0]["id"], id);
+}
+
+#[test]
 fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
     let bench = bench("recovery");
     bench.open("create-user");

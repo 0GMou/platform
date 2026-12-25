@@ -11,6 +11,7 @@ Labs on Linux, and containers.
 - **Several environments at once:** each exercise goes to the first one that can do it, and its lab stays there. If one stops answering, the labs of the others go on working.
 - **Mock exams on Linux:** internet can also be cut in the whole computer. The clock is still only in the page.
 - **Clock of the mock exams:** it stops while the application gets the machines ready, when going to another task or back to its start.
+- **New machines that do not answer:** now and then, the system of a new machine does not get to answer. Instead of failing after five minutes, the lab is made again after two, and what the machine said stays in the activity.
 
 Fixed in Hyper-V:
 

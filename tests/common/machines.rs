@@ -81,6 +81,9 @@ impl Inside {
     pub fn answer(&mut self, request: &Value) -> Value {
         let text = |name: &str| request[name].as_str().unwrap_or_default();
         match text("do") {
+            "run" if text("command").starts_with("journalctl") => {
+                json!({ "code": 0, "output": "the first start", "errors": "" })
+            }
             "run" => {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
@@ -143,6 +146,8 @@ pub struct Made {
     pub is_offline: bool,
     /// It does not come back when it is restarted.
     pub breaks: bool,
+    /// Nothing answers inside until it starts again.
+    pub is_mute: bool,
     pub starts: u64,
     pub inside: Inside,
     pub points: BTreeMap<String, Inside>,
@@ -154,6 +159,8 @@ pub struct State {
     pub networks: BTreeSet<String>,
     /// The machines start, but nothing answers inside.
     pub silent: bool,
+    /// How many of the next new machines do not answer in their first start.
+    pub mute: u64,
     pub without_internet: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
@@ -287,6 +294,8 @@ impl Provider for Fake {
             assert!(state.networks.contains(card.network));
         }
         let id = format!("id of {}", machine.name);
+        let is_mute = state.mute > 0;
+        state.mute = state.mute.saturating_sub(1);
         let made = Made {
             id: id.clone(),
             power: Power::Off,
@@ -295,6 +304,7 @@ impl Provider for Fake {
             has_internet: machine.internet.is_some(),
             is_offline: false,
             breaks: false,
+            is_mute,
             starts: 0,
             inside: Inside::default(),
             points: BTreeMap::new(),
@@ -416,14 +426,20 @@ impl Provider for Fake {
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         match found {
-            Some((name, _)) if !state.silent => Ok(Box::new(Line {
-                fake: self.clone(),
-                machine: name.clone(),
-                asked: Vec::new(),
-                answer: None,
-            })),
+            Some((name, made)) if !state.silent && !(made.is_mute && made.starts < 2) => {
+                Ok(Box::new(Line {
+                    fake: self.clone(),
+                    machine: name.clone(),
+                    asked: Vec::new(),
+                    answer: None,
+                }))
+            }
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
+    }
+
+    fn first_start(&self) -> Duration {
+        Duration::from_secs(1)
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {

@@ -114,6 +114,10 @@ pub trait Provider: Send + Sync {
     fn drops_links(&self) -> bool {
         false
     }
+    /// Time that a machine that has just been made has to answer before making it again.
+    fn first_start(&self) -> Duration {
+        Duration::from_secs(120)
+    }
     /// Whether the clock of a machine that goes on where it was is put right by itself.
     fn keeps_clock(&self) -> bool {
         true
