@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, thread};
@@ -53,6 +54,8 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
 const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// How long the system of a machine can take to turn it off.
 const STOP_LIMIT: Duration = Duration::from_secs(60);
+/// How long a program of a machine has to end when whoever was talking with it leaves.
+const PATIENCE_TO_LEAVE: Duration = Duration::from_secs(5);
 
 pub struct Proxmox {
     root: PathBuf,
@@ -518,29 +521,56 @@ impl Proxmox {
     pub fn enter(&self, machine: &str, port: u32) -> Result<()> {
         // Someone who thinks does not say anything.
         let silence = Duration::from_secs(24 * 60 * 60);
+        outlive_client();
         let mut line = Self::line(self.server()?, machine, port, silence)?;
         let end = line.end();
+        let has_left = Arc::new(AtomicBool::new(false));
+        let leaving = has_left.clone();
         thread::spawn(move || {
             let mut chunk = vec![0; 256 * 1024];
             let mut input = io::stdin().lock();
             loop {
                 match input.read(&mut chunk) {
-                    Ok(0) | Err(_) => return drop(end.end()),
+                    Ok(0) | Err(_) => break,
                     Ok(size) if end.write(&chunk[..size]).is_err() => return,
                     Ok(_) => {}
                 }
+            }
+            leaving.store(true, Ordering::Relaxed);
+            let _ = end.end();
+            // The program of the machine ends by itself, unless it has not heard it.
+            loop {
+                thread::sleep(PATIENCE_TO_LEAVE);
+                let _ = end.close();
             }
         });
         let mut output = io::stdout().lock();
         let mut chunk = vec![0; 256 * 1024];
         loop {
-            match line.read(&mut chunk)? {
-                0 => return Ok(()),
-                size => output
-                    .write_all(&chunk[..size])
-                    .and_then(|()| output.flush())?,
+            let size = match line.read(&mut chunk) {
+                Err(_) if has_left.load(Ordering::Relaxed) => 0,
+                read => read?,
+            };
+            if size == 0 {
+                return Ok(());
+            }
+            let written = output.write_all(&chunk[..size]);
+            match written.and_then(|()| output.flush()) {
+                // Nobody reads it anymore. The conversation is closed on the way out.
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                result => result?,
             }
         }
+    }
+}
+
+/// The client of SSH kills the program that takes it to the machine as soon as it ends, and the machine
+/// would keep the conversation open for a while. It only admits some of them at once.
+fn outlive_client() {
+    #[cfg(unix)]
+    for signal in [libc::SIGHUP, libc::SIGINT] {
+        // SAFETY: it only says that the signal is ignored, and nothing else in this process uses it.
+        unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
 }
 
