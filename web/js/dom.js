@@ -117,18 +117,19 @@ export function picture(address) {
   return image;
 }
 
-// A piece of a screen, with its name and what can be done with it at the top.
-export function card({ title, image, side, flush }, ...content) {
+// A piece of a screen, with its name and what can be done with it at the top. `size` says how it
+// takes the squares of the screen.
+export function card({ title, image, side, flush, size = "" }, ...content) {
   const head = title && h("header", {}, image && icon(image), h("h2", {}, title), side && h("div", { class: "row end" }, side));
-  return h("section", { class: `card ${flush ? "flush" : ""}` }, head, content);
+  return h("section", { class: `card ${flush ? "flush" : ""} ${size}` }, head, content);
 }
 
 export function section(title, side, ...content) {
   return h("section", { class: "stack" }, h("div", { class: "row spread" }, h("h2", {}, title), side), content);
 }
 
-export function lines(list) {
-  return h("ul", { class: "lines" }, list.map((item) => h("li", {}, item)));
+export function lines(list, kind = "") {
+  return h("ul", { class: `lines ${kind}` }, list.map((item) => h("li", {}, item)));
 }
 
 // One thing of a list. With an address, all of it is a link.
@@ -137,7 +138,7 @@ export function line({ href, image, title, text, side }) {
     href ? "a" : "div",
     { class: "line", href },
     image,
-    h("span", { class: "grow" }, h("span", { class: "name" }, title), text && h("span", { class: "small soft" }, text)),
+    h("span", { class: "grow" }, h("span", { class: "name", title: typeof title === "string" ? title : null }, title), text && h("span", { class: "small soft" }, text)),
     side,
     href && icon("go"),
   );
@@ -157,23 +158,8 @@ export function table(names, rows) {
   );
 }
 
-export function facts(list) {
-  return h("dl", { class: "facts" }, list.filter(Boolean).map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
-}
-
-// How much of something is done. All of it is a link to where it is done.
-export function figure({ href, image, name, done, total, value, note }) {
-  return h(
-    "a",
-    { class: "card figure", href },
-    h(
-      "div",
-      { class: "row" },
-      h("span", { class: "sign" }, icon(image)),
-      h("div", { class: "grow" }, h("p", { class: "small soft" }, name), h("strong", {}, value), " ", h("span", { class: "small soft" }, note)),
-    ),
-    bar(done, total, name),
-  );
+export function facts(list, kind = "") {
+  return h("dl", { class: `facts ${kind}` }, list.filter(Boolean).map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
 }
 
 const share = (done, total) => (total ? (100 * done) / total : 0);

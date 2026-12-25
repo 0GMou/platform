@@ -7,6 +7,9 @@ import { blocks, sum } from "./blocks.js";
 
 export const name = "tests";
 
+// How its attempts are told from the others.
+export const kind = "practice";
+
 const isPassed = (question) => ["passed", "changed"].includes(question);
 const questionsOf = ({ questions }) => [questions.filter(isPassed).length, questions.length];
 

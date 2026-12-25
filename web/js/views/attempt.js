@@ -3,7 +3,7 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
-import { bar, button, card, h, rich } from "../dom.js";
+import { bar, button, card, facts, h, rich } from "../dom.js";
 import { date, t } from "../i18n.js";
 import * as exercise from "../exercise.js";
 import { control, feedback, resultOf, statement, toneOf } from "../questions.js";
@@ -41,14 +41,11 @@ function review(attempt) {
       await go(`/${address}`);
     });
   return {
-    content: [exercise.statement(attempt), exercise.objectives(attempt), exercise.helps(attempt)],
-    side: card(
-      { title: t("progress.result"), image: "practice" },
-      attempt.graded && exercise.score(attempt),
-      h("a", { class: "button main", href: `/${address}` }, t("exercise.open")),
-      button(t("test.repeat"), repeat),
-      h("p", { class: "small soft" }, t("test.repeat.help")),
-    ),
+    content: [exercise.statement(attempt, { more: exercise.helps(attempt) }), exercise.objectives(attempt)],
+    side: [
+      card({ title: t("progress.result"), image: "practice" }, attempt.graded && exercise.score(attempt), h("a", { class: "button main", href: `/${address}` }, t("exercise.open"))),
+      exercise.repeating(t("test.repeat.help"), repeat),
+    ],
   };
 }
 
@@ -88,29 +85,39 @@ function question(attempt) {
     : item.result
       ? button(t("question.next"), () => move(following), "main")
       : h("button", { type: "submit", class: "button main" }, t("question.check"));
-  const answered = questions.filter((other) => other.result).length;
   return {
-    content: [
-      attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
-      h(
-        "form",
-        { onsubmit: send },
-        card(
-          { title: t("question.position", { position: place + 1, total: questions.length }), image: "tests" },
-          statement(item),
-          answer.element,
-          item.result && feedback(item),
-          h("div", { class: "row" }, main, !item.result && next >= 0 && button(t("question.skip"), () => move(next))),
-        ),
+    content: h(
+      "form",
+      { class: "long", onsubmit: send },
+      card(
+        { title: t("question.position", { position: place + 1, total: questions.length }), image: "tests" },
+        attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
+        statement(item),
+        answer.element,
+        item.result && feedback(item),
+        h("div", { class: "row last" }, main, !item.result && next >= 0 && button(t("question.skip"), () => move(next))),
       ),
-    ],
-    side: card(
-      { title: t("test.questions"), image: "progress", side: t("progress.of", { done: answered, total: questions.length }) },
-      bar(answered, questions.length, t("test.questions")),
-      dots(questions, place, move),
-      !attempt.finished && button(t("test.finish"), finish),
     ),
+    side: [
+      card(
+        { title: t("test.questions"), image: "tests" },
+        dots(questions, place, move),
+        !attempt.finished && button(t("test.finish"), finish),
+      ),
+      counts(questions),
+    ],
   };
+}
+
+// How many there are of each result.
+function counts(questions) {
+  const results = questions.filter((item) => item.result).map(resultOf);
+  const count = (name) => `${results.filter((result) => result === name).length}`;
+  return card(
+    { title: t("menu.progress"), image: "progress", side: t("progress.of", { done: results.length, total: questions.length }) },
+    bar(results.length, questions.length, t("test.questions")),
+    facts([...["passed", "partial", "failed", "blank"].map((name) => [t(`question.${name}`), count(name)]), [t("question.pending"), `${questions.length - results.length}`]]),
+  );
 }
 
 function dots(questions, place, move) {
@@ -141,20 +148,22 @@ function result(attempt) {
   const again = `certifications/${attempt.certification}/sets/${attempt.set}`;
   const { questions } = attempt;
   return {
-    content: questions.map((item, index) =>
-      card(
-        { title: t("question.position", { position: index + 1, total: questions.length }), image: "tests" },
-        statement(item),
-        control(item).element,
-        feedback(item),
+    content: h(
+      "div",
+      { class: "stack long" },
+      questions.map((item, index) =>
+        card(
+          { title: t("question.position", { position: index + 1, total: questions.length }), image: "tests" },
+          statement(item),
+          control(item).element,
+          feedback(item),
+        ),
       ),
     ),
-    side: card(
-      { title: t("progress.result"), image: "progress" },
-      exercise.score(attempt),
-      button(t("test.again"), start(again), "main"),
-      attempt.generated && button(t("test.repeat"), start(`attempts/${attempt.id}/repeat`)),
-      attempt.generated && h("p", { class: "small soft" }, t("test.repeat.help")),
-    ),
+    side: [
+      card({ title: t("progress.result"), image: "progress" }, exercise.score(attempt), button(t("test.again"), start(again), "main")),
+      counts(questions),
+      attempt.generated && exercise.repeating(t("test.repeat.help"), start(`attempts/${attempt.id}/repeat`)),
+    ],
   };
 }

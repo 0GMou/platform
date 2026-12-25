@@ -1,28 +1,29 @@
 // Images of the systems from which the labs are made.
 
 import { get, remove } from "../api.js";
-import { button, card, h, table, tag } from "../dom.js";
+import { button, card, facts, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
+import { usage } from "../labs.js";
 import { confirm, empty } from "../ui.js";
+import { latelyInLabs } from "./activity.js";
 
 export async function show() {
-  const { images } = await get("labs");
-  const names = [t("systems.name"), t("systems.size"), t("labs.state"), ""];
+  const [all, tasks] = await Promise.all([get("labs"), get("activity")]);
+  const { images } = all;
   return {
     title: t("menu.systems"),
     text: t("systems.help"),
     live: ["labs"],
-    content: images.length ? card({ flush: true }, table(names, images.map(row))) : empty("systems", t("systems.empty")),
+    content: images.length ? [images.map(one), usage(all, "grows"), latelyInLabs(tasks)] : empty("systems", t("systems.empty")),
   };
 }
 
-function row(image) {
+function one(image) {
   const ask = () =>
     confirm(t("systems.delete"), t("systems.delete.question", { name: image.title }), t("systems.delete"), () => remove(`images/${image.id}`), "danger");
-  return [
-    h("span", { class: "name" }, image.title),
-    bytes(image.size),
-    tag(t(image.used ? "systems.used" : "systems.unused"), image.used ? "good" : ""),
-    !image.used && button(t("systems.delete"), ask, "small"),
-  ];
+  return card(
+    { title: image.title, image: "systems", side: tag(t(image.used ? "systems.used" : "systems.unused"), image.used ? "good" : "") },
+    facts([[t("systems.size"), bytes(image.size)]]),
+    !image.used && button(t("systems.delete"), ask),
+  );
 }

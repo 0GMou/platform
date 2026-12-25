@@ -88,5 +88,5 @@ export function origin(item, items) {
 }
 
 export function empty(image, text, ...actions) {
-  return h("div", { class: "card empty" }, icon(image), h("p", {}, text), actions);
+  return h("div", { class: "card empty long" }, icon(image), h("p", {}, text), actions);
 }

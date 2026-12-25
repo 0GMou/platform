@@ -1,9 +1,9 @@
 // A lab: its machines and networks, and everything that can be done with it.
 
 import { get } from "../api.js";
-import { button, card, facts, h, table } from "../dom.js";
+import { button, card, facts, h } from "../dom.js";
 import { bytes, date, t } from "../i18n.js";
-import { askDelete, current, eachMachine, howToEnter, lastProblem, memoryOf, points, powers, signature, stateOf, working } from "../labs.js";
+import { askDelete, current, lastProblem, memoryOf, points, powers, signature, stateOf, whole, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show({ id }) {
@@ -23,19 +23,12 @@ export async function show({ id }) {
     marks: isWhole && stateOf(lab),
     actions: isWhole && powers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
-    content: [
-      lab.busy ? working(lab) : lastProblem(lab),
-      isWhole && [
-        howToEnter(lab),
-        h(
-          "div",
-          { class: "tiles mixed" },
-          eachMachine(lab).map((content) => h("section", { class: "card machine" }, content)),
-          !lab.exam && points(lab),
-          lab.networks.length > 0 && card({ title: t("labs.networks"), image: "network", flush: true }, networks(lab)),
-          about(lab),
-        ),
-      ],
+    notice: lab.busy ? working(lab) : lastProblem(lab),
+    content: isWhole && [
+      lab.machines.map((machine) => whole(machine, lab)),
+      !lab.exam && points(lab, "grows"),
+      lab.networks.length > 0 && networks(lab),
+      about(lab),
     ],
   };
 }
@@ -49,13 +42,20 @@ function about(lab) {
       [t("labs.created"), date(lab.created)],
       lab.current && [t("next.exercise"), lab.current.title],
     ]),
-    (lab.exam || lab.current) && current(lab),
+    current(lab),
     !lab.exam && button(t("labs.delete"), () => askDelete(lab), "danger", { disabled: lab.busy }),
   );
 }
 
+// Each network, with the machines that it joins hanging from it.
 function networks(lab) {
-  const inside = (network) => lab.machines.filter((machine) => machine.addresses[network.id]).map((machine) => machine.id);
-  const rows = lab.networks.map((network) => [h("span", { class: "name" }, network.id), h("code", {}, network.cidr), inside(network).join(", ")]);
-  return table([t("labs.network-name"), t("labs.range"), t("lab.machines")], rows);
+  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), h("code", {}, machine.addresses[id]));
+  const one = (network) =>
+    h(
+      "div",
+      { class: "network" },
+      h("p", { class: "row spread" }, h("span", { class: "name" }, network.id), h("code", { class: "soft" }, network.cidr)),
+      h("ul", {}, lab.machines.filter((machine) => machine.addresses[network.id]).map((machine) => node(machine, network))),
+    );
+  return card({ title: t("labs.networks"), image: "network", size: "grows" }, h("div", { class: "networks" }, lab.networks.map(one)));
 }
