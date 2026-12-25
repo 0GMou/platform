@@ -62,10 +62,11 @@ export function lastProblem(view) {
   const found = view.problem;
   if (!found) return null;
   const { error, detail, facts, labs = [] } = found;
-  // Only these two are amounts of space.
+  // Only these two are amounts of space of this computer.
   const space = ["not-enough-memory", "not-enough-disk"].includes(error) && facts;
   const amount = (name) => bytes(facts[name] * MIB);
-  const message = [t(`error.${error}`), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const free = error === "free-limit" && facts;
+  const message = [t(`error.${error}`), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs));
 }
 

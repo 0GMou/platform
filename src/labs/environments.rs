@@ -30,6 +30,7 @@ impl Environments {
             Arc::new(super::kvm::Kvm::new(paths)),
             Arc::new(super::container::Containers::new(paths)),
             Arc::new(super::proxmox::Proxmox::new(paths, connections.clone())),
+            Arc::new(super::oci::Oracle::new(paths, connections.clone())),
             Arc::new(super::aws::Amazon::new(paths, connections.clone())),
         ])
     }

@@ -8,13 +8,16 @@ import { t } from "../i18n.js";
 import { dialog, empty, failed, toast } from "../ui.js";
 import { copying } from "./connections.js";
 
-const PROXMOX = "proxmox";
+const AMAZON = "cloud:aws";
 
 // What each one asks for: its name, and whether it is secret.
 const FIELDS = {
-  [PROXMOX]: [["address"], ["token"], ["key", true]],
-  "cloud:aws": [["id"], ["key", true], ["region"]],
+  proxmox: [["address"], ["token"], ["key", true]],
+  "cloud:oci": [["answer"]],
+  [AMAZON]: [["id"], ["key", true], ["region"]],
 };
+// Where the terminal is in which its script is pasted, if everyone has it in the same place.
+const TERMINALS = { "cloud:oci": "https://cloud.oracle.com/" };
 
 // Those that every account has from the beginning. Any other one can be written.
 const REGIONS = [
@@ -32,15 +35,19 @@ export async function show({ name }) {
 }
 
 function steps({ name, texts }) {
-  const count = name === PROXMOX ? 3 : 4;
+  const count = name === AMAZON ? 4 : 3;
   const text = (index) => h("li", {}, t(`connection.${name}.step-${index + 1}`));
-  const outside = { target: "_blank", rel: "noopener noreferrer" };
+  const link = (text, href) => href && h("a", { class: "button", href, target: "_blank", rel: "noopener noreferrer" }, text);
   return card(
-    { title: t(name === PROXMOX ? "connection.prepare" : "connection.make-key"), image: "practice", size: "grows" },
+    { title: t(texts.prepare ? "connection.prepare" : "connection.make-key"), image: "practice", size: "grows" },
     h("ol", { class: "steps" }, Array.from({ length: count }, (_, index) => text(index))),
-    name === PROXMOX
-      ? copying(t("connection.script.copy"), texts.prepare)
-      : h("div", { class: "buttons" }, copying(t("connection.policy.copy"), texts.policy), h("a", { class: "button", href: USERS, ...outside }, t("connection.users"))),
+    h(
+      "div",
+      { class: "buttons" },
+      texts.prepare
+        ? [copying(t("connection.script.copy"), texts.prepare), link(t("connection.terminal"), TERMINALS[name])]
+        : [copying(t("connection.policy.copy"), texts.policy), link(t("connection.users"), USERS)],
+    ),
     h("p", { class: "small soft" }, t(`connection.${name}.limits`)),
   );
 }
@@ -89,7 +96,7 @@ function form({ name, settings }) {
       "form",
       { class: "stack", onsubmit },
       FIELDS[name].map(field),
-      name !== PROXMOX && h("datalist", { id: "regions" }, REGIONS.map((region) => h("option", { value: region }))),
+      name === AMAZON && h("datalist", { id: "regions" }, REGIONS.map((region) => h("option", { value: region }))),
       h("p", { class: "small soft" }, t("connection.kept")),
       send,
     ),

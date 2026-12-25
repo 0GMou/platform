@@ -80,7 +80,8 @@ impl Prices {
         };
         for needs in machines {
             let size = Size::for_needs(needs)?;
-            let gib = needs.disk_gib.max(least(needs.image)?) + needs.extra_disks_gib;
+            let gib = needs.disk_gib.max(least(needs.image)?);
+            let gib = gib + needs.extra_disks_gib.iter().sum::<u64>();
             cost.off_month += disk * gib as f64;
             cost.on_hour += self.price(cloud, &machine(size.name))? + address;
         }

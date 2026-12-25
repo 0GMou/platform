@@ -6,50 +6,24 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use std::{env, fs, io, thread};
+use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::aws::{Aws, Key};
 use platform::connections::Connections;
-use platform::error::{Code, Result};
+use platform::error::Code;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
 use platform::paths::Paths;
 use platform::system::Own;
-use platform::system::keys::{KeyStore, Secret};
+use platform::system::keys::Secret;
 use serde_json::{Value, json};
 use standard::certification::list;
-
-/// Keys that only last as long as the test.
-#[derive(Default)]
-struct Pocket(Mutex<BTreeMap<String, Secret>>);
-
-impl KeyStore for Pocket {
-    fn check(&self) -> Result<()> {
-        Ok(())
-    }
-
-    fn read(&self, name: &str) -> Result<Option<Secret>> {
-        Ok(self.0.lock().unwrap().get(name).cloned())
-    }
-
-    fn write(&self, name: &str, secret: &Secret) -> Result<()> {
-        let mut keys = self.0.lock().unwrap();
-        keys.insert(name.into(), secret.clone());
-        Ok(())
-    }
-
-    fn remove(&self, name: &str) -> Result<()> {
-        self.0.lock().unwrap().remove(name);
-        Ok(())
-    }
-}
 
 struct Bench {
     endpoint: String,
@@ -85,7 +59,7 @@ impl Bench {
         let paths = Paths::create(&root).unwrap();
         let secret = Secret::new("secret");
         let settings = json!({ "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012" });
-        let connections = Connections::new(&paths, Box::new(Pocket::default()));
+        let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
         connections.save(NAME, settings, &secret).unwrap();
         let key = Key {
             id: "AKIDEXAMPLE".into(),
@@ -340,38 +314,15 @@ fn install(app: &Arc<App>, catalog: &common::Catalog) -> String {
     key
 }
 
-/// The way to the cloud, which can be cut.
-fn line(target: &str, is_cut: Arc<AtomicBool>) -> String {
-    let target = target.trim_start_matches("http://").to_string();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let carry = |mut from: TcpStream, mut to: TcpStream| {
-        thread::spawn(move || {
-            let _ = io::copy(&mut from, &mut to);
-            let _ = to.shutdown(Shutdown::Write);
-        });
-    };
-    thread::spawn(move || {
-        for near in listener.incoming().flatten() {
-            if !is_cut.load(Ordering::Relaxed) {
-                let far = TcpStream::connect(&target).unwrap();
-                carry(near.try_clone().unwrap(), far.try_clone().unwrap());
-                carry(far, near);
-            }
-        }
-    });
-    address
-}
-
 /// What is deleted without a connection is deleted when there is one, without asking again.
 #[test]
 #[ignore = "needs Moto"]
 fn without_a_connection_it_is_deleted_later() {
     let _turn = ACCOUNT.lock().unwrap_or_else(|broken| broken.into_inner());
-    let bench = Bench::new("cloud-line", "eu-west-2");
+    let bench = Bench::new("cloud-line", "eu-central-1");
     let is_cut = Arc::new(AtomicBool::new(false));
     let mut settings = bench.connections.settings(NAME).unwrap();
-    settings["endpoint"] = json!(line(&bench.endpoint, is_cut.clone()));
+    settings["endpoint"] = json!(common::line(&bench.endpoint, is_cut.clone()));
     let secret = Secret::new("secret");
     bench.connections.save(NAME, settings, &secret).unwrap();
     let before = bench.everything();
@@ -449,7 +400,10 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     let open = || open_app(&bench, &folder);
     let app = open();
     let key = install(&app, &catalog);
-    let policy = app.connections().unwrap()[1]["texts"]["policy"].to_string();
+    let places = app.connections().unwrap();
+    let mut places = places.as_array().unwrap().iter();
+    let amazon = places.find(|place| place["name"] == NAME).unwrap();
+    let policy = amazon["texts"]["policy"].to_string();
     assert!(policy.contains("role/learning-platform-*"), "{policy}");
 
     let look = |app: &App| {

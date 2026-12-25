@@ -26,15 +26,29 @@ const GROWTH: u64 = 15;
 /// Extension of the file that says what each image is.
 const DETAILS: &str = "json";
 
-/// Where an image can be got for an environment.
-pub fn source_for<'a>(image: &'a Value, provider: &str) -> Option<&'a Value> {
-    let mut sources = list(&image["sources"]).iter();
+/// The processor for which a source of an image is.
+pub fn architecture<'a>(image: &'a Value, source: &'a Value) -> &'a str {
+    let own = source["architecture"].as_str();
+    own.or(image["architecture"].as_str()).unwrap_or_default()
+}
+
+/// Where an image can be got for an environment. One for another processor is only given if there is no
+/// better one.
+pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a Value> {
+    let sources: Vec<_> = sources(image, provider.name()).collect();
+    let mut suitable = sources.iter();
+    let suitable = suitable.find(|source| architecture(image, source) == provider.architecture());
+    suitable.or(sources.first()).copied()
+}
+
+fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Value> {
+    let sources = list(&image["sources"]).iter();
     // The disks are converted here, and only from the formats that can be read.
-    let is_known = |format: &Value| match provider {
+    let is_known = move |format: &Value| match provider {
         proxmox::NAME => format == "raw" || format == "qcow2",
         _ => format != "iso",
     };
-    sources.find(|source| match source["kind"].as_str() {
+    sources.filter(move |source| match source["kind"].as_str() {
         Some("disk") => {
             is_known(&source["format"])
                 && strings(&source["providers"]).any(|name| name == provider)
