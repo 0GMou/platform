@@ -437,6 +437,15 @@ fn complete_values(
     Ok(values)
 }
 
+/// The address that a certification gives to a machine. The standard already asks for one of its network,
+/// but those installed before could have any text, and it goes in orders that run in this computer.
+fn address_in(network: network::Network, address: &str) -> Result<String> {
+    match network.admits(address) {
+        true => Ok(address.to_string()),
+        false => Err(Error::new(Code::InvalidCertification, address)),
+    }
+}
+
 fn describe_machines(
     lab: &Lab,
     processors: u64,
@@ -474,10 +483,7 @@ fn describe_machines(
                 .ok_or_else(wrong)?;
             let network = network::Network::parse(range).ok_or_else(wrong)?;
             let address = match card["address"].as_str() {
-                // With a value of the certification it can be any text, and it goes in orders that run in
-                // this computer.
-                Some(address) if network.admits(address) => address.to_string(),
-                Some(address) => return Err(Error::new(Code::InvalidCertification, address)),
+                Some(address) => address_in(network, address)?,
                 None => (FIRST_ADDRESS.min(network.last_host())..=network.last_host())
                     .map(|position| network.address(position).to_string())
                     .find(|address| !taken.contains(address))
@@ -534,4 +540,25 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_can_only_be_one_of_its_network() {
+        let network = network::Network::parse("10.0.0.0/24").unwrap();
+        assert_eq!(address_in(network, "10.0.0.5").unwrap(), "10.0.0.5");
+        for address in [
+            "10.0.0.5; true",
+            "10.0.0.5/24",
+            "203.0.113.5",
+            "10.0.0.0",
+            "",
+        ] {
+            let error = address_in(network, address).unwrap_err();
+            assert_eq!(error.code, Code::InvalidCertification);
+        }
+    }
 }

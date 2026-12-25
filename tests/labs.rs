@@ -228,29 +228,6 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
 }
 
 #[test]
-fn an_address_can_only_be_one_of_its_network() {
-    // It goes in orders that run in the computer of the learner.
-    for (name, value) in [("order", "10.0.0.5; true"), ("outside", "203.0.113.5")] {
-        let bench = bench_with(&format!("address-{name}"), "small-network", &[]);
-        let file = "certifications/small-network/variables/network.toml";
-        let from = "[client-address]\ntype = \"address\"\nnetwork = \"front\"\n\
-                    minimum = 100\nmaximum = 199";
-        let to = format!("[client-address]\ntype = \"choice\"\nvalues = [\"{value}\"]");
-        bench.catalog.change(file, from, &to);
-        let file = "certifications/small-network/certification.toml";
-        bench.catalog.publish(file, "\"1.0.0\"", "\"9.0.0\"");
-        bench.app.refresh().unwrap();
-        wait(&bench.app);
-        bench.app.install(&bench.key).unwrap();
-        wait(&bench.app);
-        bench.ask("copy-notice", None);
-        let problem = bench.exercise("copy-notice")["problem"].clone();
-        assert_eq!(problem["error"], "invalid-certification", "{problem}");
-        bench.assert_nothing_left();
-    }
-}
-
-#[test]
 fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
     let bench = bench("recovery");
     bench.open("create-user");
