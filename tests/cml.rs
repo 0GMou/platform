@@ -124,8 +124,12 @@ impl Bench {
     }
 
     /// What the learner writes in the console of a machine, and what it says.
-    fn learner(&self, machine: &str, password: Option<&str>, commands: &str) -> String {
-        let lab = self.app.lab(&self.lab()).unwrap();
+    fn learner(&self, machine: &str, commands: &str) -> String {
+        self.learner_of(&self.lab(), machine, commands)
+    }
+
+    fn learner_of(&self, lab: &str, machine: &str, commands: &str) -> String {
+        let lab = self.app.lab(lab).unwrap();
         let machine = lab.machines.iter().find(|one| one.id == machine).unwrap();
         let machines = lab.content["lab"]["machines"].as_array().unwrap();
         let declared = machines
@@ -133,11 +137,7 @@ impl Bench {
             .find(|one| one["id"] == *machine.id)
             .unwrap();
         let image = &lab.content["images"][declared["image"].as_str().unwrap()];
-        let known: Vec<_> = password
-            .iter()
-            .map(|word| json!({ "password": word }))
-            .collect();
-        let shell = Shell::of(image, &known).unwrap();
+        let shell = Shell::of(image, &[]).unwrap();
         let mut console = Console::new(self.cml.console(&machine.name, SILENCE).unwrap(), &shell);
         console.enter(LIMIT).unwrap();
         let facts = console.run(commands, LIMIT).unwrap();
@@ -181,8 +181,8 @@ fn the_routers_of_a_lab_are_configured_saved_and_graded() {
     let bench = Bench::new("cml-routers");
     bench.open("join-routers");
     assert_eq!(bench.grade("join-routers"), [false, false]);
-    bench.learner("r1", None, ADDRESS);
-    bench.learner("r2", None, &ADDRESS.replace("0.1 ", "0.2 "));
+    bench.learner("r1", ADDRESS);
+    bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
     assert_eq!(bench.grade("join-routers"), [true, true]);
     // What is not saved in the router is not lost when the application saves the lab.
     bench.power("saved");
@@ -191,11 +191,11 @@ fn the_routers_of_a_lab_are_configured_saved_and_graded() {
 
     // But it is when they are turned off, which is what this one asks for.
     bench.open("routes");
-    bench.learner("r1", None, OSPF);
-    bench.learner("r2", None, OSPF);
+    bench.learner("r1", OSPF);
+    bench.learner("r2", OSPF);
     assert_eq!(bench.grade("routes"), [false, false]);
     for router in ["r1", "r2"] {
-        bench.learner(router, None, &format!("{OSPF}\nwrite memory"));
+        bench.learner(router, &format!("{OSPF}\nwrite memory"));
     }
     assert_eq!(bench.grade("routes"), [true, true]);
 
@@ -204,7 +204,7 @@ fn the_routers_of_a_lab_are_configured_saved_and_graded() {
     let lab = bench.app.lab(&bench.lab()).unwrap();
     let password = lab.values["wide"]["password"].clone();
     let secret = format!("configure terminal\nenable secret {password}\nend\ndisable");
-    bench.learner("r1", None, &secret);
+    bench.learner("r1", &secret);
     assert_eq!(bench.grade("protect-router"), [true]);
 
     // Going back to when it was not there.
@@ -216,7 +216,7 @@ fn the_routers_of_a_lab_are_configured_saved_and_graded() {
     bench.open("join-routers");
     assert!(
         !bench
-            .learner("r1", None, "show running-config")
+            .learner("r1", "show running-config")
             .contains("secret")
     );
     bench.delete();
@@ -229,7 +229,7 @@ fn a_switch_separates_two_computers() {
     bench.open("separate");
     assert!(
         bench
-            .learner("pc1", None, "ping -c 1 -W 2 10.60.0.2")
+            .learner("pc1", "ping -c 1 -W 2 10.60.0.2")
             .contains(" 0% packet loss")
     );
     assert_eq!(bench.grade("separate"), [false, false, false]);
@@ -240,7 +240,7 @@ fn a_switch_separates_two_computers() {
     let values = &lab.values["vlan"];
     let steps = steps.replace("{{var.sales-vlan}}", &values["sales-vlan"]);
     let steps = steps.replace("{{var.stock-vlan}}", &values["stock-vlan"]);
-    bench.learner("s1", None, &steps);
+    bench.learner("s1", &steps);
     assert_eq!(bench.grade("separate"), [true, true, true]);
     bench.power("off");
     bench.power("on");
@@ -302,8 +302,8 @@ fn the_application_installs_it_in_this_computer_and_uses_it() {
     let is_on = || fake.state().machine("simulator").power == Power::On;
     let home = view["id"].as_str().unwrap();
     bench.open("join-routers");
-    bench.learner("r1", None, ADDRESS);
-    bench.learner("r2", None, &ADDRESS.replace("0.1 ", "0.2 "));
+    bench.learner("r1", ADDRESS);
+    bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
     assert_eq!(bench.grade("join-routers"), [true, true]);
     // The devices keep what they have, although nobody has saved it.
     app.change_power(home, "off").unwrap();
@@ -334,4 +334,52 @@ fn the_application_installs_it_in_this_computer_and_uses_it() {
     assert!(app.connections().unwrap()[1]["settings"].is_null());
     assert_eq!(fake.names(), Vec::<String>::new());
     assert_eq!(app.labs().unwrap()["labs"], json!([]));
+}
+
+#[test]
+#[ignore = "it needs the server of the tests"]
+fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
+    let bench = Bench::new("cml-exam");
+    let app = &bench.app;
+    let id = app.open_exam(&bench.key, "faro", "es", None).unwrap();
+    let view = |phase: &str| {
+        bench.wait();
+        let view = app.exam_attempt(id).unwrap();
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        assert_eq!(view["phase"], phase);
+        view
+    };
+    view("ready");
+    app.begin_exam(id, false).unwrap();
+    let address = [ADDRESS.to_string(), ADDRESS.replace("0.1 ", "0.2 ")];
+    for position in 0..2 {
+        if position > 0 {
+            app.visit_exam(id, position).unwrap();
+        }
+        let view = view("running");
+        // Only the routers are done as they are asked.
+        if view["task"] == "join-routers" {
+            for (router, address) in ["r1", "r2"].iter().zip(&address) {
+                bench.learner_of(view["lab"]["id"].as_str().unwrap(), router, address);
+            }
+        }
+    }
+    app.pause_exam(id).unwrap();
+    view("paused");
+    app.resume_exam(id).unwrap();
+    view("running");
+    app.hand_in(id).unwrap();
+    let start = Instant::now();
+    while app.exam_attempt(id).unwrap()["phase"] != "done" {
+        let problem = app.exam_attempt(id).unwrap()["problem"].clone();
+        assert!(problem.is_null(), "{problem}");
+        assert!(start.elapsed() < LIMIT * 5, "it is not graded");
+        thread::sleep(Duration::from_millis(200));
+    }
+    let result = view("done")["result"].clone();
+    let blocks = result["blocks"].as_array().unwrap().iter();
+    let shares: Vec<_> = blocks.map(|block| &block["share"]).collect();
+    assert_eq!(shares, [&json!(1.0), &json!(0.0)]);
+    bench.wait();
+    assert_eq!(bench.cml.names("").unwrap(), Vec::<String>::new());
 }
