@@ -123,6 +123,10 @@ pub struct Recognised {
 pub fn recognise(path: &Path) -> Result<Recognised> {
     /// Where the discs say what they are.
     const DISC: usize = 32769;
+    // Opening something else, as a pipe, could never end.
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(Error::new(Code::NotADisk, path.display()));
+    }
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     let mut start = [0; DISC + 5];
