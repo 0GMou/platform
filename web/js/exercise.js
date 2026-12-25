@@ -1,16 +1,17 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { card, h, lamp, rich, ring, tag } from "./dom.js";
+import { button, card, h, lamp, rich, ring, tag } from "./dom.js";
 import { date, number, percent, t } from "./i18n.js";
 import { fold } from "./ui.js";
 
-// `title` and `side` tell it from others, when there are several.
-export function statement(attempt, { title = t("exercise.statement"), side } = {}) {
+// `title` and `side` tell it from others, when there are several. `more` goes after it.
+export function statement(attempt, { title = t("exercise.statement"), side, more } = {}) {
   return card(
-    { title, image: "theory", side },
+    { title, image: "theory", side, size: "wide" },
     attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
     rich(attempt.statement),
     limits(attempt),
+    more,
   );
 }
 
@@ -32,7 +33,7 @@ export function breaches(list) {
 }
 
 export function recorded() {
-  return h("p", { class: "message small" }, t("exercise.recorded"));
+  return h("p", { class: "small soft" }, t("exercise.recorded"));
 }
 
 // Of a graded attempt, or of a finished test, which has nothing to reach.
@@ -48,6 +49,11 @@ export function score({ points, maximum, graded, finished }) {
       h("span", { class: "small soft" }, t("exercise.graded", { date: date(graded ?? finished) })),
     ),
   );
+}
+
+// Another attempt with the values of this one.
+export function repeating(text, repeat) {
+  return card({ title: t("test.once-more"), image: "tests" }, h("p", { class: "soft" }, text), button(t("test.repeat"), repeat));
 }
 
 // `more` goes after them.
@@ -70,7 +76,7 @@ export function objectives(attempt, more) {
     );
   });
   return card(
-    { title: t("exercise.objectives"), image: "check", flush: true },
+    { title: t("exercise.objectives"), image: "check", flush: true, size: "wide" },
     h("ol", { class: "lines" }, items),
     attempt.grading === "all-or-nothing" && h("p", { class: "note small soft" }, t("exercise.all-or-nothing")),
     more,
@@ -92,12 +98,14 @@ function reasons(list, key) {
   return fold(key, {}, t("exercise.why"), rows);
 }
 
+// The hints seen, and the button for more.
 export function helps(attempt, more) {
   if (!attempt.hints.length && !attempt.solution && !more) return null;
   const total = attempt["hints-total"];
   const help = (title, html) => h("div", { class: "stack tight" }, h("strong", {}, title), rich(html));
-  return card(
-    { title: t("exercise.helps"), image: "help" },
+  return h(
+    "div",
+    { class: "stack last" },
     attempt.hints.map((hint, index) => help(t("exercise.hint", { position: index + 1, total }), hint)),
     attempt.solution && help(t("exercise.solution"), attempt.solution),
     more,

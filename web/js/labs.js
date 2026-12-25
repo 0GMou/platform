@@ -1,6 +1,7 @@
 // Pieces of a lab that several screens share.
 
 import { post, remove } from "./api.js";
+import { state } from "./app.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, toast } from "./ui.js";
@@ -103,17 +104,18 @@ export function stateOf(lab) {
 }
 
 export function aboutOf(lab) {
-  return [lab["certification-title"], t("labs.machines", { count: lab.machines.length }), t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · ");
+  return [lab["certification-title"], t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · ");
 }
 
 // A lab in one line.
 export function summary(lab) {
   const [text, tone] = conditionOf(lab);
-  return { image: lab.busy ? icon("running") : lamp(tone, text), title: lab.title, text: aboutOf(lab) };
+  return { image: lab.busy ? icon("running") : lamp(tone, text), title: lab.title, text: lab["certification-title"] };
 }
 
 export function current(lab) {
   if (lab.exam) return h("a", { class: "button", href: `/attempts/${lab.exam}` }, t("exam.go-on"));
+  if (!lab.current) return null;
   const { exercise, done } = lab.current;
   const address = `/certifications/${lab.certification}/exercises/${exercise}`;
   return h("a", { class: "button", href: address }, t(done ? "labs.see" : "labs.continue"));
@@ -134,70 +136,91 @@ export function powers(lab) {
 }
 
 // The same, at the end of a card.
-export function controls(lab) {
-  const all = powers(lab);
-  return all.length > 0 && h("div", { class: "buttons" }, all);
+export function controls(lab, ...more) {
+  const all = [...powers(lab), ...more].filter(Boolean);
+  return all.length > 0 && h("div", { class: "note last buttons" }, all);
 }
 
-// The machines, only with how they are.
-export function inside(lab) {
-  const one = ({ id, power, "memory-mib": memory }) =>
-    line({ image: lamp(POWERS[power], t(`power.${power}`)), title: id, side: h("span", { class: "small soft" }, bytes(memory * MIB)) });
-  return lines(lab.machines.map(one));
+// The machines in a list, with what `side` gives of each one.
+export function machines(lab, side) {
+  const one = (machine) => {
+    const { id, power, addresses } = machine;
+    const text = Object.values(addresses).join(" · ");
+    return line({ image: lamp(POWERS[power], t(`power.${power}`)), title: id, text, side: side(machine) });
+  };
+  return lines(lab.machines.map(one), "brief");
 }
 
-// The machines, their addresses and how to enter.
-export function machines(lab) {
-  return [howToEnter(lab), h("ul", { class: "machines" }, eachMachine(lab).map((content) => h("li", {}, content)))];
-}
+export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(machine["memory-mib"] * MIB));
 
-export function howToEnter(lab) {
-  return lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access"));
-}
-
-// What there is to say of each machine.
-export function eachMachine(lab) {
+// The machines with how to enter, for the screens where they are used.
+export function toUse(lab, ...more) {
   const canEnter = lab.machines.some(isOpen);
-  return lab.machines.map((machine) => one(machine, lab.networks, canEnter));
+  const enter = (machine) => {
+    if (isOpen(machine)) return tool("copy", t("labs.copy", { name: machine.id }), (event) => copy(machine.access, event));
+    return canEnter && !machine.access && h("span", { class: "small soft" }, t("labs.closed"));
+  };
+  return card(
+    { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
+    canEnter && h("p", { class: "note thin small soft" }, t("labs.copy.help")),
+    machines(lab, enter),
+    controls(lab, ...more),
+  );
 }
 
-// When some can be entered, the others say why they cannot in the same place.
-function one(machine, networks, canEnter) {
+// A machine, with everything that there is to say of it.
+export function whole(machine, { networks, machines }) {
   const about = [
     bytes(machine["memory-mib"] * MIB),
     t("labs.processors", { count: machine.processors }),
     machine.internet && t("labs.internet"),
   ];
   const addresses = networks.map(({ id }) => machine.addresses[id] && [t("labs.network", { name: id }), h("code", {}, machine.addresses[id])]);
-  return [
-    h(
-      "div",
-      { class: "stack tight" },
-      h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
-      h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
-    ),
-    // Before the networks, which are not the same in all, so that it is in the same place.
-    isOpen(machine) ? command(machine) : canEnter && !machine.access && h("p", { class: "command closed small soft" }, t("labs.closed")),
+  const state = tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined);
+  // When some can be entered, the others say that they cannot in the same place.
+  const closed = machines.some(isOpen) && !machine.access;
+  return card(
+    { title: machine.id, image: "labs", side: state },
+    h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.some(Boolean) && facts(addresses),
-  ];
+    isOpen(machine) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t("labs.access")), command(machine)),
+    closed && h("p", { class: "command closed small soft last" }, t("labs.closed")),
+  );
 }
 
-function command({ access: text }) {
-  const code = h("code", {}, text);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("labs.copied"));
-    } catch {
-      // Some browsers do not let a page write there. It stays selected to copy it by hand.
-      getSelection().selectAllChildren(code);
-      toast(t("labs.not-copied"));
-    }
-  };
-  return h("div", { class: "command" }, code, tool("copy", t("copy"), copy));
+// What the labs take of this computer.
+export function usage({ labs, images }, size) {
+  const sum = (list) => bytes(list.reduce((total, value) => total + value, 0));
+  const on = labs.filter((lab) => lab.machines.some(isOn));
+  return card(
+    { title: t("labs.usage"), image: "progress", size },
+    facts([
+      [t("labs.usage.memory"), sum(on.flatMap((lab) => lab.machines.filter(isOn).map((machine) => machine["memory-mib"] * MIB)))],
+      [t("labs.usage.labs"), sum(labs.map((lab) => lab.size))],
+      [t("labs.usage.images"), sum(images.map((image) => image.size))],
+      [t("settings.reserve"), bytes(state.settings["memory-reserve-mib"] * MIB)],
+    ]),
+    h("a", { class: "button", href: "/settings" }, t("menu.settings")),
+  );
 }
 
-export function points(lab) {
+async function copy(text, event) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t("labs.copied"));
+  } catch {
+    // Some browsers do not let a page write there. It stays selected to copy it by hand.
+    const shown = event.target.closest(".command")?.querySelector("code");
+    if (shown) getSelection().selectAllChildren(shown);
+    toast(shown ? t("labs.not-copied") : text, shown ? 5 : 0);
+  }
+}
+
+function command({ access }) {
+  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)));
+}
+
+export function points(lab, size) {
   const disabled = lab.busy;
   const back = (point) =>
     confirm(
@@ -218,7 +241,7 @@ export function points(lab) {
     }),
   );
   return card(
-    { title: t("points.title"), image: "points" },
+    { title: t("points.title"), image: "points", size },
     h("p", { class: "small soft" }, t("points.help")),
     items.length > 0 && lines(items),
     button(t("points.add"), () => askPoint(lab), "", { disabled }),

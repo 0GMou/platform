@@ -5,9 +5,9 @@ import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, recorded, statement as task } from "../exercise.js";
+import { breaches, limits, objectives, recorded, repeating, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
-import { controls, lastProblem, machines, signature, working } from "../labs.js";
+import { lastProblem, signature, toUse, working } from "../labs.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, statement } from "../questions.js";
 import { attempt as run, confirm, fold } from "../ui.js";
@@ -29,12 +29,21 @@ export async function show({ key, exam: id }) {
     title: rules.title,
     text: `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`,
     live: LIVE,
+    notice: item.busy ? preparing(item) : lastProblem(item),
     content: [
-      item.busy ? preparing(item) : lastProblem(item),
-      rules.instructions && card({ title: t("exam.instructions"), image: "exam" }, rich(rules.instructions)),
-      card({ title: t("exam.rules"), image: "about" }, facts(conditions(rules)), limits(rules)),
-      card({ title: t("exam.parts"), image: "tests", flush: true }, lines(item.sections.map(({ title, items }) => line({ title, side: t("exam.items", { count: items }) })))),
+      card(
+        { title: t(rules.instructions ? "exam.instructions" : "exam.parts"), image: "exam", size: "grows" },
+        rules.instructions && rich(rules.instructions),
+        facts(item.sections.map(({ title, items }) => [title, t("exam.items", { count: items })])),
+        item.records && recorded(),
+      ),
       material(rules),
+      card(
+        { title: t("exam.rules"), image: "about", size: "wide" },
+        facts(conditions(rules), "twice"),
+        limits(rules),
+        item.floats && h("p", { class: "small soft" }, t("exam.floating")),
+      ),
     ],
     side: [begin(item, key), past(item)],
   };
@@ -59,7 +68,7 @@ function conditions(rules) {
 }
 
 function begin(item, key) {
-  const { rules, needs, problems, busy, open, own } = item;
+  const { needs, problems, busy, open, own } = item;
   const box = { title: t("exam.begin"), image: "exam" };
   if (problems.length) {
     const reasons = problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
@@ -68,8 +77,7 @@ function begin(item, key) {
   if (open && !own) {
     return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open}` }, t("exam.go-on")));
   }
-  const notes = [item.records && recorded(), item.floats && h("p", { class: "small soft" }, t("exam.floating"))];
-  if (open) return card({ ...box, side: tag(t("exam.ready"), "good") }, ready(item), notes);
+  if (open) return card({ ...box, side: tag(t("exam.ready"), "good") }, ready(item));
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const prepare = () =>
     run(async () => {
@@ -86,7 +94,6 @@ function begin(item, key) {
         needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
       ]),
     button(t("exam.prepare"), prepare, "main big", { disabled: busy }),
-    notes,
   );
 }
 
@@ -119,14 +126,13 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
 }
 
 function past({ attempts }) {
-  if (!attempts.length) return null;
   const one = ({ id, finished, points, maximum, passed }) =>
     line({
       href: `/attempts/${id}`,
       title: date(finished),
       side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: number(points), maximum: number(maximum) }), passed ? "good" : "bad"),
     });
-  return card({ title: t("exam.past"), image: "progress", flush: true }, lines(attempts.map(one)));
+  return card({ title: t("exam.past"), image: "progress", flush: true }, attempts.length ? lines(attempts.map(one)) : h("p", { class: "note soft" }, t("progress.no-attempts")));
 }
 
 function material(rules) {
@@ -137,7 +143,7 @@ function material(rules) {
     if (html) return fold(`material ${title}`, {}, title, rich(html));
     return h("div", { class: "stack tight" }, h("span", { class: "name" }, title), link ?? h("span", { class: "small soft" }, t(`exam.material.${kind}`)));
   };
-  return card({ title: t("exam.material"), image: "theory" }, list.map(one));
+  return card({ title: t("exam.material"), image: "theory", size: "grows" }, list.map(one));
 }
 
 // An attempt, in any of its moments.
@@ -199,14 +205,16 @@ function running(attempt) {
     await save();
     confirm(t("exam.finish"), warnings.filter(Boolean).join(" "), t("exam.finish"), act("finish"));
   };
+  const isTask = item.kind === "exercise";
+  const isOpen = isTask && lab && attempt.task === item.id;
   const steps = h(
     "div",
-    { class: "row" },
+    { class: "row last" },
     free && position > 0 && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
     !isLast && button(t("question.next"), visit(position + 1), "main", { disabled: busy }),
     isLast && button(t("exam.finish"), finish, "main"),
+    isOpen && restore(attempt, act),
   );
-  const isTask = item.kind === "exercise";
   // Its lab could not be opened.
   const isLost = isTask && !busy && attempt.task !== item.id;
   return {
@@ -214,10 +222,9 @@ function running(attempt) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
+    notice: [busy ? working(attempt, false) : lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
     content: (isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
-      busy ? working(attempt, false) : lastProblem(attempt),
-      isLost && button(t("exam.open-again"), visit(position), "main"),
       card(
         { title: t("exam.time"), image: "exam", side: rules.pausable && button(t("exam.pause.now"), () => run(act("pause")), "small", { disabled: busy }) },
         clock(attempt.deadline),
@@ -225,9 +232,9 @@ function running(attempt) {
         places(attempt, free && !busy, visit),
         !isLast && button(t("exam.finish"), finish),
       ),
-      isTask && lab && attempt.task === item.id && inside(attempt, act),
+      isOpen && toUse(lab),
       material(rules),
-      limits(rules) && card({ title: t("exam.limits"), image: "notice" }, limits(rules)),
+      (limits(rules) || !(isOpen || material(rules))) && card({ title: t("exam.rules"), image: "about" }, facts(conditions(rules)), limits(rules)),
     ],
   };
 }
@@ -286,33 +293,37 @@ function inQuestion(attempt, steps) {
     place?.classList.toggle("good", isAnswered);
     place?.classList.toggle("notice", !isAnswered);
   };
-  return [
-    item.introduction && h("div", { class: "message" }, rich(item.introduction)),
-    h(
-      "form",
-      { onsubmit: (event) => event.preventDefault(), oninput },
-      card({ title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section }, statement(item), answer.element, steps),
+  return h(
+    "form",
+    { class: "long", onsubmit: (event) => event.preventDefault(), oninput },
+    card(
+      { title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section },
+      item.introduction && h("div", { class: "message" }, rich(item.introduction)),
+      statement(item),
+      answer.element,
+      steps,
     ),
-  ];
+  );
 }
 
 function inExercise({ item, position, total }, steps) {
   return [
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
-    objectives(item, h("div", { class: "note stack" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
+    objectives(item, h("div", { class: "note stack last" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
   ];
 }
 
-function inside({ lab, restores, rules, busy }, act) {
+// Only some exams limit how many times.
+function restore({ restores, rules, busy }, act) {
   const most = rules["max-restores"];
   const left = most == null ? null : most - restores;
+  if (left === 0) return null;
   const back = () => confirm(t("exam.restore"), t("exam.restore.question"), t("exam.restore"), act("restore"));
-  return card(
-    { title: t("lab.machines"), image: "labs" },
-    machines(lab),
-    controls(lab),
-    left !== 0 && button(t("exam.restore"), back, "", { disabled: busy }),
-    left !== null && h("p", { class: "small soft" }, t("exam.restores.left", { count: left })),
+  return h(
+    "div",
+    { class: "row grow away" },
+    left !== null && h("span", { class: "small soft" }, t("exam.restores.left", { count: left })),
+    button(t("exam.restore"), back, "", { disabled: busy }),
   );
 }
 
@@ -324,19 +335,14 @@ function paused(attempt) {
   };
   const finish = () => confirm(t("exam.finish"), t("exam.finish.question"), t("exam.finish"), act("finish"));
   return {
-    content: [
-      busy ? working(attempt, false) : lastProblem(attempt),
-      h(
-        "div",
-        { class: "tiles mixed" },
-        card(
-          { title: t("exam.paused"), image: "exam" },
-          h("span", { class: "clock" }, time(left)),
-          h("p", { class: "soft" }, t("exam.paused.help")),
-          h("div", { class: "row" }, button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }), button(t("exam.finish"), finish, "", { disabled: busy })),
-        ),
-      ),
-    ],
+    notice: busy ? working(attempt, false) : lastProblem(attempt),
+    content: card(
+      { title: t("exam.paused"), image: "exam" },
+      h("span", { class: "clock" }, time(left)),
+      h("p", { class: "soft" }, t("exam.paused.help")),
+      button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }),
+      button(t("exam.finish"), finish, "", { disabled: busy }),
+    ),
   };
 }
 
@@ -347,15 +353,8 @@ function grading(attempt) {
       await draw();
     });
   return {
-    content: h(
-      "div",
-      { class: "tiles mixed" },
-      card(
-        { title: t("exam.handed"), image: "exam" },
-        h("p", {}, t("exam.grading")),
-        attempt.busy ? working(attempt, false) : [lastProblem(attempt), h("div", {}, button(t("exam.grade-again"), again, "main"))],
-      ),
-    ),
+    notice: attempt.busy ? working(attempt, false) : lastProblem(attempt),
+    content: card({ title: t("exam.handed"), image: "exam" }, h("p", {}, t("exam.grading")), button(t("exam.grade-again"), again, "main", { disabled: attempt.busy })),
   };
 }
 
@@ -369,20 +368,22 @@ function done(attempt) {
       await go(`/${address(attempt)}`);
     });
   const { items = [], blocks = [] } = result;
+  const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts(conditions(rules), "twice"));
+  const corrections = [...works(attempt), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
+  const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
+  const isLong = corrections.length > 1;
   return {
-    content: [
-      result.works.length > 0 && works(attempt),
-      result.breaches.length > 0 && breaches(result.breaches),
-      blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1))),
-      items.map((item, index) => corrected(item, index, items.length, attempt)),
+    notice: result.breaches.length > 0 && breaches(result.breaches),
+    content: isLong ? h("div", { class: "stack long" }, corrections) : [corrections, byParts, asked],
+    side: [
+      card(
+        { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
+        result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score, result.passed),
+        h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
+      ),
+      repeating(t("exam.repeat.help"), again),
+      isLong && byParts,
     ],
-    side: card(
-      { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
-      result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score, result.passed),
-      h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
-      button(t("test.repeat"), again),
-      h("p", { class: "small soft" }, t("exam.repeat.help")),
-    ),
   };
 }
 
@@ -398,7 +399,7 @@ function score(pass, value, passed) {
 function corrected(item, index, total, attempt) {
   if (item.kind !== "exercise") {
     return card(
-      { title: t("question.position", { position: index + 1, total }), image: "tests", side: item.section },
+      { title: t("question.position", { position: index + 1, total }), image: "tests", side: item.section, size: "wide" },
       statement(item),
       control(item).element,
       feedback(item),
@@ -408,7 +409,7 @@ function corrected(item, index, total, attempt) {
   const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
   return fold(
     `corrected ${attempt.id} ${index}`,
-    { class: "card flush", open: points < maximum },
+    { class: "card flush wide", open: points < maximum },
     [icon("practice"), h("h2", {}, item.title), h("div", { class: "row end" }, tag(worth, points >= maximum ? "good" : "bad"))],
     h(
       "div",
@@ -436,7 +437,7 @@ function works({ id, result }) {
       toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
     );
     return card(
-      { title: work.title, image: "theory", side: work.until && (isOpen ? clock(work.until) : tag(t("exam.work.over"))) },
+      { title: work.title, image: "theory", side: work.until && (isOpen ? clock(work.until) : tag(t("exam.work.over"))), size: "wide" },
       rich(work.instructions),
       points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)],
     );

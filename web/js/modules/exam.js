@@ -18,5 +18,5 @@ export function show(certification) {
         passed ? tag(t("exam.passed"), "good") : attempts > 0 && tag(t("exam.attempts", { count: attempts })),
       ],
     });
-  return card({ flush: true }, lines(certification.exams.map(one)));
+  return card({ flush: true, size: "long" }, lines(certification.exams.map(one)));
 }
