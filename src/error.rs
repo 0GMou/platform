@@ -48,6 +48,11 @@ codes! {
     ImpossibleValues "impossible-values" 409
     // Labs.
     InvalidImage "invalid-image" 409
+    InstallerImage "installer-image" 409
+    PackedImage "packed-image" 409
+    NotADisk "not-a-disk" 409
+    NotAdmitted "not-admitted" 409
+    ChangedImage "changed-image" 409
     NoHypervisor "no-hypervisor" 409
     NoPermission "no-permission" 409
     NoInternet "no-internet" 409

@@ -41,6 +41,20 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
     suitable.or(sources.first()).copied()
 }
 
+/// Whether the application knows how to prepare the machines of an image.
+pub fn can_prepare(image: &Value) -> bool {
+    image["os"] == "linux" && image["initialization"] == "cloud-init"
+}
+
+/// Whether the learner has to give the disk of an image for an environment.
+pub fn is_for_learner(image: &Value, provider: &str) -> bool {
+    list(&image["sources"]).iter().any(|source| {
+        source["kind"] == "learner"
+            && source["format"] != "iso"
+            && strings(&source["providers"]).any(|name| name == provider)
+    })
+}
+
 fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Value> {
     let sources = list(&image["sources"]).iter();
     // The disks are converted here, and only from the formats that can be read.
@@ -49,7 +63,7 @@ fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Val
         _ => format != "iso",
     };
     sources.filter(move |source| match source["kind"].as_str() {
-        Some("disk") => {
+        Some("disk" | "own") => {
             is_known(&source["format"])
                 && strings(&source["providers"]).any(|name| name == provider)
         }
@@ -91,7 +105,13 @@ fn disks(paths: &Paths) -> Result<impl Iterator<Item = PathBuf>> {
 pub fn needed_disk(paths: &Paths, source: &Value, provider: &str) -> u64 {
     match ready(paths, source, provider) {
         Some(_) => 0,
-        None => source["size-mib"].as_u64().unwrap_or(0) * GROWTH,
+        None => {
+            let size = source["size-mib"].as_u64().unwrap_or(0);
+            match source["disk-mib"].as_u64() {
+                Some(disk) => size + disk,
+                None => size * GROWTH,
+            }
+        }
     }
 }
 
@@ -114,7 +134,10 @@ pub fn ensure(
     let result = bring(paths, provider, source, &staging, work);
     let _ = remove_folder(&staging);
     let path = result?;
-    let title = image["title"].as_str().unwrap_or_default();
+    // One of the learner is not that of the certification.
+    let own = source["path"].as_str().map(Path::new);
+    let own = own.and_then(|path| path.file_name()?.to_str());
+    let title = own.or(image["title"].as_str()).unwrap_or_default();
     let mut details = json!({ "title": title, "environment": provider.name() });
     // The file of a container only says which one it is.
     let size = (source["kind"] == "container").then(|| &source["size-mib"]);
@@ -136,7 +159,6 @@ fn bring(
 ) -> Result<PathBuf> {
     let text = |name: &str| source[name].as_str().unwrap_or_default();
     let packed = staging.join("download");
-    work.stage("download");
     let keep = |imported: PathBuf| {
         let ready = paths.images.join(imported.file_name().unwrap_or_default());
         patiently(|| fs::rename(&imported, &ready))?;
@@ -145,6 +167,7 @@ fn bring(
     let own = id(source, provider.name());
     if source["kind"] == "container" || source["kind"] == "cloud" {
         let reference = text("reference");
+        work.stage("download");
         // The program that downloads it would take it as one of its options.
         if reference.starts_with('-') {
             return Err(Error::new(Code::InvalidImage, reference));
@@ -157,8 +180,21 @@ fn bring(
             work.check()
         })?);
     }
-    work.log(text("url"));
-    download(source, &packed, work)?;
+    if source["kind"] == "own" {
+        work.stage("verify");
+        work.log(text("path"));
+        let changed = |detail: String| Error::new(Code::ChangedImage, detail);
+        let file = File::open(text("path")).map_err(|error| changed(error.to_string()))?;
+        save(|| Ok(file), source, &packed, work).map_err(|error| match error.code {
+            Code::InvalidImage | Code::TooLarge => changed(error.detail),
+            _ => error,
+        })?;
+    } else {
+        work.stage("download");
+        work.log(text("url"));
+        let url = text("url").to_string();
+        save(move || source::stream(&url), source, &packed, work)?;
+    }
     work.log(text("checksum"));
 
     work.stage("unpack");
@@ -225,16 +261,20 @@ fn copy_unpacked(
     })
 }
 
-/// Saves the download while it verifies it. The reading goes in its own thread, so that a server that
+/// Saves what is read while it verifies it. The reading goes in its own thread, so that a server that
 /// says nothing cannot prevent cancelling.
-fn download(source: &Value, target: &Path, work: &Work) -> Result<()> {
-    let url = source["url"].as_str().unwrap_or_default().to_string();
+fn save<T: Read>(
+    open: impl FnOnce() -> Result<T> + Send + 'static,
+    source: &Value,
+    target: &Path,
+    work: &Work,
+) -> Result<()> {
     let size = source["size-mib"].as_u64().unwrap_or(0) * 1024 * 1024;
     // The declared size is rounded.
     let limit = size + size / 10 + 2 * 1024 * 1024;
     let (sender, receiver) = sync_channel::<Result<Vec<u8>>>(16);
     thread::spawn(move || {
-        let mut body = match source::stream(&url) {
+        let mut body = match open() {
             Ok(body) => body,
             Err(error) => return drop(sender.send(Err(error))),
         };
@@ -246,7 +286,7 @@ fn download(source: &Value, target: &Path, work: &Work) -> Result<()> {
                     chunk.truncate(read);
                     Ok(chunk)
                 }
-                Err(error) => Err(Error::new(Code::Offline, format!("{url}: {error}"))),
+                Err(error) => Err(Error::new(Code::Offline, error)),
             };
             let failed = message.is_err();
             if sender.send(message).is_err() || failed {
@@ -366,7 +406,7 @@ mod tests {
         let folder = std::env::temp_dir().join(unique());
         let app = App::open(&folder).unwrap();
         let bring = |checksum: String, size: u64| {
-            let source = json!({ "url": url, "checksum": checksum, "size-mib": size });
+            let source = json!({ "checksum": checksum, "size-mib": size });
             let place = "test";
             let _reservation = app.reserve(place).unwrap();
             app.record("exercise", "", |task| {
@@ -376,7 +416,9 @@ mod tests {
                     place,
                 };
                 work.stage("download");
-                download(&source, &folder.join("download"), &work)
+                let url = url.clone();
+                let open = move || source::stream(&url);
+                save(open, &source, &folder.join("download"), &work)
             })
         };
         let short = format!("sha256:{}", hexadecimal(&Sha256::digest(&content)));

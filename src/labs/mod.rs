@@ -21,6 +21,7 @@ pub mod kvm;
 pub mod lab;
 mod making;
 pub mod oci;
+pub mod own;
 pub mod provider;
 pub mod proxmox;
 mod remote;
@@ -79,7 +80,8 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 13] = [
+pub const STAGES: [&str; 14] = [
+    "verify",
     "download",
     "unpack",
     "import",

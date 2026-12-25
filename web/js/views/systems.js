@@ -1,20 +1,22 @@
 // Images of the systems from which the labs are made.
 
-import { get, remove } from "../api.js";
-import { button, card, facts, tag } from "../dom.js";
+import { get, put, remove } from "../api.js";
+import { button, card, facts, h, rich, tag } from "../dom.js";
+import { chooseDisk } from "../files.js";
 import { bytes, t } from "../i18n.js";
-import { usage } from "../labs.js";
+import { lastProblem, usage, working } from "../labs.js";
 import { confirm, empty } from "../ui.js";
 import { latelyInLabs } from "./activity.js";
 
 export async function show() {
-  const [all, tasks] = await Promise.all([get("labs"), get("activity")]);
+  const [all, own, tasks] = await Promise.all([get("labs"), get("own-images"), get("activity")]);
   const { images } = all;
+  const nothing = !images.length && !own.length;
   return {
     title: t("menu.systems"),
     text: t("systems.help"),
-    live: ["labs"],
-    content: images.length ? [images.map(one), usage(all, "grows"), latelyInLabs(tasks)] : empty("systems", t("systems.empty")),
+    live: ["labs", "library"],
+    content: nothing ? empty("systems", t("systems.empty")) : [own.map(source), images.map(one), images.length > 0 && usage(all, "grows"), latelyInLabs(tasks)],
   };
 }
 
@@ -25,5 +27,31 @@ function one(image) {
     { title: image.title, image: "systems", side: tag(t(image.used ? "systems.used" : "systems.unused"), image.used ? "good" : "") },
     facts([[t("systems.size"), bytes(image.size)]]),
     !image.used && button(t("systems.delete"), ask),
+  );
+}
+
+// What an image of a certification is made from: a download, or a disk of the learner.
+function source(image) {
+  const { own, needed, admitted, url, instructions } = image;
+  const address = `own-images/${image.certification}/${image.id}`;
+  const help = h(
+    "div",
+    { class: "stack tight small" },
+    instructions && rich(instructions),
+    url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+    h("p", { class: "soft" }, t("own.kinds")),
+    admitted.length > 0 && h("p", { class: "soft" }, t("own.admitted", { names: admitted.join(", ") })),
+  );
+  const choose = () => chooseDisk(t("own.choose"), help, (path) => put(address, { path }));
+  const leave = () => confirm(t("own.leave"), t(needed ? "own.leave.needed" : "own.leave.question"), t("own.leave"), () => remove(address));
+  const state = own ? (own.admitted ? ["own.yours", "good"] : ["own.old", "bad"]) : needed ? ["own.needed", "notice"] : ["own.downloaded", ""];
+  return card(
+    { title: image.title, image: "systems", side: image.busy ? tag(t("activity.state.running"), "", "running") : tag(t(state[0]), state[1]) },
+    facts([[t("own.for"), image["certification-title"]], own && [t("own.file"), own.path], own && [t("systems.size"), bytes(own.size)]]),
+    needed && !own && help,
+    lastProblem(image),
+    image.busy
+      ? working(image)
+      : h("div", { class: "buttons last" }, button(t(own ? "own.change" : "own.choose"), choose, needed && !own ? "main" : ""), own && button(t("own.leave"), leave)),
   );
 }

@@ -1,0 +1,318 @@
+//! Disks that the learner gives for the machines: because the certification cannot share them, or
+//! because they want another system. The application never changes the file, only reads it.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use standard::certification::{list, strings};
+
+use super::provider::Inventory;
+use super::{Work, disk, images};
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+use crate::markdown;
+use crate::paths::hexadecimal;
+use crate::store::Store;
+use crate::{exam, library};
+
+const MIB: u64 = 1024 * 1024;
+/// Endings of the files that can be a disk. The installers are there to explain that they are not.
+const ENDINGS: [&str; 6] = ["qcow2", "vhdx", "vhd", "raw", "img", "iso"];
+/// Environments that can start a disk of the learner.
+const PROVIDERS: [&str; 3] = ["hyper-v", "kvm", "proxmox"];
+
+/// The disk that the learner has chosen for an image of a certification.
+struct Choice {
+    image: String,
+    path: String,
+    format: String,
+    checksum: String,
+    size: i64,
+    disk: i64,
+}
+
+fn choices(store: &Store, certification: &str) -> Result<Vec<Choice>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT image, path, format, checksum, size, disk FROM own_images WHERE certification = ?",
+    )?;
+    let choices = query.query_map([certification], |row| {
+        Ok(Choice {
+            image: row.get(0)?,
+            path: row.get(1)?,
+            format: row.get(2)?,
+            checksum: row.get(3)?,
+            size: row.get(4)?,
+            disk: row.get(5)?,
+        })
+    })?;
+    Ok(choices.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Puts the disks of the learner in a certification, in place of those that would be downloaded.
+pub fn put_in(store: &Store, certification: &str, resolved: &mut Value) -> Result<()> {
+    for choice in choices(store, certification)? {
+        let Some(image) = resolved["images"].get_mut(&choice.image) else {
+            continue;
+        };
+        // The certification could have changed after it was chosen.
+        if check_admitted(image, &choice.checksum).is_err() {
+            continue;
+        }
+        let mut providers: Vec<_> = from_learner(image)
+            .flat_map(|source| strings(&source["providers"]))
+            .collect();
+        if providers.is_empty() {
+            providers = PROVIDERS.to_vec();
+        }
+        let own = json!({
+            "kind": "own",
+            "providers": providers,
+            "path": choice.path,
+            "format": choice.format,
+            "checksum": choice.checksum,
+            "size-mib": mebibytes(choice.size),
+            "disk-mib": mebibytes(choice.disk),
+        });
+        if let Some(sources) = image["sources"].as_array_mut() {
+            sources.retain(|source| source["kind"] != "disk");
+            sources.insert(0, own);
+        }
+    }
+    Ok(())
+}
+
+fn mebibytes(size: i64) -> u64 {
+    size.unsigned_abs().div_ceil(MIB)
+}
+
+fn from_learner(image: &Value) -> impl Iterator<Item = &Value> {
+    let sources = list(&image["sources"]).iter();
+    sources.filter(|source| source["kind"] == "learner")
+}
+
+/// The only files that the certification admits, if it says so.
+fn admitted(image: &Value) -> Vec<&Value> {
+    from_learner(image)
+        .flat_map(|source| list(&source["admitted"]))
+        .collect()
+}
+
+fn check_admitted(image: &Value, checksum: &str) -> Result<()> {
+    let admitted = admitted(image);
+    if admitted.is_empty() || admitted.iter().any(|file| file["checksum"] == checksum) {
+        return Ok(());
+    }
+    let names: Vec<_> = admitted.iter().map(|file| file["name"].clone()).collect();
+    Err(Error::new(Code::NotAdmitted, checksum).with(json!({ "names": names })))
+}
+
+fn place(certification: &str, image: &str) -> String {
+    format!("image/{certification}/{image}")
+}
+
+impl App {
+    /// The systems of the installed certifications, with the disk of the learner that each one uses.
+    pub fn own_images(&self, language: &str) -> Result<Value> {
+        let mut views = Vec::new();
+        for record in library::records(&self.store)? {
+            if !record.in_library {
+                continue;
+            }
+            // One that cannot be read already says so in the library.
+            let Ok(content) = self.declared_content(&record.key, language) else {
+                continue;
+            };
+            let choices = choices(&self.store, &record.key)?;
+            for (id, image) in content.resolved["images"].as_object().into_iter().flatten() {
+                if !images::can_prepare(image) {
+                    continue;
+                }
+                let source = from_learner(image).next();
+                let has_disk = list(&image["sources"])
+                    .iter()
+                    .any(|source| source["kind"] == "disk");
+                if source.is_none() && !has_disk {
+                    continue;
+                }
+                let own = choices.iter().find(|choice| choice.image == *id);
+                let instructions = source.and_then(|source| source["instructions"].as_str());
+                let names = admitted(image).into_iter().map(|file| file["name"].clone());
+                let mut view = self.operation(&place(&record.key, id), &Inventory::default());
+                for (name, value) in [
+                    ("certification", json!(record.key)),
+                    (
+                        "certification-title",
+                        content.resolved["certification"]["title"].clone(),
+                    ),
+                    ("id", json!(id)),
+                    ("title", image["title"].clone()),
+                    // Without it, there is no lab.
+                    ("needed", json!(!has_disk)),
+                    ("url", json!(source.map(|source| &source["url"]))),
+                    (
+                        "instructions",
+                        json!(instructions.map(|text| markdown::render(text, &record.key))),
+                    ),
+                    ("admitted", names.collect()),
+                    (
+                        "own",
+                        json!(own.map(|own| json!({
+                            "path": own.path,
+                            "size": own.size,
+                            "admitted": check_admitted(image, &own.checksum).is_ok(),
+                        }))),
+                    ),
+                ] {
+                    view[name] = value;
+                }
+                views.push(view);
+            }
+        }
+        Ok(json!(views))
+    }
+
+    /// Uses a file of the learner for an image. What it has inside is looked at before answering, and
+    /// its checksum after that.
+    pub fn choose_image(self: &Arc<Self>, key: &str, id: &str, path: &str) -> Result<()> {
+        exam::refuse_open(&self.store, Some(key))?;
+        let content = self.declared_content(key, "en")?;
+        let image = content.resolved["images"][id].clone();
+        if !images::can_prepare(&image) {
+            return Err(Error::new(Code::NotFound, id));
+        }
+        let path = own_path(path)?;
+        let found = disk::recognise(&path)?;
+        let title = image["title"].as_str().unwrap_or(id).to_string();
+        let (key, id) = (key.to_string(), id.to_string());
+        self.operate("image-choose", place(&key, &id), title, move |app, work| {
+            work.stage("verify");
+            work.log(&path.display().to_string());
+            let (checksum, size) = checksum(&path, work)?;
+            work.log(&checksum);
+            check_admitted(&image, &checksum)?;
+            app.store.lock().execute(
+                "INSERT OR REPLACE INTO own_images
+                 (certification, image, path, format, checksum, size, disk)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    &key,
+                    &id,
+                    &path.to_string_lossy(),
+                    found.format,
+                    &checksum,
+                    size as i64,
+                    found.size as i64,
+                ),
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Goes back to what the certification says. The labs that already exist go on as they are.
+    pub fn leave_image(&self, key: &str, id: &str) -> Result<()> {
+        exam::refuse_open(&self.store, Some(key))?;
+        let sql = "DELETE FROM own_images WHERE certification = ? AND image = ?";
+        self.store.lock().execute(sql, (key, id))?;
+        self.events.changed("labs");
+        Ok(())
+    }
+}
+
+fn checksum(path: &Path, work: &Work) -> Result<(String, u64)> {
+    let mut file = File::open(path)?;
+    let total = file.metadata()?.len();
+    let (mut sum, mut done) = (Sha256::new(), 0);
+    let mut chunk = vec![0; MIB as usize];
+    loop {
+        work.check()?;
+        match file.read(&mut chunk)? {
+            0 => break,
+            read => {
+                sum.update(&chunk[..read]);
+                done += read as u64;
+                work.progress(done, total);
+            }
+        }
+    }
+    Ok((format!("sha256:{}", hexadecimal(&sum.finalize())), done))
+}
+
+/// A path as the learner writes it. Windows copies them between quotes.
+fn own_path(text: &str) -> Result<PathBuf> {
+    let path = PathBuf::from(text.trim().trim_matches('"'));
+    match path.is_absolute() {
+        true => Ok(path),
+        false => Err(Error::new(Code::NotFound, text)),
+    }
+}
+
+/// The folders and the disks of a folder, so that the learner can look for theirs. Without one, it is
+/// that of the downloads.
+pub fn browse(folder: Option<&str>) -> Result<Value> {
+    let folder = match folder {
+        Some("") => {
+            return Ok(json!({ "folder": "", "parent": null, "folders": roots(), "files": [] }));
+        }
+        Some(folder) => own_path(folder)?,
+        None => first_folder(),
+    };
+    let (mut folders, mut files) = (Vec::new(), Vec::new());
+    for entry in fs::read_dir(&folder)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // A link counts as what it leads to.
+        let Ok(about) = fs::metadata(entry.path()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let ending = entry.path().extension().map(|end| end.to_ascii_lowercase());
+        let path = entry.path().display().to_string();
+        if about.is_dir() {
+            folders.push(json!({ "name": name, "path": path }));
+        } else if ENDINGS
+            .iter()
+            .any(|known| ending.as_deref() == Some(known.as_ref()))
+        {
+            files.push(json!({ "name": name, "path": path, "size": about.len() }));
+        }
+    }
+    for list in [&mut folders, &mut files] {
+        list.sort_by_key(|one| one["name"].as_str().unwrap_or_default().to_lowercase());
+    }
+    let parent = folder.parent().map(|parent| parent.display().to_string());
+    // Above a unit of Windows, there are the others.
+    let parent = parent.or(cfg!(windows).then(String::new));
+    Ok(json!({
+        "folder": folder.display().to_string(),
+        "parent": parent,
+        "folders": folders,
+        "files": files,
+    }))
+}
+
+fn first_folder() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let downloads = home.join("Downloads");
+    match downloads.is_dir() {
+        true => downloads,
+        false => home,
+    }
+}
+
+/// The units of Windows, or the only one of the others.
+fn roots() -> Vec<Value> {
+    let roots: Vec<String> = match cfg!(windows) {
+        true => ('A'..='Z').map(|unit| format!("{unit}:\\")).collect(),
+        false => vec!["/".to_string()],
+    };
+    let exist = roots.into_iter().filter(|root| Path::new(root).is_dir());
+    exist
+        .map(|root| json!({ "name": root, "path": root }))
+        .collect()
+}

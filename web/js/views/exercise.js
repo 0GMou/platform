@@ -53,7 +53,7 @@ function asSeen(item, address) {
 async function before(item, start, certification, cost) {
   if (item.problems.length) {
     const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
-    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons)) };
+    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons), item.problems.includes("own-image") && h("a", { class: "button main", href: "/systems" }, t("own.choose"))) };
   }
   const { needs, plan, lab } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);

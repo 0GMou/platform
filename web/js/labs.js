@@ -31,6 +31,7 @@ export const OPERATIONS = [
   "point-add",
   "point-restore",
   "point-remove",
+  "image-choose",
 ];
 
 // What is being done with a lab now. The events replace it while it advances.
@@ -66,7 +67,8 @@ export function lastProblem(view) {
   const space = ["not-enough-memory", "not-enough-disk"].includes(error) && facts;
   const amount = (name) => bytes(facts[name] * MIB);
   const free = error === "free-limit" && facts;
-  const message = [t(`error.${error}`), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const names = error === "not-admitted" && facts.names.join(", ");
+  const message = [t(`error.${error}`), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs));
 }
 

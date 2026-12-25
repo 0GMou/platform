@@ -14,6 +14,7 @@ use super::{Body, Request, Response};
 use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
+use crate::labs::own;
 use crate::{activity, backup, exam, exercise, install, practice, progress};
 
 const COOKIE: &str = "session";
@@ -215,6 +216,12 @@ impl Server {
             ("POST", ["labs", id, "points", point]) => done(app.restore_point(id, point)?),
             ("DELETE", ["labs", id, "points", point]) => done(app.remove_point(id, point)?),
             ("DELETE", ["images", id]) => done(app.remove_image(id)?),
+            ("GET", ["own-images"]) => app.own_images(language)?,
+            ("PUT", ["own-images", key, image]) => {
+                done(app.choose_image(key, image, text(&body()?, "path")?)?)
+            }
+            ("DELETE", ["own-images", key, image]) => done(app.leave_image(key, image)?),
+            ("POST", ["files"]) => own::browse(body()?["folder"].as_str())?,
             ("POST", ["cancel"]) => {
                 app.cancel(text(&body()?, "place")?);
                 done(())

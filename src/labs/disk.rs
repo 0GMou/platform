@@ -112,14 +112,62 @@ pub fn from_qcow2(
     Box::new(disk).finish(source.size)
 }
 
+/// What a file has inside, whatever its name says.
+pub struct Recognised {
+    pub format: &'static str,
+    /// Bytes of the disk, which are more than those of the file when it grows.
+    pub size: u64,
+}
+
+/// Fails if a file is not a whole disk that a machine can start.
+pub fn recognise(path: &Path) -> Result<Recognised> {
+    /// Where the discs say what they are.
+    const DISC: usize = 32769;
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut start = [0; DISC + 5];
+    fill(&mut file, &mut start)?;
+    let mut end = [0; 8];
+    file.seek(SeekFrom::Start(length.saturating_sub(SECTOR as u64)))?;
+    fill(&mut file, &mut end)?;
+
+    let packed: [&[u8]; 6] = [
+        b"\x1f\x8b",
+        b"\xfd7zXZ",
+        b"PK\x03\x04",
+        b"7z\xbc\xaf",
+        b"\x28\xb5\x2f\xfd",
+        b"BZh",
+    ];
+    if start.ends_with(b"CD001") {
+        return Err(Error::new(Code::InstallerImage, path.display()));
+    }
+    if packed.iter().any(|mark| start.starts_with(mark)) {
+        return Err(Error::new(Code::PackedImage, path.display()));
+    }
+    let (format, size) = if start.starts_with(b"QFI\xfb") {
+        ("qcow2", Qcow2::open(path)?.size)
+    } else if start.starts_with(b"vhdxfile") {
+        ("vhdx", check_vhd(path, true)?)
+    } else if start.starts_with(b"conectix") || end == *b"conectix" {
+        ("vhd", check_vhd(path, false)?)
+    } else if start[510..512] == [0x55, 0xaa] {
+        // Without format, it begins with the table of its parts.
+        ("raw", length)
+    } else {
+        return Err(Error::new(Code::NotADisk, path.display()));
+    };
+    Ok(Recognised { format, size })
+}
+
 /// Fails if a disk of QEMU is not whole by itself.
 pub fn check_qcow2(disk: &Path) -> Result<()> {
     Qcow2::open(disk).map(drop)
 }
 
 /// Fails if a disk of Hyper-V is not whole by itself. Opening one that depends on another is enough for
-/// the system to look for the other one, wherever it says that it is.
-pub fn check_vhd(disk: &Path, is_new: bool) -> Result<()> {
+/// the system to look for the other one, wherever it says that it is. Gives the bytes of the disk.
+pub fn check_vhd(disk: &Path, is_new: bool) -> Result<u64> {
     let mut file = File::open(disk)?;
     let mut start = [0; SECTOR];
     fill(&mut file, &mut start)?;
@@ -133,7 +181,7 @@ pub fn check_vhd(disk: &Path, is_new: bool) -> Result<()> {
     }
 }
 
-fn check_old_vhd(file: &mut File, start: &[u8; SECTOR]) -> Result<()> {
+fn check_old_vhd(file: &mut File, start: &[u8; SECTOR]) -> Result<u64> {
     let size = file.seek(SeekFrom::End(0))?;
     let mut end = [0; SECTOR];
     file.seek(SeekFrom::Start(size.saturating_sub(SECTOR as u64)))?;
@@ -143,12 +191,13 @@ fn check_old_vhd(file: &mut File, start: &[u8; SECTOR]) -> Result<()> {
     let mut known = known
         .filter(|part| part.starts_with(b"conectix"))
         .peekable();
-    if known.peek().is_none() {
+    let Some(first) = known.peek() else {
         return Err(invalid("not a VHD disk"));
-    }
+    };
+    let size = u64::from_be_bytes(first[48..56].try_into().unwrap());
     // Fixed or growing.
     match known.all(|part| matches!(part[60..64], [0, 0, 0, 2 | 3])) {
-        true => Ok(()),
+        true => Ok(size),
         false => Err(invalid(DEPENDS)),
     }
 }
@@ -158,10 +207,11 @@ const KIB: u64 = 1024;
 /// Names of the parts of a VHDX disk, as they are written in it.
 const METADATA: [u8; 16] = *b"\x06\xa2\x7c\x8b\x90\x47\x9a\x4b\xb8\xfe\x57\x5f\x05\x0f\x88\x6e";
 const PARAMETERS: [u8; 16] = *b"\x37\x67\xa1\xca\x36\xfa\x43\x4d\xb3\xb6\x33\xf0\xaa\x44\xe7\x6b";
+const SIZE: [u8; 16] = *b"\x24\x42\xa5\x2f\x1b\xcd\x76\x48\xb2\x11\x5d\xbe\xd8\x3b\xf4\xb8";
 const PARENT: [u8; 16] = *b"\x2d\x5f\xd3\xa8\x0b\xb3\x4d\x45\xab\xf7\xd3\xd8\x48\x34\xab\x0c";
 
 /// Every copy of each part has to be right, so it does not matter which one the system uses.
-fn check_new_vhd(file: &mut File) -> Result<()> {
+fn check_new_vhd(file: &mut File) -> Result<u64> {
     let mut read = |at: u64, size: u64| -> Result<Vec<u8>> {
         let mut content = vec![0; size as usize];
         file.seek(SeekFrom::Start(at))?;
@@ -190,7 +240,7 @@ fn check_new_vhd(file: &mut File) -> Result<()> {
         None => return Err(invalid("not a VHDX disk")),
     }
 
-    let mut is_described = false;
+    let (mut is_described, mut size) = (false, None);
     for at in [192 * KIB, 256 * KIB] {
         let regions = read(at, 64 * KIB)?;
         for region in regions[16..].as_chunks::<32>().0 {
@@ -203,21 +253,22 @@ fn check_new_vhd(file: &mut File) -> Result<()> {
                 if item[..16] == PARENT {
                     return Err(invalid(DEPENDS));
                 }
+                let place = place.saturating_add(small(&item[16..]).into());
+                if item[..16] == SIZE {
+                    size = Some(large(&read(place, 8)?));
+                }
                 if item[..16] != PARAMETERS {
                     continue;
                 }
                 is_described = true;
-                let place = place.saturating_add(small(&item[16..]).into());
                 if small(&read(place, 8)?[4..]) & 2 != 0 {
                     return Err(invalid(DEPENDS));
                 }
             }
         }
     }
-    match is_described {
-        true => Ok(()),
-        false => Err(invalid("not a VHDX disk")),
-    }
+    let size = size.filter(|_| is_described);
+    size.ok_or_else(|| invalid("not a VHDX disk"))
 }
 
 /// The sum that protects the parts of a VHDX disk: CRC-32C.
@@ -650,6 +701,9 @@ mod tests {
         put(MIB + 48, &(64 * KIB as u32).to_le_bytes());
         put(MIB + 64, &item);
         put(MIB + 64 * KIB + 4, &flags.to_le_bytes());
+        put(MIB + 96, &SIZE);
+        put(MIB + 112, &(64 * KIB as u32 + 8).to_le_bytes());
+        put(MIB + 64 * KIB + 8, &(3 * MIB).to_le_bytes());
         disk
     }
 
@@ -662,7 +716,7 @@ mod tests {
             std::fs::write(&path, content).unwrap();
             check_vhd(&path, true).map_err(|error| error.detail)
         };
-        assert_eq!(check(vhdx(1, [0; 16], 0)), Ok(()));
+        assert_eq!(check(vhdx(1, [0; 16], 0)), Ok(3 * MIB));
         assert_eq!(check(vhdx(2, [0; 16], 0)), Err(DEPENDS.into()));
         assert_eq!(check(vhdx(0, PARENT, 0)), Err(DEPENDS.into()));
         assert!(check(vhdx(0, [0; 16], 1)).unwrap_err().contains("closed"));
@@ -675,7 +729,37 @@ mod tests {
             .args([path.to_str().unwrap(), "64M"])
             .status();
         if tool.is_ok_and(|status| status.success()) {
-            check_vhd(&path, true).unwrap();
+            assert_eq!(check_vhd(&path, true).unwrap(), 64 * MIB);
+        }
+    }
+
+    #[test]
+    fn a_file_is_recognised_by_what_it_has_inside() {
+        let folder = Folder::new();
+        let path = folder.0.join("disk.qcow2");
+        let recognise = |content: &[u8]| {
+            std::fs::write(&path, content).unwrap();
+            let found = super::recognise(&path);
+            found
+                .map(|found| (found.format, found.size))
+                .map_err(|error| error.code)
+        };
+        let mut raw = vec![0; 3 * MIB as usize];
+        assert_eq!(recognise(&raw), Err(Code::NotADisk));
+        raw[510..512].copy_from_slice(&[0x55, 0xaa]);
+        assert_eq!(recognise(&raw), Ok(("raw", 3 * MIB)));
+        // An installer can also be started from a disk, so it has the same mark.
+        raw[32769..32774].copy_from_slice(b"CD001");
+        assert_eq!(recognise(&raw), Err(Code::InstallerImage));
+        assert_eq!(recognise(&vhdx(0, [0; 16], 0)), Ok(("vhdx", 3 * MIB)));
+        assert_eq!(recognise(b"\xfd7zXZ\0 and more"), Err(Code::PackedImage));
+        assert_eq!(recognise(b""), Err(Code::NotADisk));
+
+        raw[32769..32774].fill(0);
+        for (format, name) in [(Format::Vhd, "vhd"), (Format::Qcow2, "qcow2")] {
+            from_raw(&mut &raw[..], &path, format, || Ok(())).unwrap();
+            let content = std::fs::read(&path).unwrap();
+            assert_eq!(recognise(&content), Ok((name, 3 * MIB)));
         }
     }
 

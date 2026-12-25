@@ -8,7 +8,7 @@ use platform::labs::STAGES;
 use platform::labs::support::REASONS;
 
 /// Operations of the record, as they are written in the code.
-const ACTIVITIES: [&str; 28] = [
+const ACTIVITIES: [&str; 29] = [
     "erase",
     "exam-discard",
     "exam-grade",
@@ -19,6 +19,7 @@ const ACTIVITIES: [&str; 28] = [
     "exam-task",
     "exercise",
     "grade",
+    "image-choose",
     "install",
     "lab-delete",
     "lab-forget",

@@ -17,7 +17,7 @@ use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
-use crate::labs::lab;
+use crate::labs::{lab, own};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{Paths, now};
 use crate::store::Store;
@@ -401,7 +401,15 @@ impl App {
 
     // Library.
 
+    /// A certification with the disks that the learner has chosen for it.
     pub fn content(&self, key: &str, language: &str) -> Result<Content> {
+        let mut content = self.declared_content(key, language)?;
+        own::put_in(&self.store, key, &mut content.resolved)?;
+        Ok(content)
+    }
+
+    /// The same as it was published.
+    pub(crate) fn declared_content(&self, key: &str, language: &str) -> Result<Content> {
         self.library.open(&self.store, &self.paths, key, language)
     }
 

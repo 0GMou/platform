@@ -9,10 +9,11 @@ use super::{images, lab};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 8] = [
+pub const REASONS: [&str; 9] = [
     "environment",
     "cloud",
     "image",
+    "own-image",
     "processor",
     "size",
     "checks",
@@ -63,14 +64,19 @@ pub fn problems_in(
         "cloud",
         lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
     );
+    let prepares =
+        |image: &Value| images::can_prepare(image) || (is_container && image["os"] == "linux");
+    let lacks_own = |image: &Value| {
+        images::source_for(image, provider).is_none()
+            && images::is_for_learner(image, provider.name())
+    };
     add(
         "image",
         machines.iter().map(image).any(|image| {
-            image["os"] != "linux"
-                || (image["initialization"] != "cloud-init" && !is_container)
-                || images::source_for(image, provider).is_none()
+            !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
         }),
     );
+    add("own-image", machines.iter().map(image).any(lacks_own));
     let can_run = |image: &Value| {
         let source = images::source_for(image, provider).unwrap_or(&Value::Null);
         images::architecture(image, source) == provider.architecture()

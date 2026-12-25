@@ -8,13 +8,16 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, thread};
 
-use common::machines::{Bench, Fake, Inside, SERVER, bench, bench_with, reopen, reopen_with};
+use common::machines::{
+    Bench, Fake, IMAGE, Inside, SERVER, bench, bench_with, reopen, reopen_with,
+};
 use common::wait;
 use platform::activity;
 use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::labs::provider::{Power, Provider};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[test]
 fn an_exercise_is_made_solved_graded_and_deleted() {
@@ -580,4 +583,115 @@ fn a_point_that_was_interrupted_is_forgotten() {
             .contains_key("halfway")
     );
     assert_eq!(bench.app.lab(&bench.lab()).unwrap().points.len(), 2);
+}
+
+/// A disk without format, with the mark of one that can be started.
+fn small_disk(seal: u8) -> Vec<u8> {
+    let mut disk = vec![0; 3 * 1024 * 1024];
+    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+    disk[0] = seal;
+    disk
+}
+
+#[test]
+fn a_disk_of_the_learner_takes_the_place_of_the_download() {
+    let bench = bench("own-image");
+    let (app, key) = (&bench.app, &bench.key);
+    let own = || {
+        wait(app);
+        let all = app.own_images("es").unwrap();
+        let mut all = all.as_array().unwrap().clone().into_iter();
+        all.find(|image| image["certification"] == **key).unwrap()
+    };
+    let before = own();
+    assert_eq!(
+        (&before["id"], &before["needed"]),
+        (&json!("debian"), &json!(false))
+    );
+    assert!(before["own"].is_null());
+
+    let path = bench.folder.join("mine.raw");
+    let choose = || app.choose_image(key, "debian", path.to_str().unwrap());
+    assert_eq!(choose().unwrap_err().code, Code::Files);
+    let mut installer = small_disk(0);
+    installer[32769..32774].copy_from_slice(b"CD001");
+    fs::write(&path, installer).unwrap();
+    assert_eq!(choose().unwrap_err().code, Code::InstallerImage);
+    assert_eq!(
+        app.choose_image(key, "debian", "mine.raw")
+            .unwrap_err()
+            .code,
+        Code::NotFound
+    );
+
+    fs::write(&path, small_disk(1)).unwrap();
+    choose().unwrap();
+    assert_eq!(own()["own"]["path"], path.to_str().unwrap());
+    assert_eq!(bench.exercise("create-user")["needs"]["download-mib"], 0);
+    // It is checked again when it is used.
+    fs::write(&path, small_disk(2)).unwrap();
+    bench.ask("create-user", None);
+    let failed = bench.exercise("create-user");
+    assert_eq!(failed["problem"]["error"], "changed-image");
+    choose().unwrap();
+    assert!(own()["problem"].is_null());
+    bench.open("create-user");
+    let titles = || {
+        let images = app.labs().unwrap()["images"].clone();
+        let used = images.as_array().unwrap().iter();
+        used.filter(|image| image["used"] == true)
+            .map(|image| image["title"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(), ["mine.raw"]);
+
+    // The lab that exists goes on with it, and it is not needed anymore.
+    app.leave_image(key, "debian").unwrap();
+    assert!(own()["own"].is_null());
+    fs::remove_file(&path).unwrap();
+    assert_eq!(titles(), ["mine.raw"]);
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn only_the_files_that_the_certification_admits_are_used() {
+    let admitted = platform::paths::hexadecimal(&Sha256::digest(small_disk(1)));
+    let source = format!(
+        "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
+         url = \"https://example.com/\"\nformat = \"qcow2\"\ninstructions = \"Sign in.\"\n\
+         admitted = [{{ name = \"official-1.raw\", checksum = \"sha256:{admitted}\" }}]\n\n[[sources]]"
+    );
+    let changes = [
+        (IMAGE, "[[sources]]", source.as_str()),
+        (IMAGE, "\"hyper-v\", \"kvm\"", "\"kvm\""),
+    ];
+    let bench = bench_with("admitted-image", "single-server", &changes);
+    let (app, key) = (&bench.app, &bench.key);
+    assert_eq!(
+        bench.exercise("create-user")["problems"],
+        json!(["own-image"])
+    );
+
+    let path = bench.folder.join("mine.raw");
+    let choose = |seal| {
+        fs::write(&path, small_disk(seal)).unwrap();
+        app.choose_image(key, "debian", path.to_str().unwrap())
+            .unwrap();
+        wait(app);
+        let all = app.own_images("es").unwrap();
+        let mut all = all.as_array().unwrap().clone().into_iter();
+        all.find(|image| image["certification"] == **key).unwrap()
+    };
+    let refused = choose(2);
+    assert_eq!(refused["problem"]["error"], "not-admitted");
+    assert_eq!(
+        refused["problem"]["facts"]["names"],
+        json!(["official-1.raw"])
+    );
+    assert!(refused["own"].is_null());
+    let accepted = choose(1);
+    assert!(accepted["problem"].is_null());
+    assert_eq!(accepted["own"]["admitted"], true);
+    bench.open("create-user");
 }

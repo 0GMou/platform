@@ -1154,6 +1154,8 @@ impl App {
         let sources: BTreeMap<_, _> = sources.collect();
         sources
             .into_values()
+            // One of the learner is already here.
+            .filter(|(source, _)| source["kind"] != "own")
             .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none())
             .filter_map(|(source, _)| source["size-mib"].as_u64())
             .sum()
