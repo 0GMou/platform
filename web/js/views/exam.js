@@ -8,6 +8,7 @@ import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag,
 import { breaches, limits, objectives, paper, recorded, repeating, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
+import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, statement } from "../questions.js";
 import { attempt as run, confirm, fold, quietly } from "../ui.js";
@@ -425,16 +426,17 @@ function done(attempt) {
       await post(address(attempt), { attempt: attempt.id });
       await go(`/${address(attempt)}`);
     });
-  const { items = [], blocks = [], sections = [] } = result;
+  const { items = [], blocks = [], sections = [], syllabus = [] } = result;
   const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
   const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1), minimum: percent(minimum, 1) }), share, 1);
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
   const corrections = [...works(attempt), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
+  const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
   return {
     notice: result.breaches.length > 0 && breaches(result.breaches),
-    content: isLong ? h("div", { class: "stack long" }, corrections) : [corrections, byMinimum, byParts, asked],
+    content: isLong ? h("div", { class: "stack long" }, corrections) : [corrections, byMinimum, byParts, byPoints, asked],
     side: [
       card(
         { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
@@ -442,7 +444,7 @@ function done(attempt) {
         h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       ),
       repeating(t("exam.repeat.help"), again),
-      isLong && [byMinimum, byParts],
+      isLong && [byMinimum, byParts, byPoints],
     ],
   };
 }

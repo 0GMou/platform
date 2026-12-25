@@ -23,10 +23,12 @@ pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<
                 .collect();
             let values = variables::generate(&groups, random)?;
             let set = questions::prepare(set, &values, random);
+            let set_covers = &set["covers"];
             let questions = list(&set["questions"]).iter().map(|question| {
                 json!({
                     "kind": "question",
                     "block": set["block"],
+                    "covers": covers(&[set_covers, &question["covers"]]),
                     "introduction": set["introduction"],
                     "question": question,
                 })
@@ -43,6 +45,7 @@ pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<
             units.push(vec![json!({
                 "kind": "exercise",
                 "block": exercise["block"],
+                "covers": exercise["covers"],
                 "id": id,
                 "exercise": exercise,
             })]);
@@ -57,6 +60,12 @@ pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<
         chosen.append(&mut items);
     }
     Ok(chosen)
+}
+
+/// Points of the syllabus of a question: its own and those of its set.
+fn covers(lists: &[&Value]) -> BTreeSet<String> {
+    let points = lists.iter().flat_map(|list| strings(list));
+    points.map(str::to_string).collect()
 }
 
 /// As many as `count` says, at random, or all of them without it. Only the mixed ones change their order.

@@ -1,7 +1,7 @@
 //! The score of a mock exam, as the standard says.
 
 use serde_json::{Value, json};
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 /// What an item gives and the most that it could give. Those that do not count have a maximum of 0.
 pub type Points = (f64, f64);
@@ -14,6 +14,8 @@ pub struct Score {
     pub sections: Vec<(usize, f64, f64)>,
     /// Share of the points in each block of the certification, from 0 to 1, by its id.
     pub blocks: Vec<(String, f64)>,
+    /// The same in each point of its syllabus.
+    pub syllabus: Vec<(String, f64)>,
 }
 
 /// `points` are those of each item of the attempt. `failed` takes everything away.
@@ -55,22 +57,35 @@ pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
         })
         .collect();
     let reaches = |(_, share, minimum): &(usize, f64, f64)| *share >= minimum - 1e-9;
-    let blocks = list(&content["blocks"]).iter().filter_map(|block| {
-        let share = share(&|item| item["block"] == block["id"])?;
-        Some((block["id"].as_str()?.to_string(), share))
-    });
+    // Share of the items that belong to each one of a list.
+    let each = |name: &str, belongs: &dyn Fn(&Value, &str) -> bool| {
+        let all = list(&content[name]).iter();
+        let shares = all.filter_map(|one| {
+            let id = one["id"].as_str()?;
+            Some((id.to_string(), share(&|item| belongs(item, id))?))
+        });
+        shares.collect()
+    };
     Score {
         score,
         // The sums of fractions are not exact.
         passed: score >= pass("score") - (maximum - minimum) * 1e-9 && sections.iter().all(reaches),
         sections,
-        blocks: blocks.collect(),
+        blocks: each("blocks", &|item, id| item["block"] == id),
+        syllabus: each("syllabus", &|item, id| {
+            strings(&item["covers"]).any(|point| point == id)
+        }),
     }
 }
 
 impl Score {
     pub fn view(&self) -> Value {
-        let blocks = self.blocks.iter();
+        let named = |shares: &[(String, f64)]| -> Value {
+            let shares = shares.iter();
+            shares
+                .map(|(id, share)| json!({ "id": id, "share": share }))
+                .collect()
+        };
         let sections = self.sections.iter().map(|(position, share, minimum)| {
             json!({ "section": position, "share": share, "minimum": minimum })
         });
@@ -78,7 +93,8 @@ impl Score {
             "score": self.score,
             "passed": self.passed,
             "sections": sections.collect::<Vec<_>>(),
-            "blocks": blocks.map(|(id, share)| json!({ "id": id, "share": share })).collect::<Vec<_>>(),
+            "blocks": named(&self.blocks),
+            "syllabus": named(&self.syllabus),
         })
     }
 }
@@ -132,6 +148,17 @@ mod tests {
         let failed = of(0.8);
         assert!(!failed.passed && failed.score > 700.0);
         assert_eq!(failed.sections, [(0, 0.4, 0.5)]);
+    }
+
+    #[test]
+    fn an_item_counts_in_every_point_that_it_covers() {
+        let mut content = content([None, None]);
+        content["syllabus"] = json!([{ "id": "x" }, { "id": "y" }, { "id": "without" }]);
+        content["items"][0]["covers"] = json!(["x", "y"]);
+        content["items"][1]["covers"] = json!(["y"]);
+        let found = score(&content, &[(1.0, 1.0), (0.0, 1.0), (1.0, 1.0)], false);
+        let expected = [("x".to_string(), 1.0), ("y".to_string(), 0.5)];
+        assert_eq!(found.syllabus, expected);
     }
 
     #[test]

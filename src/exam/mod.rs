@@ -201,6 +201,7 @@ pub fn start(
             let mut own = exam.clone();
             own["items"] = json!(choice::items(resolved, exam, &mut Random::new(seed))?);
             own["blocks"] = resolved["certification"]["blocks"].clone();
+            own["syllabus"] = resolved["certification"]["syllabus"].clone();
             // The certification can change before the attempt ends.
             for material in own["allowed-material"].as_array_mut().into_iter().flatten() {
                 if let Some(document) = material["document"].as_str() {
@@ -720,7 +721,7 @@ impl Attempt {
                     "reboot": crate::exercise::restarts(exercise) || self.content["reboot"] == true,
                     "grading": exercise["grading"],
                     "tool-limits": exercise["tool-limits"],
-                    "objectives": objectives_view(exercise, &Value::Null),
+                    "objectives": objectives_view(exercise, &Value::Null, &self.certification),
                 })
             }
         };
@@ -749,6 +750,13 @@ impl Attempt {
                 json!({ "title": block.map(|block| &block["title"]), "share": own["share"] })
             });
             view["blocks"] = named.collect();
+            let points = list(&self.content["syllabus"]);
+            let named = list(&score["syllabus"]).iter().map(|own| {
+                let point = points.iter().find(|point| point["id"] == own["id"]);
+                let of = |name: &str| point.map(|point| &point[name]);
+                json!({ "number": of("number"), "title": of("title"), "share": own["share"] })
+            });
+            view["syllabus"] = named.collect();
             let sections = list(&score["sections"]).iter().map(|own| {
                 let position = own["section"].as_u64().unwrap_or(0) as usize;
                 let title = &self.sections()[position]["title"];
@@ -777,7 +785,7 @@ impl Attempt {
         }
         let exercise = &item["exercise"];
         if let Some(graded) = self.state.results.get(&position) {
-            view["objectives"] = objectives_view(exercise, &graded.result);
+            view["objectives"] = objectives_view(exercise, &graded.result, &self.certification);
             view["breaches"] = graded.result["breaches"].clone();
             view["blank"] = json!(graded.result["blank"] == true);
         }

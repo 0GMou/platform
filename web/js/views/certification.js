@@ -4,7 +4,7 @@ import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { bar, button, card, facts, h, icon, line, lines, table, tag } from "../dom.js";
 import { language, languageName, t } from "../i18n.js";
-import { byBlock, overview, progress, sum } from "../modules/blocks.js";
+import { byBlock, overview, progress, sum, syllabus } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
 import { hero, stepsOf } from "../next.js";
 import { attempt, confirm } from "../ui.js";
@@ -51,6 +51,7 @@ async function summary(item, modules, steps) {
       // With only one, it would say the same as all of it.
       counted.length > 1 && card({ title: t("module.content"), image: "summary", flush: true, size: "grows" }, lines(counted.map((module) => part(item, module)), "parts")),
       lastAttempts(await attemptsOf(item.key), "grows"),
+      syllabus(item),
     ],
   };
 }
@@ -82,6 +83,7 @@ function about(item, modules) {
     [t("install.license"), item.license],
     item.authors.length && [t("about.authors"), item.authors.join(", ")],
     item.sources.length && [t("about.sources"), item.sources.map(source)],
+    item.report && [t("about.report"), h("a", { href: item.report, target: "_blank", rel: "noopener noreferrer" }, item.report)],
   ];
   return {
     content: [

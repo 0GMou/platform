@@ -78,6 +78,7 @@ export function objectives(attempt, more) {
         { class: "grow" },
         h("p", {}, objective.title),
         result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
+        objective.advice && fold(`advice ${attempt.id} ${position}`, {}, t("exercise.advice"), rich(objective.advice)),
       ),
       result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
       supported ? h("span", { class: "small soft" }, t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
