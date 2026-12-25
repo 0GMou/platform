@@ -712,6 +712,7 @@
   "error.cloud-limit": "Tu cuenta no admite más máquinas o direcciones en esta región. Pide en ella que suban el límite o borra otras.",
   "error.cloud-busy": "Oracle no tiene ahora máquinas Arm libres en tu región. Prueba más tarde.",
   "error.free-limit": "No cabe en lo que tu cuenta tiene gratis, y no se ha creado nada que se pague.",
+  "error.no-quota": "En tu cuenta faltan las cuotas con las que Oracle rechaza lo que se paga, y no se ha creado nada. En «Servidores y nube», pega otra vez el script de Oracle Cloud y conecta la cuenta con su nueva línea.",
   "error.old-answer": "Esa línea es de un script anterior. Copia el script de nuevo, pégalo en Cloud Shell y usa la línea que muestre.",
   "error.no-cloud-access": "La nube no acepta la clave.",
   "error.no-cloud-permission": "A la clave le falta un permiso en tu cuenta. Copia de nuevo los permisos o el script en «Servidores y nube».",

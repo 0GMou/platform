@@ -657,8 +657,10 @@ impl Oracle {
         Ok(cloud)
     }
 
-    /// Fails if something else does not fit in what is free, with everything that the account has now.
+    /// Fails if something else does not fit in what is free, with everything that the account has now, or
+    /// if Oracle would not refuse it.
     fn claim(&self, cloud: &Cloud, asked: Amount) -> Result<()> {
+        free::check_quotas(cloud)?;
         let patience = match cloud.oci.is_simulated() {
             true => Duration::from_secs(10),
             false => COUNT_LIMIT,

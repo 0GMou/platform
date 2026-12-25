@@ -79,12 +79,10 @@ pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
     }
     let cloud = enter(&settings, &secret)?;
     let start = Instant::now();
+    let recent = [Code::NoCloudAccess, Code::NoCloudPermission, Code::NoQuota];
     loop {
         match try_cloud(&cloud) {
-            Err(error)
-                if [Code::NoCloudAccess, Code::NoCloudPermission].contains(&error.code)
-                    && start.elapsed() < PATIENCE =>
-            {
+            Err(error) if recent.contains(&error.code) && start.elapsed() < PATIENCE => {
                 thread::sleep(PAUSE);
             }
             result => {
@@ -101,6 +99,7 @@ pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
 /// Everything that the labs will need to look at.
 fn try_cloud(cloud: &Cloud) -> Result<()> {
     check(cloud)?;
+    free::check_quotas(cloud)?;
     free::everything(cloud).map(drop)
 }
 
