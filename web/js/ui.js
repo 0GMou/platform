@@ -21,7 +21,7 @@ export function confirm(title, text, action, work, tone = "main") {
     close();
     attempt(work);
   };
-  dialog(title, h("p", {}, text), (close) => [
+  dialog(title, text instanceof Node ? text : h("p", {}, text), (close) => [
     button(t("cancel"), close),
     button(action, accept(close), tone),
   ]);

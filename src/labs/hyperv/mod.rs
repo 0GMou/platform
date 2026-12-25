@@ -15,7 +15,7 @@ use std::{env, thread};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::provider::{Capacity, Inventory, NewMachine, Provider, Stream};
+use super::provider::{Capacity, Channel, Inventory, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
@@ -152,7 +152,12 @@ impl Provider for HyperV {
         self.read("capacity", json!({ "folder": folder }))
     }
 
-    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf> {
+    fn import(
+        &self,
+        disk: &Path,
+        target: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         let target = target.with_extension("vhdx");
         let order = json!({ "disk": disk, "target": target });
         let imported = self.ask("import", order, PATIENCE_WITH_IMAGES);
@@ -272,8 +277,8 @@ impl Provider for HyperV {
         Ok(Box::new(stream))
     }
 
-    fn channel_module(&self) -> Option<&'static str> {
-        Some("hv_sock")
+    fn channel(&self) -> Channel {
+        Channel::Direct(Some("hv_sock"))
     }
 
     fn drops_links(&self) -> bool {

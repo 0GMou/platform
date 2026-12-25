@@ -3,6 +3,7 @@
 import { patch, post } from "./api.js";
 import { go, state } from "./app.js";
 import { clock } from "./clock.js";
+import { isPaid, rate } from "./costs.js";
 import { h, icon, redraw, tool } from "./dom.js";
 import { t } from "./i18n.js";
 import { modulesOf } from "./modules/index.js";
@@ -12,7 +13,7 @@ import { confirm, quietly } from "./ui.js";
 const GROUPS = [
   [null, [["home", "/"]]],
   ["learning", [["library", "/certifications"], ["progress", "/progress"]]],
-  ["infrastructure", [["labs", "/labs"], ["systems", "/systems"], ["activity", "/activity"]]],
+  ["infrastructure", [["labs", "/labs"], ["connections", "/connections"], ["systems", "/systems"], ["activity", "/activity"]]],
   ["administration", [["catalog", "/catalog"], ["settings", "/settings"]]],
 ];
 
@@ -108,14 +109,20 @@ function closeApplication() {
   const { exam } = known;
   // Its time does not stop.
   const goesOn = exam?.phase === "running" && !exam.pausable;
-  confirm(t("close"), t(goesOn ? "close.question.exam" : "close.question"), t("close"), () => post("close"));
+  const text = t(goesOn ? "close.question.exam" : "close.question");
+  // The machines are turned off, and what is left goes on being paid.
+  const paid = known.labs.some(isPaid) && h("strong", {}, " ", t("close.question.paid"));
+  confirm(t("close"), [text, paid].filter(Boolean), t("close"), () => post("close"));
 }
 
 const running = () => known.tasks.filter((task) => task.state === "running");
 
 function happening() {
   const count = running().length;
-  const labs = known.labs.filter((lab) => lab.machines.some((machine) => machine.power === "on"));
+  // What is paid is always seen, also when it is off.
+  const labs = known.labs.filter((lab) => isPaid(lab) || lab.machines.some((machine) => machine.power === "on"));
+  const cost = rate(labs);
+  const priced = (text) => [text, cost].filter(Boolean).join(" · ");
   const chip = (href, image, text, kind = "") => h("a", { class: `tag chip ${kind}`, href, title: text.textContent ?? text }, icon(image), h("span", {}, text));
   const { exam } = known;
   const isOwn = location.pathname === `/attempts/${exam?.id}`;
@@ -123,8 +130,8 @@ function happening() {
     // Its own screen shows the time at its side, if it has room for it.
     exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : exam.title, isOwn && "own"),
     count > 0 && chip("/activity", "running", t("menu.running", { count })),
-    labs.length === 1 && chip(`/labs/${labs[0].id}`, "labs", labs[0].title),
-    labs.length > 1 && chip("/labs", "labs", t("menu.labs-on", { count: labs.length })),
+    labs.length === 1 && chip(`/labs/${labs[0].id}`, "labs", priced(labs[0].title ?? t("lost.lab"))),
+    labs.length > 1 && chip("/labs", "labs", priced(t(labs.some(isPaid) ? "menu.labs-paid" : "menu.labs-on", { count: labs.length }))),
   ];
 }
 

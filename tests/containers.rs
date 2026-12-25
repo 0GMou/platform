@@ -91,7 +91,9 @@ impl Bench {
     }
 
     fn open(&self, id: &str) -> Value {
-        self.app.open_exercise(&self.key, id, "es", None).unwrap();
+        self.app
+            .open_exercise(&self.key, id, "es", None, false)
+            .unwrap();
         self.exercise(id)
     }
 
@@ -223,7 +225,7 @@ fn a_container_from_beginning_to_end() {
     for wait in [100, 400, 900] {
         let opened = bench
             .app
-            .open_exercise(&bench.key, "write-note", "es", None);
+            .open_exercise(&bench.key, "write-note", "es", None, false);
         opened.unwrap();
         thread::sleep(Duration::from_millis(wait));
         let lab = bench.app.labs().unwrap()["labs"][0].clone();
@@ -392,7 +394,9 @@ fn a_container_only_gets_the_internet() {
     let user = Command::new("id").arg("-u").output();
     let is_administrator = user.is_ok_and(|user| user.stdout == b"0\n");
     if bench.engine == "docker" || is_administrator {
-        let opened = bench.app.open_exercise(&bench.key, "look", "es", None);
+        let opened = bench
+            .app
+            .open_exercise(&bench.key, "look", "es", None, false);
         let code = opened.map_or_else(
             |error| error.code.name().to_string(),
             |()| {

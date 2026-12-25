@@ -22,7 +22,7 @@ pub fn create(folder: &Path) -> Result<Keys> {
 }
 
 fn make(file: &Path) -> Result<String> {
-    let mut command = Command::new(program());
+    let mut command = Command::new(program("ssh-keygen"));
     command
         .args(["-q", "-t", "ed25519", "-N", "", "-C", "lab", "-f"])
         .arg(file)
@@ -41,13 +41,18 @@ fn make(file: &Path) -> Result<String> {
     Ok(public.trim().to_string())
 }
 
-fn program() -> PathBuf {
+/// The client with which a machine is entered.
+pub fn client() -> PathBuf {
+    program("ssh")
+}
+
+fn program(name: &str) -> PathBuf {
     #[cfg(windows)]
     {
-        let own = super::hyperv::system_program(r"OpenSSH\ssh-keygen.exe");
+        let own = super::hyperv::system_program(&format!(r"OpenSSH\{name}.exe"));
         if own.is_file() {
             return own;
         }
     }
-    "ssh-keygen".into()
+    name.into()
 }

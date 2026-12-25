@@ -58,13 +58,30 @@ fn from_tar<T>(source: impl Read, read: impl FnOnce(&mut dyn Read) -> Result<T>)
     Err(invalid("empty archive"))
 }
 
+/// A kind of disk that an environment can import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Vhd,
+    Qcow2,
+}
+
+/// A disk that is being written, from its beginning to its end.
+trait Growing {
+    fn write(&mut self, index: u64, block: &[u8]) -> Result<()>;
+    fn finish(self: Box<Self>, size: u64) -> Result<()>;
+}
+
 /// Copies a disk without format, whose size is only known at its end.
 pub fn from_raw(
     source: &mut dyn Read,
     target: &Path,
+    format: Format,
     mut check: impl FnMut() -> Result<()>,
 ) -> Result<()> {
-    let mut disk = Vhd::create(target)?;
+    let mut disk: Box<dyn Growing> = match format {
+        Format::Vhd => Box::new(Vhd::create(target)?),
+        Format::Qcow2 => Box::new(NewQcow2::create(target)?),
+    };
     let mut block = vec![0; BLOCK];
     let mut size = 0;
     loop {
@@ -92,7 +109,12 @@ pub fn from_qcow2(
         source.read(index * BLOCK as u64, &mut block)?;
         disk.write(index, &block)?;
     }
-    disk.finish(source.size)
+    Box::new(disk).finish(source.size)
+}
+
+/// Fails if a disk of QEMU is not whole by itself.
+pub fn check_qcow2(disk: &Path) -> Result<()> {
+    Qcow2::open(disk).map(drop)
 }
 
 /// Reads until the block is full or the source ends.
@@ -136,7 +158,9 @@ impl Vhd {
             end,
         })
     }
+}
 
+impl Growing for Vhd {
     fn write(&mut self, index: u64, block: &[u8]) -> Result<()> {
         let index = index as usize;
         if (index as u64 + 1) * BLOCK as u64 > SIZE_LIMIT {
@@ -155,7 +179,7 @@ impl Vhd {
         Ok(())
     }
 
-    fn finish(mut self, size: u64) -> Result<()> {
+    fn finish(mut self: Box<Self>, size: u64) -> Result<()> {
         if size == 0 {
             return Err(invalid("empty disk"));
         }
@@ -207,6 +231,113 @@ fn footer(size: u64) -> [u8; SECTOR] {
 fn seal(header: &mut [u8], at: usize) {
     let sum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
     header[at..at + 4].copy_from_slice(&(!sum).to_be_bytes());
+}
+
+const CLUSTER_BITS: u32 = 16;
+const CLUSTER: usize = 1 << CLUSTER_BITS;
+/// Only one place of the disk uses it, so it is changed there.
+const COPIED: u64 = 1 << 63;
+
+/// A growing disk of QEMU: only the clusters with something take space. Its tables go after them.
+struct NewQcow2 {
+    file: File,
+    /// Where each cluster is.
+    table: Vec<u64>,
+    /// Clusters that have been written, with the header.
+    clusters: u64,
+}
+
+impl NewQcow2 {
+    fn create(path: &Path) -> Result<Self> {
+        let mut file = File::create(path)?;
+        file.write_all(&[0; CLUSTER])?;
+        Ok(NewQcow2 {
+            file,
+            table: Vec::new(),
+            clusters: 1,
+        })
+    }
+
+    /// Writes some numbers in whole clusters, and returns where they begin.
+    fn add_table<const SIZE: usize>(
+        &mut self,
+        numbers: impl Iterator<Item = [u8; SIZE]>,
+    ) -> Result<u64> {
+        let mut content: Vec<u8> = numbers.flatten().collect();
+        content.resize(content.len().next_multiple_of(CLUSTER), 0);
+        self.file.write_all(&content)?;
+        let start = self.clusters * CLUSTER as u64;
+        self.clusters += (content.len() / CLUSTER) as u64;
+        Ok(start)
+    }
+}
+
+impl Growing for NewQcow2 {
+    fn write(&mut self, index: u64, block: &[u8]) -> Result<()> {
+        if (index + 1) * BLOCK as u64 > SIZE_LIMIT {
+            return Err(invalid("larger than 2040 GiB"));
+        }
+        self.table.resize(index as usize * (BLOCK / CLUSTER), 0);
+        for cluster in block.chunks(CLUSTER) {
+            if cluster.iter().all(|byte| *byte == 0) {
+                self.table.push(0);
+                continue;
+            }
+            self.file.write_all(cluster)?;
+            self.table.push((self.clusters * CLUSTER as u64) | COPIED);
+            self.clusters += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self: Box<Self>, size: u64) -> Result<()> {
+        if size == 0 {
+            return Err(invalid("empty disk"));
+        }
+        let size = size.next_multiple_of(MIB);
+        let entries = CLUSTER / 8;
+        let mut table = std::mem::take(&mut self.table);
+        table.resize((size as usize).div_ceil(CLUSTER), 0);
+        let mut first = Vec::new();
+        for part in table.chunks(entries) {
+            first.push(match part.iter().all(|at| *at == 0) {
+                true => 0,
+                false => self.add_table(part.iter().map(|at| at.to_be_bytes()))? | COPIED,
+            });
+        }
+        let first_at = self.add_table(first.iter().map(|at| at.to_be_bytes()))?;
+        // How many times each cluster is used: once, also those that say it.
+        let counted = CLUSTER as u64 / 2;
+        let mut counts = 0;
+        let list = loop {
+            let list = (counts * 8u64).div_ceil(CLUSTER as u64);
+            let needed = (self.clusters + counts + list).div_ceil(counted);
+            if needed == counts {
+                break list;
+            }
+            counts = needed;
+        };
+        let total = self.clusters + counts + list;
+        let counts_at = self.add_table((0..total).map(|_| 1u16.to_be_bytes()))?;
+        let places = (0..counts).map(|index| counts_at + index * CLUSTER as u64);
+        let list_at = self.add_table(places.map(u64::to_be_bytes))?;
+
+        let mut header = [0; 104];
+        let mut put = |at: usize, value: &[u8]| header[at..at + value.len()].copy_from_slice(value);
+        put(0, b"QFI\xfb");
+        put(4, &3u32.to_be_bytes());
+        put(20, &CLUSTER_BITS.to_be_bytes());
+        put(24, &size.to_be_bytes());
+        put(36, &(first.len() as u32).to_be_bytes());
+        put(40, &first_at.to_be_bytes());
+        put(48, &list_at.to_be_bytes());
+        put(56, &(list as u32).to_be_bytes());
+        put(96, &4u32.to_be_bytes());
+        put(100, &104u32.to_be_bytes());
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&header)?;
+        Ok(self.file.sync_all()?)
+    }
 }
 
 /// Reader of the disks of QEMU, versions 2 and 3.
@@ -365,14 +496,44 @@ mod tests {
         content[10] = 1;
         content[3 * BLOCK + 4] = 2;
         let target = folder.0.join("disk.vhd");
-        from_raw(&mut &content[..], &target, || Ok(())).unwrap();
+        from_raw(&mut &content[..], &target, Format::Vhd, || Ok(())).unwrap();
         let disk = read_vhd(&target);
         assert_eq!(disk.len(), 4 * BLOCK);
         assert!(disk[..content.len()] == content);
         assert!(disk[content.len()..].iter().all(|byte| *byte == 0));
         // Two of the four blocks, and the space for the table.
         assert!(target.metadata().unwrap().len() < 8 * MIB + 2 * BLOCK as u64);
-        assert!(from_raw(&mut &[][..], &target, || Ok(())).is_err());
+        assert!(from_raw(&mut &[][..], &target, Format::Vhd, || Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_raw_disk_is_the_same_as_one_of_qemu() {
+        let folder = Folder::new();
+        let mut content = vec![0; 3 * BLOCK + 5];
+        content[10] = 1;
+        content[BLOCK + CLUSTER..BLOCK + 3 * CLUSTER].fill(3);
+        content[3 * BLOCK + 4] = 2;
+        let target = folder.0.join("disk.qcow2");
+        from_raw(&mut &content[..], &target, Format::Qcow2, || Ok(())).unwrap();
+        // The header, four clusters, the two tables and the two that count.
+        assert_eq!(target.metadata().unwrap().len(), 9 * CLUSTER as u64);
+        let mut disk = Qcow2::open(&target).unwrap();
+        assert_eq!(disk.size, (content.len() as u64).next_multiple_of(MIB));
+        let mut read = vec![7; 4 * BLOCK];
+        disk.read(0, &mut read).unwrap();
+        assert!(read[..content.len()] == content);
+        assert!(read[content.len()..].iter().all(|byte| *byte == 0));
+        assert!(from_raw(&mut &[][..], &target, Format::Qcow2, || Ok(())).is_err());
+
+        // Whoever knows best, if it is here.
+        from_raw(&mut &content[..], &target, Format::Qcow2, || Ok(())).unwrap();
+        let tool = std::process::Command::new("qemu-img")
+            .arg("check")
+            .arg(&target)
+            .output();
+        if let Ok(tool) = tool {
+            assert!(tool.status.success(), "{tool:?}");
+        }
     }
 
     #[test]

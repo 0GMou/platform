@@ -28,8 +28,13 @@ Usage: platform [options]
 
 /// Time without any open page after which the application closes.
 const PATIENCE: Duration = Duration::from_secs(120);
-/// Longest time that a previous run may need to end, which includes saving its machines.
-const HANDOVER: Duration = Duration::from_secs(120);
+/// Longest time that a previous run may need to end, which includes saving its machines. Those of other
+/// computers take longer.
+const HANDOVER: Duration = Duration::from_secs(10 * 60);
+/// How long the guard goes on trying to stop what another computer has on, and the time between tries,
+/// each time longer.
+const GUARD_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
+const GUARD_PAUSES: (Duration, Duration) = (Duration::from_secs(15), Duration::from_secs(10 * 60));
 /// Option with which the application starts its own guard. It is not for people.
 const GUARD: &str = "--guard";
 /// Where the last guard says what it is doing, or how it ended.
@@ -63,6 +68,9 @@ fn main() -> ExitCode {
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if let Some(code) = serve_machines() {
+        return code;
+    }
+    if let Some(code) = enter_remote() {
         return code;
     }
     let options = match read_options(env::args().skip(1)) {
@@ -112,6 +120,27 @@ fn serve_machines() -> Option<ExitCode> {
         _ => return None,
     };
     Some(match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+/// Takes the terminal of the learner to a machine of another computer.
+fn enter_remote() -> Option<ExitCode> {
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let [option, root, environment, machine, port] = &arguments[..] else {
+        return None;
+    };
+    if option != platform::labs::ENTER_OPTION {
+        return None;
+    }
+    let text = |argument: &std::ffi::OsString| argument.to_string_lossy().into_owned();
+    let port = text(port).parse().ok()?;
+    let entered = platform::labs::enter(Path::new(root), &text(environment), &text(machine), port);
+    Some(match entered {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -188,13 +217,18 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     paths::write_private(&address_file, address.as_bytes())?;
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
     show(&address);
+    app.watch_remote();
     app.go_on_with_exam()?;
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
     let guard = wait(&app, options.no_browser, root);
     let _ = fs::remove_file(&address_file);
     let result = app.stop_labs();
-    if let Some(mut guard) = guard {
+    // Without a goodbye, the guard goes on with what could not be done.
+    if let Some(mut guard) = guard
+        && result.is_ok()
+        && !app.is_anything_left()
+    {
         let _ = guard.write_all(GOODBYE);
     }
     result
@@ -245,29 +279,56 @@ fn guard(root: &Path) -> Result<String> {
     if heard == GOODBYE {
         return Ok("the application ended well".into());
     }
-    let _ = say("waiting for the lock");
-    let start = Instant::now();
-    // The system can take a while to release the lock of a process that was killed.
-    let _lock = loop {
-        let problem = match lock(root) {
-            Ok(Some(lock)) => break lock,
-            Ok(None) => Code::Busy.into(),
-            Err(error) => error,
-        };
+    let begin = Instant::now();
+    let is_reopened = || {
         let address = fs::read_to_string(&address_file).unwrap_or_default();
-        if !address.is_empty() && address != watched {
-            return Ok("the application was opened again, and the new run does it".into());
-        }
-        if start.elapsed() > HANDOVER {
-            return Err(problem);
-        }
-        thread::sleep(Duration::from_millis(100));
+        !address.is_empty() && address != watched
     };
-    let waited = start.elapsed().as_millis();
-    let _ = say(&format!("stopping the labs, {waited} ms after the end"));
-    let _ = fs::remove_file(&address_file);
-    App::open(root)?.stop_labs()?;
-    Ok(format!("done, with the lock {waited} ms after the end"))
+    let mut pause = GUARD_PAUSES.0;
+    loop {
+        let _ = say("waiting for the lock");
+        let start = Instant::now();
+        // The system can take a while to release the lock of a process that was killed.
+        let kept = loop {
+            let problem = match lock(root) {
+                Ok(Some(lock)) => break lock,
+                Ok(None) => Code::Busy.into(),
+                Err(error) => error,
+            };
+            if is_reopened() {
+                return Ok("the application was opened again, and the new run does it".into());
+            }
+            if start.elapsed() > HANDOVER {
+                return Err(problem);
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        let waited = start.elapsed().as_millis();
+        let _ = say(&format!("stopping the labs, {waited} ms after the end"));
+        let _ = fs::remove_file(&address_file);
+        let app = App::open(root)?;
+        let stopped = app.stop_labs();
+        if stopped.is_ok() && !app.is_anything_left() {
+            return Ok(format!("done, with the lock {waited} ms after the end"));
+        }
+        // Another computer that cannot be reached now can be reached later. Meanwhile, the learner can
+        // open the application.
+        drop((app, kept));
+        let problem = stopped.err().map(|error| error.to_string());
+        let problem = problem.unwrap_or_else(|| "something is halfway".into());
+        if begin.elapsed() > GUARD_LIMIT {
+            return Ok(problem);
+        }
+        let _ = say(&format!("trying again in {} s: {problem}", pause.as_secs()));
+        let rest = Instant::now();
+        while rest.elapsed() < pause {
+            if is_reopened() {
+                return Ok("the application was opened again, and the new run does it".into());
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        pause = (pause * 2).min(GUARD_PAUSES.1);
+    }
 }
 
 /// Waits until the learner closes the application or all its pages. Returns the guard, which only

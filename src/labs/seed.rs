@@ -4,12 +4,19 @@
 use serde_json::{Value, json};
 
 use super::lab::{Lab, Machine};
+use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso};
 use crate::embedded::BRAND;
 
 pub const AGENT: &str = include_str!("../../guest/agent.py");
+const LINE: &str = include_str!("../../guest/line.py");
+const PIPE: &str = include_str!("../../guest/pipe.py");
+const WAY: &str = include_str!("../../guest/way.sh");
 /// It is sent when it is needed, so that the machines of any version can run it.
 pub const LINKS: &str = include_str!("../../guest/links.py");
+
+/// Address of the card by which a machine is reached, when it does not go to the internet.
+pub const ENTRANCE: &str = "02FFFFFFFFFF";
 
 fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
@@ -59,22 +66,27 @@ pub struct Keys {
     pub machine: String,
 }
 
-/// The disc for `cloud-init`. `module` is what the system needs for the internal channel.
-pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys, module: Option<&str>) -> Vec<u8> {
+/// What `cloud-init` reads: each file with its content.
+pub type Files = [(&'static str, String); 3];
+
+pub fn disc(files: &Files) -> Vec<u8> {
+    let files = files.each_ref();
+    let files = files.map(|(name, content)| (*name, content.as_bytes()));
+    iso::build("cidata", &files)
+}
+
+pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Files {
     let declared = declared(lab, machine);
     let user_data = format!(
         "#cloud-config\n{}",
-        user_data(declared, machine, keys, module)
+        user_data(declared, machine, keys, provider)
     );
     let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
-    iso::build(
-        "cidata",
-        &[
-            ("user-data", user_data.as_bytes()),
-            ("meta-data", meta_data.to_string().as_bytes()),
-            ("network-config", networks(machine).to_string().as_bytes()),
-        ],
-    )
+    [
+        ("user-data", user_data),
+        ("meta-data", meta_data.to_string()),
+        ("network-config", networks(machine, provider).to_string()),
+    ]
 }
 
 /// The machine as the certification describes it.
@@ -84,8 +96,21 @@ pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     found.unwrap_or(&Value::Null)
 }
 
-fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&str>) -> Value {
+fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Value {
+    let (channel, lease) = (provider.channel(), provider.lease());
     let (name, folder) = (name(), folder());
+    let lease = lease.map(|lease| format!(" {}", lease.as_secs()));
+    let lease = lease.unwrap_or_default();
+    // Where the programs listen when it is another one that carries what they say.
+    let sockets = format!("/run/{name}");
+    let (agent, access) = match channel {
+        Channel::Direct(_) => (AGENT_PORT.to_string(), format!("vsock::{ACCESS_PORT}")),
+        Channel::Line => (
+            format!("{sockets}/{AGENT_PORT}"),
+            format!("{sockets}/{ACCESS_PORT}"),
+        ),
+        Channel::Entrance => (format!("{sockets}/{AGENT_PORT}"), ACCESS_PORT.to_string()),
+    };
     let has_access = declared["learner-access"] != false;
     let mut user = json!({
         "name": machine.learner,
@@ -107,7 +132,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
             "0644",
             format!(
                 "[Service]\n\
-                 ExecStart=/usr/bin/python3 {folder}/agent.py {AGENT_PORT}\n\
+                 ExecStart=/usr/bin/python3 {folder}/agent.py {agent}{lease}\n\
                  Restart=always\n\
                  RestartSec=1\n\
                  [Install]\n\
@@ -119,17 +144,95 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
         files.push(file(format!("{folder}/secret"), "0600", secret.clone()));
     }
     let mut commands = Vec::new();
-    if let Some(module) = module {
+    let mut units = vec![agent_unit()];
+    if channel == Channel::Line {
+        let unit = format!("{name}-line.service");
+        files.push(file(format!("{folder}/line.py"), "0644", LINE.into()));
+        files.push(file(
+            format!("/etc/systemd/system/{unit}"),
+            "0644",
+            format!(
+                "[Service]\n\
+                 ExecStart=/usr/bin/python3 {folder}/line.py {sockets}\n\
+                 Restart=always\n\
+                 RestartSec=1\n\
+                 [Install]\n\
+                 WantedBy=multi-user.target\n"
+            ),
+        ));
+        // There is only one line, and the one of QEMU would want it if the image had it.
+        commands.push(vec![
+            "systemctl",
+            "mask",
+            "--now",
+            "qemu-guest-agent.service",
+        ]);
+        units.push(unit);
+    }
+    if channel == Channel::Entrance {
+        let service = |name: String, command: String| {
+            let content = format!(
+                "[Service]\nExecStart={command}\nRestart=always\nRestartSec=1\n\
+                 RuntimeDirectory=sshd\nRuntimeDirectoryPreserve=yes\n\
+                 [Install]\nWantedBy=multi-user.target\n"
+            );
+            file(format!("/etc/systemd/system/{name}"), "0644", content)
+        };
+        let (way, application) = (
+            format!("{name}-way.service"),
+            format!("{name}-application.service"),
+        );
+        files.extend([
+            file(format!("{folder}/pipe.py"), "0644", PIPE.into()),
+            file(format!("{folder}/way.sh"), "0644", WAY.into()),
+            service(way.clone(), format!("/bin/sh {folder}/way.sh")),
+            // The application enters as the administrator, and can only talk with its own program.
+            file(
+                format!("{folder}/application_config"),
+                "0644",
+                format!(
+                    "Port {AGENT_PORT}\n\
+                     HostKey {folder}/host_key\n\
+                     AuthorizedKeysFile {folder}/application_keys\n\
+                     AllowUsers root\n\
+                     PermitRootLogin forced-commands-only\n\
+                     PasswordAuthentication no\n\
+                     KbdInteractiveAuthentication no\n\
+                     UsePAM no\n\
+                     PidFile none\n"
+                ),
+            ),
+            file(
+                format!("{folder}/application_keys"),
+                "0644",
+                format!(
+                    "restrict,command=\"/usr/bin/python3 {folder}/pipe.py {agent}\" {}\n",
+                    keys.learner
+                ),
+            ),
+            service(
+                application.clone(),
+                format!("/usr/sbin/sshd -D -f {folder}/application_config"),
+            ),
+        ]);
+        units.extend([way, application]);
+    }
+    if let Channel::Direct(Some(module)) = channel {
         let path = format!("/etc/modules-load.d/{name}.conf");
         files.push(file(path, "0644", format!("{module}\n")));
         commands.push(vec!["modprobe", module]);
     }
-    let mut units = vec![agent_unit()];
+    if has_access || channel == Channel::Entrance {
+        files.push(file(
+            format!("{folder}/host_key"),
+            "0600",
+            keys.machine.clone(),
+        ));
+    }
     if has_access {
         // Apart from the service of the machine, which can be part of an exercise.
         let learner = &machine.learner;
         files.extend([
-            file(format!("{folder}/host_key"), "0600", keys.machine.clone()),
             file(
                 format!("{folder}/authorized_keys"),
                 "0644",
@@ -155,7 +258,8 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
                 "0644",
                 format!(
                     "[Socket]\n\
-                     ListenStream=vsock::{ACCESS_PORT}\n\
+                     ListenStream={access}\n\
+                     SocketMode=0600\n\
                      Accept=yes\n\
                      [Install]\n\
                      WantedBy=sockets.target\n"
@@ -192,7 +296,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
     })
 }
 
-fn networks(machine: &Machine) -> Value {
+fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
     let card = |hardware: &str, addresses: &[&str]| {
         let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
         let hardware = pairs.collect::<Vec<_>>().join(":").to_lowercase();
@@ -213,8 +317,28 @@ fn networks(machine: &Machine) -> Value {
         let settings = card(&own.hardware, &[&own.address]);
         (format!("card{index}"), settings)
     });
-    let internet = machine.internet.iter();
-    let internet = internet.map(|hardware| ("internet".to_string(), card(hardware, &[])));
+    // The one by which a machine of the cloud is reached also takes it to the internet.
+    let entrance = provider.channel() == Channel::Entrance;
+    let outside = match &machine.internet {
+        None if entrance => Some(ENTRANCE),
+        internet => internet.as_deref(),
+    };
+    let internet = outside.map(|hardware| {
+        let settings = match provider.outside(hardware) {
+            None => card(hardware, &[]),
+            Some(outside) => {
+                let written = |address: [u8; 4]| std::net::Ipv4Addr::from(address).to_string();
+                let address = format!("{}/{}", written(outside.address), outside.size);
+                let mut settings = card(hardware, &[&address]);
+                if machine.internet.is_some() {
+                    settings["gateway4"] = json!(written(outside.router));
+                    settings["nameservers"] = json!({ "addresses": outside.names.map(written) });
+                }
+                settings
+            }
+        };
+        ("internet".to_string(), settings)
+    });
     let cards: serde_json::Map<_, _> = private.chain(internet).collect();
     match cards.is_empty() {
         true => json!({ "config": "disabled" }),

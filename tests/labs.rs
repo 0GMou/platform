@@ -132,7 +132,7 @@ fn the_exercises_of_a_scenario_follow_their_order() {
     wait(&bench.app);
     let other = bench
         .app
-        .open_exercise(&bench.key, "create-user", "es", Some(id));
+        .open_exercise(&bench.key, "create-user", "es", Some(id), false);
     assert_eq!(other.unwrap_err().code, Code::OtherVersion);
 }
 
@@ -332,7 +332,7 @@ fn what_this_version_cannot_do_is_known_before() {
     let alone = common::open_with(&bench.folder.join("app"), Default::default());
     let view = alone.exercise(&bench.key, "create-user", "es").unwrap();
     assert_eq!(view["problems"], json!(["environment"]));
-    let refused = alone.open_exercise(&bench.key, "create-user", "es", None);
+    let refused = alone.open_exercise(&bench.key, "create-user", "es", None, false);
     let code = refused.map_or_else(
         |error| error.code.name().to_string(),
         |()| {
@@ -372,7 +372,7 @@ fn several_environments_share_the_work() {
     assert_eq!(containers.names(), Vec::<String>::new());
     bench
         .app
-        .open_exercise(&key, "write-note", "es", None)
+        .open_exercise(&key, "write-note", "es", None, false)
         .unwrap();
     wait(&bench.app);
     let view = bench.app.exercise(&key, "write-note", "es").unwrap();
@@ -537,7 +537,9 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
     // One that uses it does not give it up. Nothing changes, and it says what is missing.
     bench.fake.state().used_mib = 3000;
     let open = || {
-        let asked = bench.app.open_exercise(&other, "copy-notice", "es", None);
+        let asked = bench
+            .app
+            .open_exercise(&other, "copy-notice", "es", None, false);
         asked.unwrap();
         wait(&bench.app);
         bench.app.exercise(&other, "copy-notice", "es").unwrap()

@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md)
 
+## 0.8.0
+
+Laboratorios en otros equipos: un servidor Proxmox VE, o una cuenta de AWS.
+
+- **Proxmox:** los mismos ejercicios y simulacros, en tu servidor. Un script lo prepara una sola vez, y la clave de la aplicación no puede ver nada más allí.
+- **AWS:** los ejercicios con máquinas, en redes propias. El precio se consulta a Amazon y no se crea nada hasta que lo aceptas. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
+- **Tu cuenta:** algunos ejercicios se hacen en la propia cuenta, con una clave que dura una hora. La aplicación corrige lo que creas y lo borra al final, y nada más.
+- **Claves:** en el almacén de credenciales del sistema, y en ningún otro sitio.
+- **Nada encendido:** lo que se borra se intenta de nuevo hasta conseguirlo, también tras un cierre a la fuerza o sin conexión. Las máquinas se apagan solas si este equipo deja de responder, y los restos de otros laboratorios se muestran para que puedas borrarlos.
+- **Servidores y nube:** una página nueva para conectarlos y elegir dónde se hacen los laboratorios.
+
+Los laboratorios de la 0.7 siguen funcionando.
+
 ## 0.7.0
 
 Laboratorios en Linux, y contenedores.
@@ -11,11 +24,12 @@ Laboratorios en Linux, y contenedores.
 - **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
 - **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
 - **Reloj de los simulacros:** se detiene mientras la aplicación prepara las máquinas al cambiar de tarea o al volver a su inicio.
-- **Arranques que no terminan:** muy de vez en cuando, el sistema de una máquina no llega a responder al encenderla. En vez de fallar a los cinco minutos, a los dos se apaga y se enciende otra vez, sin perder nada de su disco; si es nueva, se vuelve a crear el laboratorio. Lo que dijo la máquina queda en la actividad.
+- **Arranques que no terminan:** muy de vez en cuando, el sistema de una máquina no llega a responder al encenderla. En vez de fallar a los cinco minutos, se apaga y se enciende otra vez, sin perder nada de su disco; si es nueva, se vuelve a crear el laboratorio. Lo que dijo la máquina queda en la actividad.
 
 Correcciones en Hyper-V:
 
 - **Red:** al encender un laboratorio o volver a un punto, las máquinas se quedaban sin red durante unos segundos cuando ya se podía usar. Ahora no está listo, ni empieza el reloj de un simulacro, hasta que la red funciona. Tarda unos segundos más.
+- **Reinicios:** a veces Hyper-V tarda minutos en devolver una máquina que se reinicia, o no la devuelve nunca. Ahora la aplicación la apaga y la enciende.
 - **Laboratorios de la 0.5:** un ejercicio que ya estaba empezado perdía los puntos de los programas usados, que entonces no se registraban. Ahora no cuentan en la nota.
 
 Los laboratorios de la 0.6 siguen funcionando.

@@ -1,0 +1,80 @@
+// The servers and accounts where there can be labs, besides this computer.
+
+import { get, patch, remove } from "../api.js";
+import { state } from "../app.js";
+import { button, card, facts, h, icon, line, lines, tag } from "../dom.js";
+import { later, nameOf } from "../costs.js";
+import { t } from "../i18n.js";
+import { confirm, fold, quietly, toast } from "../ui.js";
+
+export async function show() {
+  const all = await get("connections");
+  const connected = all.filter(({ settings }) => settings);
+  return {
+    title: t("menu.connections"),
+    text: t("connections.help"),
+    live: ["labs", "settings"],
+    content: [all.map((one) => (one.settings ? known(one) : missing(one))), connected.length > 0 && preferred(connected)],
+  };
+}
+
+const addressOf = ({ name }) => `/connections/${name}`;
+
+function missing(one) {
+  return card(
+    { title: nameOf(one.name), image: "connections", side: tag(t("connection.none")) },
+    h("p", {}, t(`connection.${one.name}.help`)),
+    h("a", { class: "button main", href: addressOf(one) }, t("connection.connect")),
+  );
+}
+
+function known(one) {
+  const { name, settings, labs, texts } = one;
+  const forget = () => confirm(t("connection.forget"), t(`connection.${name}.forget`), t("connection.forget"), () => remove(`connections/${name}`), "danger");
+  const list = [
+    settings.address && [t("connection.address"), settings.address],
+    settings.token && [t("connection.token"), settings.token],
+    settings.account && [t("connection.account"), settings.account],
+    settings.region && [t("connection.region"), settings.region],
+    [t("menu.labs"), labs > 0 ? h("a", { href: "/labs" }, `${labs}`) : "0"],
+  ];
+  const works = () => h("p", {}, tag(t("connection.works"), "good"));
+  return card(
+    { title: nameOf(name), image: "connections" },
+    facts(list),
+    later(`check ${name}`, () => get(`connections/${name}`), works),
+    later(`lost ${name}`, () => get(`connections/${name}/lost`), (found) => lost(name, found), () => null),
+    texts.policy && fold(`policy ${name}`, {}, t("connection.policy"), h("p", { class: "small soft" }, t("connection.policy.again")), copying(t("connection.policy.copy"), texts.policy)),
+    texts.remove && fold(`remove ${name}`, {}, t("connection.undo"), h("p", { class: "small soft" }, t("connection.undo.help")), copying(t("connection.script.copy"), texts.remove)),
+    h("div", { class: "buttons last" }, h("a", { class: "button", href: addressOf(one) }, t("connection.change")), button(t("connection.forget"), forget, "danger", { disabled: labs > 0 })),
+  );
+}
+
+// What there is in it of labs that this computer does not know.
+function lost(name, found) {
+  if (!found.length) return null;
+  const erase = (one) => () =>
+    confirm(t("lost.delete"), t("lost.delete.question", { names: one.names.join(", ") }), t("lost.delete"), () => remove(`connections/${name}/lost/${one.id}`), "danger");
+  const row = (one) => line({ image: icon("labs"), title: one.id, text: one.names.join(" · "), side: button(t("lost.delete"), erase(one), "small danger") });
+  return [h("div", { class: "message notice stack tight" }, h("strong", {}, t("lost.title")), h("p", { class: "small" }, t("lost.help"))), lines(found.map(row))];
+}
+
+export function copying(text, content) {
+  const copy = () =>
+    quietly(async () => {
+      await navigator.clipboard.writeText(content);
+      toast(t("labs.copied"));
+    });
+  return button(text, copy);
+}
+
+function preferred(connected) {
+  const current = state.settings.environment;
+  const options = [["", t("connections.automatic")], ...connected.map(({ name }) => [name, nameOf(name)])];
+  const onchange = (event) => quietly(() => patch("settings", { environment: event.target.value || null }));
+  const select = h("select", { id: "environment", onchange }, options.map(([value, text]) => h("option", { value, selected: value === (current ?? "") }, text)));
+  return card(
+    { title: t("connections.preferred"), image: "settings", flush: true },
+    lines([line({ title: h("label", { for: "environment" }, t("connections.where")), text: t("connections.preferred.help"), side: select })]),
+  );
+}

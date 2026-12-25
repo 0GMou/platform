@@ -288,6 +288,11 @@ a.card:hover, .card:not(.flush):has(.whole:hover) { border-color: var(--edge); b
 /* What has been asked for is not on the screen yet. What is quick does not make them blink. */
 main[aria-busy] button.button { opacity: 0.45; transition: opacity 0s 0.15s; }
 
+.field { display: grid; gap: 6px; }
+.field > .input { width: 100%; }
+.steps { display: grid; gap: 10px; padding-inline-start: 20px; list-style: decimal; }
+.steps > li::marker { color: var(--soft); font-weight: 600; }
+
 .input, select {
   min-height: 38px;
   max-width: 100%;

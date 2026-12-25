@@ -35,6 +35,13 @@ export function number(value, digits = 1) {
   return new Intl.NumberFormat(language, { maximumFractionDigits: digits, signDisplay: "negative" }).format(value);
 }
 
+// Small amounts need more digits: a machine costs cents each hour.
+export function money(value) {
+  const digits = value > 0 && value < 1 ? 3 : 2;
+  const format = { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: digits };
+  return new Intl.NumberFormat(language, format).format(value);
+}
+
 export function percent(done, total) {
   const value = total ? done / total : 0;
   return new Intl.NumberFormat(language, { style: "percent" }).format(value);

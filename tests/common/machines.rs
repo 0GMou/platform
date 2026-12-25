@@ -277,7 +277,12 @@ impl Provider for Fake {
         })
     }
 
-    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf> {
+    fn import(
+        &self,
+        disk: &Path,
+        target: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         let target = target.with_extension("base");
         fs::copy(disk, &target)?;
         Ok(target)
@@ -444,8 +449,8 @@ impl Provider for Fake {
         }
     }
 
-    fn first_start(&self) -> Duration {
-        Duration::from_secs(2)
+    fn first_start(&self) -> Option<Duration> {
+        Some(Duration::from_secs(2))
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
@@ -634,7 +639,7 @@ impl Bench {
         super::wait(&self.app);
         let content = self.app.content(certification, "es").unwrap();
         let source = &content.resolved["images"][image]["sources"][0];
-        let name = images::id(source);
+        let name = images::id(source, "hyper-v");
         let images = &self.app.paths.images;
         fs::write(images.join(&name).with_extension("base"), "disk").unwrap();
         fs::write(
@@ -650,7 +655,7 @@ impl Bench {
     }
 
     pub fn ask(&self, id: &str, attempt: Option<i64>) {
-        let opened = self.app.open_exercise(&self.key, id, "es", attempt);
+        let opened = self.app.open_exercise(&self.key, id, "es", attempt, false);
         opened.unwrap();
     }
 

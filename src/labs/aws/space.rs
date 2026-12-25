@@ -1,0 +1,382 @@
+//! The labs that happen in the account itself, without machines. The learner makes things with a key
+//! that only knows how to make those of the lab, and the application finds them, looks at them and
+//! deletes them.
+
+use std::collections::BTreeSet;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use standard::certification::{list, strings};
+
+use super::{Amazon, KINDS, NAME, NETWORK};
+use crate::aws::{Aws, IDENTITIES, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
+use crate::client::{self, Trust, encode};
+use crate::error::{Code, Error, Result};
+use crate::labs::lab::mark;
+use crate::labs::provider::{Account, Entry, Resource};
+
+const ROLE: &str = "space";
+const POLICY: &str = "lab";
+const PAUSE: Duration = Duration::from_secs(3);
+/// What is deleted can need that something else is deleted before.
+const DELETE_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// A new key takes a while to be known everywhere.
+const ROLE_LIMIT: Duration = Duration::from_secs(90);
+/// Start of the kinds of things among which are those of the machines of the labs.
+const NETWORKS: &str = "AWS::EC2::";
+const PORTAL: &str = "https://signin.aws.amazon.com/federation";
+
+fn role(prefix: &str) -> String {
+    format!("{prefix}{ROLE}")
+}
+
+/// Names of the keys of the labs that begin like this. If the key of the learner cannot see them, it has
+/// not made any.
+pub(super) fn keys(cloud: &Aws, prefix: &str) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let fields = next.iter().map(|next| ("Marker", next.as_str()));
+        let answer = match cloud.ask(IDENTITIES, "ListRoles", &fields.collect::<Vec<_>>()) {
+            Err(error) if error.code == Code::NoCloudPermission => return Ok(found),
+            answer => answer?,
+        };
+        let answer = &answer["ListRolesResult"];
+        let names = list(&answer["Roles"]).iter();
+        let names = names.filter_map(|role| role["RoleName"].as_str());
+        found.extend(
+            names
+                .filter(|name| name.starts_with(prefix) && name.ends_with(ROLE))
+                .map(str::to_string),
+        );
+        next = answer["Marker"].as_str().map(str::to_string);
+        if next.is_none() {
+            return Ok(found);
+        }
+    }
+}
+
+/// What the application has made in the networks of the cloud, with what the cloud adds to each network.
+fn made_here(cloud: &Aws) -> Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    for machine in cloud.all("DescribeInstances", &[], "reservationSet")? {
+        let machines = list(&machine["instancesSet"]).iter();
+        let own = machines.filter(|machine| tag(machine, "Name").starts_with(&mark()));
+        found.extend(own.filter_map(|own| Some(own["instanceId"].as_str()?.to_string())));
+    }
+    for kind in KINDS {
+        let own = Amazon::named(cloud, &kind, &mark())?.into_iter();
+        found.extend(own.map(|(id, _)| id));
+    }
+    for (network, _) in Amazon::named(cloud, &NETWORK, &mark())? {
+        let fields = [("Filter.1.Name", "vpc-id"), ("Filter.1.Value.1", &network)];
+        for (action, items, id) in [
+            ("DescribeSecurityGroups", "securityGroupInfo", "groupId"),
+            ("DescribeRouteTables", "routeTableSet", "routeTableId"),
+            ("DescribeNetworkAcls", "networkAclSet", "networkAclId"),
+        ] {
+            let inside = cloud.all(action, &fields, items)?.into_iter();
+            found.extend(inside.filter_map(|one| Some(one[id].as_str()?.to_string())));
+        }
+    }
+    Ok(found)
+}
+
+/// What has to be done to manage some kinds of things, by what the cloud says about each one.
+fn permissions(cloud: &Aws, kinds: &[String]) -> Result<BTreeSet<String>> {
+    let mut all = BTreeSet::new();
+    for kind in kinds {
+        let fields = [("Type", "RESOURCE"), ("TypeName", kind.as_str())];
+        let found = cloud.ask(TYPES, "DescribeType", &fields)?;
+        let handlers = &inside(&found["DescribeTypeResult"]["Schema"])["handlers"];
+        let needs_parent = !handlers["list"]["handlerSchema"]["required"].is_null();
+        // Nobody could delete it.
+        if handlers["list"].is_null() || handlers["delete"].is_null() || needs_parent {
+            return Err(Error::new(Code::NotSupported, kind));
+        }
+        for handler in handlers.as_object().into_iter().flatten() {
+            all.extend(strings(&handler.1["permissions"]).map(str::to_string));
+        }
+    }
+    // With these, the key of the lab could give itself all the others.
+    let is_own = |permission: &String| {
+        let service = permission.split(':').next().unwrap_or_default();
+        !["iam", "sts", "organizations", "*"].contains(&service)
+    };
+    all.retain(is_own);
+    Ok(all)
+}
+
+/// Changes only in the region of the labs, and looking at whatever the console needs to show it.
+fn policy(permissions: &BTreeSet<String>, region: &str) -> Value {
+    let service = |permission: &String| permission.split(':').next().map(str::to_string);
+    let services: BTreeSet<_> = permissions.iter().filter_map(service).collect();
+    let looks = services.iter().flat_map(|service| {
+        ["Describe*", "Get*", "List*"].map(|action| format!("{service}:{action}"))
+    });
+    json!({ "Version": "2012-10-17", "Statement": [
+        { "Effect": "Allow", "Action": looks.collect::<Vec<_>>(), "Resource": "*" },
+        { "Effect": "Allow", "Action": permissions, "Resource": "*",
+          "Condition": { "StringEquals": { "aws:RequestedRegion": region } } },
+    ] })
+}
+
+/// How it is called in the lab: by its name, that the cloud keeps in several places.
+fn has_name(resource: &Resource, name: &str) -> bool {
+    let properties = resource.properties.as_object().into_iter().flatten();
+    let mut names = properties.filter(|(key, _)| key.ends_with("Name"));
+    let mut tags = list(&resource.properties["Tags"]).iter();
+    resource.id == name
+        || names.any(|(_, value)| value == name)
+        || tags.any(|tag| tag["Key"] == "Name" && tag["Value"] == name)
+}
+
+fn delete(cloud: &Aws, resource: &Resource) -> Result<()> {
+    let asked = json!({ "TypeName": resource.kind, "Identifier": resource.id });
+    let mut event = match cloud.tell(RESOURCES, "DeleteResource", &asked) {
+        Err(error) if is_missing(&error) => return Ok(()),
+        answer => answer?["ProgressEvent"].take(),
+    };
+    let start = Instant::now();
+    loop {
+        match event["OperationStatus"].as_str().unwrap_or_default() {
+            "SUCCESS" => return Ok(()),
+            "PENDING" | "IN_PROGRESS" if start.elapsed() < DELETE_LIMIT => {}
+            _ if event["ErrorCode"] == "NotFound" => return Ok(()),
+            _ => {
+                let said = event["StatusMessage"].as_str().unwrap_or_default();
+                let detail = format!("{} {}: {said}", resource.kind, resource.id);
+                return Err(Error::new(Code::Cloud, detail));
+            }
+        }
+        thread::sleep(PAUSE);
+        let asked = json!({ "RequestToken": event["RequestToken"] });
+        let mut answer = cloud.tell(RESOURCES, "GetResourceRequestStatus", &asked)?;
+        event = answer["ProgressEvent"].take();
+    }
+}
+
+impl Account for Amazon {
+    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()> {
+        let cloud = self.cloud()?;
+        let settings = self.connections.settings(NAME).unwrap_or_default();
+        let account = settings["account"].as_str().unwrap_or_default();
+        let name = role(prefix);
+        let trust = json!({ "Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow",
+            "Action": "sts:AssumeRole",
+            "Principal": { "AWS": format!("arn:aws:iam::{account}:root") },
+        }] });
+        let policy = policy(&permissions(&cloud, kinds)?, &cloud.region);
+        let fields = [
+            ("RoleName", name.as_str()),
+            ("AssumeRolePolicyDocument", &trust.to_string()),
+        ];
+        match cloud.ask(IDENTITIES, "CreateRole", &fields) {
+            Err(error) if error.detail.contains("EntityAlreadyExists") => {}
+            made => drop(made?),
+        }
+        let fields = [
+            ("RoleName", name.as_str()),
+            ("PolicyName", POLICY),
+            ("PolicyDocument", &policy.to_string()),
+        ];
+        cloud.ask(IDENTITIES, "PutRolePolicy", &fields).map(drop)
+    }
+
+    fn seal(&self, prefix: &str) -> Result<()> {
+        let fields = [("RoleName", role(prefix)), ("PolicyName", POLICY.into())];
+        let fields = fields
+            .each_ref()
+            .map(|(name, value)| (*name, value.as_str()));
+        gone(self.cloud()?.ask(IDENTITIES, "DeleteRolePolicy", &fields))
+    }
+
+    fn close(&self, prefix: &str) -> Result<()> {
+        self.seal(prefix)?;
+        let name = role(prefix);
+        gone(
+            self.cloud()?
+                .ask(IDENTITIES, "DeleteRole", &[("RoleName", &name)]),
+        )
+    }
+
+    fn enter(&self, prefix: &str) -> Result<Entry> {
+        let cloud = self.cloud()?;
+        let settings = self.connections.settings(NAME).unwrap_or_default();
+        let account = settings["account"].as_str().unwrap_or_default();
+        let name = role(prefix);
+        let place = format!("arn:aws:iam::{account}:role/{name}");
+        let fields = [("RoleArn", place.as_str()), ("RoleSessionName", ROLE)];
+        let start = Instant::now();
+        let mut given = loop {
+            match cloud.ask(SESSIONS, "AssumeRole", &fields) {
+                Err(error)
+                    if error.code == Code::NoCloudPermission && start.elapsed() < ROLE_LIMIT =>
+                {
+                    thread::sleep(PAUSE);
+                }
+                answer => break answer?,
+            }
+        };
+        let given = given["AssumeRoleResult"]["Credentials"].take();
+        let text = |name: &str| given[name].as_str().unwrap_or_default();
+        let variables = [
+            ("AWS_ACCESS_KEY_ID", text("AccessKeyId")),
+            ("AWS_SECRET_ACCESS_KEY", text("SecretAccessKey")),
+            ("AWS_SESSION_TOKEN", text("SessionToken")),
+            ("AWS_DEFAULT_REGION", &cloud.region),
+        ];
+        let session = json!({
+            "sessionId": text("AccessKeyId"),
+            "sessionKey": text("SecretAccessKey"),
+            "sessionToken": text("SessionToken"),
+        });
+        let address = match cloud.is_simulated() {
+            true => String::new(),
+            false => portal(&session, &cloud.region)?,
+        };
+        Ok(Entry {
+            address,
+            variables: variables
+                .map(|(name, value)| (name, value.to_string()))
+                .into(),
+        })
+    }
+
+    fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
+        let cloud = self.cloud()?;
+        let mut found = Vec::new();
+        for kind in kinds {
+            let mut next = Value::Null;
+            loop {
+                let mut asked = json!({ "TypeName": kind });
+                if !next.is_null() {
+                    asked["NextToken"] = next;
+                }
+                let mut answer = cloud.tell(RESOURCES, "ListResources", &asked)?;
+                found.extend(
+                    list(&answer["ResourceDescriptions"])
+                        .iter()
+                        .map(|one| Resource {
+                            kind: kind.clone(),
+                            id: one["Identifier"].as_str().unwrap_or_default().to_string(),
+                            properties: inside(&one["Properties"]),
+                        }),
+                );
+                next = answer["NextToken"].take();
+                if next.is_null() {
+                    break;
+                }
+            }
+        }
+        // What another lab makes meanwhile, perhaps from another computer, is not of the learner.
+        if kinds.iter().any(|kind| kind.starts_with(NETWORKS)) {
+            let made = made_here(&cloud)?;
+            found.retain(|one| !(one.kind.starts_with(NETWORKS) && made.contains(&one.id)));
+        }
+        Ok(found)
+    }
+
+    fn key(&self, prefix: &str) -> String {
+        role(prefix)
+    }
+
+    fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {
+        let cloud = self.cloud()?;
+        for known in resources.iter().filter(|known| known.kind == kind) {
+            let asked = json!({ "TypeName": kind, "Identifier": known.id });
+            let answer = match cloud.tell(RESOURCES, "GetResource", &asked) {
+                Err(error) if is_missing(&error) => continue,
+                answer => answer?,
+            };
+            // The list does not say everything about each one.
+            let whole = Resource {
+                properties: inside(&answer["ResourceDescription"]["Properties"]),
+                ..known.clone()
+            };
+            if has_name(&whole, name) {
+                return Ok(Some(whole));
+            }
+        }
+        Ok(None)
+    }
+
+    fn remove(&self, resources: &[Resource]) -> Result<()> {
+        let cloud = self.cloud()?;
+        let mut left: Vec<_> = resources.iter().collect();
+        let start = Instant::now();
+        while !left.is_empty() {
+            let mut problem = None;
+            // One can be waiting for another one that comes later.
+            left.retain(|resource| {
+                let done = delete(&cloud, resource);
+                let is_left = done.is_err();
+                problem = done.err().or(problem.take());
+                is_left
+            });
+            match problem {
+                Some(error) if start.elapsed() > DELETE_LIMIT || error.code != Code::Cloud => {
+                    return Err(error);
+                }
+                Some(_) => thread::sleep(PAUSE),
+                None => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Address that opens the console of the cloud with the key of a lab.
+fn portal(session: &Value, region: &str) -> Result<String> {
+    let unreachable = |error| Error::new(Code::Unreachable, format!("{PORTAL}: {error}"));
+    let session = encode(&session.to_string());
+    let answer = client::agent(&Trust::System, Duration::from_secs(30))
+        .get(format!("{PORTAL}?Action=getSigninToken&Session={session}"))
+        .call();
+    let said = answer.and_then(|mut answer| answer.body_mut().read_to_string());
+    let said: Value = serde_json::from_str(&said.map_err(unreachable)?)?;
+    let token = said["SigninToken"].as_str();
+    let token = token.ok_or_else(|| Error::new(Code::Cloud, PORTAL))?;
+    let target = format!("https://{region}.console.aws.amazon.com/console/home?region={region}");
+    let (target, token) = (encode(&target), encode(token));
+    Ok(format!(
+        "{PORTAL}?Action=login&Destination={target}&SigninToken={token}"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_of_a_lab_only_changes_what_it_needs() {
+        let permissions = ["ec2:CreateVpc", "ec2:DeleteVpc", "s3:CreateBucket"];
+        let permissions = permissions.map(str::to_string).into();
+        let policy = policy(&permissions, "eu-west-1");
+        let [looks, changes] = [0, 1].map(|index| &policy["Statement"][index]);
+        assert_eq!(strings(&looks["Action"]).count(), 6);
+        assert_eq!(strings(&changes["Action"]).count(), 3);
+        let region = &changes["Condition"]["StringEquals"]["aws:RequestedRegion"];
+        assert_eq!(region, "eu-west-1");
+    }
+
+    #[test]
+    fn something_is_found_by_any_of_its_names() {
+        let resource = |properties: Value| Resource {
+            kind: "AWS::EC2::VPC".into(),
+            id: "vpc-1".into(),
+            properties,
+        };
+        let tagged = resource(json!({ "Tags": [{ "Key": "Name", "Value": "lumen" }] }));
+        assert!(has_name(&tagged, "lumen") && has_name(&tagged, "vpc-1"));
+        assert!(!has_name(&tagged, "other"));
+        assert!(has_name(
+            &resource(json!({ "BucketName": "lumen" })),
+            "lumen"
+        ));
+        let other = resource(json!({ "Tags": [{ "Key": "Team", "Value": "lumen" }] }));
+        assert!(!has_name(&other, "lumen"));
+    }
+}

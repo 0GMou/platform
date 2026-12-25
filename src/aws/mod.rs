@@ -1,0 +1,325 @@
+//! Asks the cloud of Amazon, with the key of the learner. Only the application does it: neither the
+//! certifications nor the machines receive the key.
+
+pub mod signature;
+mod xml;
+
+use std::time::{Duration, Instant};
+use std::{fmt, thread};
+
+use serde_json::{Value, json};
+use ureq::Agent;
+
+use crate::client::{self, Trust, encode};
+use crate::error::{Code, Error, Result};
+use crate::paths::now;
+use crate::system::keys::Secret;
+
+const PATIENCE: Duration = Duration::from_secs(60);
+/// How long it goes on asking when the answer is to ask later.
+const INSISTENCE: Duration = Duration::from_secs(60);
+const FIRST_PAUSE: Duration = Duration::from_millis(500);
+/// Where what belongs to no region is.
+const CENTRE: &str = "us-east-1";
+
+/// Who asks.
+#[derive(Clone, Debug)]
+pub struct Key {
+    pub id: String,
+    pub secret: Secret,
+    /// Only those that end by themselves have it.
+    pub session: Option<Secret>,
+}
+
+/// A service, and how it is spoken to.
+#[derive(Clone, Copy)]
+pub struct Service {
+    name: &'static str,
+    /// Start of its address.
+    host: &'static str,
+    /// Version of its questions, or start of their names.
+    version: &'static str,
+    has_regions: bool,
+}
+
+pub const MACHINES: Service = Service {
+    name: "ec2",
+    host: "ec2",
+    version: "2016-11-15",
+    has_regions: true,
+};
+pub const IDENTITIES: Service = Service {
+    name: "iam",
+    host: "iam",
+    version: "2010-05-08",
+    has_regions: false,
+};
+pub const SESSIONS: Service = Service {
+    name: "sts",
+    host: "sts",
+    version: "2011-06-15",
+    has_regions: true,
+};
+pub const RESOURCES: Service = Service {
+    name: "cloudcontrolapi",
+    host: "cloudcontrolapi",
+    version: "CloudApiService",
+    has_regions: true,
+};
+pub const TYPES: Service = Service {
+    name: "cloudformation",
+    host: "cloudformation",
+    version: "2010-05-15",
+    has_regions: true,
+};
+pub const PRICES: Service = Service {
+    name: "pricing",
+    host: "api.pricing",
+    version: "AWSPriceListService",
+    has_regions: false,
+};
+
+/// Names and values of a question, as `Filter.1.Name`.
+pub type Fields<'a> = &'a [(&'a str, &'a str)];
+
+pub struct Aws {
+    agent: Agent,
+    key: Key,
+    pub region: String,
+    /// The tests ask a server that behaves like the cloud.
+    endpoint: Option<String>,
+}
+
+impl fmt::Debug for Aws {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Aws({})", self.region)
+    }
+}
+
+impl Aws {
+    pub fn new(key: Key, region: &str, endpoint: Option<&str>) -> Self {
+        Aws {
+            agent: client::agent(&Trust::System, PATIENCE),
+            key,
+            region: region.into(),
+            endpoint: endpoint.map(str::to_string),
+        }
+    }
+
+    /// The same with another key.
+    pub fn with_key(&self, key: Key) -> Self {
+        Aws::new(key, &self.region, self.endpoint.as_deref())
+    }
+
+    /// Whether it asks something that only behaves like the cloud.
+    pub fn is_simulated(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
+    fn address(&self, service: Service) -> (String, &str) {
+        let region = match service.has_regions {
+            true => self.region.as_str(),
+            false => CENTRE,
+        };
+        let address = match (&self.endpoint, service.name) {
+            (Some(endpoint), _) => endpoint.clone(),
+            (None, "iam") => "https://iam.amazonaws.com".into(),
+            (None, _) => format!("https://{}.{region}.amazonaws.com", service.host),
+        };
+        (address, region)
+    }
+
+    /// Asks one of the services that answer in XML.
+    pub fn ask(&self, service: Service, action: &str, fields: Fields) -> Result<Value> {
+        let own = [("Action", action), ("Version", service.version)];
+        let pairs = own.iter().chain(fields);
+        let pairs = pairs.map(|(name, value)| format!("{}={}", encode(name), encode(value)));
+        let body = pairs.collect::<Vec<_>>().join("&");
+        let kind = "application/x-www-form-urlencoded; charset=utf-8";
+        self.insist(|| {
+            let (status, text) = self.send(service, action, &[("content-type", kind)], &body)?;
+            let answer = xml::read(&text);
+            if status == 200 {
+                return answer.ok_or_else(|| wrong(action, "answer", &text));
+            }
+            let answer = answer.unwrap_or_default();
+            let error = match &answer["Errors"] {
+                Value::Array(all) => all.first().cloned().unwrap_or_default(),
+                Value::Object(all) => all["Error"].clone(),
+                _ => answer["Error"].clone(),
+            };
+            let of = |name: &str| error[name].as_str().unwrap_or_default().to_string();
+            Err(wrong(action, &of("Code"), &of("Message")))
+        })
+    }
+
+    pub fn machines(&self, action: &str, fields: Fields) -> Result<Value> {
+        self.ask(MACHINES, action, fields)
+    }
+
+    /// Asks one of the services that speak JSON.
+    pub fn tell(&self, service: Service, action: &str, content: &Value) -> Result<Value> {
+        let target = format!("{}.{action}", service.version);
+        let kind = match service.name {
+            "pricing" => "application/x-amz-json-1.1",
+            _ => "application/x-amz-json-1.0",
+        };
+        let headers = [("content-type", kind), ("x-amz-target", target.as_str())];
+        let body = content.to_string();
+        self.insist(|| {
+            let (status, text) = self.send(service, action, &headers, &body)?;
+            let answer: Value = serde_json::from_str(&text).unwrap_or_default();
+            if status == 200 {
+                return Ok(answer);
+            }
+            let code = answer["__type"].as_str().or(answer["code"].as_str());
+            let code = code.unwrap_or_default().rsplit('#').next();
+            let text = answer["message"].as_str().or(answer["Message"].as_str());
+            Err(wrong(
+                action,
+                code.unwrap_or_default(),
+                text.unwrap_or_default(),
+            ))
+        })
+    }
+
+    fn send(
+        &self,
+        service: Service,
+        action: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<(u16, String)> {
+        let (address, region) = self.address(service);
+        let host = address.split("//").nth(1).unwrap_or_default();
+        let time = signature::stamp(now());
+        let mut signed: Vec<(&str, &str)> = headers.to_vec();
+        signed.extend([("host", host), ("x-amz-date", time.as_str())]);
+        if let Some(session) = &self.key.session {
+            signed.push(("x-amz-security-token", session.reveal()));
+        }
+        let place = signature::Place {
+            time: &time,
+            region,
+            service: service.name,
+        };
+        let proof = signature::sign(&self.key, &place, ("POST", "/", ""), &signed, body);
+        let mut request = self.agent.post(format!("{address}/"));
+        // The client writes the host itself.
+        for (name, value) in signed.iter().filter(|(name, _)| *name != "host") {
+            request = request.header(*name, *value);
+        }
+        let answer = request.header("Authorization", proof).send(body);
+        let unreachable = |error| Error::new(Code::Unreachable, format!("{action}: {error}"));
+        let mut answer = answer.map_err(unreachable)?;
+        let text = answer.body_mut().with_config().limit(64 * 1024 * 1024);
+        let text = text.read_to_string().map_err(unreachable)?;
+        Ok((answer.status().as_u16(), text))
+    }
+
+    /// Asks again when the cloud says that it was too much, or that it failed by itself.
+    fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+        let start = Instant::now();
+        let mut pause = FIRST_PAUSE;
+        loop {
+            match ask() {
+                Err(error) if is_passing(&error) && start.elapsed() < INSISTENCE => {
+                    thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_secs(8));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    /// Everything that a question gives, which can come in several parts.
+    pub fn all(&self, action: &str, fields: Fields, list: &str) -> Result<Vec<Value>> {
+        let mut found = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            let mut fields = fields.to_vec();
+            if let Some(next) = &next {
+                fields.push(("NextToken", next));
+            }
+            let mut answer = self.machines(action, &fields)?;
+            if let Value::Array(items) = answer[list].take() {
+                found.extend(items);
+            }
+            next = answer["nextToken"].as_str().map(str::to_string);
+            if next.is_none() {
+                return Ok(found);
+            }
+        }
+    }
+
+    /// The account and the name of who asks.
+    pub fn identity(&self) -> Result<(String, String)> {
+        let answer = self.ask(SESSIONS, "GetCallerIdentity", &[])?;
+        let answer = &answer["GetCallerIdentityResult"];
+        let of = |name: &str| answer[name].as_str().unwrap_or_default().to_string();
+        Ok((of("Account"), of("Arn")))
+    }
+}
+
+fn is_passing(error: &Error) -> bool {
+    let code = error.detail.split(": ").nth(1).unwrap_or_default();
+    [
+        "RequestLimitExceeded",
+        "Throttling",
+        "ThrottlingException",
+        "TooManyRequestsException",
+        "InternalError",
+        "InternalFailure",
+        "ServiceUnavailable",
+        "Unavailable",
+        "ServiceInternalErrorException",
+    ]
+    .contains(&code)
+}
+
+/// What the cloud refuses, with its own words.
+fn wrong(action: &str, code: &str, text: &str) -> Error {
+    let kind = match code {
+        "AuthFailure"
+        | "InvalidClientTokenId"
+        | "SignatureDoesNotMatch"
+        | "UnrecognizedClientException"
+        | "InvalidAccessKeyId"
+        | "ExpiredToken"
+        | "IncompleteSignature" => Code::NoCloudAccess,
+        "UnauthorizedOperation" | "AccessDenied" | "AccessDeniedException" => {
+            Code::NoCloudPermission
+        }
+        _ if code.ends_with("LimitExceeded") => Code::CloudLimit,
+        _ => Code::Cloud,
+    };
+    Error::new(kind, format!("{action}: {code}: {text}"))
+}
+
+/// Whether what was asked about does not exist, which is what whoever deletes wants.
+pub fn is_missing(error: &Error) -> bool {
+    let code = error.detail.split(": ").nth(1).unwrap_or_default();
+    code.ends_with(".NotFound") || code.ends_with("NotFoundException") || code == "NoSuchEntity"
+}
+
+/// The same, as the result of a deletion.
+pub fn gone(result: Result<Value>) -> Result<()> {
+    match result {
+        Err(error) if !is_missing(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Whether something has the name of a tag.
+pub fn tag<'a>(facts: &'a Value, name: &str) -> &'a str {
+    let tags = standard::certification::list(&facts["tagSet"]).iter();
+    let mut own = tags.filter(|tag| tag["key"] == name);
+    let found = own.next().and_then(|tag| tag["value"].as_str());
+    found.unwrap_or_default()
+}
+
+/// Reads the text of a policy or of a resource, that comes inside of another text.
+pub fn inside(text: &Value) -> Value {
+    let text = text.as_str().unwrap_or_default();
+    serde_json::from_str(text).unwrap_or_else(|_| json!({}))
+}

@@ -3,6 +3,7 @@
 
 #[cfg(windows)]
 pub mod cut;
+pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod nft;
 #[cfg(windows)]

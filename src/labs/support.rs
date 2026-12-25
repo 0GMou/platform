@@ -51,7 +51,17 @@ pub fn problems_in(
             problems.push(reason);
         }
     };
-    add("cloud", lab.get("cloud").is_some());
+    // A lab in the account of the learner has no machines, or they would not be in the same place.
+    let is_in_account = |cloud: &Value| {
+        provider.account().is_some()
+            && cloud["service"].as_str() == provider.name().strip_prefix("cloud:")
+            && !list(&cloud["resources"]).is_empty()
+            && machines.is_empty()
+    };
+    add(
+        "cloud",
+        lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
+    );
     add(
         "image",
         machines.iter().map(image).any(|image| {
@@ -60,7 +70,12 @@ pub fn problems_in(
                 || images::source_for(image, provider.name()).is_none()
         }),
     );
-    add("processor", !machines.iter().map(image).all(runs_here));
+    // The processor of another computer is known when it is asked.
+    let can_run = |image: &Value| match provider.is_remote() {
+        true => image["architecture"] == "x86-64",
+        false => runs_here(image),
+    };
+    add("processor", !machines.iter().map(image).all(can_run));
     let mut objectives = list(&exercise["objectives"]).iter();
     add("checks", !objectives.any(checks::is_supported));
     add("container", is_container && needs_computer(lab, exercise));

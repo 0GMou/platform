@@ -152,7 +152,7 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
         app.delete_lab(&lab),
         app.save_point(&lab, "mine"),
         app.remove(&bench.key),
-        app.open_exercise(&bench.key, "create-user", "es", None),
+        app.open_exercise(&bench.key, "create-user", "es", None, false),
         app.open_exam(&bench.key, "accounts", "es", None).map(drop),
     ] {
         assert_eq!(refused.unwrap_err().code, Code::ExamOpen);

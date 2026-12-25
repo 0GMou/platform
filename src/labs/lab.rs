@@ -3,17 +3,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::provider::Cost;
 use crate::embedded::BRAND;
 use crate::engine::variables::Values;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, write_whole};
+use crate::paths::{Paths, folder_size, now, write_whole};
 
 const RECORD: &str = "lab.json";
 
@@ -57,6 +58,9 @@ pub struct Lab {
     /// Its machines do not reach the internet, even if their networks do.
     #[serde(default)]
     pub offline: bool,
+    /// What it costs, as it was when it was made. A lab of which it is not known does not say it.
+    #[serde(default)]
+    pub cost: Option<Cost>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
@@ -166,6 +170,44 @@ pub fn mark() -> String {
 }
 
 impl Lab {
+    /// The record of a lab of which only what it left in an environment is known, to delete it.
+    pub fn lost(id: &str, environment: &str, names: &[String]) -> Self {
+        let machine = |name: &String| Machine {
+            id: name.clone(),
+            name: name.clone(),
+            key: None,
+            secret: None,
+            learner: String::new(),
+            memory_mib: 0,
+            processors: 0,
+            cards: Vec::new(),
+            internet: None,
+        };
+        Lab {
+            id: id.to_string(),
+            environment: environment.to_string(),
+            certification: String::new(),
+            title: String::new(),
+            version: String::new(),
+            language: String::new(),
+            // Each one can be deleted at the same time as any other.
+            scenario: id.to_string(),
+            content: Value::Null,
+            values: BTreeMap::new(),
+            created: now(),
+            complete: false,
+            machines: names.iter().map(machine).collect(),
+            networks: Vec::new(),
+            done: Vec::new(),
+            current: None,
+            points: Vec::new(),
+            unsettled: None,
+            exam: None,
+            offline: false,
+            cost: None,
+        }
+    }
+
     pub fn folder(&self, paths: &Paths) -> PathBuf {
         paths.labs.join(&self.id)
     }
@@ -286,6 +328,33 @@ pub fn place(certification: &str, scenario: &str) -> String {
 
 pub fn exam_place(certification: &str, exam: &str) -> String {
     format!("exam/{certification}/{exam}")
+}
+
+/// The folder of the lab to which something belongs, by its name in its environment.
+pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
+    let is_own = |folder: &PathBuf| {
+        let id = folder.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with(&format!("{}{id}-", mark()))
+    };
+    let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
+    let found = folders.find(is_own);
+    found.ok_or_else(|| Error::new(Code::NotFound, name))
+}
+
+/// What belongs to each lab, by the names of some things.
+pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
+    let mut labs = BTreeMap::<String, Vec<String>>::new();
+    for name in names {
+        let rest = name.strip_prefix(&mark()).unwrap_or_default();
+        // Anyone can give a name to a machine, and this one becomes the name of a folder.
+        if let Some((id, _)) = rest.split_once('-')
+            && !id.is_empty()
+            && id.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            labs.entry(id.to_string()).or_default().push(name);
+        }
+    }
+    labs
 }
 
 /// Every lab with a record, from oldest to newest.

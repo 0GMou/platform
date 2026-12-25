@@ -114,6 +114,13 @@ impl Task {
 
     pub fn finish(self, result: &Result<()>) {
         let problem = result.as_ref().err();
+        // It was only a question, and nothing has been done.
+        if problem.is_some_and(|error| error.code == Code::CostNotAccepted) {
+            let asked = "DELETE FROM activity WHERE id = ?";
+            let _ = self.store.lock().execute(asked, [self.id]);
+            self.events.changed("activity");
+            return;
+        }
         if let Some(error) = problem
             && !error.detail.is_empty()
         {

@@ -63,7 +63,10 @@ impl App {
             ("rules", exam::rules(declared, key)),
             ("sections", sections.collect()),
             ("records", json!(records)),
-            ("can-cut", json!(self.desktop.can_cut())),
+            (
+                "can-cut",
+                json!(self.can_cut(open.as_ref().map(|open| open.id))?),
+            ),
             (
                 "floats",
                 json!(declared["timer"] == "floating" && self.desktop.has_timer()),
@@ -220,7 +223,8 @@ impl App {
                 exam: attempt.exam.clone(),
                 tasks: Vec::new(),
             };
-            let mut lab = self.create_lab(content, exercises[0], known, Some(sitting), work)?;
+            let mut lab =
+                self.create_lab(content, exercises[0], known, Some(sitting), false, work)?;
             let clean = self.add_lab_point(&mut lab, None, work)?;
             lab.unsettled = Some(clean.clone());
             for (index, id) in exercises.into_iter().enumerate() {
@@ -361,7 +365,8 @@ impl App {
         if attempt.state.phase != Phase::Ready {
             return Err(Error::new(Code::InvalidRequest, id));
         }
-        let cuts = whole_computer && attempt.content["internet"] == "computer-offline";
+        let asks = attempt.content["internet"] == "computer-offline";
+        let cuts = whole_computer && asks && self.can_cut(Some(id))?;
         if cuts {
             self.cut_internet()?;
         }
@@ -393,6 +398,16 @@ impl App {
             self.restore_internet();
         }
         asked
+    }
+
+    /// Whether the computer can be left without internet. The machines of other computers would be out
+    /// of reach.
+    fn can_cut(&self, attempt: Option<i64>) -> Result<bool> {
+        let labs = match attempt {
+            Some(id) => self.exam_labs(id)?,
+            None => Vec::new(),
+        };
+        Ok(self.desktop.can_cut() && !labs.iter().any(|lab| self.is_remote(lab)))
     }
 
     /// Leaves the whole computer without internet, if it is not already.
@@ -756,6 +771,7 @@ impl App {
                     continue;
                 }
                 self.go_to_task(&mut lab, &task, end, work)?;
+                work.stage("start");
                 let silent = self.wake(&lab, work)?;
                 self.close_access(&lab, work);
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
@@ -782,33 +798,6 @@ impl App {
             self.destroy_lab(&lab, work)?;
         }
         self.finish_exam(id)
-    }
-
-    /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
-    /// that is a result, and not a failure. Returns those, and why.
-    fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
-        work.stage("start");
-        let off = self.off(lab)?;
-        let started = self.start_machines(lab, work)?;
-        let folder = lab.folder(&self.paths);
-        let mut silent = BTreeMap::new();
-        for machine in &lab.machines {
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
-            match guest.wait_on(work, off.contains(&machine.name)) {
-                Err(error) if error.code == Code::NoAnswer => {
-                    silent.insert(machine.id.clone(), error.detail);
-                }
-                result => result?,
-            }
-        }
-        let answers = |name: &String| {
-            lab.machines
-                .iter()
-                .any(|one| one.name == *name && !silent.contains_key(&one.id))
-        };
-        let started: Vec<_> = started.into_iter().filter(answers).collect();
-        self.wait_links(lab, &started, work)?;
-        Ok(silent)
     }
 
     /// The learner has nothing more to do in the machines.
@@ -940,7 +929,7 @@ impl App {
             lab
         }));
         view["cut"] = json!({
-            "possible": self.desktop.can_cut(),
+            "possible": self.can_cut(Some(id))?,
             "accepted": attempt.state.whole_computer,
             "on": self.is_cut(),
         });

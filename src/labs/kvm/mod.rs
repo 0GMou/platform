@@ -500,7 +500,12 @@ impl Provider for Kvm {
         Ok(on.sum())
     }
 
-    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf> {
+    fn import(
+        &self,
+        disk: &Path,
+        target: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         let target = target.with_extension("qcow2");
         let is_new = disk.extension().is_some_and(|kind| kind == "vhdx");
         let source = match is_new {

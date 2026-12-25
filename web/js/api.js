@@ -3,10 +3,11 @@
 import { has, language, t } from "./i18n.js";
 
 export class Failure extends Error {
-  constructor(code, detail) {
+  constructor(code, detail, facts) {
     super(has(`error.${code}`) ? t(`error.${code}`) : t("error.unknown"));
     this.code = code;
     this.detail = detail;
+    this.facts = facts;
   }
 }
 
@@ -20,7 +21,7 @@ async function request(method, path, body) {
     throw new Failure("closed");
   }
   const content = await response.json();
-  if (!response.ok) throw new Failure(content.error, content.detail);
+  if (!response.ok) throw new Failure(content.error, content.detail, content.facts);
   return content;
 }
 

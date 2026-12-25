@@ -28,7 +28,10 @@ jobs:
       - run: cargo test --locked
       # It needs an administrator, as the one of these computers is.
       - if: runner.os == 'Windows'
-        run: cargo test --locked --test cut -- --ignored
+        run: |
+          cargo test --locked --test cut -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --lib the_system_keeps_a_key -- --ignored
       # Here nobody can answer the question of the system.
       - if: runner.os == 'Linux'
         run: |
@@ -45,7 +48,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
-        test: [kvm, podman, docker]
+        test: [kvm, podman, docker, proxmox, cloud]
         include:
           - { os: windows-2022, test: hyper-v }
     runs-on: ${{ matrix.os }}
@@ -78,3 +81,35 @@ jobs:
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
       - if: matrix.test == 'podman' || matrix.test == 'docker'
         run: cargo test --locked --test containers -- --ignored --nocapture
+      # The key goes to a store as the one of any desktop.
+      - if: matrix.test == 'proxmox'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools qemu-utils
+          # The machines of the tests need more room than what is left.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
+          tests/proxmox-server/start.sh > server
+          set -a; . ./server; set +a
+          echo "::add-mask::$PROXMOX_KEY"
+          dbus-run-session -- sh -c '
+            printf test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --locked --lib the_system_keeps_a_key -- --ignored &&
+            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1'
+      # Moto answers instead of Amazon, and the machines are real.
+      - if: matrix.test == 'cloud'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools \
+            qemu-system-x86 qemu-utils dnsmasq-base socat python3-venv
+          sudo chmod 666 /dev/kvm
+          sudo tests/cloud-server/start.sh "$RUNNER_TEMP/cloud"
+          MOTO=http://127.0.0.1:5002 cargo test --locked --test cloud -- --ignored
+          export MOTO=http://127.0.0.1:5001
+          dbus-run-session -- sh -c '
+            printf test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --locked --test aws -- --ignored --nocapture --test-threads=1'
+      - if: failure() && matrix.test == 'cloud'
+        run: sudo sh -c 'tail -n 60 "$1"/*.log; tail -n 1000 "$1"/work/logs/*' - "$RUNNER_TEMP/cloud"
+      - if: failure() && matrix.test == 'proxmox'
+        run: docker exec proxmox-server sh -c 'journalctl --no-pager | grep -v "QemuServer.pm line" | tail -n 3000'

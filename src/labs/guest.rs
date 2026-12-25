@@ -82,12 +82,24 @@ impl<'a> Guest<'a> {
         self.wait_for(work, previous, START_LIMIT)
     }
 
-    /// `is_off` tells whether it was off before being turned on. One that goes on where it was would
-    /// lose what is in its memory if its power was cut.
-    pub fn wait_on(&self, work: &Work, is_off: bool) -> Result<()> {
-        match is_off {
-            true => self.wait_start(work, None),
-            false => self.wait(work, None),
+    /// Waits until it answers after being turned on. If its system does not get to the end, it is turned
+    /// off and on once, and its disk keeps what the learner has done. If they have broken it, it does
+    /// not answer the second time either. Without `was_off`, it goes on where it was, and would lose
+    /// what is in its memory.
+    pub fn wait_on(&self, work: &Work, was_off: bool) -> Result<()> {
+        let Some(limit) = self.provider.first_start().filter(|_| was_off) else {
+            return self.wait(work, None);
+        };
+        // The firmware tidies what it keeps every fifty starts or so, and that can take two minutes.
+        let limit = limit * 3 / 2;
+        match self.wait_for(work, None, limit) {
+            Err(error) if error.code == Code::NoAnswer => {
+                work.log(&format!("{error}; it is turned off and on"));
+                self.turn_again(work, limit)?;
+                self.log_last_start(work);
+                Ok(())
+            }
+            result => result,
         }
     }
 
@@ -114,28 +126,6 @@ impl<'a> Guest<'a> {
                 }
                 _ => thread::sleep(PAUSE),
             }
-        }
-    }
-
-    /// Waits until it answers after starting from nothing. Now and then the system does not get to the
-    /// end. Turning it off and on is enough then, and its disk keeps what the learner has done. If they
-    /// have broken it, it does not answer the second time either.
-    pub fn wait_start(&self, work: &Work, previous: Option<&str>) -> Result<()> {
-        if self.is_container() {
-            return self.wait(work, previous);
-        }
-        // Longer than the first start: the firmware tidies what it keeps from time to time, and that can
-        // take two minutes.
-        let limit = self.provider.first_start() * 3 / 2;
-        match self.wait_for(work, previous, limit) {
-            // One that still answers has refused to restart.
-            Err(error) if error.code == Code::NoAnswer && self.boot().is_err() => {
-                work.log(&format!("{error}; it is turned off and on"));
-                self.turn_again(work, limit)?;
-                self.log_last_start(work);
-                Ok(())
-            }
-            result => result,
         }
     }
 
@@ -167,11 +157,10 @@ impl<'a> Guest<'a> {
         .map(drop)
     }
 
-    /// Asks it to start again, and returns the identifier of the start that ends. It is turned off, and
-    /// the wait turns it on: Hyper-V does not always bring back a machine that restarts by itself.
+    /// Asks its system to start again, and returns the identifier of the start that ends.
     pub fn launch_restart(&self) -> Result<String> {
         let boot = self.boot()?;
-        self.launch_stop()?;
+        self.launch("systemctl reboot")?;
         Ok(boot)
     }
 

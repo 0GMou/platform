@@ -11,7 +11,7 @@ use standard::network;
 
 use super::guest::{Guest, START_LIMIT};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum};
-use super::provider::{Kind, NewCard, NewMachine, Provider};
+use super::provider::{Cost, Kind, Needs, NewCard, NewMachine, Provider};
 use super::{Work, images, keys, room, seed};
 use crate::app::App;
 use crate::engine::random::Random;
@@ -23,7 +23,11 @@ use crate::paths::{hexadecimal, now, random_bytes, write_private};
 
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;
-const DELETE_LIMIT: Duration = Duration::from_secs(60);
+/// How long it goes on deleting, and how long it waits before looking again for what could appear.
+const DELETE_LIMIT: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(3));
+/// Another computer can be ending what it was asked for before.
+const REMOTE_DELETE_LIMIT: (Duration, Duration) =
+    (Duration::from_secs(5 * 60), Duration::from_secs(10));
 
 /// Values of each group of variables.
 pub type Groups = BTreeMap<String, Values>;
@@ -36,6 +40,7 @@ impl App {
         exercise: &str,
         values: Option<Groups>,
         exam: Option<Sitting>,
+        accepts_cost: bool,
         work: &Work,
     ) -> Result<Lab> {
         let declared = &content.resolved["exercises"][exercise];
@@ -46,13 +51,18 @@ impl App {
             Some(_) => &computers,
             None => &self.environments,
         };
-        let provider = environments.choose(&content.resolved, declared)?;
+        let preferred = &self.settings()?["environment"];
+        let provider = environments.choose(&content.resolved, declared, preferred)?;
         let mut values = values;
         // Now and then the system of a new machine does not get to answer. The learner has not used it
         // yet, so everything is made again, once and with more time.
-        for limit in [provider.first_start(), START_LIMIT] {
+        let limits = provider.first_start().into_iter().chain([START_LIMIT]);
+        for limit in limits {
             let mut lab = self.describe_lab(content, exercise, values, provider)?;
             lab.exam = exam.clone();
+            if provider.is_paid() {
+                lab.cost = accept_cost(&lab, provider, accepts_cost)?;
+            }
             lab.save(&self.paths)?;
             let Err(error) = self.make_lab(content, &mut lab, provider, limit, work) else {
                 return Ok(lab);
@@ -102,7 +112,7 @@ impl App {
             .values()
             .filter_map(|image| images::source_for(image, provider.name()));
         let download: u64 = sources
-            .map(|source| images::needed_disk(&self.paths, source))
+            .map(|source| images::needed_disk(&self.paths, source, provider.name()))
             .sum();
         let free = provider.capacity(&self.paths.labs)?;
         self.check_memory(provider, least.memory_mib)?;
@@ -110,7 +120,7 @@ impl App {
         room::check(
             Code::NotEnoughDisk,
             least.disk_mib + download,
-            free.disk_mib.saturating_sub(self.promised_disk()?),
+            free.disk_mib.saturating_sub(self.promised_disk(provider)?),
         )?;
 
         let used = |item: &Value| {
@@ -151,6 +161,7 @@ impl App {
             unsettled: None,
             exam: None,
             offline: false,
+            cost: None,
             id,
         };
         let prefix = lab.prefix();
@@ -163,7 +174,7 @@ impl App {
                 name: name(id),
             })
             .collect();
-        lab.machines = describe_machines(&lab, free.processors, name)?;
+        lab.machines = describe_machines(&lab, free.processors, provider.is_paid(), name)?;
         Ok(lab)
     }
 
@@ -220,9 +231,11 @@ impl App {
             let machine = &lab.machines[index];
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
-            if let Some(keys) = &keys {
-                let content = seed::disc(lab, machine, keys, provider.channel_module());
-                write_private(&disc, &content)?;
+            let files = keys
+                .as_ref()
+                .map(|keys| seed::files(lab, machine, keys, provider));
+            if let Some(files) = &files {
+                write_private(&disc, &seed::disc(files))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
             let cards = machine.cards.iter().filter_map(|card| {
@@ -243,6 +256,7 @@ impl App {
                 folder: &folder,
                 base: &bases[declared["image"].as_str().unwrap_or_default()],
                 seed: &disc,
+                files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
                 processors: machine.processors,
@@ -256,13 +270,14 @@ impl App {
             lab.save(&self.paths)?;
         }
         self.write_access(lab)?;
+        self.make_space(lab)?;
 
         work.stage("start");
         self.start_machines(lab, work)?;
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
-                if error.code == Code::NoAnswer && is_computer {
+                if error.code == Code::NoAnswer && provider.first_start().is_some() {
                     // Only to know what happened to it.
                     match guest.turn_again(work, limit / 2) {
                         Ok(()) => guest.log_last_start(work),
@@ -326,14 +341,20 @@ impl App {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let start = Instant::now();
+        let (limit, pause) = match provider.is_remote() {
+            true => REMOTE_DELETE_LIMIT,
+            false => DELETE_LIMIT,
+        };
         let prefix = lab.prefix();
         let remove = || -> Result<()> {
+            self.remove_space(lab)?;
             for machine in &lab.machines {
                 provider.remove_machine(&machine.name, &folder)?;
             }
             for network in &lab.networks {
                 provider.remove_network(&network.name)?;
             }
+            provider.remove_rest(&prefix)?;
             let left = provider.list(&prefix)?;
             let machines = left.machines.into_iter().map(|machine| machine.name);
             let left: Vec<_> = machines.chain(left.networks).collect();
@@ -360,8 +381,15 @@ impl App {
             });
             match result {
                 Ok(()) if turns == 0 => return Ok(()),
-                Ok(()) => thread::sleep(Duration::from_secs(3)),
-                Err(error) if start.elapsed() > DELETE_LIMIT => return Err(error),
+                Ok(()) => thread::sleep(pause),
+                // Without a way to it, waiting here is of no use: it is tried again later.
+                // Nor without what only the learner knows.
+                Err(error)
+                    if start.elapsed() > limit
+                        || [Code::Unreachable, Code::UnclearResources].contains(&error.code) =>
+                {
+                    return Err(error);
+                }
                 // The environment can be using something still.
                 Err(_) => {
                     turns = turns.max(1);
@@ -370,6 +398,47 @@ impl App {
             }
         }
     }
+}
+
+/// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
+fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
+    let declared = list(&lab.content["lab"]["machines"]);
+    let kinds = &lab.content["lab"]["cloud"]["resources"];
+    let needs = lab
+        .machines
+        .iter()
+        .zip(declared)
+        .map(|(machine, declared)| {
+            let extra = list(&declared["extra-disks"]).iter();
+            let extra = extra.filter_map(|disk| disk["size-gib"].as_u64());
+            let image = declared["image"].as_str().unwrap_or_default();
+            let source = images::source_for(&lab.content["images"][image], provider.name());
+            let reference = source.and_then(|source| source["reference"].as_str());
+            Needs {
+                image: reference.unwrap_or_default(),
+                memory_mib: machine.memory_mib,
+                processors: machine.processors,
+                cards: machine.cards.len() as u64,
+                disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
+                extra_disks_gib: extra.sum(),
+            }
+        });
+    // What the learner is going to make is not known.
+    let cost = match kinds.is_null() {
+        true => provider.cost(&needs.collect::<Vec<_>>()),
+        false => Ok(None),
+    };
+    if is_accepted {
+        return Ok(cost.unwrap_or_default());
+    }
+    let (cost, problem) = match cost {
+        Ok(cost) => (cost, None),
+        // It is not free: the learner decides without knowing it, and knows that.
+        Err(error) if error.code == Code::NotSupported => return Err(error),
+        Err(error) => (None, Some(error.view())),
+    };
+    let facts = json!({ "environment": provider.name(), "cost": cost, "problem": problem, "resources": kinds });
+    Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 
 /// Uses the values that are given, and generates those of the other groups.
@@ -392,6 +461,7 @@ fn complete_values(
 fn describe_machines(
     lab: &Lab,
     processors: u64,
+    is_paid: bool,
     name: impl Fn(&str) -> String,
 ) -> Result<Vec<Machine>> {
     let mut declared = lab.content["lab"].clone();
@@ -451,7 +521,11 @@ fn describe_machines(
                 .to_string(),
             // It receives more when it starts, if there is more.
             memory_mib: room::even(number(&machine["memory-mib"]["minimum"])),
-            processors: number(&machine["cpus"]["ideal"]).min(processors),
+            // What is not needed would be paid for.
+            processors: match is_paid {
+                true => number(&machine["cpus"]["minimum"]),
+                false => number(&machine["cpus"]["ideal"]).min(processors),
+            },
             internet: is_connected(machine).then(hardware),
             cards,
         });

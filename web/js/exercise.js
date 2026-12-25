@@ -52,8 +52,8 @@ export function score({ points, maximum, graded, finished }) {
 }
 
 // The same place before it is graded, so that nothing is moved when the points arrive.
-export function ungraded() {
-  return h("div", { class: "row score" }, ring(0, 1, "–"), h("p", { class: "small soft grow" }, t("exercise.help")));
+export function ungraded(help) {
+  return h("div", { class: "row score" }, ring(0, 1, "–"), h("p", { class: "small soft grow" }, help));
 }
 
 // Another attempt with the values of this one.

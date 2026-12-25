@@ -21,6 +21,8 @@ mod system {
 
     pub const ENVIRONMENT: &str = "hyperv";
     pub const SSH: &str = r"C:\Windows\System32\OpenSSH\ssh.exe";
+    /// Whether what is running goes on where it was.
+    pub const KEEPS_MEMORY: bool = true;
     /// All the machines go to the internet by the same network, where each one has its address.
     pub const SHARES_INTERNET: bool = true;
 
@@ -117,11 +119,19 @@ mod system {
         let program = env!("CARGO_BIN_EXE_platform").into();
         let kvm = Kvm::with_program(&Paths::create(folder).unwrap(), program);
         let environments = Environments::new(vec![Arc::new(kvm)]);
-        App::open_with(folder, environments, Box::new(Own)).unwrap()
+        App::open_with(
+            folder,
+            environments,
+            crate::common::connections(folder),
+            Box::new(Own),
+        )
+        .unwrap()
     }
 
     pub const ENVIRONMENT: &str = "kvm";
     pub const SSH: &str = "ssh";
+    /// Whether what is running goes on where it was.
+    pub const KEEPS_MEMORY: bool = true;
     /// Each machine has its own way to the internet, and there all of them have the same address.
     pub const SHARES_INTERNET: bool = false;
 

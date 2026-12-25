@@ -1,12 +1,15 @@
 //! What the application needs from whatever runs the machines. Each environment implements it in its
 //! own folder, and the rest of the application does not know which one it is using.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use super::disk::Format;
 use crate::error::{Code, Error, Result};
 
 pub trait Stream: Read + Write + Send {}
@@ -21,9 +24,76 @@ pub enum Kind {
     Container,
 }
 
+/// The way in to a machine that does not use the networks of its lab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    /// The one that the computer has with its machines. It can need a part of the system that has to be
+    /// asked for.
+    Direct(Option<&'static str>),
+    /// The one that a server has with the agent of QEMU.
+    Line,
+    /// A card of the machine that only the computer of the learner can reach, by SSH.
+    Entrance,
+}
+
+/// How a machine goes to the internet when nobody gives it an address.
+pub struct Outside {
+    pub address: [u8; 4],
+    /// Bits of its network.
+    pub size: u8,
+    pub router: [u8; 4],
+    pub names: [[u8; 4]; 2],
+}
+
+/// Something in the account of the learner.
+#[derive(Clone, Debug)]
+pub struct Resource {
+    /// As the cloud calls it.
+    pub kind: String,
+    pub id: String,
+    pub properties: Value,
+}
+
+/// How the learner enters in a lab of the account.
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    /// It opens the console of the cloud.
+    pub address: String,
+    /// With which the tools of the terminal enter.
+    pub variables: BTreeMap<&'static str, String>,
+}
+
+/// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
+/// everything that the application makes for a lab.
+pub trait Account {
+    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted.
+    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()>;
+    fn enter(&self, prefix: &str) -> Result<Entry>;
+    /// Takes away everything from the key, without deleting it.
+    fn seal(&self, prefix: &str) -> Result<()>;
+    fn close(&self, prefix: &str) -> Result<()>;
+    /// Everything of some kinds, of whomever it is, except what the application itself has made.
+    fn list(&self, kinds: &[String]) -> Result<Vec<Resource>>;
+    /// One of them by its name, with all that is known about it.
+    fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>>;
+    fn remove(&self, resources: &[Resource]) -> Result<()>;
+    /// Name of the key of a lab.
+    fn key(&self, prefix: &str) -> String;
+}
+
 pub trait Provider: Send + Sync {
     /// Its name in the standard.
     fn name(&self) -> &'static str;
+
+    /// Whether its machines are in another computer. They take nothing from this one, and they stay
+    /// there whatever happens here.
+    fn is_remote(&self) -> bool {
+        false
+    }
+    /// Whether the learner uses it. Those of this computer do not need to be asked for.
+    fn is_set_up(&self) -> bool {
+        true
+    }
 
     fn kind(&self) -> Kind {
         Kind::Computer
@@ -39,9 +109,22 @@ pub trait Provider: Send + Sync {
         Ok(0)
     }
 
-    /// Turns a disk into a base that is only read, and returns its size. The target has no extension:
-    /// each environment has its own.
-    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf>;
+    /// Turns a disk into a base that is only read. The target has no extension: each environment has
+    /// its own. `say` receives how much is done, and of how much, and stops it if it fails.
+    fn import(
+        &self,
+        disk: &Path,
+        target: &Path,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf>;
+    /// The kind of disk that it can import.
+    fn format(&self) -> Format {
+        Format::Vhd
+    }
+    /// Whether a base is still where it was left.
+    fn has(&self, _base: &Path) -> Result<bool> {
+        Ok(true)
+    }
     /// The same with an image that the environment itself downloads and verifies. `say` receives
     /// what it is doing, and stops it if it fails.
     fn pull(
@@ -96,6 +179,20 @@ pub trait Provider: Send + Sync {
     /// Deletes a machine only if its files are inside the folder.
     fn remove_machine(&self, machine: &str, folder: &Path) -> Result<()>;
     fn remove_network(&self, name: &str) -> Result<()>;
+    /// Deletes what a lab has that is neither a machine nor a network. `prefix` begins all its names.
+    fn remove_rest(&self, _prefix: &str) -> Result<()> {
+        Ok(())
+    }
+    /// The names of everything that begins like this, also of what is neither a machine nor a network.
+    fn names(&self, prefix: &str) -> Result<Vec<String>> {
+        let found = self.list(prefix)?;
+        let machines = found.machines.into_iter().map(|machine| machine.name);
+        Ok(machines.chain(found.networks).collect())
+    }
+    /// Gives back what is paid for although the machines of a lab are off.
+    fn rest(&self, _prefix: &str) -> Result<()> {
+        Ok(())
+    }
 
     /// Talks to a program of the machine without using its network.
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>>;
@@ -106,18 +203,46 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// Part of the system of the machines that the internal channel needs, if it has to be asked for.
-    fn channel_module(&self) -> Option<&'static str> {
+    fn channel(&self) -> Channel {
+        Channel::Direct(None)
+    }
+    /// Time that a machine stays on when it does not hear from the application. The one of the learner
+    /// could have lost its power or its connection, and nobody else would turn it off.
+    fn lease(&self) -> Option<Duration> {
         None
+    }
+    /// Without it, the card that goes to the internet asks for its address. It is received by its
+    /// hardware address.
+    fn outside(&self, _hardware: &str) -> Option<Outside> {
+        None
+    }
+    /// Whether a machine goes on with what it had in its memory. Without that, what was running in it
+    /// is lost when it is saved.
+    fn keeps_memory(&self) -> bool {
+        true
+    }
+    /// The account in which there can be labs without machines.
+    fn account(&self) -> Option<&dyn Account> {
+        None
+    }
+    /// Whether each hour of a machine costs money.
+    fn is_paid(&self) -> bool {
+        false
+    }
+    /// What some machines cost, if they are paid.
+    fn cost(&self, _machines: &[Needs]) -> Result<Option<Cost>> {
+        Ok(None)
     }
     /// Whether the cards of a machine that has just been turned on lose their connection for a while.
     fn drops_links(&self) -> bool {
         false
     }
-    /// Time that a machine that starts from nothing has to answer. After it, it is turned off and on
-    /// or, if it is new, made again.
-    fn first_start(&self) -> Duration {
-        Duration::from_secs(120)
+    /// Time that a new machine has to answer. Now and then the system of one does not get to the end,
+    /// and then it is made again or, if the learner has already worked in it, turned off and on.
+    /// Without it, it is only waited for.
+    fn first_start(&self) -> Option<Duration> {
+        let is_free = self.kind() == Kind::Computer && !self.is_paid();
+        is_free.then_some(Duration::from_secs(120))
     }
     /// Whether the clock of a machine that goes on where it was is put right by itself.
     fn keeps_clock(&self) -> bool {
@@ -132,13 +257,41 @@ pub struct Capacity {
     pub disk_mib: u64,
 }
 
+/// What a machine takes from its environment.
+#[derive(Clone, Copy, Debug)]
+pub struct Needs<'a> {
+    /// The image, as the environment calls it.
+    pub image: &'a str,
+    pub memory_mib: u64,
+    pub processors: u64,
+    /// In networks of its lab.
+    pub cards: u64,
+    pub disk_gib: u64,
+    pub extra_disks_gib: u64,
+}
+
+/// In dollars, before taxes. What goes in and out to the internet is not here, because nobody knows it
+/// before.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Cost {
+    /// Everything on, for an hour.
+    pub on_hour: f64,
+    /// What goes on being paid with everything off, for a month.
+    pub off_month: f64,
+    /// Each GiB that is kept in a point, for a month.
+    pub copy_month: f64,
+}
+
 pub struct NewMachine<'a> {
     pub name: &'a str,
     /// Name that the machine has for itself.
     pub host: &'a str,
     pub folder: &'a Path,
     pub base: &'a Path,
+    /// The disc with which it configures itself, and what it has.
     pub seed: &'a Path,
+    pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
     /// The most that it can have later.
     pub memory_limit_mib: u64,
