@@ -29,3 +29,45 @@ jobs:
       # It needs an administrator, as the one of these computers is.
       - if: runner.os == 'Windows'
         run: cargo test --locked --test cut -- --ignored
+      # Here nobody can answer the question of the system.
+      - if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/ask"
+          printf '#!/bin/sh\nexec sudo --non-interactive "$@"\n' > "$RUNNER_TEMP/ask/pkexec"
+          chmod +x "$RUNNER_TEMP/ask/pkexec"
+          PATH="$RUNNER_TEMP/ask:$PATH" cargo test --locked --test cut -- --ignored
+
+  # The same tests with real machines that a computer with Hyper-V runs, and those with containers. Only
+  # for what the repository itself has: nobody else decides what these machines run.
+  labs:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+        test: [kvm, podman, docker]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: platform
+      - uses: actions/checkout@v7
+        with:
+          repository: 0GMou/mocks
+          path: mocks
+      - if: matrix.test == 'kvm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo modprobe vhost_vsock
+          sudo chmod 666 /dev/kvm /dev/vhost-vsock
+          cargo test --locked --test real -- --ignored --nocapture --test-threads=1
+      # The first one that answers is used.
+      - if: matrix.test == 'docker'
+        run: sudo mv /usr/bin/podman /usr/bin/podman-away
+      - if: matrix.test != 'kvm'
+        run: cargo test --locked --test containers -- --ignored --nocapture

@@ -29,7 +29,30 @@ impl Control {
         control.read()?;
         control.stream.get_ref().set_read_timeout(Some(PATIENCE))?;
         control.ask("qmp_capabilities", json!({}))?;
+        control.settle()?;
         Ok(control)
+    }
+
+    /// Waits for the work that an application that was killed left halfway. It can only be that,
+    /// because whoever starts one stays until it ends.
+    fn settle(&mut self) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            let jobs = self.ask("query-jobs", json!({}))?;
+            let jobs = jobs.as_array().cloned().unwrap_or_default();
+            for job in &jobs {
+                if job["status"] == "concluded" {
+                    self.ask("job-dismiss", json!({ "id": job["id"] }))?;
+                }
+            }
+            if jobs.is_empty() {
+                return Ok(());
+            }
+            if start.elapsed() > PATIENCE_WITH_MEMORY {
+                return Err(Error::new(Code::Hypervisor, "query-jobs: no answer"));
+            }
+            thread::sleep(PAUSE);
+        }
     }
 
     fn read(&mut self) -> Result<Value> {
