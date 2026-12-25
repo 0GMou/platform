@@ -44,10 +44,10 @@ function source(image) {
   );
   const choose = () => chooseDisk(t("own.choose"), help, (path) => put(address, { path }));
   const leave = () => confirm(t("own.leave"), t(needed ? "own.leave.needed" : "own.leave.question"), t("own.leave"), () => remove(address));
-  const state = own ? (own.admitted ? ["own.yours", "good"] : ["own.old", "bad"]) : needed ? ["own.needed", "notice"] : ["own.downloaded", ""];
+  const state = own ? (own.admitted ? ["own.yours", "good"] : ["own.old", "bad"]) : needed && ["own.needed", "notice"];
   return card(
-    { title: image.title, image: "systems", side: image.busy ? tag(t("activity.state.running"), "", "running") : tag(t(state[0]), state[1]) },
-    facts([[t("own.for"), image["certification-title"]], own && [t("own.file"), own.path], own && [t("systems.size"), bytes(own.size)]]),
+    { title: image.title, image: "systems", side: image.busy ? tag(t("activity.state.running"), "", "running") : state && tag(t(state[0]), state[1]) },
+    facts([[t("own.for"), image["certification-title"]], own ? [t("own.file"), own.path] : !needed && [t("own.disk"), t("own.downloaded")], own && [t("systems.size"), bytes(own.size)]]),
     needed && !own && help,
     lastProblem(image),
     image.busy

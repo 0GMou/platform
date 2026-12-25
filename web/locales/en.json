@@ -687,6 +687,7 @@
   "own.admitted": "Admitted files: {names}.",
   "own.for": "Certification",
   "own.file": "Your disk",
+  "own.disk": "Disk",
   "own.yours": "Yours",
   "own.old": "Not admitted anymore",
   "own.needed": "Missing",

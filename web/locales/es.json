@@ -687,6 +687,7 @@
   "own.admitted": "Archivos admitidos: {names}.",
   "own.for": "Certificación",
   "own.file": "Tu disco",
+  "own.disk": "Disco",
   "own.yours": "Tuyo",
   "own.old": "Ya no se admite",
   "own.needed": "Falta",
