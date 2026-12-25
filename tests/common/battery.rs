@@ -1404,17 +1404,28 @@ fn an_empty_machine_is_installed_by_the_network() {
     let view = bench.open_exercise("install");
     assert!(view["problem"].is_null(), "{}", view["problem"]);
     let id = view["lab"]["id"].as_str().unwrap().to_string();
-    let said = || bench.learner_in(&view, 0, "journalctl --no-pager --output cat -u net-server");
+    let said = || {
+        bench.learner_in(
+            &view,
+            0,
+            "sudo journalctl --no-pager --output cat -u net-server",
+        )
+    };
     // It could have given up before the server was ready.
     bench.app.press_power(&id, "blank").unwrap();
     bench.wait();
     let start = Instant::now();
-    let mut screen = Screen::open(&bench, &view, 1);
-    while !screen.seen.contains("serves") && start.elapsed() < Duration::from_secs(400) {
-        screen.read();
+    let mut seen = String::new();
+    while !seen.contains("serves") && start.elapsed() < Duration::from_secs(400) {
+        // Some environments close it when the machine restarts.
+        let mut screen = Screen::open(&bench, &view, 1);
+        while !screen.seen.contains("serves")
+            && start.elapsed() < Duration::from_secs(400)
+            && screen.try_read().is_ok()
+        {}
+        seen += &screen.seen;
     }
-    bench.say(&format!("{}\n{}", screen.seen, said()));
-    drop(screen);
+    bench.say(&format!("{seen}\n{}", said()));
     let passed = bench.grade("install");
     assert_eq!(passed["points"], passed["maximum"], "{passed}");
     let told = said();
@@ -1468,13 +1479,19 @@ impl<'a> Screen<'a> {
 
     /// Reads until there is a silence.
     fn read(&mut self) {
+        if let Err(error) = self.try_read() {
+            panic!("{error}\n{}", self.seen);
+        }
+    }
+
+    fn try_read(&mut self) -> std::io::Result<()> {
         let mut part = [0; 4096];
         loop {
             match self.console.read(&mut part) {
-                Ok(0) => return,
+                Ok(0) => return Ok(()),
                 Ok(size) => self.seen += &String::from_utf8_lossy(&part[..size]),
-                Err(error) if console::is_silence(&error) => return,
-                Err(error) => panic!("{error}\n{}", self.seen),
+                Err(error) if console::is_silence(&error) => return Ok(()),
+                Err(error) => return Err(error),
             }
         }
     }
