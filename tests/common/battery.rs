@@ -193,6 +193,10 @@ impl Bench {
 
     fn exercise(&self, id: &str) -> Value {
         let view = self.app.exercise(&self.certification, id, "es").unwrap();
+        if !view["problem"].is_null() {
+            let done = platform::activity::list(&self.app.store).unwrap();
+            println!("{}", done[0]["log"].as_str().unwrap_or_default());
+        }
         assert!(view["problem"].is_null(), "{}", view["problem"]);
         view
     }
