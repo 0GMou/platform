@@ -157,6 +157,7 @@ struct State {
 
 impl State {
     fn hear(&mut self, line: &str, work: &Work) {
+        println!("installer: {line}");
         match line {
             BEGUN => self.has_begun = true,
             DONE => self.is_done = true,
