@@ -600,8 +600,9 @@ dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: v
 
 /* A picture takes too much of a narrow card. */
 @media (min-width: 1101px) and (max-width: 1560px) {
-  .even:has(> :nth-child(3n):last-child, > :nth-child(5):last-child) > .beside-picture { grid-template: 104px 1fr / minmax(0, 1fr); }
+  .even:has(> :nth-child(3n):last-child, > :nth-child(5):last-child) > .beside-picture { grid-template: auto 1fr / minmax(0, 1fr); }
   .even:has(> :nth-child(3n):last-child, > :nth-child(5):last-child) > .beside-picture > * { position: static; grid-column: 1; width: 100%; }
+  .even > .beside-picture > .picture { aspect-ratio: 5 / 2; }
 }
 
 @media (max-width: 720px) {
