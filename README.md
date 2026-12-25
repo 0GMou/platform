@@ -8,10 +8,10 @@ A local, single-user platform for hands-on learning. It reads certifications (co
 
 ## Use
 
-1. Download the program from the [releases page](https://github.com/0GMou/platform/releases) and open it. The application appears in the browser and closes with its last tab.
+1. There is no download yet: there will be one with version 1.0. Until then, [build the application](#build). When you open it, it appears in the browser and closes with its last tab.
 2. In **Catalog**, link a repository of certifications and install one. After that, it works without internet.
 
-**If Windows does not open the program.** It is not signed yet, so the notice "Windows protected your PC" appears after downloading it. If you downloaded it from the releases page of this repository, choose **More info** and then **Run anyway**. To check first that the file is the original one, compare the result of `Get-FileHash platform-windows-x86-64.zip` in PowerShell with the one in `SHA256SUMS`, on the same page. If the computer has Smart App Control of Windows 11 turned on, it may block the program without offering that option.
+**If Windows does not open the program.** It is not signed yet. If the computer has Smart App Control of Windows 11 turned on, it may block the program even if you have built it yourself.
 
 | System | Data folder |
 | --- | --- |
@@ -111,11 +111,15 @@ The application knows nothing about any specific certification. Every catalog, i
 
 ## Build
 
-Requires a stable [Rust](https://www.rust-lang.org/tools/install) toolchain.
+Requires Git, [Rust](https://www.rust-lang.org/tools/install) 1.89 or later and a C compiler. On Windows it is the one in the Visual Studio Build Tools, which the installer of Rust offers; on Debian and Ubuntu, `sudo apt install build-essential`.
 
 ```sh
-cargo run
+git clone https://github.com/0GMou/platform
+cd platform
+cargo run --release
 ```
+
+The first time takes a few minutes. The program is left in `target/release/` and can be opened from there. To develop, `cargo run` is enough and builds faster.
 
 | Folder | Content |
 | --- | --- |
