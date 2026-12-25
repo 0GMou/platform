@@ -5,7 +5,8 @@ set -eu
 here=$(dirname "$0")
 docker build --quiet --tag proxmox-server "$here" >&2
 docker rm --force proxmox-server > /dev/null 2>&1 || true
-docker run --detach --name proxmox-server --hostname pve --privileged --cgroupns=host \
+# Everything that talks to the server takes some shared memory, and Docker gives very little.
+docker run --detach --name proxmox-server --hostname pve --privileged --cgroupns=host --shm-size 1g \
     --volume /sys/fs/cgroup:/sys/fs/cgroup:rw --volume /lib/modules:/lib/modules:ro \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec --env container=docker proxmox-server >&2
 
