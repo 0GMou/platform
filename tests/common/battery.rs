@@ -1022,17 +1022,16 @@ fn what_takes_long_to_prepare_is_done_once() {
     let _turn = with_others();
     let folder = other_folder("kept");
     let lab = "small-network/labs/network.toml";
+    // A Windows Server does not have the switch that gives it.
+    let has_internet = std::env::var_os("WITHOUT_INTERNET").is_none();
+    let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
     let changes = [
         (
             lab,
             "title = \"Two networks\"",
             "title = \"Two networks\"\nkeep-prepared = true",
         ),
-        (
-            lab,
-            "cidr = \"{{var.front}}\"",
-            "cidr = \"{{var.front}}\"\ninternet = true",
-        ),
+        (lab, "cidr = \"{{var.front}}\"", &front),
         (
             lab,
             "id = \"web\"",
@@ -1074,7 +1073,9 @@ fn what_takes_long_to_prepare_is_done_once() {
         let state = "sudo systemctl is-system-running; cat /etc/machine-id; ip -br address";
         bench.learner_in(&view, 1, state);
         let outside = "curl --silent --head --max-time 20 https://github.com | head -1";
-        assert!(bench.learner_in(&view, 1, outside).contains("200"));
+        if has_internet {
+            assert!(bench.learner_in(&view, 1, outside).contains("200"));
+        }
         let copy = format!(
             "sudo mkdir -p /srv/web && {} | sudo tee /srv/web/notice.txt",
             read_notice(&lab)

@@ -75,6 +75,8 @@ jobs:
       # These two need the switch that gives internet, which a Windows Server does not have. A computer
       # with Windows runs them.
       - if: matrix.test == 'hyper-v'
+        env:
+          WITHOUT_INTERNET: 1
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip an_exam_from_beginning_to_end --skip two_labs_live_together
       # The first one that answers is used.
       - if: matrix.test == 'docker'
