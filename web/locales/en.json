@@ -694,5 +694,9 @@
   "own.yours": "Yours",
   "own.old": "Not admitted anymore",
   "own.needed": "Missing",
-  "own.downloaded": "Downloaded when needed"
+  "own.downloaded": "Downloaded when needed",
+  "console.open": "Console of {name}. If nothing appears, press Enter. Ctrl+] leaves it.",
+  "console.off": "{name} is off or starting. What it shows will appear here. Ctrl+] leaves.",
+  "console.held": "The application is using this console. It will be yours again when it ends.",
+  "console.busy": "This console is already open in another terminal."
 }

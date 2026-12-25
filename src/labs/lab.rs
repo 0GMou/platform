@@ -222,6 +222,10 @@ impl Lab {
         }
     }
 
+    pub fn read(folder: &Path) -> Result<Self> {
+        Ok(serde_json::from_slice(&fs::read(folder.join(RECORD))?)?)
+    }
+
     pub fn folder(&self, paths: &Paths) -> PathBuf {
         paths.labs.join(&self.id)
     }

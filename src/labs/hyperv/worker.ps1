@@ -91,6 +91,8 @@ $orders = @{
         }
         Set-VM -VM $machine @options
         Set-VMFirmware -VM $machine -SecureBootTemplate MicrosoftUEFICertificateAuthority
+        # Its serial port. Only the administrators of Hyper-V can open the other end.
+        Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
         if ($order.nested) { Set-VMProcessor -VM $machine -ExposeVirtualizationExtensions $true }
         $number = 0
         foreach ($size in $order.extra_disks_gib) {

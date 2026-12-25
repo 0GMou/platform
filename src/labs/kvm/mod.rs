@@ -26,7 +26,7 @@ use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, S
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
-use machine::{Card, Machine, Point, SAVED};
+use machine::{Card, Machine, Point, SAVED, SERIAL};
 use qmp::Control;
 
 const EMULATOR: &str = "qemu-system-x86_64";
@@ -178,7 +178,9 @@ impl Kvm {
 
     /// Starts the process of a machine, which stays stopped until it is told to go on.
     fn launch(&self, folder: &Path, machine: &Machine) -> Result<Control> {
-        let _ = fs::remove_file(folder.join(machine.file("qmp")));
+        for socket in ["qmp", SERIAL] {
+            let _ = fs::remove_file(folder.join(machine.file(socket)));
+        }
         // What it says goes to a file, because the process that stays would keep a pipe open.
         let said = folder.join(machine.file("log"));
         let log = File::create(&said)?;
@@ -569,6 +571,7 @@ impl Provider for Kvm {
             resume: None,
             stale: Vec::new(),
             frozen: false,
+            serial: true,
         };
         machine.save(new.folder)?;
         let base_size = facts(new.base)?["virtual-size"].as_u64().unwrap_or(0);
@@ -777,6 +780,22 @@ impl Provider for Kvm {
                 Ok(stream)
             })
             .map_err(|error| silent(&error))?;
+        Ok(Box::new(stream))
+    }
+
+    fn has_console(&self) -> bool {
+        true
+    }
+
+    fn console(&self, machine: &str, wait: Duration) -> Result<Box<dyn Stream>> {
+        let (folder, machine) = self.find(machine)?;
+        let stream = open_socket(&folder, &machine.file(SERIAL))
+            .and_then(|stream| {
+                stream.set_read_timeout(Some(wait))?;
+                stream.set_write_timeout(Some(PATIENCE_TO_CONNECT))?;
+                Ok(stream)
+            })
+            .map_err(|error| Error::new(Code::NoAnswer, error))?;
         Ok(Box::new(stream))
     }
 

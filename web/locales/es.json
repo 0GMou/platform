@@ -694,5 +694,9 @@
   "own.yours": "Tuyo",
   "own.old": "Ya no se admite",
   "own.needed": "Falta",
-  "own.downloaded": "Se descarga al usarla"
+  "own.downloaded": "Se descarga al usarla",
+  "console.open": "Consola de {name}. Si no aparece nada, pulsa Intro. Ctrl+] sale de ella.",
+  "console.off": "{name} está apagada o arrancando. Lo que muestre aparecerá aquí. Ctrl+] sale.",
+  "console.held": "La aplicación está usando esta consola. Volverá a ser tuya cuando termine.",
+  "console.busy": "Esta consola ya está abierta en otro terminal."
 }

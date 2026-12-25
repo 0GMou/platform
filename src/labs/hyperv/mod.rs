@@ -1,6 +1,7 @@
 //! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, and the
 //! conversations with the machines go through its internal channel.
 
+mod pipe;
 mod socket;
 
 use std::io::{BufRead, BufReader, Write};
@@ -275,6 +276,17 @@ impl Provider for HyperV {
             })
             .map_err(|error| Error::new(Code::NoAnswer, error))?;
         Ok(Box::new(stream))
+    }
+
+    fn has_console(&self) -> bool {
+        true
+    }
+
+    fn console(&self, machine: &str, wait: Duration) -> Result<Box<dyn Stream>> {
+        let pipe = pipe::Pipe::open(machine, wait);
+        Ok(Box::new(
+            pipe.map_err(|error| Error::new(Code::NoAnswer, error))?,
+        ))
     }
 
     fn channel(&self) -> Channel {

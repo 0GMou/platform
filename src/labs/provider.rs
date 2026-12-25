@@ -231,6 +231,15 @@ pub trait Provider: Send + Sync {
     fn access(&self, _machine: &str) -> Option<String> {
         None
     }
+    /// Whether its machines have a serial port, where what happens before their system starts is seen.
+    fn has_console(&self) -> bool {
+        false
+    }
+    /// Opens the serial port of a machine that is on, by its name. Only one can have it open at once,
+    /// and reading fails with `TimedOut` or `WouldBlock` when nothing arrives in the time of `wait`.
+    fn console(&self, machine: &str, _wait: Duration) -> Result<Box<dyn Stream>> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
 
     fn channel(&self) -> Channel {
         Channel::Direct(None)
