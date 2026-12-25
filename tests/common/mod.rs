@@ -145,7 +145,6 @@ pub fn connections(folder: &Path) -> Arc<Connections> {
 }
 
 /// With the keys in the store of the system, where another run of the program also finds them.
-#[allow(dead_code, reason = "not every group of tests has them")]
 pub fn shared_connections(folder: &Path) -> Arc<Connections> {
     let paths = Paths::create(folder).unwrap();
     Arc::new(Connections::new(
