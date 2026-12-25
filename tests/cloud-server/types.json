@@ -319,5 +319,83 @@
     "type": "string"
    }
   }
+ },
+ "AWS::EC2::LaunchTemplate": {
+  "typeName": "AWS::EC2::LaunchTemplate",
+  "primaryIdentifier": [
+   "/properties/LaunchTemplateId"
+  ],
+  "required": [
+   "LaunchTemplateData"
+  ],
+  "writeOnlyProperties": [
+   "/properties/LaunchTemplateData",
+   "/properties/VersionDescription",
+   "/properties/TagSpecifications"
+  ],
+  "properties": {
+   "LaunchTemplateData": {
+    "description": "The information for the launch template.",
+    "$ref": "#/definitions/LaunchTemplateData"
+   }
+  },
+  "definitions": {
+   "LaunchTemplateData": {
+    "type": "object",
+    "properties": {
+     "IamInstanceProfile": {
+      "description": "The name or Amazon Resource Name (ARN) of an IAM instance profile.",
+      "$ref": "#/definitions/IamInstanceProfile"
+     }
+    }
+   },
+   "IamInstanceProfile": {
+    "description": "Specifies an IAM instance profile, which is a container for an IAM role for your instance. You can use an IAM role to distribute your AWS credentials to your instances.\n If you are creating the launch template for use with an ASlong group, you can specify either the name or the ARN of the instance profile, but not both.\n ``IamInstanceProfile`` is a property of [AWS::EC2::LaunchTemplate LaunchTemplateData](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-ec2-launchtemplate-launchtemplatedata.html).",
+    "additionalProperties": false,
+    "type": "object",
+    "properties": {
+     "Arn": {
+      "description": "The Amazon Resource Name (ARN) of the instance profile.",
+      "type": "string"
+     },
+     "Name": {
+      "description": "The name of the instance profile.",
+      "type": "string"
+     }
+    }
+   }
+  },
+  "handlers": {
+   "read": {
+    "permissions": [
+     "ec2:DescribeLaunchTemplates"
+    ]
+   },
+   "create": {
+    "permissions": [
+     "ec2:CreateLaunchTemplate",
+     "ec2:CreateTags"
+    ]
+   },
+   "update": {
+    "permissions": [
+     "ec2:CreateLaunchTemplateVersion",
+     "ec2:CreateTags",
+     "ec2:DeleteTags"
+    ]
+   },
+   "list": {
+    "permissions": [
+     "ec2:DescribeLaunchTemplates"
+    ]
+   },
+   "delete": {
+    "permissions": [
+     "ec2:DeleteLaunchTemplate",
+     "ec2:DeleteTags",
+     "ec2:DescribeLaunchTemplates"
+    ]
+   }
+  }
  }
 }
