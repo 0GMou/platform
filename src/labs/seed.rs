@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::lab::{Lab, Machine};
+use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso};
 use crate::embedded::BRAND;
@@ -313,10 +313,8 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
 
 fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
     let card = |hardware: &str, addresses: &[&str]| {
-        let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
-        let hardware = pairs.collect::<Vec<_>>().join(":").to_lowercase();
         json!({
-            "match": { "macaddress": hardware },
+            "match": { "macaddress": written_hardware(hardware) },
             "addresses": addresses,
             // Losing the connection for a moment does not take away its address, nor the routes that
             // the learner has added.
@@ -371,7 +369,7 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
 /// Settings with which the terminal of the learner enters each machine.
 pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
     let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
-    let accessible = lab.machines.iter().filter(|machine| {
+    let accessible = lab.systems().filter(|machine| {
         declared(lab, machine)["learner-access"] != false && machine.key.is_some()
     });
     let hosts = accessible.map(|machine| {

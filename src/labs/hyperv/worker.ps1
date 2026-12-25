@@ -105,7 +105,8 @@ $orders = @{
     'create-network' = { New-VMSwitch -Name $order.name -SwitchType Private | Out-Null }
     'create-machine' = {
         $disk = Join-Path $order.folder ($order.name + '.vhdx')
-        New-VHD -Path $disk -ParentPath $order.base -Differencing | Out-Null
+        if ($order.base) { New-VHD -Path $disk -ParentPath $order.base -Differencing | Out-Null }
+        else { New-VHD -Path $disk -SizeBytes ($order.disk_gib * 1GB) -Dynamic | Out-Null }
         if ($order.disk_gib * 1GB -gt (Get-VHD -Path $disk).Size) { Resize-VHD -Path $disk -SizeBytes ($order.disk_gib * 1GB) }
         $machine = New-Machine $disk
         if ($order.nested) { Set-VMProcessor -VM $machine -ExposeVirtualizationExtensions $true }
@@ -124,7 +125,12 @@ $orders = @{
             Add-Rules $found
             Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
         }
-        Add-VMDvdDrive -VM $machine -Path $order.seed
+        if ($order.seed) { Add-VMDvdDrive -VM $machine -Path $order.seed }
+        if ($order.by_network) {
+            # Any system can be installed in it, and its networks go after the disk.
+            $devices = @(Get-VMHardDiskDrive -VM $machine | Where-Object Path -eq $disk) + @(Get-VMNetworkAdapter -VM $machine)
+            Set-VMFirmware -VM $machine -EnableSecureBoot Off -BootOrder $devices
+        }
         $machine.Id.ToString()
     }
     'create-installer' = {
@@ -187,6 +193,13 @@ $orders = @{
     }
     resize = { Set-VMMemory -VM (Find-Machine $order.name) -StartupBytes ($order.memory_mib * 1MB) }
     'cut-power' = { Stop-Machine $order.name }
+    # Stop-VM would wait for its system, if it has one.
+    'press-button' = {
+        $filter = "SystemName='" + (Find-Machine $order.name).Id.ToString().ToUpper() + "'"
+        $button = Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_ShutdownComponent -Filter $filter
+        if (-not $button) { throw 'Its system does not listen.' }
+        Invoke-CimMethod -InputObject $button -MethodName InitiateShutdown -Arguments @{ Force = $true; Reason = 'It is turned off.' } | Out-Null
+    }
     eject = { Read-Steadily { Get-VM | Where-Object Name -ceq $order.name | Get-VMDvdDrive } | Set-VMDvdDrive -Path $null }
     'add-point' = {
         $machines = @(Find-Machines)

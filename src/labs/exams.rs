@@ -867,7 +867,7 @@ impl App {
         let Ok(provider) = self.provider_of(lab) else {
             return;
         };
-        for machine in &lab.machines {
+        for machine in lab.systems() {
             if seed::declared(lab, machine)["learner-access"] == false {
                 continue;
             }

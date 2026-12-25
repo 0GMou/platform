@@ -232,7 +232,7 @@ export function whole(machine, lab) {
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
-    machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t("labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
+    machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
     !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter),
   );
 }

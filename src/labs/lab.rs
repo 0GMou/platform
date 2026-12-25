@@ -118,6 +118,10 @@ pub struct Machine {
     /// Hardware address of the card that goes to the internet, if any of its networks does.
     #[serde(default)]
     pub internet: Option<String>,
+    /// Nothing is installed in it, so the application cannot enter. Its addresses are those that whoever
+    /// installs it should give it.
+    #[serde(default)]
+    pub is_empty: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -133,6 +137,12 @@ impl Card {
     pub fn host(&self) -> Option<&str> {
         Some(host(&self.address)).filter(|address| !address.is_empty())
     }
+}
+
+/// A hardware address, with colons between each two digits.
+pub fn written_hardware(address: &str) -> String {
+    let pairs = address.as_bytes().chunks(2).map(String::from_utf8_lossy);
+    pairs.collect::<Vec<_>>().join(":").to_lowercase()
 }
 
 /// An address without the size of its network.
@@ -157,6 +167,10 @@ impl Machine {
         self.secret = old.secret.clone();
         for (own, old) in self.cards.iter_mut().zip(&old.cards) {
             own.address = old.address.clone();
+            if self.is_empty {
+                // Another machine can already expect it, and this one has nothing that knows it.
+                own.hardware = old.hardware.clone();
+            }
         }
     }
 
@@ -212,6 +226,7 @@ impl Lab {
             processors: 0,
             cards: Vec::new(),
             internet: None,
+            is_empty: false,
         };
         Lab {
             id: id.to_string(),
@@ -275,6 +290,11 @@ impl Lab {
     pub fn names(&self) -> Vec<&str> {
         let machines = self.machines.iter();
         machines.map(|machine| machine.name.as_str()).collect()
+    }
+
+    /// Its machines in which the application can enter.
+    pub fn systems(&self) -> impl Iterator<Item = &Machine> {
+        self.machines.iter().filter(|machine| !machine.is_empty)
     }
 
     /// One of its machines, by its identifier in the certification.
@@ -395,6 +415,10 @@ impl Lab {
         move |placeholder| match placeholder {
             Placeholder::Variable(name) => values.get(name).cloned(),
             Placeholder::MachineAddress(id) => self.address(id),
+            Placeholder::MachineHardware(id) => {
+                let machine = self.machines.iter().find(|known| known.id == id)?;
+                Some(written_hardware(&machine.cards.first()?.hardware))
+            }
             _ => None,
         }
     }

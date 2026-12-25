@@ -828,7 +828,7 @@ impl Provider for Amazon {
         let range = new.cards.first().map_or("", |card| card.address);
         let space = self.space(&cloud, new.name, range)?;
         let size = Size::that_fits(new.memory_mib, new.processors, new.cards.len() as u64 + 1)?;
-        let base: Value = serde_json::from_slice(&fs::read(new.base)?)?;
+        let base: Value = serde_json::from_slice(&fs::read(new.base.ok_or(Code::NotSupported)?)?)?;
         let text = |name: &str| base[name].as_str().unwrap_or_default().to_string();
         // Asked again, it is the same machine and not another one.
         let once = key(&[new.name]);

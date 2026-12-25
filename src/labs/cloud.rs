@@ -17,7 +17,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 
-use super::lab::{self, host, mark};
+use super::lab::{self, host, mark, written_hardware};
 use super::provider::{NewMachine, Outside, Stream};
 use super::seed;
 use crate::client::{self, Trust};
@@ -116,15 +116,11 @@ pub fn first(new: &NewMachine, cards: &str) -> Result<String> {
     let files = new.files.iter();
     let files = files.map(|(name, content)| (name.to_string(), json!(STANDARD.encode(content))));
     let files: serde_json::Map<_, _> = files.collect();
-    let written = |hardware: &str| {
-        let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
-        pairs.collect::<Vec<_>>().join(":").to_lowercase()
-    };
     let addresses = new.cards.iter();
     let addresses = addresses.map(|card| {
         (
             host(card.address).to_string(),
-            json!(written(card.hardware)),
+            json!(written_hardware(card.hardware)),
         )
     });
     let addresses: serde_json::Map<_, _> = addresses.collect();
@@ -133,7 +129,10 @@ pub fn first(new: &NewMachine, cards: &str) -> Result<String> {
         .replace("@files@", &Value::Object(files).to_string())
         .replace("@addresses@", &Value::Object(addresses).to_string())
         .replace("@agent@", &seed::agent_unit())
-        .replace("@access@", &written(new.internet.unwrap_or(seed::ENTRANCE)));
+        .replace(
+            "@access@",
+            &written_hardware(new.internet.unwrap_or(seed::ENTRANCE)),
+        );
     let mut packed = GzEncoder::new(Vec::new(), Compression::best());
     // The first line makes it run before anything else is done with the machine.
     packed.write_all(b"#cloud-boothook\n")?;

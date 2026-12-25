@@ -169,6 +169,10 @@ pub struct Made {
     /// The least that it has had while it was on.
     pub least_mib: u64,
     pub has_internet: bool,
+    /// Nothing is installed in it, so nobody has anything to ask it.
+    pub is_empty: bool,
+    /// How many times its button has been pressed.
+    pub pressed: u64,
     pub is_offline: bool,
     /// Its next starts do not get to the end, as many as this.
     pub hangs: u64,
@@ -188,6 +192,8 @@ impl Made {
             memory_mib,
             least_mib: u64::MAX,
             has_internet: false,
+            is_empty: false,
+            pressed: 0,
             is_offline: false,
             hangs: 0,
             is_mute: false,
@@ -214,6 +220,7 @@ pub struct State {
     pub mute: u64,
     pub without_internet: bool,
     pub without_console: bool,
+    pub without_network_start: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// They are containers, and not whole computers.
@@ -471,13 +478,20 @@ impl Provider for Fake {
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
         let mut state = self.state();
-        assert!(machine.base.is_file() && (state.is_container || machine.seed.is_file()));
+        let is_file = |path: Option<&Path>| path.is_some_and(Path::is_file);
+        match machine.by_network {
+            true => assert!(machine.seed.is_none() && machine.internet.is_none()),
+            false => assert!(is_file(machine.base)),
+        }
+        assert!(state.is_container || machine.by_network || is_file(machine.seed));
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
-        let base = fs::read_to_string(machine.base).unwrap_or_default();
+        made.is_empty = machine.by_network;
+        let base = machine.base.map(fs::read_to_string);
+        let base = base.and_then(io::Result::ok).unwrap_or_default();
         if let Some(number) = base.strip_prefix("kept ") {
             made.inside = state.kept[number.parse::<usize>().unwrap()].clone();
         }
@@ -599,7 +613,20 @@ impl Provider for Fake {
         self.change(machine, |made| made.power = Power::Off)
     }
 
+    fn has_network_start(&self) -> bool {
+        !self.state().without_network_start
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        self.change(machine, |made| {
+            assert!(made.is_empty);
+            made.pressed += 1;
+            made.power = Power::Off;
+        })
+    }
+
     fn eject(&self, machine: &str) -> Result<()> {
+        assert!(!self.state().machines[machine].is_empty);
         self.change(machine, |_| ())
     }
 
@@ -646,6 +673,7 @@ impl Provider for Fake {
         let state = self.state();
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
+        assert!(found.is_none_or(|(_, made)| !made.is_empty));
         match found {
             Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),

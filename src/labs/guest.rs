@@ -411,10 +411,15 @@ impl<'a> Guest<'a> {
             environment[variable("param", name)] = json!(text);
         }
         for machine in &self.lab.machines {
-            let address = self.lab.lookup(values)(Placeholder::MachineAddress(&machine.id));
-            if let Some(address) = address {
-                let name = format!("{}-address", machine.id);
-                environment[variable("machine", &name)] = json!(address);
+            let lookup = self.lab.lookup(values);
+            for (part, placeholder) in [
+                ("address", Placeholder::MachineAddress(&machine.id)),
+                ("mac", Placeholder::MachineHardware(&machine.id)),
+            ] {
+                if let Some(value) = lookup(placeholder) {
+                    let name = format!("{}-{part}", machine.id);
+                    environment[variable("machine", &name)] = json!(value);
+                }
             }
         }
         request["environment"] = environment;

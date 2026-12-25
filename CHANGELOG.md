@@ -11,6 +11,7 @@
 - **What only you have:** a certification can ask you for the key of a subscription, for example. It is kept in the key store of the system, only its labs receive it, and it does not appear in the records. Deleting a lab gives back what it had in your account.
 - **Machines and cloud in the same lab:** an exercise can have machines and resources in your AWS account, and grade both sides. Not in mock exams yet, and it has only been tried with something that behaves like AWS.
 - **Machines that do not start:** exercises to recover a lost password or to repair a start, in which you only have the console of the machine, in your own terminal. In practice and in mock exams, with Hyper-V, KVM and Proxmox. If you already had a Proxmox server connected, run its script again.
+- **Machines installed by the network:** an exercise can have an empty machine that starts by the network, for you to prepare the server that installs it. With Hyper-V, KVM and Proxmox.
 - **Format 0.3:** it still reads the certifications written for 0.2.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise.

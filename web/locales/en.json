@@ -725,6 +725,8 @@
   "console.held": "The application is using this console. It will be yours again when it ends.",
   "console.busy": "This console is already open in another terminal.",
   "labs.console": "There is only its console. Open a terminal on this computer and run:",
+  "labs.console.empty": "It has nothing installed and starts by the network. To see it, open a terminal on this computer and run:",
+  "unsupported.network-start": "It needs a machine that starts by the network, and only this computer or a server with virtual machines have one.",
   "labs.console.copy": "Copy the console of {name}",
   "labs.console.help": "Copy the console and paste it in a terminal. Then turn the machine off and on to see how it starts.",
   "labs.console.power": "Turn {name} off and on",

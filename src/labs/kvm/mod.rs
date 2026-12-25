@@ -601,16 +601,16 @@ impl Provider for Kvm {
                 })
                 .collect(),
             internet: new.internet.map(str::to_string),
-            disc: Some(new.seed.to_path_buf()),
+            disc: new.seed.map(Path::to_path_buf),
             installer: None,
             points: Vec::new(),
             resume: None,
             stale: Vec::new(),
             frozen: false,
             serial: true,
+            by_network: new.by_network,
         };
         machine.save(new.folder)?;
-        let base_size = facts(new.base)?["virtual-size"].as_u64().unwrap_or(0);
         for (name, file) in machine.disks() {
             let path = new.folder.join(file);
             let path = text(&path)?;
@@ -624,9 +624,12 @@ impl Provider for Kvm {
                     Some(base) => create_disk_over(base, path, &[])?,
                     None => create_disk(path, new.extra_disks_gib[number])?,
                 }
+            } else if let Some(base) = new.base {
+                let least = facts(base)?["virtual-size"].as_u64().unwrap_or(0);
+                let size = (new.disk_gib * 1024 * 1024 * 1024).max(least);
+                create_disk_over(base, path, &[&size.to_string()])?;
             } else {
-                let size = (new.disk_gib * 1024 * 1024 * 1024).max(base_size);
-                create_disk_over(new.base, path, &[&size.to_string()])?;
+                create_disk(path, new.disk_gib)?;
             }
         }
         Ok(machine.number.to_string())
@@ -650,6 +653,7 @@ impl Provider for Kvm {
             installer: Some(new.disc.to_path_buf()),
             points: Vec::new(),
             serial: true,
+            by_network: false,
             resume: None,
             stale: Vec::new(),
             frozen: false,
@@ -778,6 +782,16 @@ impl Provider for Kvm {
             machine.frozen = false;
         })?;
         self.tidy(&folder, &mut machine)
+    }
+
+    fn has_network_start(&self) -> bool {
+        true
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        let (folder, machine) = self.find(machine)?;
+        let mut control = Self::control(&folder, &machine)?;
+        control.ask("system_powerdown", json!({})).map(drop)
     }
 
     fn eject(&self, machine: &str) -> Result<()> {

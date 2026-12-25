@@ -207,6 +207,19 @@ pub trait Provider: Send + Sync {
     fn stop(&self, _machine: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Whether its machines can start by their networks, with nothing in their disks.
+    fn has_network_start(&self) -> bool {
+        false
+    }
+    /// The command with which the learner sees the screen of a machine, if there is a better way than its
+    /// serial port. An installer does not always write in it.
+    fn screen(&self, _machine: &str) -> Option<String> {
+        None
+    }
+    /// As pressing the power button of a machine that is on. What it does depends on its system.
+    fn press_button(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// As pulling the plug.
     fn cut_power(&self, machine: &str) -> Result<()>;
     /// Takes out the disc with which the machine has configured itself.
@@ -343,9 +356,10 @@ pub struct NewMachine<'a> {
     /// Name that the machine has for itself.
     pub host: &'a str,
     pub folder: &'a Path,
-    pub base: &'a Path,
+    /// What its disk has. It is empty without it.
+    pub base: Option<&'a Path>,
     /// The disc with which it configures itself, and what it has.
-    pub seed: &'a Path,
+    pub seed: Option<&'a Path>,
     pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
     /// The most that it can have later.
@@ -359,6 +373,9 @@ pub struct NewMachine<'a> {
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,
     pub nested: bool,
+    /// Whether it starts by its networks while its disk cannot. It has no agent, and any system can be
+    /// installed in it.
+    pub by_network: bool,
 }
 
 /// A machine that only exists while a system is installed. It has no card, so what the certification

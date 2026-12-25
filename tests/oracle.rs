@@ -154,8 +154,8 @@ impl Bench {
             name: &name,
             host: "machine",
             folder: &self.folder,
-            base: &self.base,
-            seed: &self.folder.join("machine.iso"),
+            base: Some(&self.base),
+            seed: Some(&self.folder.join("machine.iso")),
             files: &[("user-data", "#cloud-config\n".into())],
             memory_mib: size.1,
             memory_limit_mib: size.1,
@@ -170,6 +170,7 @@ impl Bench {
             }],
             internet: Some("020102030406"),
             nested: false,
+            by_network: false,
         };
         self.oracle.create_machine(&new).map(drop)
     }

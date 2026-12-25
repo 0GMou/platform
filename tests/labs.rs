@@ -1293,3 +1293,107 @@ run = "echo '{{resource.far}}' > /far""#,
     bench.assert_nothing_left();
     assert_eq!(resources(), [mine]);
 }
+
+#[test]
+fn an_empty_machine_is_only_for_the_learner() {
+    let folder = "certifications/small-network";
+    let lab = format!("{folder}/labs/network.toml");
+    let exercise = format!("{folder}/exercises/copy-notice.toml");
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let blank = r#"
+[[machines]]
+id = "blank"
+empty = true
+cpus = { minimum = 1, ideal = 2 }
+memory-mib = { minimum = 1024, ideal = 4096 }
+disk-gib = 8
+interfaces = [{ network = "back" }]
+
+[[prepare]]
+machine = "web"
+run = "groupadd net-{{machine.blank.mac}}"
+"#;
+    let objective = r#"
+[[objectives]]
+id = "installed"
+title = "Está instalada"
+checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
+"#;
+    let bench = bench_with(
+        "empty",
+        "small-network",
+        &[
+            (&lab, last, &format!("{last}\n{blank}")),
+            (&lab, "variables =", "keep-prepared = true\nvariables ="),
+            (
+                &exercise,
+                "\n[[objectives]]",
+                &format!("{objective}\n[[objectives]]"),
+            ),
+        ],
+    );
+    let (fake, app) = (&bench.fake, &bench.app);
+    let view = bench.open("copy-notice");
+    let machine = |view: &Value| {
+        let machines = view["lab"]["machines"].as_array().unwrap().iter();
+        let mut machines = machines.filter(|machine| machine["empty"] == true);
+        machines.next().unwrap().clone()
+    };
+    let shown = machine(&view);
+    assert!(shown["access"].is_null() && shown["console"].is_string());
+    assert!(shown["internet"] == false && shown["memory-mib"] == 1024);
+    let hardware = shown["addresses"]["back"].as_str().unwrap().to_string();
+    assert_eq!(hardware.len(), 17);
+    let expected = format!("net-{hardware}");
+    let knows = || {
+        fake.state()
+            .machine("-web")
+            .inside
+            .groups
+            .contains(&expected)
+    };
+    assert!(knows());
+    let first = app.lab(&bench.lab()).unwrap();
+    let access = fs::read_to_string(first.folder(&app.paths).join("ssh")).unwrap();
+    assert!(access.contains("Host web") && !access.contains("Host blank"));
+
+    // The machine that reaches it knows the address that it should have.
+    bench.grade("copy-notice");
+    let address = first.address("blank").unwrap();
+    let reached = fake.state().reached.clone();
+    assert!(
+        reached
+            .iter()
+            .any(|(from, to)| from.ends_with("-storage") && *to == address)
+    );
+
+    // Its button is pressed, because there is nothing to ask it, and the learner can also do it.
+    let pressed = fake.state().machine("-blank").pressed;
+    app.change_power(&first.id, "off").unwrap();
+    wait(app);
+    assert_eq!(fake.state().machine("-blank").pressed, pressed + 1);
+    app.change_power(&first.id, "on").unwrap();
+    wait(app);
+    let starts = |machine: &str| fake.state().machine(machine).starts;
+    let before = (starts("-blank"), starts("-web"));
+    app.press_power(&first.id, "blank").unwrap();
+    wait(app);
+    assert_eq!((starts("-blank"), starts("-web")), (before.0 + 1, before.1));
+    assert!(app.press_power(&first.id, "web").is_err());
+    app.save_point(&first.id, "Antes de instalar").unwrap();
+    wait(app);
+
+    // What was kept already knows its card.
+    app.delete_lab(&first.id).unwrap();
+    bench.assert_nothing_left();
+    let view = bench.open("copy-notice");
+    assert!(app.lab(&bench.lab()).unwrap().kept.is_some());
+    assert_eq!(machine(&view)["addresses"]["back"], hardware);
+    assert!(knows());
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+
+    fake.state().without_network_start = true;
+    let problems = bench.exercise("copy-notice")["problems"].clone();
+    assert_eq!(problems, json!(["network-start"]));
+}

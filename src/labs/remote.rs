@@ -210,7 +210,7 @@ impl App {
         };
         let found = provider.list(&lab.prefix()).unwrap_or_default().machines;
         let folder = lab.folder(&self.paths);
-        for machine in &lab.machines {
+        for machine in lab.systems() {
             let is_on = found
                 .iter()
                 .any(|found| found.name == machine.name && found.power == Power::On);

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::firmware::File;
 use crate::error::Result;
+use crate::labs::lab::written_hardware;
 use crate::paths::write_whole;
 
 const RECORD: &str = "machine";
@@ -66,6 +67,9 @@ pub struct Machine {
     /// had it.
     #[serde(default)]
     pub serial: bool,
+    /// It starts by its networks while its disk cannot.
+    #[serde(default)]
+    pub by_network: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -96,12 +100,6 @@ pub fn all(folder: &Path) -> Vec<Machine> {
 /// Name of the socket of a network, in the folder of the lab.
 pub fn network_socket(network: &str) -> String {
     format!("net-{network}")
-}
-
-/// Colons between each two digits.
-fn hardware(address: &str) -> String {
-    let pairs = address.as_bytes().chunks(2).map(String::from_utf8_lossy);
-    pairs.collect::<Vec<_>>().join(":").to_lowercase()
 }
 
 impl Machine {
@@ -206,16 +204,20 @@ impl Machine {
         for (index, card) in self.cards.iter().enumerate() {
             let name = format!("card{index}");
             add("netdev", wire(&name, network_socket(&card.network)));
-            let hardware = hardware(&card.hardware);
-            let device =
+            let hardware = written_hardware(&card.hardware);
+            let mut device =
                 format!("virtio-net-pci,id=nic{index},netdev={name},mac={hardware},romfile=");
+            if self.by_network {
+                // The firmware does it, after trying with the disk.
+                device.push_str(&format!(",bootindex={}", index + 2));
+            }
             add("device", device);
         }
         if let Some(address) = &self.internet {
             // What goes out passes first through the process that carries the networks, which decides
             // whether it can.
             add("netdev", wire("internet", self.file("in")));
-            let hardware = hardware(address);
+            let hardware = written_hardware(address);
             let device =
                 format!("virtio-net-pci,id=outside,netdev=internet,mac={hardware},romfile=");
             add("device", device);
@@ -343,6 +345,7 @@ mod tests {
             stale: Vec::new(),
             frozen: false,
             serial: true,
+            by_network: false,
         }
     }
 

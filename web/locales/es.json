@@ -725,6 +725,8 @@
   "console.held": "La aplicación está usando esta consola. Volverá a ser tuya cuando termine.",
   "console.busy": "Esta consola ya está abierta en otro terminal.",
   "labs.console": "Solo tienes su consola. Abre un terminal en este equipo y ejecuta:",
+  "labs.console.empty": "No tiene nada instalado y arranca por la red. Para verla, abre un terminal en este equipo y ejecuta:",
+  "unsupported.network-start": "Necesita una máquina que arranque por la red, y solo la tienen este equipo o un servidor con máquinas virtuales.",
   "labs.console.copy": "Copiar la consola de {name}",
   "labs.console.help": "Copia la consola y pégala en un terminal. Después apaga y enciende la máquina para ver cómo arranca.",
   "labs.console.power": "Apagar y encender {name}",

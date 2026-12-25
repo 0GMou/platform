@@ -66,9 +66,13 @@ struct Holder<'a> {
 
 /// Least and most memory that a machine of a lab can have.
 pub(super) fn limits(declared: &Value) -> (u64, u64) {
+    // Without knowing what is installed in it, nobody could take from it what it does not use.
     let number = |name: &str| declared["memory-mib"][name].as_u64().unwrap_or(0);
     let least = even(number("minimum"));
-    (least, even(number("ideal")).max(least))
+    match declared["empty"] == true {
+        true => (least, least),
+        false => (least, even(number("ideal")).max(least)),
+    }
 }
 
 impl App {

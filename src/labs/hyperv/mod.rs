@@ -197,6 +197,7 @@ impl Provider for HyperV {
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
+                "by_network": machine.by_network,
             }),
         )
     }
@@ -274,6 +275,23 @@ impl Provider for HyperV {
 
     fn cut_power(&self, machine: &str) -> Result<()> {
         self.tell("cut-power", json!({ "name": machine }))
+    }
+
+    fn has_network_start(&self) -> bool {
+        true
+    }
+
+    fn screen(&self, machine: &str) -> Option<String> {
+        // It comes with the tools of Hyper-V, which can be missing.
+        let system = std::env::var_os("SystemRoot")?;
+        let viewer = Path::new(&system).join("System32").join("vmconnect.exe");
+        viewer
+            .is_file()
+            .then(|| format!("vmconnect localhost {machine}"))
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        self.tell("press-button", json!({ "name": machine }))
     }
 
     fn eject(&self, machine: &str) -> Result<()> {

@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -258,6 +259,7 @@ impl App {
             let disc = folder.join(format!("{}.iso", machine.id));
             let files = keys
                 .as_ref()
+                .filter(|_| !machine.is_empty)
                 .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
                 write_private(&disc, &seed::disc(files))?;
@@ -274,7 +276,11 @@ impl App {
             // The disk of its system goes first.
             let disks = match &kept {
                 Some((folder, kept)) => kept.disks(folder, &machine.id),
-                None => bases[declared["image"].as_str().unwrap_or_default()].clone(),
+                None => {
+                    let image = declared["image"].as_str();
+                    let base = image.and_then(|image| bases.get(image));
+                    base.cloned().unwrap_or_default()
+                }
             };
             work.log(&format!(
                 "{} · {} MiB · {} CPU",
@@ -284,18 +290,19 @@ impl App {
                 name: &machine.name,
                 host: &machine.id,
                 folder: &folder,
-                base: &disks[0],
-                seed: &disc,
+                base: disks.first().map(PathBuf::as_path),
+                seed: (!machine.is_empty).then_some(&*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
-                extra_bases: &disks[1..],
+                extra_bases: disks.get(1..).unwrap_or_default(),
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
+                by_network: machine.is_empty,
             })?;
             lab.machines[index].key = Some(key);
             lab.save(&self.paths)?;
@@ -306,11 +313,10 @@ impl App {
         work.stage("start");
         self.start_machines(lab, work)?;
         let secrets = lab
-            .machines
-            .iter()
+            .systems()
             .map(|machine| (machine.id.clone(), seed::secret()));
         let mut secrets: BTreeMap<_, _> = secrets.collect();
-        for machine in &lab.machines {
+        for machine in lab.systems() {
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
                 if error.code == Code::NoAnswer && provider.first_start().is_some() {
@@ -344,7 +350,7 @@ impl App {
         }
         if kept.is_some() {
             self.stop_machines(lab)?;
-            for machine in &mut lab.machines {
+            for machine in lab.machines.iter_mut().filter(|own| !own.is_empty) {
                 machine.secret = secrets.remove(&machine.id);
             }
             lab.save(&self.paths)?;
@@ -618,6 +624,7 @@ fn describe_machines(
             cards.push(own);
         }
         let id = machine["id"].as_str().unwrap_or_default();
+        let is_empty = machine["empty"] == true;
         described.push(Machine {
             id: id.to_string(),
             name: name(id),
@@ -634,7 +641,9 @@ fn describe_machines(
                 true => number(&machine["cpus"]["minimum"]),
                 false => number(&machine["cpus"]["ideal"]).min(processors),
             },
-            internet: is_connected(machine).then(hardware),
+            // An empty one has only the networks from which it has to be installed.
+            internet: (!is_empty && is_connected(machine)).then(hardware),
+            is_empty,
             cards,
         });
     }
