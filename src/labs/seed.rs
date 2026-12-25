@@ -8,6 +8,8 @@ use super::{ACCESS_PORT, AGENT_PORT, iso};
 use crate::embedded::BRAND;
 
 pub const AGENT: &str = include_str!("../../guest/agent.py");
+/// It is sent when it is needed, so that the machines of any version can run it.
+pub const LINKS: &str = include_str!("../../guest/links.py");
 
 fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
@@ -182,6 +184,9 @@ fn networks(machine: &Machine) -> Value {
         json!({
             "match": { "macaddress": hardware },
             "addresses": addresses,
+            // Losing the connection for a moment does not take away its address, nor the routes that
+            // the learner has added.
+            "ignore-carrier": !addresses.is_empty(),
             // Only the card that goes to the internet receives its address from outside.
             "dhcp4": addresses.is_empty(),
             "dhcp6": false,

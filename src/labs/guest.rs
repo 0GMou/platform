@@ -201,6 +201,13 @@ impl<'a> Guest<'a> {
         self.expect_success("internet", &facts)
     }
 
+    /// Waits until its cards stop losing their connection.
+    pub fn wait_links(&self) -> Result<()> {
+        let request = json!({ "do": "script", "timeout": 60 });
+        let facts = self.ask(&request, super::seed::LINKS.as_bytes())?;
+        self.expect_success("links", &facts)
+    }
+
     /// Puts its clock right, which stopped while the machine was saved.
     pub fn set_clock(&self) -> Result<()> {
         let command = format!("date -u -s @{}", crate::paths::now());

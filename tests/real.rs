@@ -778,7 +778,8 @@ fn several_machines_stay_together() {
     assert_eq!(bench.learner_in(&view, 0, "ip route show default"), "");
     let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
 
-    // A connection that is open goes on after freezing them all, and after saving them.
+    // A connection that is open goes on after freezing them all, and after saving them. The network
+    // works from the first moment.
     let boots = |view: &Value| -> Vec<String> {
         let boot = |machine| bench.learner_in(view, machine, "cat /proc/sys/kernel/random/boot_id");
         (0..2).map(boot).collect()
@@ -818,6 +819,13 @@ fn several_machines_stay_together() {
         .restore_point(&id, point.as_str().unwrap())
         .unwrap();
     bench.wait();
+    let has_network = |what: &str| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(12) {
+            assert_eq!(bench.learner_in(&view, 1, &read), notice, "{what}");
+        }
+    };
+    has_network("restored");
     goes_on("restored");
     assert_eq!(boots(&view), before);
     assert_eq!(bench.grade("copy-notice")["points"], 0.0);
@@ -825,6 +833,7 @@ fn several_machines_stay_together() {
         bench.app.change_power(&id, power).unwrap();
         bench.wait();
     }
+    has_network("saved");
     goes_on("saved");
     assert_eq!(boots(&view), before);
     bench.delete_labs();
@@ -1131,17 +1140,7 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     let bench = &exam.bench;
     let view = exam.begin();
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
-    // With many machines just turned on, the other one can take a while to answer.
     let read = read_notice(&lab);
-    let start = Instant::now();
-    while bench.learner_in(&view, 1, &read).is_empty() {
-        let errors = read.replace(" 2>/dev/null", " 2>&1 | tail -n 1");
-        let error = bench.learner_in(&view, 1, &errors);
-        assert!(start.elapsed() < Duration::from_secs(120), "{error}");
-        thread::sleep(Duration::from_secs(1));
-    }
-    let seconds = start.elapsed().as_secs_f64();
-    println!("storage answers in {seconds:.1} s");
     let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
     assert_ne!(bench.learner_in(&view, 1, &copy), "");
     // Going back to the start of an exercise only loses what was done in it.

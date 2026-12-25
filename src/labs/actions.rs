@@ -514,12 +514,39 @@ impl App {
                 let _ = guest.set_clock();
             }
         }
+        self.wait_links(lab, &started, work)?;
         for machine in &lab.machines {
             if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
                 // The learner may have changed its network. That is not a failure.
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
         }
+        Ok(())
+    }
+
+    /// Waits until the network of the machines that have been turned on is steady, for the environments
+    /// in which it takes a while.
+    pub(super) fn wait_links(&self, lab: &Lab, started: &[String], work: &Work) -> Result<()> {
+        let provider = self.provider_of(lab)?;
+        if !provider.drops_links() {
+            return Ok(());
+        }
+        let folder = lab.folder(&self.paths);
+        thread::scope(|scope| {
+            let has_cards = |machine: &&Machine| {
+                let cards = !machine.cards.is_empty() || machine.internet.is_some();
+                cards && started.contains(&machine.name)
+            };
+            for machine in lab.machines.iter().filter(has_cards) {
+                let guest = Guest::new(provider, lab, machine, &folder);
+                scope.spawn(move || {
+                    // The learner may have broken what it needs. That is not a failure.
+                    if let Err(error) = guest.wait_links() {
+                        work.log(&error.to_string());
+                    }
+                });
+            }
+        });
         Ok(())
     }
 
