@@ -27,8 +27,7 @@ use serde_json::{Value, json};
 
 struct Bench {
     app: Arc<App>,
-    /// To look at what there is without the application.
-    own: Environments,
+    cml: Cml,
     key: String,
     folder: PathBuf,
 }
@@ -54,24 +53,15 @@ impl Bench {
 
     /// Without any simulator yet. `computers` are where it can be installed.
     fn open_in(folder: PathBuf, computers: Vec<Arc<dyn Provider>>) -> Self {
-        Bench::open_with(folder, |paths, connections| {
-            let cml = Cml::new(paths, connections.clone(), computers.clone());
-            let cml: Arc<dyn Provider> = Arc::new(cml);
-            Environments::new(computers.iter().cloned().chain([cml]).collect())
-        })
-    }
-
-    fn open_with(
-        folder: PathBuf,
-        environments: impl Fn(&Paths, &Arc<Connections>) -> Environments,
-    ) -> Self {
         let catalog = common::Catalog::serve(&folder);
         let root = folder.join("app");
         let paths = Paths::create(&root).unwrap();
         let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
         let connections = Arc::new(connections);
-        let own = environments(&paths, &connections);
-        let environments = environments(&paths, &connections);
+        let own = || Cml::new(&paths, connections.clone(), computers.clone());
+        let simulator: Arc<dyn Provider> = Arc::new(own());
+        let all = computers.iter().cloned().chain([simulator]);
+        let environments = Environments::new(all.collect());
         let app = App::open_with(&root, environments, connections.clone(), Box::new(Own)).unwrap();
         app.store
             .lock()
@@ -82,15 +72,11 @@ impl Bench {
         app.install(&key).unwrap();
         common::wait(&app);
         Bench {
-            own,
+            cml: own(),
             app,
             key,
             folder,
         }
-    }
-
-    fn cml(&self) -> &dyn Provider {
-        self.own.get(cml::NAME).unwrap()
     }
 
     fn wait(&self) {
@@ -157,7 +143,7 @@ impl Bench {
             .unwrap();
         let image = &lab.content["images"][declared["image"].as_str().unwrap()];
         let shell = Shell::of(image, &[]).unwrap();
-        let mut console = Console::new(self.cml().console(&machine.name, SILENCE).unwrap(), &shell);
+        let mut console = Console::new(self.cml.console(&machine.name, SILENCE).unwrap(), &shell);
         console.enter(LIMIT).unwrap();
         let facts = console.run(commands, LIMIT).unwrap();
         assert_eq!(facts["code"], 0, "{facts}");
@@ -178,7 +164,7 @@ impl Bench {
     fn delete(self) {
         self.app.delete_lab(&self.lab()).unwrap();
         self.wait();
-        assert_eq!(self.cml().names("").unwrap(), Vec::<String>::new());
+        assert_eq!(self.cml.names("").unwrap(), Vec::<String>::new());
         assert_eq!(self.app.labs().unwrap()["labs"], json!([]));
         assert!(
             self.folder
@@ -400,7 +386,7 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
     let shares: Vec<_> = blocks.map(|block| &block["share"]).collect();
     assert_eq!(shares, [&json!(1.0), &json!(0.0)]);
     bench.wait();
-    assert_eq!(bench.cml().names("").unwrap(), Vec::<String>::new());
+    assert_eq!(bench.cml.names("").unwrap(), Vec::<String>::new());
 }
 
 /// Leaves nothing in the computer, however the test ends.
@@ -424,7 +410,15 @@ fn a_real_machine_is_installed_and_used() {
         return;
     };
     let folder = common::workspace("cml-real");
-    let bench = Bench::open_with(folder, Environments::of_the_learner);
+    #[cfg(windows)]
+    let computer = platform::labs::hyperv::HyperV::default();
+    // The application starts itself to carry the networks, and here it is the test that runs.
+    #[cfg(target_os = "linux")]
+    let computer = platform::labs::kvm::Kvm::with_program(
+        &Paths::create(&folder.join("app")).unwrap(),
+        env!("CARGO_BIN_EXE_platform").into(),
+    );
+    let bench = Bench::open_in(folder, vec![Arc::new(computer)]);
     let app = &bench.app;
     let _clean = Clean(app.clone());
     app.install_simulator(&files).unwrap();

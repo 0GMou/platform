@@ -687,7 +687,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == ["system_information"]:
             return self.reply(200, {"version": "2.11.0+build.4", "ready": True})
         if path == ["authenticate"]:
-            if body != state.user:
+            # The first one is still that of the other tests when it is installed again.
+            if body not in (state.user, {"username": USER, "password": PASSWORD}):
                 return self.reply(403, {"code": 403, "description": "Authentication failed!"})
             state.passes += 1
             return self.reply(200, TOKEN % state.passes)
