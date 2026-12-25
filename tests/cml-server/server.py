@@ -290,6 +290,8 @@ class Device(Console):
             self.host = words[1]
         elif words[:2] == ["enable", "secret"]:
             self.secret = " ".join(words[2:]) if words[2] == "9" else self.hash(words[2])
+            # As the real one does with any that is easy to guess.
+            self.say("% Use 'show aaa common-criteria policy name aaa_default_policy' to view the default policy criteria\r\n")
         elif words[0] == "exit":
             self.mode, self.place = ("(config)#", None) if self.place else ("#", None)
         elif card:
