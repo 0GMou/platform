@@ -109,9 +109,11 @@ $orders = @{
         if ($order.nested) { Set-VMProcessor -VM $machine -ExposeVirtualizationExtensions $true }
         $number = 0
         foreach ($size in $order.extra_disks_gib) {
+            $under = @($order.extra_bases)[$number]
             $number++
             $extra = Join-Path $order.folder ($order.name + '-extra' + $number + '.vhdx')
-            New-VHD -Path $extra -SizeBytes ($size * 1GB) -Dynamic | Out-Null
+            if ($under) { New-VHD -Path $extra -ParentPath $under -Differencing | Out-Null }
+            else { New-VHD -Path $extra -SizeBytes ($size * 1GB) -Dynamic | Out-Null }
             Add-VMHardDiskDrive -VM $machine -Path $extra
         }
         foreach ($link in $order.cards) { Add-VMNetworkAdapter -VM $machine -SwitchName $link[0] -StaticMacAddress $link[1] }
@@ -133,6 +135,19 @@ $orders = @{
         Add-VMDvdDrive -VM $machine -Path $order.seed
         Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
         $disk
+    }
+    keep = {
+        # They are in the order in which they were added, and the one of its system goes first.
+        $disks = @(Find-Machine $order.name | Get-VMHardDiskDrive | Sort-Object ControllerNumber, ControllerLocation)
+        $number = 0
+        $kept = foreach ($disk in $disks) {
+            $copy = $order.target + '-' + $number + '.vhdx'
+            $number++
+            Convert-VHD -Path $disk.Path -DestinationPath $copy -VHDType Dynamic
+            Set-ItemProperty -LiteralPath $copy -Name IsReadOnly -Value $true
+            $copy
+        }
+        , @($kept)
     }
     list = { Read-Steadily {
         $machines = @(Get-VM | Where-Object { $_.Name.StartsWith($order.prefix, 'Ordinal') } | ForEach-Object {

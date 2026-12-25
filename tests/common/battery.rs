@@ -1014,6 +1014,109 @@ fn the_exercises_of_several_machines_are_linked() {
     assert_nothing_left(&bench.folder);
 }
 
+/// A lab that takes long to prepare begins the second time from how it was left the first one, with its
+/// disks, and it is a new one for everything else.
+#[test]
+#[ignore = "needs real machines"]
+fn what_takes_long_to_prepare_is_done_once() {
+    let _turn = with_others();
+    let folder = other_folder("kept");
+    let lab = "small-network/labs/network.toml";
+    let changes = [
+        (
+            lab,
+            "title = \"Two networks\"",
+            "title = \"Two networks\"\nkeep-prepared = true",
+        ),
+        (
+            lab,
+            "cidr = \"{{var.front}}\"",
+            "cidr = \"{{var.front}}\"\ninternet = true",
+        ),
+        (
+            lab,
+            "id = \"web\"",
+            "id = \"web\"\nextra-disks = [{ size-gib = 1 }]",
+        ),
+        (lab, "", PREPARED),
+    ];
+    let catalog = changed_catalog(&folder, &changes);
+    let bench = Bench::open_with(&folder, &catalog, "small-network");
+    bench.delete_labs();
+    let kept = || {
+        let images = bench.app.labs().unwrap()["images"].clone();
+        let mut kept = images.as_array().unwrap().clone();
+        kept.retain(|image| image["is-lab"] == true);
+        kept
+    };
+    // From another run.
+    for image in kept() {
+        bench
+            .app
+            .remove_image(image["id"].as_str().unwrap())
+            .unwrap();
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let view = bench.open_exercise("copy-notice");
+        bench.say(&format!("ready in {} s", start.elapsed().as_secs()));
+        let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+        assert_eq!(kept().len(), 1);
+        let web = lab.address("web").unwrap();
+        let found = bench.learner_in(&view, 1, "cat /kept/when");
+        assert!(!found.is_empty());
+        // For the other machine, it is still the one that it knew.
+        let same = format!(
+            "ssh-keyscan -t ed25519 {web} 2>/dev/null | sudo diff - /root/known_hosts && echo same"
+        );
+        assert_eq!(bench.learner_in(&view, 0, &same), "same");
+        let state = "sudo systemctl is-system-running; cat /etc/machine-id; ip -br address";
+        bench.learner_in(&view, 1, state);
+        let outside = "curl --silent --head --max-time 20 https://github.com | head -1";
+        assert!(bench.learner_in(&view, 1, outside).contains("200"));
+        let copy = format!(
+            "sudo mkdir -p /srv/web && {} | sudo tee /srv/web/notice.txt",
+            read_notice(&lab)
+        );
+        bench.learner_in(&view, 1, &copy);
+        let passed = bench.grade("copy-notice");
+        assert_eq!(passed["points"], passed["maximum"], "{passed}");
+        seen.push((found, lab.kept.is_some(), lab.values["notice"].clone()));
+        bench.delete_labs();
+        assert_nothing_left(&bench.folder);
+    }
+    assert_eq!(seen[0].0, seen[1].0);
+    assert_eq!([seen[0].1, seen[1].1], [false, true]);
+    assert_ne!(seen[0].2, seen[1].2);
+    let id = kept()[0]["id"].as_str().unwrap().to_string();
+    bench.app.remove_image(&id).unwrap();
+    assert!(kept().is_empty());
+}
+
+/// It uses another disk, and one machine knows the other.
+const PREPARED: &str = r#"
+[[prepare]]
+machine = "web"
+run = """
+set -e
+disk=$(lsblk --noheadings --nodeps --paths --bytes --output NAME,SIZE | awk '$2 == 1073741824 { print $1 }')
+mkfs.ext4 -q -L kept "$disk"
+mkdir /kept
+echo 'LABEL=kept /kept ext4 defaults 0 2' >> /etc/fstab
+mount /kept
+date +%s%N > /kept/when
+"""
+
+[[prepare]]
+machine = "client"
+run = """
+set -e
+ssh-keyscan -t ed25519 {{machine.web.address}} > /root/known_hosts
+test -s /root/known_hosts
+"""
+"#;
+
 /// What the certification answers to an installer has a mistake. Nobody waits for a machine that waits
 /// for someone. Only with the installer of a system.
 #[test]

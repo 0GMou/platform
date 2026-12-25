@@ -22,9 +22,10 @@ export async function show() {
 
 function one(image) {
   const ask = () =>
-    confirm(t("systems.delete"), t("systems.delete.question", { name: image.title }), t("systems.delete"), () => remove(`images/${image.id}`), "danger");
+    confirm(t("systems.delete"), t(image["is-lab"] ? "systems.lab.question" : "systems.delete.question", { name: image.title }), t("systems.delete"), () => remove(`images/${image.id}`), "danger");
   return card(
     { title: image.title, image: "systems", side: tag(t(image.used ? "systems.used" : "systems.unused"), image.used ? "good" : "") },
+    image["is-lab"] && h("p", { class: "soft" }, t("systems.lab")),
     facts([[t("systems.size"), bytes(image.size)]]),
     !image.used && button(t("systems.delete"), ask),
   );

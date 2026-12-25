@@ -198,6 +198,36 @@ impl<'a> Guest<'a> {
         self.expect_success("cloud-init", &facts)
     }
 
+    /// Gives what is only its own to a machine that comes from one that was kept: its cards, its keys and
+    /// what its program asks for. It has it from its next start. `keys` are those of the learner, the old
+    /// one and the new one.
+    pub fn renew(&self, old: &Machine, keys: (&str, &str), host: &str, secret: &str) -> Result<()> {
+        let hardware = |machine: &Machine| {
+            let cards = machine.cards.iter().map(|card| &card.hardware);
+            let cards = cards.chain(&machine.internet).cloned();
+            cards.collect::<Vec<_>>()
+        };
+        let cards = hardware(old).into_iter().zip(hardware(self.machine));
+        let changes = json!({
+            "cards": cards.collect::<Vec<_>>(),
+            "keys": keys,
+            "folders": ["/etc", super::seed::folder(), format!("~{}/.ssh", self.machine.learner)],
+        });
+        let request = json!({
+            "do": "script",
+            "timeout": 60,
+            "environment": { "CHANGES": changes.to_string() },
+        });
+        let facts = self.ask(&request, super::seed::RENEW.as_bytes())?;
+        self.expect_success("renew", &facts)?;
+        for (name, content) in [("host_key", host), ("secret", secret)] {
+            let path = format!("{}/{name}", super::seed::folder());
+            let request = json!({ "do": "write", "path": path, "mode": "600" });
+            self.ask(&request, content.as_bytes())?;
+        }
+        Ok(())
+    }
+
     /// Whether it can record the programs that the learner uses. The machines of old versions cannot.
     pub fn can_record(&self) -> Result<bool> {
         Ok(self.ask(&json!({ "do": "hello" }), &[])?["records"] == true)

@@ -15,6 +15,7 @@ pub mod guest;
 pub mod hyperv;
 pub mod images;
 pub mod iso;
+mod kept;
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod kvm;
@@ -81,7 +82,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 15] = [
+pub const STAGES: [&str; 16] = [
     "verify",
     "download",
     "install",
@@ -91,6 +92,7 @@ pub const STAGES: [&str; 15] = [
     "start",
     "configure",
     "prepare",
+    "keep",
     "point",
     "restore",
     "restart",

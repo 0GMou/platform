@@ -204,6 +204,8 @@ pub struct State {
     pub said: Option<String>,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
+    /// What had inside each machine that was kept.
+    pub kept: Vec<Inside>,
 }
 
 impl State {
@@ -330,6 +332,10 @@ impl Provider for Fake {
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
+        let base = fs::read_to_string(machine.base).unwrap_or_default();
+        if let Some(number) = base.strip_prefix("kept ") {
+            made.inside = state.kept[number.parse::<usize>().unwrap()].clone();
+        }
         made.hangs = u64::from(state.mute > 0);
         state.mute = state.mute.saturating_sub(1);
         let id = made.id.clone();
@@ -349,6 +355,21 @@ impl Provider for Fake {
         let disk = machine.folder.join("installed");
         fs::write(&disk, "installed").unwrap();
         Ok(disk)
+    }
+
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        let inside = self.change(machine, |made| {
+            assert!(made.power == Power::Off && made.points.is_empty());
+            made.inside.clone()
+        })?;
+        let mut state = self.state();
+        state.kept.push(inside);
+        fs::write(target, format!("kept {}", state.kept.len() - 1)).unwrap();
+        Ok(vec![target.to_path_buf()])
     }
 
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {

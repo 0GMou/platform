@@ -65,6 +65,9 @@ pub struct Lab {
     /// What it costs, as it was when it was made. A lab of which it is not known does not say it.
     #[serde(default)]
     pub cost: Option<Cost>,
+    /// The one that was kept from which its machines come.
+    #[serde(default)]
+    pub kept: Option<String>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
@@ -143,6 +146,14 @@ impl Machine {
         shared.find_map(Card::host).or_else(|| self.address())
     }
 
+    /// Makes it answer as the one that was kept from which it comes, with the same addresses.
+    pub fn take_after(&mut self, old: &Machine) {
+        self.secret = old.secret.clone();
+        for (own, old) in self.cards.iter_mut().zip(&old.cards) {
+            own.address = old.address.clone();
+        }
+    }
+
     /// The first of its addresses.
     pub fn address(&self) -> Option<&str> {
         self.cards.iter().find_map(Card::host)
@@ -219,6 +230,7 @@ impl Lab {
             offline: false,
             bare: false,
             cost: None,
+            kept: None,
         }
     }
 

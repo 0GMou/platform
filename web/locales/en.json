@@ -699,5 +699,8 @@
   "own.yours": "Yours",
   "own.old": "Not admitted anymore",
   "own.needed": "Missing",
-  "own.downloaded": "Downloaded when needed"
+  "own.downloaded": "Downloaded when needed",
+  "stage.keep": "Keeping the lab now that it is prepared, so that the next ones take much less",
+  "systems.lab": "Lab already prepared",
+  "systems.lab.question": "“{name}” will be deleted, now that it is prepared. The next time that it is needed, it will be prepared again."
 }

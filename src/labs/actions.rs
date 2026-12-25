@@ -632,6 +632,15 @@ impl App {
         Ok(silent)
     }
 
+    /// Turns on the machines, and all of them have to answer.
+    pub(super) fn wake_all(&self, lab: &Lab, work: &Work) -> Result<()> {
+        work.stage("start");
+        match self.wake(lab, work)?.into_values().next() {
+            Some(detail) => Err(Error::new(Code::NoAnswer, detail)),
+            None => Ok(()),
+        }
+    }
+
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
     fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
         work.stage("restart");
@@ -680,7 +689,7 @@ impl App {
         self.provider_of(lab)?.rest(&lab.prefix())
     }
 
-    fn stop_machines(&self, lab: &Lab) -> Result<()> {
+    pub(super) fn stop_machines(&self, lab: &Lab) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
@@ -959,9 +968,11 @@ impl App {
         if self.images_in_use()?.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }
-        let (base, environment) = images::origin(&self.paths, id)?;
-        if let Ok(provider) = self.environments.get(&environment) {
-            provider.forget(&base)?;
+        if !self.paths.images.join(id).is_dir() {
+            let (base, environment) = images::origin(&self.paths, id)?;
+            if let Ok(provider) = self.environments.get(&environment) {
+                provider.forget(&base)?;
+            }
         }
         images::remove(&self.paths, id)?;
         self.events.changed("labs");
@@ -971,11 +982,14 @@ impl App {
     fn images_in_use(&self) -> Result<Vec<String>> {
         let labs = lab::all(&self.paths)?;
         let used = labs.iter().flat_map(|lab| {
-            let images = lab.content["images"].as_object().into_iter().flatten();
-            images.filter_map(|(_, image)| {
+            // One that comes from what was kept does not need the images.
+            let images = lab.content["images"].as_object();
+            let images = images.filter(|_| lab.kept.is_none()).into_iter().flatten();
+            let images = images.filter_map(|(_, image)| {
                 let source = images::source_for(image, self.provider_of(lab).ok()?)?;
                 Some(images::id(source, &lab.environment))
-            })
+            });
+            images.chain(lab.kept.clone())
         });
         Ok(used.collect())
     }

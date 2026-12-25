@@ -184,6 +184,15 @@ pub trait Provider: Send + Sync {
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
         Err(Error::new(Code::NotSupported, machine))
     }
+    /// Whether it can keep the disks of a machine for others.
+    fn can_keep(&self) -> bool {
+        false
+    }
+    /// Copies the disks of a machine that is off, without points, so that they do not depend on any
+    /// other. Returns them, and the one of its system goes first. `target` begins their names.
+    fn keep(&self, machine: &str, _target: &Path) -> Result<Vec<PathBuf>> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// Everything whose name starts like this.
     fn list(&self, prefix: &str) -> Result<Inventory>;
 
@@ -335,6 +344,8 @@ pub struct NewMachine<'a> {
     pub processors: u64,
     pub disk_gib: u64,
     pub extra_disks_gib: Vec<u64>,
+    /// What each of them already has. They are empty without it.
+    pub extra_bases: &'a [PathBuf],
     pub cards: Vec<NewCard<'a>>,
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,

@@ -135,6 +135,7 @@ impl Bench {
             processors: 1,
             disk_gib: 10,
             extra_disks_gib: vec![2],
+            extra_bases: &[],
             cards: cards.collect(),
             internet: internet.then_some("020A0B0C0D0E"),
             nested: false,

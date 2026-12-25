@@ -699,5 +699,8 @@
   "own.yours": "Tuyo",
   "own.old": "Ya no se admite",
   "own.needed": "Falta",
-  "own.downloaded": "Se descarga al usarla"
+  "own.downloaded": "Se descarga al usarla",
+  "stage.keep": "Guardando el laboratorio ya preparado, para que los siguientes tarden mucho menos",
+  "systems.lab": "Laboratorio ya preparado",
+  "systems.lab.question": "Se borrará «{name}», ya preparado. La próxima vez que haga falta, se preparará otra vez."
 }

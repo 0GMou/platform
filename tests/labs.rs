@@ -934,3 +934,76 @@ fn an_installation_cut_with_the_application_begins_again() {
     wait(&app);
     assert_eq!(bench.fake.names(), Vec::<String>::new());
 }
+
+#[test]
+fn what_takes_long_to_prepare_is_done_once() {
+    let lab = "certifications/small-network/labs/network.toml";
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let steps = "[[prepare]]\nmachine = \"web\"\nrun = \"groupadd keepers\"";
+    let bench = bench_with(
+        "kept",
+        "small-network",
+        &[
+            (lab, last, &format!("{last}\n\n{steps}")),
+            (lab, "variables =", "keep-prepared = true\nvariables ="),
+        ],
+    );
+    let kept = || {
+        let images = bench.app.labs().unwrap()["images"].clone();
+        let mut kept = images.as_array().unwrap().clone();
+        kept.retain(|image| image["is-lab"] == true);
+        kept
+    };
+    let delete = |id: &str| {
+        bench.app.delete_lab(id).unwrap();
+        bench.assert_nothing_left();
+    };
+    bench.open("copy-notice");
+    assert_eq!(bench.fake.state().machine("-web").starts, 2);
+    let first = bench.app.lab(&bench.lab()).unwrap();
+    assert!(first.kept.is_none() && kept()[0]["used"] == false);
+    delete(&first.id);
+
+    // A second time, the group would already exist. It does not need the image of the system.
+    bench.remove_image();
+    bench.open("copy-notice");
+    let second = bench.app.lab(&bench.lab()).unwrap();
+    assert!(second.kept.is_some());
+    assert_eq!(second.values["network"], first.values["network"]);
+    assert_eq!(second.address("storage"), first.address("storage"));
+    for (own, old) in second.machines.iter().zip(&first.machines) {
+        assert_ne!(own.secret, old.secret);
+        assert_ne!(own.cards[0].hardware, old.cards[0].hardware);
+    }
+    let state = |machine: &str| bench.fake.state().machine(machine).inside.clone();
+    assert!(
+        state("-web").groups.contains("keepers") && !state("-client").groups.contains("keepers")
+    );
+    assert_eq!(kept()[0]["used"], true);
+    let id = kept()[0]["id"].as_str().unwrap().to_string();
+    let error = bench.app.remove_image(&id).unwrap_err();
+    assert_eq!(error.code, Code::LabsExist);
+    delete(&second.id);
+
+    // What was kept before the change goes away.
+    bench.place_image_of(&bench.key, "debian");
+    bench
+        .catalog
+        .publish(lab, "groupadd keepers", "groupadd guards");
+    let about = "certifications/small-network/certification.toml";
+    bench.catalog.publish(about, "1.1.0", "1.2.0");
+    bench.app.refresh().unwrap();
+    wait(&bench.app);
+    bench.app.install(&bench.key).unwrap();
+    wait(&bench.app);
+    bench.open("copy-notice");
+    assert!(state("-web").groups.contains("guards"));
+    let now = kept();
+    assert!(now.len() == 1 && now[0]["id"] != *id);
+    delete(&bench.lab());
+    bench
+        .app
+        .remove_image(now[0]["id"].as_str().unwrap())
+        .unwrap();
+    assert!(kept().is_empty());
+}

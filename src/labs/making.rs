@@ -10,6 +10,7 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::{Guest, START_LIMIT};
+use super::kept::{self, Kept};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
 use super::{Work, images, keys, room, seed, unattended};
@@ -109,10 +110,12 @@ impl App {
             .map(|id| (id.to_string(), resolved["images"][id].clone()))
             .collect();
 
+        let version = install::folder(&self.paths, &content.key, &content.installed.current);
+        let kept = kept::id(&content.key, declared, &images, provider, &version)?;
+        let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(declared);
-        let sources = images
-            .values()
-            .filter_map(|image| images::source_for(image, provider));
+        let missing = images.values().filter(|_| kept.is_none());
+        let sources = missing.filter_map(|image| images::source_for(image, provider));
         let download: u64 = sources
             .map(|source| images::needed_disk(&self.paths, source, provider.name()))
             .sum();
@@ -135,6 +138,10 @@ impl App {
             .chain(exercises.values())
             .flat_map(used)
             .collect();
+        let mut values = values.unwrap_or_default();
+        if let Some((_, kept)) = &kept {
+            values.extend(kept.values.clone());
+        }
         let id = hexadecimal(&random_bytes::<4>());
         let mut lab = Lab {
             environment: provider.name().to_string(),
@@ -165,6 +172,7 @@ impl App {
             offline: false,
             bare: false,
             cost: None,
+            kept: None,
             id,
         };
         let prefix = lab.prefix();
@@ -178,6 +186,12 @@ impl App {
             })
             .collect();
         lab.machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
+        if let Some((id, kept)) = kept {
+            for machine in &mut lab.machines {
+                machine.take_after(kept.machine(&machine.id)?);
+            }
+            lab.kept = Some(id);
+        }
         Ok(lab)
     }
 
@@ -204,8 +218,13 @@ impl App {
         {
             provider.check_internet()?;
         }
+        let kept = match &lab.kept {
+            Some(id) => Some((self.paths.images.join(id), Kept::read(&self.paths, id)?)),
+            None => None,
+        };
         let mut bases = BTreeMap::new();
-        for (id, image) in lab.content["images"].as_object().into_iter().flatten() {
+        let images = lab.content["images"].as_object();
+        for (id, image) in images.filter(|_| kept.is_none()).into_iter().flatten() {
             let source = images::source_for(image, provider);
             let source = source.ok_or(Code::NotSupported)?;
             // Two labs with the same image do not prepare it twice.
@@ -215,7 +234,7 @@ impl App {
                 .unwrap_or_else(|broken| broken.into_inner());
             work.check()?;
             let base = images::ensure(&self.paths, provider, image, source, lab, work)?;
-            bases.insert(id.clone(), base);
+            bases.insert(id.clone(), vec![base]);
         }
 
         work.check()?;
@@ -249,6 +268,11 @@ impl App {
                 })
             });
             let extra = list(&declared["extra-disks"]).iter();
+            // The disk of its system goes first.
+            let disks = match &kept {
+                Some((folder, kept)) => kept.disks(folder, &machine.id),
+                None => bases[declared["image"].as_str().unwrap_or_default()].clone(),
+            };
             work.log(&format!(
                 "{} · {} MiB · {} CPU",
                 machine.name, machine.memory_mib, machine.processors
@@ -257,7 +281,7 @@ impl App {
                 name: &machine.name,
                 host: &machine.id,
                 folder: &folder,
-                base: &bases[declared["image"].as_str().unwrap_or_default()],
+                base: &disks[0],
                 seed: &disc,
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
@@ -265,6 +289,7 @@ impl App {
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
+                extra_bases: &disks[1..],
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
@@ -277,6 +302,11 @@ impl App {
 
         work.stage("start");
         self.start_machines(lab, work)?;
+        let secrets = lab
+            .machines
+            .iter()
+            .map(|machine| (machine.id.clone(), seed::secret()));
+        let mut secrets: BTreeMap<_, _> = secrets.collect();
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
@@ -290,8 +320,15 @@ impl App {
                 return Err(error);
             }
             work.stage("configure");
-            guest.settle()?;
-            if machine.internet.is_some() {
+            match (&kept, &keys) {
+                (Some((_, kept)), Some(keys)) => {
+                    let old = kept.machine(&machine.id)?;
+                    let secret = &secrets[&machine.id];
+                    guest.renew(old, (&kept.learner, &keys.learner), &keys.machine, secret)?;
+                }
+                _ => guest.settle()?,
+            }
+            if kept.is_none() && machine.internet.is_some() {
                 guest.wait_internet()?;
             }
             if is_computer {
@@ -299,8 +336,30 @@ impl App {
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
         }
+        if kept.is_some() {
+            self.stop_machines(lab)?;
+            for machine in &mut lab.machines {
+                machine.secret = secrets.remove(&machine.id);
+            }
+            lab.save(&self.paths)?;
+            self.wake_all(lab, work)?;
+            for machine in lab.machines.iter().filter(|own| own.internet.is_some()) {
+                Guest::new(provider, lab, machine, &folder).wait_internet()?;
+            }
+        }
         work.stage("prepare");
-        self.prepare_ground(lab, work)?;
+        if kept.is_none() {
+            self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
+            let images = lab.content["images"].as_object();
+            let images = images.cloned().unwrap_or_default();
+            let declared = &lab.content["lab"];
+            let id = kept::id(&content.key, declared, &images, provider, &version)?;
+            if let (Some(id), Some(keys)) = (id, &keys) {
+                self.keep_lab(lab, &id, &keys.learner, work)?;
+                work.stage("prepare");
+            }
+        }
+        self.run_steps(lab, &lab.content["scenario"]["prepare"], None, work)?;
         lab.complete = true;
         lab.save(&self.paths)
     }
@@ -446,9 +505,8 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
 fn complete_values(
     declared: &Value,
     groups: BTreeSet<String>,
-    given: Option<Groups>,
+    mut values: Groups,
 ) -> Result<Groups> {
-    let mut values = given.unwrap_or_default();
     let mut random = Random::new(i64::from_le_bytes(random_bytes()));
     for group in groups {
         if let Entry::Vacant(place) = values.entry(group) {
@@ -529,7 +587,7 @@ fn describe_machines(
             id: id.to_string(),
             name: name(id),
             key: None,
-            secret: Some(hexadecimal(&random_bytes::<16>())),
+            secret: Some(seed::secret()),
             learner: machine["learner-user"]
                 .as_str()
                 .unwrap_or("student")

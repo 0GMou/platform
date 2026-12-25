@@ -192,6 +192,7 @@ impl Provider for HyperV {
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
                 "extra_disks_gib": machine.extra_disks_gib,
+                "extra_bases": machine.extra_bases,
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
@@ -212,6 +213,14 @@ impl Provider for HyperV {
                 "disk_gib": machine.disk_gib,
             }),
         )
+    }
+
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        self.read("keep", json!({ "name": machine, "target": target }))
     }
 
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
