@@ -162,6 +162,10 @@ impl Bench {
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let errors = String::from_utf8_lossy(&output.stderr).trim().to_string();
         self.say(&format!("$ {command}\n{text}{errors}"));
+        // It is that of the program of SSH when it is the one that fails.
+        if output.status.code() == Some(255) || output.status.code().is_none() {
+            self.say(&format!("it has not entered: {}", output.status));
+        }
         text
     }
 
@@ -321,6 +325,14 @@ fn the_life_of_a_lab() {
     assert_eq!(power("restart"), "on");
     assert_ne!(boot(&view), again);
     assert_eq!(bench.learner(&view, "cat note"), "one");
+
+    // Each entry ends when whoever makes it leaves: a machine only admits some of them at once.
+    for _ in 0..20 {
+        assert_eq!(bench.learner(&view, "echo in"), "in");
+    }
+    let count = "systemctl list-units --plain --no-legend '*-access@*' 2>/dev/null | wc -l";
+    let open: usize = bench.learner(&view, count).parse().unwrap();
+    assert!(open < 10, "{open}");
 
     // From any terminal, and also if a version before 0.5 wrote how to enter.
     bench.enter_from_every_terminal(&view);

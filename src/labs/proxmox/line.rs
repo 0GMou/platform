@@ -63,6 +63,11 @@ impl End {
     pub fn end(&self) -> Result<()> {
         self.say("end", None)
     }
+
+    /// Ends the conversation without waiting for the program.
+    pub fn close(&self) -> Result<()> {
+        self.say("close", None)
+    }
 }
 
 impl Line {
@@ -151,7 +156,7 @@ impl Drop for Line {
     fn drop(&mut self) {
         // The machine also forgets it by itself after a while.
         if !self.is_over {
-            let _ = self.end().say("close", None);
+            let _ = self.end().close();
         }
     }
 }
