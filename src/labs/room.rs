@@ -212,6 +212,7 @@ impl App {
     /// Returns their names.
     pub(super) fn start_machines(&self, lab: &Lab, work: &Work) -> Result<Vec<String>> {
         let provider = self.provider_of(lab)?;
+        self.wake_simulator(provider, work)?;
         // Two labs that start at the same time do not count on the same memory.
         let _turn = self
             .room

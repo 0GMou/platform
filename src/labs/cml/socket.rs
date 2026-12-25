@@ -1,15 +1,14 @@
 //! A console of the server. It goes by a web socket, as the one of its own page.
 
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rustls::{ClientConnection, StreamOwned};
 
-use crate::client::{self, Trust};
+use crate::labs::console::is_silence;
 use crate::labs::frames::{CLOSE, PING, PONG, TEXT, frame, take_frame, wrong};
+use crate::labs::provider::Stream;
 use crate::paths::random_bytes;
 
 const PATIENCE_TO_OPEN: Duration = Duration::from_secs(10);
@@ -17,7 +16,7 @@ const PATIENCE_TO_OPEN: Duration = Duration::from_secs(10);
 const HEADER_LIMIT: usize = 16 * 1024;
 
 pub struct Socket {
-    stream: StreamOwned<ClientConnection, TcpStream>,
+    stream: Box<dyn Stream>,
     /// What has come and is not a whole message yet.
     left: Vec<u8>,
     arrived: io::Cursor<Vec<u8>>,
@@ -27,10 +26,8 @@ pub struct Socket {
 }
 
 impl Socket {
-    /// `wait` is the longest time of each reading.
-    pub fn open(url: &str, trust: &Trust, path: &str, wait: Duration) -> io::Result<Self> {
-        let mut stream = client::connect(url, trust, PATIENCE_TO_OPEN)?;
-        let host = url.trim_start_matches("https://");
+    /// `stream` is already connected with the server. It can be silent for less than it takes to open.
+    pub fn open(mut stream: Box<dyn Stream>, host: &str, path: &str) -> io::Result<Self> {
         let key = STANDARD.encode(random_bytes::<16>());
         let request = format!(
             "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
@@ -45,11 +42,13 @@ impl Socket {
                 break end + 4;
             }
             let mut chunk = [0; 1024];
-            let size = stream.read(&mut chunk)?;
-            if size == 0 || left.len() > HEADER_LIMIT || start.elapsed() > PATIENCE_TO_OPEN {
-                return Err(wrong("the server does not open the console"));
+            let is_late = left.len() > HEADER_LIMIT || start.elapsed() > PATIENCE_TO_OPEN;
+            match stream.read(&mut chunk) {
+                Err(error) if is_silence(&error) && !is_late => {}
+                Ok(size) if size > 0 && !is_late => left.extend(&chunk[..size]),
+                Err(error) => return Err(error),
+                Ok(_) => return Err(wrong("the server does not open the console")),
             }
-            left.extend(&chunk[..size]);
         };
         let header: Vec<_> = left.drain(..end).collect();
         let header = String::from_utf8_lossy(&header);
@@ -57,7 +56,6 @@ impl Socket {
         if first.split(' ').nth(1) != Some("101") {
             return Err(wrong(first));
         }
-        stream.sock.set_read_timeout(Some(wait))?;
         Ok(Socket {
             stream,
             left,

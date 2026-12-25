@@ -230,6 +230,11 @@ impl Lab {
         paths.labs.join(&self.id)
     }
 
+    /// Whether it is where the devices of other labs are, and not of a certification.
+    pub fn is_simulator(&self) -> bool {
+        self.certification.is_empty() && self.content["lab"].is_object()
+    }
+
     /// Start of the names of everything it has outside its folder.
     pub fn prefix(&self) -> String {
         format!("{}{}-", mark(), self.id)

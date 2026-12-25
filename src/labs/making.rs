@@ -12,7 +12,7 @@ use standard::network;
 use super::guest::{Guest, is_device};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, images, keys, room, seed};
+use super::{Work, cml, images, keys, room, seed};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -73,7 +73,7 @@ impl App {
     }
 
     /// Decides everything about the lab before touching the environment.
-    fn describe_lab(
+    pub(super) fn describe_lab(
         &self,
         content: &Content,
         exercise: &str,
@@ -170,13 +170,14 @@ impl App {
         Ok(lab)
     }
 
-    fn make_lab(
+    pub(super) fn make_lab(
         &self,
         content: &Content,
         lab: &mut Lab,
         provider: &dyn Provider,
         work: &Work,
     ) -> Result<()> {
+        self.wake_simulator(provider, work)?;
         let folder = lab.folder(&self.paths);
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
         for name in ["scripts", "files"] {
@@ -338,6 +339,13 @@ impl App {
     pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        if lab.is_simulator() {
+            let settings = self.connections.settings(cml::NAME);
+            if settings.is_some_and(|settings| settings["lab"] == lab.id) {
+                self.connections.remove(cml::NAME)?;
+            }
+        }
+        self.wake_simulator(provider, work)?;
         let start = Instant::now();
         let (limit, pause) = match provider.is_remote() {
             true => REMOTE_DELETE_LIMIT,

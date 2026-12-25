@@ -4,6 +4,7 @@
 //! A device has no memory that can be kept. What there is of it in a point is its configuration, as it
 //! writes it, and it goes back to it by starting again as new with that text.
 
+pub mod home;
 pub mod server;
 mod socket;
 
@@ -17,14 +18,14 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::lab::{self, mark};
+use super::lab::{self, Lab, mark};
 use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
 use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, write_whole};
 use crate::system::keys::Secret;
-use server::{Address, Server};
+use server::{Address, Server, Way};
 
 pub const NAME: &str = "simulator:cml";
 const MIB: u64 = 1024 * 1024;
@@ -48,6 +49,8 @@ const STEP: usize = 200;
 pub struct Cml {
     labs: PathBuf,
     connections: Arc<Connections>,
+    /// The environments of this computer, in one of which it can be.
+    computers: Vec<Arc<dyn Provider>>,
     /// The server in which it has entered, and with which settings.
     server: Mutex<Option<(Value, Arc<Server>)>>,
 }
@@ -131,9 +134,8 @@ fn address(settings: &Value) -> Result<Address> {
         }
     };
     Ok(Address {
-        url: text("address"),
+        way: Way::Network(text("address"), trust),
         user: text("user"),
-        trust,
     })
 }
 
@@ -158,8 +160,13 @@ fn made(answer: &Value) -> Result<String> {
 }
 
 impl Cml {
-    pub fn new(paths: &Paths, connections: Arc<Connections>) -> Self {
+    pub fn new(
+        paths: &Paths,
+        connections: Arc<Connections>,
+        computers: Vec<Arc<dyn Provider>>,
+    ) -> Self {
         Cml {
+            computers,
             labs: paths.labs.clone(),
             connections,
             server: Mutex::default(),
@@ -178,10 +185,41 @@ impl Cml {
         {
             return Ok(server.clone());
         }
-        let server = Server::enter(address(&settings)?, self.connections.key(NAME)?)?;
+        let address = match settings["lab"].is_string() {
+            true => home::address(&self.labs, &self.computers, &settings)?,
+            false => address(&settings)?,
+        };
+        let server = Server::enter(address, self.connections.key(NAME)?)?;
         let server = Arc::new(server);
         *known = Some((settings, server.clone()));
         Ok(server)
+    }
+
+    /// Whether it is the one that the application has installed in this computer, which is only on while
+    /// it is used.
+    fn is_home(&self) -> bool {
+        let settings = self.connections.settings(NAME);
+        settings.is_some_and(|settings| settings["lab"].is_string())
+    }
+
+    /// What there is in the one of this computer while it is off.
+    fn asleep(&self, prefix: &str) -> Result<Inventory> {
+        let mut all = Inventory::default();
+        for folder in fs::read_dir(&self.labs)?.flatten() {
+            let Ok(lab) = Lab::read(&folder.path()) else {
+                continue;
+            };
+            let own = lab.machines.into_iter();
+            let own = own.filter(|one| lab.environment == NAME && one.name.starts_with(prefix));
+            all.machines.extend(own.map(|machine| Found {
+                name: machine.name,
+                id: machine.key.unwrap_or_default(),
+                power: Power::Off,
+                memory_mib: 0,
+                points: Vec::new(),
+            }));
+        }
+        Ok(all)
     }
 
     /// The labs of the server that have something whose name begins like this, or could have it.
@@ -403,11 +441,19 @@ impl Provider for Cml {
     }
 
     fn check(&self) -> Result<()> {
+        if self.is_home() {
+            // It is turned on when it is needed.
+            return Ok(());
+        }
         self.server()?.check()
     }
 
     fn capacity(&self, _: &Path) -> Result<Capacity> {
-        let facts = self.server()?.get("system_stats")?;
+        let facts = self.server().and_then(|server| server.get("system_stats"));
+        let facts = match facts {
+            Err(error) if error.code == Code::Unreachable && self.is_home() => Value::Null,
+            facts => facts?,
+        };
         let facts = &facts["all"];
         // It is the server that decides. What it does not say does not stop anyone.
         let free = |part: &str| {
@@ -508,7 +554,15 @@ impl Provider for Cml {
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
         let mut all = Inventory::default();
-        for place in Self::places(&*self.server()?, prefix)? {
+        let places = self.server();
+        let places = places.and_then(|server| Self::places(&server, prefix));
+        let places = match places {
+            Err(error) if error.code == Code::Unreachable && self.is_home() => {
+                return self.asleep(prefix);
+            }
+            places => places?,
+        };
+        for place in places {
             if place.nodes.is_empty() && place.prefix.starts_with(prefix) {
                 all.networks.push(format!("{}lab", place.prefix));
             }

@@ -32,7 +32,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
 | Containers | Windows and Linux | Podman or Docker |
 | Proxmox | Any | A server with Proxmox VE 9 or later |
-| Cisco Modeling Labs | Any | Yours, version 2.11 or later. The free edition is enough. Only for network devices |
+| Cisco Modeling Labs | Any | Yours, version 2.11 or later, or the one that the application installs in Hyper-V or KVM. The free edition is enough. Only for network devices |
 | Oracle Cloud | Any | An account. Only what is free in it is used, with Arm machines |
 | AWS | Any | An account. Amazon charges you for what the labs use |
 
@@ -74,7 +74,7 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - **Turning off:** the machines in the cloud are always turned off when the application closes. If this computer stops answering, they turn themselves off after half an hour, and those of Proxmox after four hours.
 - **Deleting:** everything is written down before making it and carries the mark of its lab, and only that is deleted. If there is no connection, it is tried again until it is done, also after closing the application by force. What has the mark but is not of any lab of this computer is shown so that you can delete it.
 
-**Network devices** happen in your Cisco Modeling Labs, because the license of Cisco only lets its images be used there. The application downloads none of them and gives none to anyone.
+**Network devices** happen in your Cisco Modeling Labs, because the license of Cisco only lets its images be used there. The application downloads none of them and gives none to anyone. It can install it on this computer from the two files that you download from Cisco: it creates a virtual machine with 8 GB of memory, turns it on when a lab needs it and off afterwards.
 
 - **Consoles:** you enter each device by its console, with a command for your terminal. While the application checks an exercise it uses that console, and gives it back to you afterwards.
 - **Points:** the simulator does not keep the memory of a device. When a lab is saved or goes back to a point, each device starts with the configuration that it had.
@@ -176,7 +176,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both |
 | `cargo test --test containers -- --ignored --nocapture` | Real containers, with Podman or Docker |
 | `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `tests/proxmox-server/start.sh` says. That script makes one in Docker |
-| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored` | Something that behaves like Cisco Modeling Labs, with real routers of FRR. `sudo python3 tests/cml-server/server.py <folder> 9443` starts it, on Linux |
+| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Something that behaves like Cisco Modeling Labs, with real routers of FRR. `sudo python3 tests/cml-server/server.py <folder> 9443` starts it, on Linux |
 | `cargo test --test cloud -- --ignored` | Something that behaves like AWS, without machines. `tests/cloud-server/start.sh` starts it, and `MOTO` has its address |
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | The same with real machines of QEMU. They do not prove that Amazon admits what is asked |
 | `cargo test --test oracle -- --ignored` | Something that behaves like Oracle Cloud, without machines. The same script starts it, and `ORACLE` has its address |

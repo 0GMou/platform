@@ -1,10 +1,12 @@
 // How to connect a server or an account: what to do in it, and what to write here.
 
-import { get, put } from "../api.js";
+import { get, post, put } from "../api.js";
 import { go } from "../app.js";
 import { button, card, h } from "../dom.js";
 import { nameOf } from "../costs.js";
 import { t } from "../i18n.js";
+import { chooseFolder } from "../files.js";
+import { lastProblem, working } from "../labs.js";
 import { dialog, empty, failed, toast } from "../ui.js";
 import { copying } from "./connections.js";
 
@@ -29,12 +31,33 @@ const REGIONS = [
 ];
 const USERS = "https://console.aws.amazon.com/iam/home#/users";
 const SIMULATOR = "https://mkto.cisco.com/cml-free.html";
+const LICENSE = "https://www.cisco.com/go/eula";
 
 export async function show({ name }) {
   const place = { section: "/connections", trail: [[t("menu.connections"), "/connections"]] };
   const one = (await get("connections")).find((one) => one.name === name);
   if (!one) return { ...place, title: t("error.not-found"), content: empty("connections", t("error.not-found")) };
-  return { ...place, title: nameOf(name), text: t(`connection.${name}.help`), content: [steps(one), form(one)] };
+  return { ...place, title: nameOf(name), text: t(`connection.${name}.help`), live: ["labs"], content: [one.home && !one.settings && home(one), !one.home?.lab && [steps(one), form(one)]] };
+}
+
+// The one that the application installs in this computer, from what the learner has downloaded.
+function home({ name, home: view }) {
+  const steps = [1, 2].map((index) => h("li", {}, t(`connection.home.step-${index}`)));
+  const list = h("ol", { class: "steps" }, steps);
+  const choose = () => chooseFolder(name, t("connection.home.choose"), h("p", { class: "small" }, t("connection.home.files")), (folder) => post(`connections/${name}/install`, { folder }));
+  const link = (text, href) => h("a", { class: "button", href, target: "_blank", rel: "noopener noreferrer" }, t(text));
+  return card(
+    { title: t("connection.home"), image: "labs", size: "wide" },
+    h("p", {}, t("connection.home.help")),
+    lastProblem(view),
+    view.busy
+      ? working(view)
+      : [
+          list,
+          h("p", { class: "small soft" }, t("connection.home.limits")),
+          h("div", { class: "buttons" }, link("connection.simulator", SIMULATOR), link("connection.home.license", LICENSE), button(t("connection.home.choose"), choose, "main")),
+        ],
+  );
 }
 
 function steps({ name, texts }) {
@@ -47,7 +70,7 @@ function steps({ name, texts }) {
     return [copying(t("connection.policy.copy"), texts.policy), link(t("connection.users"), USERS)];
   };
   return card(
-    { title: t(name === AMAZON ? "connection.make-key" : "connection.prepare"), image: "practice", size: "grows" },
+    { title: t(name === AMAZON ? "connection.make-key" : name === CISCO ? "connection.elsewhere" : "connection.prepare"), image: "practice", size: "grows" },
     h("ol", { class: "steps" }, Array.from({ length: count }, (_, index) => text(index))),
     h("div", { class: "buttons" }, tools()),
     h("p", { class: "small soft" }, t(`connection.${name}.limits`)),

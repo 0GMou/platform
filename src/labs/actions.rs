@@ -14,7 +14,7 @@ use super::guest::{Guest, is_device, is_forgetful};
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, console, images, seed, support};
+use super::{Work, cml, console, images, seed, support};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -29,6 +29,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(90);
 pub(super) const PAUSE: Duration = Duration::from_millis(500);
 /// Operations after which there is more memory free.
 const FREEING: [&str; 3] = ["lab-save", "lab-stop", "lab-delete"];
+/// Operations that have nothing to do if where the lab is is off.
+const AT_REST: [&str; 3] = ["lab-save", "lab-stop", "lab-forget"];
 
 impl App {
     // Operations.
@@ -85,7 +87,11 @@ impl App {
         let id = id.to_string();
         self.operate(kind, lab.place(), lab_title(&lab), move |app, tools| {
             // It could have changed while waiting.
-            work(app, &mut app.lab(&id)?, tools)
+            let mut lab = app.lab(&id)?;
+            if !AT_REST.contains(&kind) {
+                app.wake_simulator(app.provider_of(&lab)?, tools)?;
+            }
+            work(app, &mut lab, tools)
         })
     }
 
@@ -180,6 +186,7 @@ impl App {
             accepts_cost |= self.is_paid(found);
             let same = values.as_ref().is_none_or(|values| *values == found.values);
             if found.complete && same {
+                self.wake_simulator(self.provider_of(found)?, work)?;
                 self.settle_lab(found)?;
                 self.leave_exercise(found, id)?;
                 values = Some(found.values.clone());
@@ -500,6 +507,8 @@ impl App {
                 app.settle_lab(lab)?;
                 app.turn_on(lab, work)
             }),
+            // What is in it is kept by each of its devices.
+            "saved" if lab.is_simulator() => self.change_power(id, "off"),
             "saved" => self.operate_lab("lab-save", id, |app, lab, work| {
                 work.stage("stop");
                 app.save_machines(lab)
@@ -631,12 +640,18 @@ impl App {
 
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
     pub(super) fn turn_off(&self, lab: &Lab, work: &Work) -> Result<()> {
+        self.save_devices(lab)?;
         let found = self.found(lab)?;
         // Without what is in its memory, a saved machine would lose what it had not written yet.
         if found.iter().any(|machine| machine.power == Power::Saved) {
             self.turn_on(lab, work)?;
         }
         work.stage("stop");
+        self.halt(lab)
+    }
+
+    /// Asks the systems of the machines to turn off, and waits until they are.
+    fn halt(&self, lab: &Lab) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
@@ -856,6 +871,9 @@ impl App {
         {
             return Err(Error::new(Code::ExamOpen, id));
         }
+        if self.lab(id)?.is_simulator() {
+            self.refuse_labs(cml::NAME)?;
+        }
         self.operate_lab("lab-delete", id, |app, lab, work| app.close_lab(lab, work))
     }
 
@@ -918,7 +936,13 @@ impl App {
             }
             is_saved
         });
-        let saved: Vec<_> = labs.iter().map(|lab| self.save_machines(lab)).collect();
+        // Where the devices are is the last one, because until then they are in it.
+        labs.sort_by_key(Lab::is_simulator);
+        let save = |lab: &Lab| match lab.is_simulator() {
+            true => self.halt(lab),
+            false => self.save_machines(lab),
+        };
+        let saved: Vec<_> = labs.iter().map(save).collect();
         saved.into_iter().chain(sealed).collect()
     }
 
@@ -1055,6 +1079,7 @@ impl App {
             ("cost", json!(lab.cost)),
             ("space", self.space_view(lab)),
             ("environment", json!(lab.environment)),
+            ("simulator", json!(lab.is_simulator())),
             (
                 "remote",
                 json!(provider.is_some_and(|provider| provider.is_remote())),

@@ -12,6 +12,7 @@ Solo se conecta con otros para lo que tú le pides:
 | Quien ofrece el sistema de un laboratorio: su página de descargas o su registro de contenedores | La primera vez que haces un ejercicio con ese sistema | Tu dirección IP |
 | Tu servidor Proxmox | Si lo conectas | Tu clave, y lo que necesitan los laboratorios |
 | Tu Cisco Modeling Labs | Si lo conectas | Tu usuario y contraseña, y lo que necesitan los laboratorios |
+| Ubuntu y Docker, de donde se descarga lo que pide Cisco Modeling Labs | Si lo instalas en este equipo | Tu dirección IP |
 | Tu cuenta en una nube | Si la conectas | Tus peticiones, firmadas con tu clave, y lo que necesitan los laboratorios |
 | `checkip.amazonaws.com` | Si creas laboratorios en una nube | Tu dirección IP: solo desde ella se podrá entrar en tus máquinas |
 

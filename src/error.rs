@@ -71,6 +71,8 @@ codes! {
     NoCml "no-cml" 409
     NoCmlAccess "no-cml-access" 409
     NoDevice "no-device" 409
+    NoCmlFiles "no-cml-files" 409
+    FailedSimulator "failed-simulator" 409
     NoProxmox "no-proxmox" 409
     NoProxmoxAccess "no-proxmox-access" 409
     NoProxmoxPermission "no-proxmox-permission" 409

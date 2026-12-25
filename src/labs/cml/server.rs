@@ -1,5 +1,6 @@
 //! The interface of a server of Cisco Modeling Labs: how to ask it for something.
 
+use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -8,20 +9,38 @@ use ureq::Agent;
 use ureq::http::Request;
 
 use super::socket::Socket;
+use crate::client::behind::{self, Door};
 use crate::client::{self, Fingerprint, Trust};
 use crate::error::{Code, Error, Result};
+use crate::labs::provider::Stream;
 use crate::system::keys::Secret;
 
 /// Longest silence to something that is answered at once.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Where it is and how to enter, as the learner writes it.
+/// How a server is reached.
+#[derive(Clone)]
+pub enum Way {
+    /// By the network. The address is as `https://server`.
+    Network(String, Trust),
+    /// The one of this computer, without using any network.
+    Inside(Door, Fingerprint),
+}
+
+/// Where it is and who enters.
 #[derive(Clone)]
 pub struct Address {
-    /// As `https://server`.
-    pub url: String,
+    pub way: Way,
     pub user: String,
-    pub trust: Trust,
+}
+
+impl Address {
+    fn url(&self) -> &str {
+        match &self.way {
+            Way::Network(url, _) => url,
+            Way::Inside(..) => "https://server",
+        }
+    }
 }
 
 pub struct Server {
@@ -60,7 +79,10 @@ impl Server {
     /// Enters in a server, once it is ready.
     pub fn enter(address: Address, secret: Secret) -> Result<Self> {
         let server = Server {
-            agent: client::agent(&address.trust, PATIENCE),
+            agent: match &address.way {
+                Way::Network(_, trust) => client::agent(trust, PATIENCE),
+                Way::Inside(door, shown) => behind::agent(door.clone(), *shown, PATIENCE),
+            },
             address,
             secret,
             pass: Mutex::default(),
@@ -85,7 +107,7 @@ impl Server {
         match (facts["version"].as_str(), facts["ready"].as_bool()) {
             (Some(_), Some(true)) => Ok(()),
             (Some(_), _) => Err(unreachable("it is still starting")),
-            _ => Err(Error::new(Code::NoCml, &self.address.url)),
+            _ => Err(Error::new(Code::NoCml, self.address.url())),
         }
     }
 
@@ -121,7 +143,7 @@ impl Server {
         let wrong = |error| Error::new(Code::InvalidRequest, error);
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("{}/api/v0/{path}", self.address.url));
+            .uri(format!("{}/api/v0/{path}", self.address.url()));
         if let Some(pass) = pass {
             request = request.header("Authorization", format!("Bearer {pass}"));
         }
@@ -169,7 +191,14 @@ impl Server {
             return Err(Error::new(Code::Hypervisor, format!("console: {key}")));
         }
         let path = format!("/ws/dispatch/frontend/console?uuid={key}");
-        let opened = Socket::open(&self.address.url, &self.address.trust, &path, wait);
+        let stream: io::Result<Box<dyn Stream>> = match &self.address.way {
+            Way::Network(url, trust) => {
+                client::connect(url, trust, wait).map(|stream| Box::new(stream) as _)
+            }
+            Way::Inside(door, shown) => behind::connect(door, *shown, wait),
+        };
+        let host = self.address.url().trim_start_matches("https://");
+        let opened = stream.and_then(|stream| Socket::open(stream, host, &path));
         opened.map_err(|error| Error::new(Code::NoAnswer, error))
     }
 }

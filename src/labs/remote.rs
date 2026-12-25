@@ -28,7 +28,10 @@ impl App {
     pub fn connections(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
         let view = |name: &str, texts: Value| {
+            let own = labs.iter().find(|lab| lab.is_simulator());
+            let home = (name == cml::NAME).then(|| self.simulator_view(own));
             json!({
+                "home": home,
                 "name": name,
                 "settings": self.connections.settings(name),
                 "labs": labs.iter().filter(|lab| lab.environment == name).count(),
@@ -69,6 +72,7 @@ impl App {
                 .iter()
                 .all(|place| old[place] == settings[place])
         };
+        self.refuse_home(name)?;
         let old = self.connections.settings(name);
         // Nobody would delete what is in the other one.
         if !old.as_ref().is_none_or(same) {
@@ -84,6 +88,7 @@ impl App {
         self.refuse_unknown(name)?;
         let _turn = self.reserve(&place(name))?;
         self.refuse_labs(name)?;
+        self.refuse_home(name)?;
         self.connections.remove(name)?;
         self.events.changed("labs");
         Ok(())
@@ -129,7 +134,15 @@ impl App {
         }
     }
 
-    fn refuse_labs(&self, name: &str) -> Result<()> {
+    /// The one of this computer is only left by deleting its machine.
+    fn refuse_home(&self, name: &str) -> Result<()> {
+        match name == cml::NAME && lab::all(&self.paths)?.iter().any(Lab::is_simulator) {
+            true => Err(Error::new(Code::LabsExist, name)),
+            false => Ok(()),
+        }
+    }
+
+    pub(super) fn refuse_labs(&self, name: &str) -> Result<()> {
         let labs = lab::all(&self.paths)?;
         match labs.iter().any(|lab| lab.environment == name) {
             true => Err(Error::new(Code::LabsExist, name)),
@@ -147,6 +160,7 @@ impl App {
         let app = self.clone();
         thread::spawn(move || {
             let mut renewed = Instant::now();
+            let mut idle = None;
             let mut retries: BTreeMap<String, (Instant, Duration)> = BTreeMap::new();
             while !app.closing.load(Ordering::Relaxed) {
                 thread::sleep(PAUSE);
@@ -158,6 +172,7 @@ impl App {
                         app.rest(lab);
                         app.watch_space(lab);
                     }
+                    app.rest_simulator(&mut idle);
                     renewed = Instant::now();
                 }
                 app.retry_deletions(&labs, &mut retries);

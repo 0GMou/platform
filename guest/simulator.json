@@ -1,0 +1,48 @@
+{
+  "certification": { "title": "Cisco Modeling Labs" },
+  "variables": {},
+  "exercises": { "simulator": { "scenario": "simulator" } },
+  "scenarios": { "simulator": { "title": "Cisco Modeling Labs", "lab": "simulator", "prepare": [], "variables": [] } },
+  "labs": {
+    "simulator": {
+      "title": "Cisco Modeling Labs",
+      "providers": ["hyper-v", "kvm"],
+      "prepare": [],
+      "variables": [],
+      "networks": [{ "id": "outside", "kind": "link", "internet": true }],
+      "machines": [
+        {
+          "id": "simulator",
+          "image": "ubuntu",
+          "cpus": { "minimum": 2, "ideal": 6 },
+          "memory-mib": { "minimum": 8192, "ideal": 8192 },
+          "disk-gib": 40,
+          "extra-disks": [],
+          "interfaces": [{ "network": "outside" }],
+          "learner-access": false,
+          "learner-admin": false,
+          "learner-user": "student",
+          "nested-virtualization": true
+        }
+      ]
+    }
+  },
+  "images": {
+    "ubuntu": {
+      "title": "Ubuntu 24.04",
+      "os": "linux",
+      "architecture": "x86-64",
+      "initialization": "cloud-init",
+      "sources": [
+        {
+          "kind": "disk",
+          "providers": ["hyper-v", "kvm"],
+          "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img",
+          "format": "qcow2",
+          "checksum": "sha256:ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2",
+          "size-mib": 580
+        }
+      ]
+    }
+  }
+}

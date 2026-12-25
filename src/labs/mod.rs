@@ -45,6 +45,8 @@ use crate::paths::Paths;
 /// Ports of the internal channel in which a machine listens. Only its administrator can use them.
 pub const AGENT_PORT: u32 = 1000;
 pub const ACCESS_PORT: u32 = 1022;
+/// The one of the simulator that the application installs.
+pub const SIMULATOR_PORT: u32 = 1443;
 
 /// Option with which the application takes the terminal of the learner to a machine of another
 /// computer. It is what the settings of SSH call.
@@ -84,7 +86,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 14] = [
+pub const STAGES: [&str; 17] = [
     "verify",
     "download",
     "unpack",
@@ -99,6 +101,9 @@ pub const STAGES: [&str; 14] = [
     "check",
     "stop",
     "delete",
+    "copy",
+    "install",
+    "simulator",
 ];
 
 /// An operation with a lab while it runs.

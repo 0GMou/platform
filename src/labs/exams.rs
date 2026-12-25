@@ -564,6 +564,7 @@ impl App {
     }
 
     fn go_to_task(&self, lab: &mut Lab, task: &Task, point: &str, work: &Work) -> Result<()> {
+        self.wake_simulator(self.provider_of(lab)?, work)?;
         work.stage("restore");
         self.go_back(lab, point)?;
         lab.current = Some(Current {

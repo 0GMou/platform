@@ -31,6 +31,7 @@ export const OPERATIONS = [
   "point-add",
   "point-restore",
   "point-remove",
+  "simulator-install",
   "image-choose",
 ];
 
@@ -142,7 +143,8 @@ export function powers(lab) {
   const isInUse = lab.machines.some(isActive);
   return [
     !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
-    isInUse && change("saved", "labs.save"),
+    // What is in a simulator is kept by its devices, so turning it off is enough.
+    isInUse && !lab.simulator && change("saved", "labs.save"),
     isInUse && change("restart", "labs.restart"),
     isInUse && change("off", "labs.stop"),
   ];

@@ -543,10 +543,13 @@ class Lab:
 class Server:
     def __init__(self, folder):
         self.folder, self.labs, self.passes = folder, {}, 0
+        self.user = {"username": USER, "password": PASSWORD}
 
     def answer(self, method, path, fields, body):
         """What the interface answers to whoever has entered."""
         match [method, *path]:
+            case ["GET", "image_definitions"]:
+                return [{"id": "iol-xe-17-16-01a", "node_definition_id": "iol-xe"}]
             case ["GET", "system_stats"]:
                 free = {"total": 16 << 30, "free": 12 << 30, "used": 4 << 30}
                 return {"computes": {}, "all": {"cpu": {"count": 4}, "memory": free, "disk": {**free, "free": 40 << 30}}}
@@ -681,10 +684,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == ["system_information"]:
             return self.reply(200, {"version": "2.11.0+build.4", "ready": True})
         if path == ["authenticate"]:
-            if body != {"username": USER, "password": PASSWORD}:
+            if body != state.user:
                 return self.reply(403, {"code": 403, "description": "Authentication failed!"})
             state.passes += 1
             return self.reply(200, TOKEN % state.passes)
+        if path == ["test", "user"]:
+            # As when it is installed again.
+            state.user = body
+            return self.reply(200, "done")
         # A pass ends, as after a day, so that it has to be asked for again.
         if self.headers.get("Authorization") != "Bearer " + TOKEN % state.passes:
             return self.reply(401, {"code": 401, "description": "Unauthorized"})
