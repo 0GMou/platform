@@ -1,7 +1,7 @@
 //! What the learner can do with the labs. Everything long happens in the background, one thing at a
 //! time in each lab.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -290,7 +290,13 @@ impl App {
     ) -> Result<(Value, f64, f64)> {
         let mut exercise = lab.exercise(id).clone();
         checks::fill(&mut exercise, &lab.lookup(&lab.values_for(Some(id))));
-        let usage = self.usage(lab, &exercise["tool-limits"], &silent)?;
+        let unable = match procedure::is_needed(&exercise) {
+            true => self.without_record(lab, &silent)?,
+            false => BTreeSet::new(),
+        };
+        let usage = self.usage(lab, &exercise["tool-limits"], |id| {
+            silent.contains_key(id) || unable.contains(id)
+        })?;
         let breaches = json!(procedure::breaches(&exercise["tool-limits"], &usage));
         if reboot || exercise["reboot"] == true {
             silent.extend(self.restart_machines(lab, work)?);
@@ -303,8 +309,13 @@ impl App {
                 .iter()
                 .flat_map(|check| [&check["machine"], &check["from"]])
                 .find_map(|machine| silent.get(machine.as_str()?));
+            // It was not recorded when the exercise began, so what the learner did is not known.
+            let is_unknown = list(&objective["checks"]).iter().any(|check| {
+                let machine = check["machine"].as_str().unwrap_or_default();
+                check["kind"] == "procedure" && unable.contains(machine)
+            });
             let result = match lost {
-                _ if !checks::is_supported(objective) => None,
+                _ if is_unknown || !checks::is_supported(objective) => None,
                 Some(detail) => Some(vec![reason("reboot", detail)]),
                 None => Some(self.check_objective(lab, id, objective, work)?),
             };
@@ -325,12 +336,30 @@ impl App {
         Ok((result, points, maximum))
     }
 
-    /// In which machines of a lab the programs of some limits have been used.
+    /// Machines of a lab made by a version that did not record the programs.
+    fn without_record(
+        &self,
+        lab: &Lab,
+        silent: &BTreeMap<String, String>,
+    ) -> Result<BTreeSet<String>> {
+        let folder = lab.folder(&self.paths);
+        let mut unable = BTreeSet::new();
+        for machine in &lab.machines {
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            if !silent.contains_key(&machine.id) && !guest.can_record()? {
+                unable.insert(machine.id.clone());
+            }
+        }
+        Ok(unable)
+    }
+
+    /// In which machines of a lab the programs of some limits have been used. Those of `skips` are not
+    /// asked.
     pub(super) fn usage(
         &self,
         lab: &Lab,
         limits: &Value,
-        silent: &BTreeMap<String, String>,
+        skips: impl Fn(&str) -> bool,
     ) -> Result<Usage> {
         let mut usage = Usage::new();
         let programs: Vec<_> = list(limits).iter().map(|limit| &limit["program"]).collect();
@@ -338,7 +367,7 @@ impl App {
             return Ok(usage);
         }
         let folder = lab.folder(&self.paths);
-        let answers = |machine: &&Machine| !silent.contains_key(&machine.id);
+        let answers = |machine: &&Machine| !skips(&machine.id);
         for machine in lab.machines.iter().filter(answers) {
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
             let facts = guest.ask(&json!({ "do": "procedure", "programs": programs }), &[])?;

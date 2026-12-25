@@ -719,7 +719,7 @@ impl App {
                 self.go_to_task(&mut lab, &task, end, work)?;
                 let silent = self.wake(&lab, work)?;
                 self.close_access(&lab, work);
-                let usage = self.usage(&lab, limits, &silent)?;
+                let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
                 let (result, points, maximum) =
                     self.examine(&lab, &task.exercise, reboot, silent, work)?;
                 let graded = Graded {

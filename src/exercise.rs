@@ -142,12 +142,15 @@ pub fn values(store: &Store, id: i64) -> Result<(String, String, Value)> {
 /// The objectives of an exercise, with what each one gave in a grading.
 pub fn objectives_view(exercise: &Value, result: &Value) -> Value {
     let objectives = list(&exercise["objectives"]).iter().enumerate();
+    let is_graded = result["objectives"].is_array();
     let objectives = objectives.map(|(position, objective)| {
+        let result = &result["objectives"][position];
         json!({
             "title": objective["title"],
             "points": objective["points"],
-            "supported": checks::is_supported(objective),
-            "result": result["objectives"][position],
+            // In a machine of an old version, some cannot be graded.
+            "supported": checks::is_supported(objective) && !(is_graded && result.is_null()),
+            "result": result,
         })
     });
     objectives.collect()

@@ -153,19 +153,22 @@ impl<'a> Guest<'a> {
         self.expect_success("cloud-init", &facts)
     }
 
+    /// Whether it can record the programs that the learner uses. The machines of old versions cannot.
+    pub fn can_record(&self) -> Result<bool> {
+        Ok(self.ask(&json!({ "do": "hello" }), &[])?["records"] == true)
+    }
+
     /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
     pub fn record(&self, on: bool) -> Result<()> {
-        let hello = || self.ask(&json!({ "do": "hello" }), &[]);
-        if hello()?["records"] != true {
+        if !self.can_record()? {
             if !on {
                 return Ok(());
             }
-            // The machine was made by a version that did not have the record.
             let request = json!({ "do": "write", "path": super::seed::agent_path() });
             self.ask(&request, super::seed::AGENT.as_bytes())?;
             self.launch(&format!("systemctl restart {}", super::seed::agent_unit()))?;
             let start = Instant::now();
-            while !hello().is_ok_and(|answer| answer["records"] == true) {
+            while !self.can_record().unwrap_or(false) {
                 if start.elapsed() > PATIENCE {
                     let detail = format!("{}: it does not record", self.machine.id);
                     return Err(Error::new(Code::NoAnswer, detail));

@@ -72,6 +72,24 @@ fn an_exercise_is_made_solved_graded_and_deleted() {
 }
 
 #[test]
+fn what_an_old_machine_did_not_record_does_not_count() {
+    let bench = bench("old");
+    bench.open("create-user");
+    bench.fake.state().is_old = true;
+    bench.create_user();
+    let passed = bench.grade("create-user");
+    assert_eq!(
+        (&passed["points"], &passed["maximum"]),
+        (&json!(3.0), &json!(3.0))
+    );
+    let objectives = passed["objectives"].as_array().unwrap();
+    let unknown = objectives.iter().filter(|one| one["supported"] == false);
+    let unknown: Vec<_> = unknown.map(|one| &one["result"]).collect();
+    assert_eq!(unknown, [&Value::Null]);
+    assert_eq!(bench.state("create-user"), "passed");
+}
+
+#[test]
 fn the_exercises_of_a_scenario_follow_their_order() {
     let bench = bench("order");
     let first = bench.open("create-user");
