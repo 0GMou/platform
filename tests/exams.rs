@@ -386,7 +386,7 @@ fn a_machine_that_does_not_start_again_is_a_result() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
     let sitting = sit("exam-broken", "small-network", "network", &[tasks]);
     sitting.begin();
-    sitting.bench.fake.state().machine("-web").breaks = true;
+    sitting.bench.fake.state().machine("-web").hangs = 9;
     sitting.finish();
     let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
     let reason = &attempt.state.results[&0].result["objectives"][0]["reasons"][0];

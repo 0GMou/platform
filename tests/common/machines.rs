@@ -144,8 +144,6 @@ pub struct Made {
     pub least_mib: u64,
     pub has_internet: bool,
     pub is_offline: bool,
-    /// It does not come back when it is restarted.
-    pub breaks: bool,
     /// Its next starts do not get to the end, as many as this.
     pub hangs: u64,
     /// Nothing answers inside until it is turned off and on.
@@ -313,7 +311,6 @@ impl Provider for Fake {
             least_mib: u64::MAX,
             has_internet: machine.internet.is_some(),
             is_offline: false,
-            breaks: false,
             hangs: u64::from(is_mute),
             is_mute: false,
             starts: 0,
@@ -448,7 +445,7 @@ impl Provider for Fake {
     }
 
     fn first_start(&self) -> Duration {
-        Duration::from_secs(1)
+        Duration::from_secs(2)
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
@@ -505,12 +502,6 @@ impl Read for Line {
                     let unused = made.memory_mib.saturating_sub(used);
                     return json!({ "code": 0, "output": unused.to_string() });
                 }
-                if command.contains("reboot") {
-                    if made.breaks {
-                        return Value::Null;
-                    }
-                    made.begin();
-                }
                 if command.contains("poweroff") {
                     made.power = Power::Off;
                 }
@@ -522,9 +513,6 @@ impl Read for Line {
                 }
             });
             let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;
-            if answer.is_null() {
-                return Err(io::Error::other("it does not answer"));
-            }
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)

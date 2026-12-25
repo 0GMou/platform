@@ -453,14 +453,18 @@ fn several_machines_are_prepared_restored_and_graded_together() {
 
     // It restarts all of them, and what is lost is only what needs the one that does not come back.
     bench.open("publish-notice");
-    bench.fake.state().machine("-web").breaks = true;
+    bench.fake.state().machine("-web").hangs = 9;
     let lost = bench.grade("publish-notice");
     let reason = &lost["objectives"][0]["result"]["reasons"][0];
     assert_eq!(
         (&lost["points"], &reason["property"]),
         (&json!(0.0), &json!("reboot"))
     );
-    bench.fake.state().machine("-web").breaks = false;
+    {
+        let mut state = bench.fake.state();
+        let web = state.machine("-web");
+        (web.hangs, web.is_mute) = (0, false);
+    }
     bench
         .fake
         .learner_in("-web", "systemctl enable --now web.service");

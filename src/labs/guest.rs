@@ -124,12 +124,14 @@ impl<'a> Guest<'a> {
         if self.is_container() {
             return self.wait(work, previous);
         }
-        let limit = self.provider.first_start();
+        // Longer than the first start: the firmware tidies what it keeps from time to time, and that can
+        // take two minutes.
+        let limit = self.provider.first_start() * 3 / 2;
         match self.wait_for(work, previous, limit) {
             // One that still answers has refused to restart.
             Err(error) if error.code == Code::NoAnswer && self.boot().is_err() => {
                 work.log(&format!("{error}; it is turned off and on"));
-                self.turn_again(work, limit * 3 / 2)?;
+                self.turn_again(work, limit)?;
                 self.log_last_start(work);
                 Ok(())
             }
@@ -165,13 +167,11 @@ impl<'a> Guest<'a> {
         .map(drop)
     }
 
-    /// Asks it to start again, and returns the identifier of the start that ends.
+    /// Asks it to start again, and returns the identifier of the start that ends. It is turned off, and
+    /// the wait turns it on: Hyper-V does not always bring back a machine that restarts by itself.
     pub fn launch_restart(&self) -> Result<String> {
         let boot = self.boot()?;
-        // The wait turns on again the one that the environment stops.
-        if !self.provider.stop(&self.machine.name)? {
-            self.launch("systemctl reboot")?;
-        }
+        self.launch_stop()?;
         Ok(boot)
     }
 
