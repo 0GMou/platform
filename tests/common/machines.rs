@@ -193,8 +193,11 @@ pub struct State {
     pub used_mib: u64,
     /// Which machine tried to reach which address.
     pub reached: Vec<(String, String)>,
-    /// What the installer of a system says. Without it, it never ends.
+    /// What the installer of a system says, with an empty line each time that it starts again. Without
+    /// it, it never ends.
     pub said: Option<String>,
+    /// How many times it has started again.
+    pub restarts: usize,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
     /// Machines in which a key was pressed, and those whose screen was opened.
@@ -364,14 +367,19 @@ impl Provider for Fake {
     }
 
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
-        let said = self.state().said.clone();
-        match said {
-            Some(said) => {
-                self.cut_power(machine)?;
-                Ok(Box::new(Cursor::new(said)))
-            }
-            None => Ok(Box::new(io::empty())),
+        let mut state = self.state();
+        let Some(said) = state.said.clone() else {
+            return Ok(Box::new(io::empty()));
+        };
+        let mut parts = said.split("\n\n").skip(state.restarts);
+        let part = parts.next().unwrap_or_default().to_string();
+        let is_last = parts.next().is_none();
+        state.restarts = if is_last { 0 } else { state.restarts + 1 };
+        drop(state);
+        if is_last {
+            self.cut_power(machine)?;
         }
+        Ok(Box::new(Cursor::new(part)))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

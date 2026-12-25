@@ -139,7 +139,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
             Err(_) => thread::sleep(Duration::from_millis(200)),
         }
     };
-    let lines = read_lines(port);
+    let mut lines = read_lines(port);
     let limit_to_begin = match machine.is_windows {
         true => WINDOWS_LIMIT_TO_BEGIN,
         false => LIMIT_TO_BEGIN,
@@ -156,8 +156,13 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
         match lines.recv_timeout(PAUSE) {
             Ok(line) => state.hear(&line, work),
             Err(RecvTimeoutError::Timeout) => {}
-            // It is being turned off.
-            Err(RecvTimeoutError::Disconnected) => thread::sleep(PAUSE / 4),
+            // It is being turned off, or it starts again, and then the port is another one.
+            Err(RecvTimeoutError::Disconnected) => {
+                thread::sleep(PAUSE / 4);
+                if let Ok(port) = provider.listen(name) {
+                    lines = read_lines(port);
+                }
+            }
         }
         if looked.elapsed() < PAUSE {
             continue;

@@ -871,7 +871,8 @@ fn bench_with_windows(name: &str) -> Bench {
     // It is not downloaded in the tests.
     let kept = platform::labs::windows::kept_server(&bench.app.paths);
     fs::write(kept, "ssh").unwrap();
-    bench.fake.state().said = Some("installation: begun\ninstallation: done\n".into());
+    // It starts again before it says anything.
+    bench.fake.state().said = Some("\n\ninstallation: begun\ninstallation: done\n".into());
     bench
 }
 
