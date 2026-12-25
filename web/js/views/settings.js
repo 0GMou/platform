@@ -14,7 +14,7 @@ export async function show() {
     content: h(
       "div",
       { class: "stack" },
-      h("div", { class: "halves" }, h("div", { class: "stack" }, general(), updates()), h("div", { class: "stack" }, labs(), about())),
+      h("div", { class: "even shared" }, general(), labs(), updates(), about()),
       backups(copies),
     ),
   };

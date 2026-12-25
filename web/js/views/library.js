@@ -18,7 +18,7 @@ export async function show() {
 }
 
 export function shelf(items) {
-  return h("ul", { class: "cards" }, items.map((item) => h("li", { class: `card ${item.problem ? "" : "beside-picture"}` }, item.problem ? damaged(item) : unit(item, items))));
+  return h("ul", { class: "even" }, items.map((item) => h("li", { class: `card ${item.problem ? "" : "beside-picture"}` }, item.problem ? damaged(item) : unit(item, items))));
 }
 
 function unit(item, items) {

@@ -28,7 +28,7 @@ export async function show() {
     live: ["library", "labs", "activity"],
     content: [
       !items.length && empty("library", t("library.empty"), h("a", { class: "button main", href: "/catalog" }, t("library.open-catalog"))),
-      certification ? h("div", { class: "main-and-more" }, goOn(certification, labs), systems) : labs.length > 0 && systems,
+      certification ? h("div", { class: "thirds" }, goOn(certification, labs), systems) : labs.length > 0 && systems,
       items.length > 0 && section(t("menu.library"), all("/certifications"), shelf(items)),
       tasks.length > 0 && section(t("menu.activity"), all("/activity"), record(tasks.slice(0, LAST))),
     ],

@@ -16,32 +16,37 @@ export async function show({ id }) {
   }
   // One that is not complete is being made or deleted.
   const isWhole = lab.complete || !lab.busy;
+  const nets = lab.networks.length > 0 && card({ title: t("labs.networks"), image: "network", flush: true }, networks(lab));
   return {
     ...place,
     title: lab.title,
     text: `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
     marks: isWhole && stateOf(lab),
+    actions: isWhole && (lab.exam || lab.current) && [!lab.exam && h("span", { class: "soft" }, lab.current.title), current(lab)],
     watch: { value: signature([lab]), read: async () => signature(await find()) },
     content: [
       lab.busy ? working(lab) : lastProblem(lab),
-      isWhole && card({ title: t("lab.machines"), image: "labs" }, machines(lab), h("div", { class: "row" }, powers(lab))),
-      lab.networks.length > 0 && card({ title: t("labs.networks"), image: "network", flush: true }, networks(lab)),
-    ],
-    side: isWhole && [
-      lab.exam
-        ? card({ title: t("labs.of-exam"), image: "exam" }, current(lab))
-        : [lab.current && card({ title: t("labs.exercise"), image: "practice" }, h("p", {}, lab.current.title), current(lab)), points(lab)],
-      card(
-        { title: t("module.about"), image: "about" },
-        facts([
-          [t("lab.memory"), bytes(memoryOf(lab))],
-          [t("lab.disk"), bytes(lab.size)],
-          [t("labs.created"), date(lab.created)],
-        ]),
-        !lab.exam && button(t("labs.delete"), () => askDelete(lab), "danger", { disabled: lab.busy }),
-      ),
+      isWhole &&
+        h(
+          "div",
+          { class: "thirds" },
+          card({ title: t("lab.machines"), image: "labs" }, machines(lab), powers(lab)),
+          lab.exam ? [about(lab), nets] : [points(lab), nets, about(lab)],
+        ),
     ],
   };
+}
+
+function about(lab) {
+  return card(
+    { title: t("module.about"), image: "about" },
+    facts([
+      [t("lab.memory"), bytes(memoryOf(lab))],
+      [t("lab.disk"), bytes(lab.size)],
+      [t("labs.created"), date(lab.created)],
+    ]),
+    !lab.exam && button(t("labs.delete"), () => askDelete(lab), "danger last", { disabled: lab.busy }),
+  );
 }
 
 function networks(lab) {

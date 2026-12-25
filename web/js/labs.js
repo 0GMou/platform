@@ -121,46 +121,52 @@ export function current(lab) {
 
 export function powers(lab) {
   // That of an exam only works during its time.
-  if (lab.exam && !lab.current) return [];
+  if (lab.exam && !lab.current) return null;
   const disabled = lab.busy;
   const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
   const someOn = lab.machines.some(isOn);
-  return [
+  const all = [
     !lab.machines.every(isOn) && change("on", "labs.start", "main"),
     someOn && change("saved", "labs.save"),
     someOn && change("restart", "labs.restart"),
     someOn && change("off", "labs.stop"),
   ];
+  return h("div", { class: "room last" }, h("div", { class: "buttons" }, all));
 }
 
 // The machines, only with how they are.
 export function inside(lab) {
   const one = ({ id, power, "memory-mib": memory }) =>
-    h("li", { class: "row" }, lamp(POWERS[power], t(`power.${power}`)), h("span", { class: "grow name" }, id), h("span", { class: "small soft" }, bytes(memory * MIB)));
-  return h("ul", { class: "machines small" }, lab.machines.map(one));
+    line({ image: lamp(POWERS[power], t(`power.${power}`)), title: id, side: h("span", { class: "small soft" }, bytes(memory * MIB)) });
+  return lines(lab.machines.map(one));
 }
 
 // The machines, their addresses and how to enter.
 export function machines(lab) {
+  const canEnter = lab.machines.some(isOpen);
   return [
-    lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access")),
-    h("ul", { class: "machines" }, lab.machines.map((machine) => h("li", {}, one(machine, lab.networks)))),
+    canEnter && h("p", { class: "small soft" }, t("labs.access")),
+    h("ul", { class: "machines" }, lab.machines.map((machine) => h("li", {}, one(machine, lab.networks, canEnter)))),
   ];
 }
 
-function one(machine, networks) {
+// When some can be entered, the others say why they cannot in the same place.
+function one(machine, networks, canEnter) {
   const about = [
-    t("labs.memory", { amount: bytes(machine["memory-mib"] * MIB) }),
+    bytes(machine["memory-mib"] * MIB),
     t("labs.processors", { count: machine.processors }),
     machine.internet && t("labs.internet"),
-    !machine.access && t("labs.closed"),
   ];
   const addresses = networks.map(({ id }) => machine.addresses[id] && [t("labs.network", { name: id }), h("code", {}, machine.addresses[id])]);
   return [
-    h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
-    h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
+    h(
+      "div",
+      { class: "stack tight who" },
+      h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
+      h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
+    ),
     addresses.some(Boolean) && facts(addresses),
-    isOpen(machine) && command(machine),
+    isOpen(machine) ? command(machine) : canEnter && !machine.access && h("p", { class: "command closed small soft" }, t("labs.closed")),
   ];
 }
 
@@ -194,8 +200,8 @@ export function points(lab) {
       title: point.title,
       text: date(point.created),
       side: [
-        button(t("points.restore"), () => back(point), "small", { disabled }),
         tool("cross", t("points.remove", { name: point.title }), () => forget(point), { disabled }),
+        button(t("points.restore"), () => back(point), "small all", { disabled }),
       ],
     }),
   );

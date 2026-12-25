@@ -73,7 +73,7 @@ function doing(item, key, start) {
       card(
         { title: t("lab.machines"), image: "labs", side: h("a", { href: `/labs/${lab.id}` }, t("lab.title")) },
         machines(lab),
-        h("div", { class: "row" }, powers(lab)),
+        powers(lab),
       ),
     ],
   };

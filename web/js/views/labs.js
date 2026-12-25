@@ -14,13 +14,13 @@ export async function show() {
     live: ["labs"],
     watch: { value: signature(labs), read: async () => signature((await get("labs")).labs) },
     content: labs.length
-      ? h("ul", { class: "cards broad" }, labs.map((lab) => h("li", { class: "card" }, unit(lab))))
+      ? h("ul", { class: "even shared" }, labs.map((lab) => h("li", { class: "card" }, unit(lab))))
       : empty("labs", t("labs.empty"), h("a", { class: "button main", href: "/certifications" }, t("menu.library"))),
   };
 }
 
 function unit(lab) {
-  return [
+  const head = [
     h(
       "div",
       { class: "row" },
@@ -28,8 +28,7 @@ function unit(lab) {
       h("div", { class: "grow" }, h("h3", {}, h("a", { class: "whole", href: `/labs/${lab.id}` }, lab.title)), h("p", { class: "small soft" }, aboutOf(lab))),
       stateOf(lab),
     ),
-    lab.complete && inside(lab),
     lab.busy ? working(lab) : lastProblem(lab),
-    lab.complete && h("div", { class: "row last" }, powers(lab)),
   ];
+  return [h("div", { class: "stack" }, head), lab.complete && [inside(lab), powers(lab)]];
 }

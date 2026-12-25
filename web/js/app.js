@@ -70,12 +70,12 @@ export async function draw({ moved = false } = {}) {
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
   const { side } = result;
-  const content = h("div", { class: "stack wide" }, header(result), result.content);
-  const read = side ? main.querySelector(".beside > .side")?.scrollTop : 0;
-  redraw(main, side ? h("div", { class: "beside" }, content, h("aside", { class: "side stack" }, side)) : content);
+  const content = h("div", { class: "stack" }, result.content);
+  const read = side ? main.querySelector(".side")?.scrollTop : 0;
+  redraw(main, header(result), side ? h("div", { class: "thirds" }, content, h("aside", { class: "side stack" }, side)) : content);
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {
-    if (read) main.querySelector(".beside > .side").scrollTop = read;
+    if (read) main.querySelector(".side").scrollTop = read;
     return;
   }
   const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));

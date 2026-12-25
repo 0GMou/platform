@@ -39,7 +39,7 @@ function one(catalog) {
       h("p", { class: "small soft address" }, about.filter(Boolean).join(" · ")),
     ),
     catalog.problem && h("p", { class: "message notice" }, t(`error.${catalog.problem}`)),
-    cards.length ? h("ul", { class: "cards" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
+    cards.length ? h("ul", { class: "even" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
   );
 }
 

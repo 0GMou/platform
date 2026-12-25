@@ -4,9 +4,10 @@ import { card, h, lamp, rich, ring, tag } from "./dom.js";
 import { date, number, percent, t } from "./i18n.js";
 import { fold } from "./ui.js";
 
-export function statement(attempt) {
+// `title` and `side` tell it from others, when there are several.
+export function statement(attempt, { title = t("exercise.statement"), side } = {}) {
   return card(
-    { title: t("exercise.statement"), image: "theory" },
+    { title, image: "theory", side },
     attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
     rich(attempt.statement),
     limits(attempt),
@@ -49,7 +50,8 @@ export function score({ points, maximum, graded, finished }) {
   );
 }
 
-export function objectives(attempt) {
+// `more` goes after them.
+export function objectives(attempt, more) {
   const items = attempt.objectives.map((objective, position) => {
     const { result, supported } = objective;
     const tone = result ? (result.achieved ? "good" : "bad") : "";
@@ -71,6 +73,7 @@ export function objectives(attempt) {
     { title: t("exercise.objectives"), image: "check", flush: true },
     h("ol", { class: "lines" }, items),
     attempt.grading === "all-or-nothing" && h("p", { class: "note small soft" }, t("exercise.all-or-nothing")),
+    more,
   );
 }
 

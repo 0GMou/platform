@@ -214,10 +214,7 @@ function running(attempt) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    content: [
-      (isTask ? inExercise : inQuestion)(attempt),
-      steps,
-    ],
+    content: (isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       busy ? working(attempt, false) : lastProblem(attempt),
       isLost && button(t("exam.open-again"), visit(position), "main"),
@@ -273,7 +270,7 @@ function places({ items, position, total }, canGo, visit) {
 
 const isBlank = (value) => value === null || value === "" || (typeof value === "object" && !Object.keys(value).length);
 
-function inQuestion(attempt) {
+function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
   if (last.id === attempt.id && last.position === position) {
     item.given = last.answer.value();
@@ -294,17 +291,15 @@ function inQuestion(attempt) {
     h(
       "form",
       { onsubmit: (event) => event.preventDefault(), oninput },
-      card({ title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section }, statement(item), answer.element),
+      card({ title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section }, statement(item), answer.element, steps),
     ),
   ];
 }
 
-function inExercise({ item, position, total }) {
+function inExercise({ item, position, total }, steps) {
   return [
-    h("div", { class: "row spread" }, h("h2", {}, item.title), h("span", { class: "small soft" }, `${item.section} · ${t("progress.of", { done: position + 1, total })}`)),
-    task(item),
-    objectives(item),
-    item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")),
+    task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
+    objectives(item, h("div", { class: "note stack" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
   ];
 }
 
@@ -315,7 +310,7 @@ function inside({ lab, restores, rules, busy }, act) {
   return card(
     { title: t("lab.machines"), image: "labs" },
     machines(lab),
-    h("div", { class: "row" }, powers(lab)),
+    powers(lab),
     left !== 0 && button(t("exam.restore"), back, "", { disabled: busy }),
     left !== null && h("p", { class: "small soft" }, t("exam.restores.left", { count: left })),
   );

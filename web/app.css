@@ -2,10 +2,10 @@
   --menu: 248px;
   --top: 64px;
   --screen: 1560px;
-  --side: clamp(320px, 27vw, 400px);
   --gap: 16px;
   --corner: 14px;
   --small-corner: 10px;
+  --sight: calc(100vh - var(--top) - 48px);
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
@@ -59,7 +59,6 @@ button, select, input { font: inherit; color: inherit; }
 /* Shared pieces */
 
 .stack { display: grid; gap: var(--gap); align-content: start; }
-.stack.wide { gap: 24px; }
 .stack.tight { gap: 4px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .row.spread { justify-content: space-between; }
@@ -150,7 +149,7 @@ p.bad { color: var(--bad); }
 #place { font-size: 20px; font-weight: 600; line-height: 1.25; }
 #place > a { text-decoration: none; }
 
-main { display: grid; gap: 24px; align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px 24px 40px; }
+main { display: grid; gap: var(--gap); align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px 24px 40px; }
 main:focus { outline: none; }
 main header.spread > .grow { flex-basis: min(100%, 320px); }
 
@@ -159,15 +158,33 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 .trail a:hover, #place > a:hover { color: var(--ink); text-decoration: underline; }
 .trail .icon { width: 13px; height: 13px; }
 
-/* What is being read or done, and at its side what has to be always in sight. */
-.beside { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--gap); align-items: start; }
-.beside > .side { position: sticky; top: calc(var(--top) + 24px); max-height: calc(100vh - var(--top) - 48px); border-radius: var(--corner); }
+/* Every screen is laid out in the same three columns, with the same gap between any two pieces.
+   Pieces next to each other begin and end at the same height. */
 
-/* Pieces next to each other always end at the same height. */
-.halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: var(--gap); }
-.main-and-more { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--gap); }
-.main-and-more > .stack { align-content: stretch; }
-.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--gap); }
+/* Two columns for what is being done, and the third one for what goes with it. */
+.thirds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); }
+.thirds > :nth-child(odd) { grid-column: span 2; }
+.thirds > :nth-child(odd):last-child { grid-column: 1 / -1; }
+/* The last piece reaches the end of the column. */
+.thirds > .stack { display: flex; flex-direction: column; }
+.thirds > .stack > :is(.card, form):last-child { flex: 1 0 auto; }
+.thirds > .stack > form { display: grid; }
+/* Always in sight: it ends with the other columns, or with the window. */
+.side { position: sticky; top: calc(var(--top) + 24px); align-self: start; min-height: min(100%, var(--sight)); max-height: var(--sight); border-radius: var(--corner); }
+
+/* As many columns as fill every row: one, two or three. */
+.even { --columns: 1; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: var(--gap); }
+.even:has(> :nth-child(5)) { --columns: 3; }
+.even:has(> :nth-child(even):last-child) { --columns: 2; }
+.even:has(> :nth-child(3n):last-child) { --columns: 3; }
+/* Their parts share the rows too. */
+.even.shared > .card { container-type: normal; display: grid; grid-row: span 3; grid-template-rows: subgrid; align-content: stretch; }
+.even.shared > .flush { row-gap: 0; }
+.even.shared > .card > header { align-self: start; }
+.even.shared > .flush > .lines { display: grid; grid-row: 2 / -1; grid-template-rows: subgrid; }
+.even.shared > .flush > .lines > :only-child { grid-row: 1 / -1; }
+.even.shared > .flush > .lines > li { display: grid; }
+
 .card.figure { gap: 12px; text-decoration: none; }
 .figure strong { font-size: 20px; font-weight: 600; line-height: 1.3; }
 
@@ -175,6 +192,7 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 
 .card {
   position: relative;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -183,13 +201,14 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
   border: 1px solid var(--line);
   border-radius: var(--corner);
 }
-.card > header, .card > summary { display: flex; align-items: center; gap: 12px; }
+.card > header, .card > summary { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.card:not(.flush) > header { margin-block: -20px -14px; }
 .card > header > h2, .card > summary > h2 { font-size: 15px; }
 .card > header > .icon { color: var(--soft); }
 .end { margin-inline-start: auto; font-size: 13px; }
 .card > .button { width: 100%; }
 .card.flush { padding: 0; gap: 0; overflow: clip; }
-.card.flush > header, .card.flush > summary { min-height: 52px; padding: 8px 20px; }
+.card.flush > header, .card.flush > summary { padding: 8px 20px; }
 .card.flush > :is(header, summary) + * { border-top: 1px solid var(--line); }
 .note, .inside { padding: 16px 20px; }
 .note + *, .inside > .card + .card, .lines + .note { border-top: 1px solid var(--line); }
@@ -197,11 +216,9 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 .inside .card { padding: 0; border: 0; border-radius: 0; }
 .inside .card.flush > header { padding: 0; min-height: 40px; }
 
-/* The last ones take all the room that is left. */
-.cards { display: flex; flex-wrap: wrap; gap: var(--gap); }
-.cards > li { flex: 1 1 380px; }
 .last { margin-top: auto; }
 .stack > .last { align-self: end; }
+main section.stack { margin-top: 8px; }
 h3 a, .hero h2 a { text-decoration: none; }
 .hero h2 a:hover { text-decoration: underline; }
 a.card, .card { transition: background-color 0.15s, border-color 0.15s; }
@@ -227,6 +244,16 @@ img.picture { position: absolute; inset: 0 auto 0 0; }
 .lead { gap: 12px 14px; padding: 14px; background: var(--ground); border: 1px solid var(--line); border-radius: 12px; }
 .lead > .grow { flex-basis: 140px; }
 .side .lead > .button { flex-basis: 100%; }
+
+/* What can be done with something. The buttons fill all the width, and are all alike in each row. */
+.room { container-type: inline-size; }
+.buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.buttons > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+.buttons > .button { padding-inline: 8px; }
+@container (min-width: 440px) {
+  .buttons { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .buttons > :first-child:nth-last-child(odd) { grid-column: auto; }
+}
 .sign { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--small-corner); background: var(--raised); color: var(--ink); }
 
 .empty { align-items: center; padding: 48px 24px; text-align: center; color: var(--soft); }
@@ -369,7 +396,7 @@ option { background: var(--plate); }
 /* Lists and tables */
 
 .lines > li + li { border-top: 1px solid var(--line); }
-.line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 56px; padding: 9px 20px; text-decoration: none; transition: background-color 0.15s; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 56px; padding: 9px 20px; text-decoration: none; transition: background-color 0.15s; }
 .line > .grow { flex: 1 1 60%; display: grid; gap: 2px; }
 .line:has(> .button, > select, > .segments) > .grow { flex-basis: 200px; }
 a.line { flex-wrap: nowrap; }
@@ -379,18 +406,25 @@ a.line[aria-current] { background: var(--accent-soft); }
 label.line { flex-wrap: nowrap; cursor: pointer; }
 label.line > .grow { flex-basis: 0; }
 .line > .icon { color: var(--soft); }
+/* The drawings have the same place, whatever their size, and the names begin together. */
+.card > header > .icon, .card > summary > .icon, .line > .icon { margin-inline: 3px; }
+.line > .icon.go { margin-inline: 0; }
 .line .bar { max-width: 260px; margin-top: 4px; }
 .card:not(.flush) > .lines, details:not(.card) > .lines { border: 1px solid var(--line); border-radius: 12px; overflow: clip; }
 .card:not(.flush) .line { padding-inline: 14px; }
+.card:not(.flush) .line > .grow { flex-basis: 120px; }
+.line > .all { flex-basis: 100%; }
 
 .table { container-type: inline-size; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.table > table { table-layout: fixed; }
+.table th:first-child { width: 40%; }
 th, td { padding: 10px 20px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
 th { color: var(--soft); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .table tr { position: relative; }
 .table tr:last-child td { border-bottom: 0; }
 .table tbody tr:has(.whole):hover { background: var(--raised); }
-.table td:not(:first-child) { white-space: nowrap; color: var(--soft); }
+.table td:not(:first-child) { color: var(--soft); }
 .table td:last-child:has(.button) { text-align: end; }
 .table a.whole { color: var(--ink); font-weight: 500; text-decoration: none; }
 @container (max-width: 520px) {
@@ -403,20 +437,21 @@ th { color: var(--soft); font-size: 12px; font-weight: 500; white-space: nowrap;
   .table td:empty { display: none; }
 }
 /* What is done at one side, and every attempt at the other. */
-.split { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line); }
-.split > * { flex: 2 1 420px; background: var(--plate); }
-.split > .inside { flex: 1 1 300px; align-content: start; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; background: var(--line); }
+.split > * { background: var(--plate); }
+.split > .inside { align-content: start; }
+@container (min-width: 760px) { .split:has(> .inside) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); } }
 
 .align-center { text-align: center; }
 .align-right { text-align: end; }
 
-.facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 6px 20px; margin: 0; font-size: 14px; }
+.facts { display: grid; grid-template-columns: min(38%, 150px) minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 14px; }
 .facts dt { color: var(--soft); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
 summary { cursor: pointer; }
 .card > summary { list-style: none; }
-.card > summary::before { content: ""; width: 7px; height: 7px; margin: 0 4px; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: -45deg; }
+.card > summary::before { content: ""; width: 7px; height: 7px; margin: 0 7.5px; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: -45deg; }
 .card[open] > summary::before { rotate: 45deg; }
 .card > summary:hover { background: var(--raised); }
 details:not(.card) > summary { width: fit-content; color: var(--soft); font-size: 13px; }
@@ -510,13 +545,20 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 .objective > .small { min-width: 7ch; text-align: end; }
 .reason + .reason { margin-top: 10px; }
 
-.machines { display: flex; flex-wrap: wrap; gap: 10px; }
-.machines > li { flex: 1 1 320px; }
-.machines.small > li { flex-basis: 190px; }
-.machines > .row { display: flex; padding: 10px 12px; }
-.machines > li:not(.row) { display: grid; gap: 8px; align-content: start; padding: 14px 16px; }
-.machines > li { background: var(--ground); border: 1px solid var(--line); border-radius: 12px; }
+.machines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; }
+.machines > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 8px; padding: 14px 16px; background: var(--ground); border: 1px solid var(--line); border-radius: 12px; }
+.machines > li > * { grid-column: 1 / -1; }
+.machines .facts { grid-template-columns: subgrid; }
+/* With room, each machine is a row, and what it says of itself is under what the others say. */
+@container (min-width: 560px) {
+  .machines { grid-template-columns: minmax(190px, 1fr) auto auto minmax(0, 1.2fr); }
+  .machines > li { min-height: 88px; }
+  .machines > li > .who { grid-column: 1; }
+  .machines > li > .facts { grid-column: 2 / 4; }
+  .machines > li > .command { grid-column: 4; }
+}
 .command { display: flex; align-items: center; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); overflow: clip; }
+.command.closed { min-height: 38px; padding-inline: 12px; border-style: dashed; background: none; }
 .command > code { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: nowrap; font-size: 12px; }
 .command > .button { align-self: stretch; height: auto; border-radius: 0; }
 
@@ -549,8 +591,21 @@ dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: v
 }
 
 @media (max-width: 1100px) {
-  .beside, .main-and-more { grid-template-columns: minmax(0, 1fr); }
-  .beside > .side { position: static; max-height: none; overflow: visible; }
+  .thirds { grid-template-columns: minmax(0, 1fr); }
+  .thirds > :nth-child(n) { grid-column: 1; }
+  .side { position: static; min-height: 0; max-height: none; overflow: visible; }
+  .even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .even > :nth-child(odd):last-child { grid-column: 1 / -1; }
+}
+
+/* A picture takes too much of a narrow card. */
+@media (min-width: 1101px) and (max-width: 1560px) {
+  .even:has(> :nth-child(3n):last-child, > :nth-child(5):last-child) > .beside-picture { grid-template: 104px 1fr / minmax(0, 1fr); }
+  .even:has(> :nth-child(3n):last-child, > :nth-child(5):last-child) > .beside-picture > * { position: static; grid-column: 1; width: 100%; }
+}
+
+@media (max-width: 720px) {
+  .even { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {
