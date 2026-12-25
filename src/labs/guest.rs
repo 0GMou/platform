@@ -82,6 +82,15 @@ impl<'a> Guest<'a> {
         self.wait_for(work, previous, START_LIMIT)
     }
 
+    /// `is_off` tells whether it was off before being turned on. One that goes on where it was would
+    /// lose what is in its memory if its power was cut.
+    pub fn wait_on(&self, work: &Work, is_off: bool) -> Result<()> {
+        match is_off {
+            true => self.wait_start(work, None),
+            false => self.wait(work, None),
+        }
+    }
+
     pub fn wait_for(&self, work: &Work, previous: Option<&str>, limit: Duration) -> Result<()> {
         let start = Instant::now();
         let mut looked = start;
@@ -108,17 +117,42 @@ impl<'a> Guest<'a> {
         }
     }
 
-    /// What a new machine that does not answer says of that start, once it is turned off and on.
-    pub fn explain(&self, work: &Work) -> Result<String> {
+    /// Waits until it answers after starting from nothing. Now and then the system does not get to the
+    /// end. Turning it off and on is enough then, and its disk keeps what the learner has done. If they
+    /// have broken it, it does not answer the second time either.
+    pub fn wait_start(&self, work: &Work, previous: Option<&str>) -> Result<()> {
+        if self.is_container() {
+            return self.wait(work, previous);
+        }
+        let limit = self.provider.first_start();
+        match self.wait_for(work, previous, limit) {
+            // One that still answers has refused to restart.
+            Err(error) if error.code == Code::NoAnswer && self.boot().is_err() => {
+                work.log(&format!("{error}; it is turned off and on"));
+                self.turn_again(work, limit * 3 / 2)?;
+                self.log_last_start(work);
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    /// Cuts its power, turns it on and waits until it answers.
+    pub fn turn_again(&self, work: &Work, limit: Duration) -> Result<()> {
         let name = self.machine.name.as_str();
         self.provider.cut_power(name)?;
         self.provider.start(&[name], !self.lab.offline)?;
-        self.wait_for(work, None, self.provider.first_start() / 2)?;
+        self.wait_for(work, None, limit)
+    }
+
+    /// Writes down what the machine said in the start before this one.
+    pub fn log_last_start(&self, work: &Work) {
         let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
         let request = json!({ "do": "run", "command": command, "timeout": 30 });
-        let facts = self.ask(&request, &[])?;
-        self.expect_success("journalctl", &facts)?;
-        Ok(facts["output"].as_str().unwrap_or_default().to_string())
+        match self.ask(&request, &[]) {
+            Ok(facts) => work.log(facts["output"].as_str().unwrap_or_default()),
+            Err(error) => work.log(&error.to_string()),
+        }
     }
 
     /// Runs something that leaves the machine without time to answer.

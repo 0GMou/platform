@@ -488,11 +488,19 @@ impl App {
         Ok(self.provider_of(lab)?.list(&lab.prefix())?.machines)
     }
 
+    /// Names of the machines that will start from nothing.
+    pub(super) fn off(&self, lab: &Lab) -> Result<Vec<String>> {
+        let found = self.found(lab)?.into_iter();
+        let off = found.filter(|found| found.power == Power::Off);
+        Ok(off.map(|found| found.name).collect())
+    }
+
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(super) fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
+        let off = self.off(lab)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,
             Err(error) => {
@@ -514,7 +522,7 @@ impl App {
         };
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
-            guest.wait(work, None)?;
+            guest.wait_on(work, off.contains(&machine.name))?;
             if is_held(machine) {
                 let _ = guest.hold_access();
             }
@@ -582,7 +590,7 @@ impl App {
             }
         }
         for (machine, guest, boot) in restarting {
-            match guest.wait(work, Some(&boot)) {
+            match guest.wait_start(work, Some(&boot)) {
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error.detail);
                 }

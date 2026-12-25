@@ -11,7 +11,7 @@ Laboratorios en Linux, y contenedores.
 - **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
 - **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
 - **Reloj de los simulacros:** se detiene mientras la aplicación prepara las máquinas al cambiar de tarea o al volver a su inicio.
-- **Máquinas nuevas que no responden:** muy de vez en cuando, el sistema de una máquina recién creada no llega a responder. En vez de fallar a los cinco minutos, el laboratorio se crea otra vez a los dos, y lo que dijo la máquina queda en la actividad.
+- **Arranques que no terminan:** muy de vez en cuando, el sistema de una máquina no llega a responder al encenderla. En vez de fallar a los cinco minutos, a los dos se apaga y se enciende otra vez, sin perder nada de su disco; si es nueva, se vuelve a crear el laboratorio. Lo que dijo la máquina queda en la actividad.
 
 Correcciones en Hyper-V:
 

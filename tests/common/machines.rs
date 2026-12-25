@@ -146,11 +146,21 @@ pub struct Made {
     pub is_offline: bool,
     /// It does not come back when it is restarted.
     pub breaks: bool,
-    /// Nothing answers inside until it starts again.
+    /// Its next starts do not get to the end, as many as this.
+    pub hangs: u64,
+    /// Nothing answers inside until it is turned off and on.
     pub is_mute: bool,
     pub starts: u64,
     pub inside: Inside,
     pub points: BTreeMap<String, Inside>,
+}
+
+impl Made {
+    fn begin(&mut self) {
+        self.starts += 1;
+        self.is_mute = self.hangs > 0;
+        self.hangs = self.hangs.saturating_sub(1);
+    }
 }
 
 #[derive(Default)]
@@ -304,7 +314,8 @@ impl Provider for Fake {
             has_internet: machine.internet.is_some(),
             is_offline: false,
             breaks: false,
-            is_mute,
+            hangs: u64::from(is_mute),
+            is_mute: false,
             starts: 0,
             inside: Inside::default(),
             points: BTreeMap::new(),
@@ -344,7 +355,7 @@ impl Provider for Fake {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);
                 if made.power == Power::Off {
-                    made.starts += 1;
+                    made.begin();
                 }
                 made.power = Power::On;
                 made.least_mib = made.least_mib.min(made.memory_mib);
@@ -426,14 +437,12 @@ impl Provider for Fake {
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         match found {
-            Some((name, made)) if !state.silent && !(made.is_mute && made.starts < 2) => {
-                Ok(Box::new(Line {
-                    fake: self.clone(),
-                    machine: name.clone(),
-                    asked: Vec::new(),
-                    answer: None,
-                }))
-            }
+            Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
+                fake: self.clone(),
+                machine: name.clone(),
+                asked: Vec::new(),
+                answer: None,
+            })),
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
     }
@@ -500,7 +509,7 @@ impl Read for Line {
                     if made.breaks {
                         return Value::Null;
                     }
-                    made.starts += 1;
+                    made.begin();
                 }
                 if command.contains("poweroff") {
                     made.power = Power::Off;

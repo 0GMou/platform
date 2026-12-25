@@ -263,8 +263,11 @@ impl App {
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
                 if error.code == Code::NoAnswer && is_computer {
-                    let why = guest.explain(work);
-                    work.log(&why.unwrap_or_else(|error| error.to_string()));
+                    // Only to know what happened to it.
+                    match guest.turn_again(work, limit / 2) {
+                        Ok(()) => guest.log_last_start(work),
+                        Err(error) => work.log(&error.to_string()),
+                    }
                 }
                 return Err(error);
             }

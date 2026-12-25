@@ -788,11 +788,13 @@ impl App {
     /// that is a result, and not a failure. Returns those, and why.
     fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
         work.stage("start");
+        let off = self.off(lab)?;
         let started = self.start_machines(lab, work)?;
         let folder = lab.folder(&self.paths);
         let mut silent = BTreeMap::new();
         for machine in &lab.machines {
-            match Guest::new(self.provider_of(lab)?, lab, machine, &folder).wait(work, None) {
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            match guest.wait_on(work, off.contains(&machine.name)) {
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error.detail);
                 }

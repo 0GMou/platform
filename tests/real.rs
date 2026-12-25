@@ -200,14 +200,15 @@ impl Bench {
 }
 
 /// What a folder has in this computer, and its files. The other tests can be running.
-/// A test that fails does not leave its machines on, because the others need the memory. If one did
-/// not answer when it was new, what it said stays in the output and in the summary of GitHub.
+/// A test that fails does not leave its machines on, because the others need the memory. If the start of
+/// one did not end, what it said stays in the output and in the summary of GitHub.
 impl Drop for Bench {
     fn drop(&mut self) {
         for done in platform::activity::list(&self.app.store).unwrap_or_default() {
             let log = done["log"].as_str().unwrap_or_default();
-            if log.contains("it is made again") {
-                println!("::warning::A new machine did not answer\n{log}");
+            let signs = ["it is made again", "it is turned off and on"];
+            if signs.iter().any(|sign| log.contains(sign)) {
+                println!("::warning::The start of a machine did not end\n{log}");
             }
         }
         if thread::panicking() {

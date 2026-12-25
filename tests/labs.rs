@@ -238,6 +238,52 @@ fn a_new_machine_that_does_not_answer_is_made_again() {
 }
 
 #[test]
+fn a_start_that_does_not_end_is_tried_once_more_without_losing_anything() {
+    let bench = bench_with("hangs", "small-network", &[]);
+    bench.open("publish-notice");
+    let log = || activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
+    bench
+        .fake
+        .learner_in("-web", "systemctl enable --now web.service");
+
+    // By itself, when restarting to grade.
+    bench.fake.state().machine("-web").hangs = 1;
+    let passed = bench.grade("publish-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    assert!(log().contains("turned off and on") && log().contains("the first start"));
+
+    // Because of what the learner has done: it does not come back the second time either.
+    bench.fake.state().machine("-web").hangs = 2;
+    let lost = bench.grade("publish-notice");
+    let reason = &lost["objectives"][0]["result"]["reasons"][0];
+    assert_eq!(reason["property"], "reboot", "{lost}");
+    bench.fake.state().machine("-web").is_mute = false;
+
+    // Also when turning it on. One that was saved keeps its memory, whatever happens.
+    let lab = bench.app.labs().unwrap()["labs"][0]["id"].clone();
+    let power = |wanted: &str| {
+        bench
+            .app
+            .change_power(lab.as_str().unwrap(), wanted)
+            .unwrap();
+        wait(&bench.app);
+        assert!(bench.exercise("publish-notice")["problem"].is_null());
+    };
+    power("off");
+    bench.fake.state().machine("-web").hangs = 1;
+    power("on");
+    assert!(log().contains("turned off and on"));
+    power("saved");
+    let starts = bench.fake.state().machine("-web").starts;
+    bench.fake.state().silent = true;
+    bench.app.change_power(lab.as_str().unwrap(), "on").unwrap();
+    thread::sleep(Duration::from_secs(3));
+    bench.fake.state().silent = false;
+    wait(&bench.app);
+    assert_eq!(bench.fake.state().machine("-web").starts, starts);
+}
+
+#[test]
 fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
     let bench = bench("recovery");
     bench.open("create-user");

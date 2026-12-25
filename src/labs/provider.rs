@@ -114,7 +114,8 @@ pub trait Provider: Send + Sync {
     fn drops_links(&self) -> bool {
         false
     }
-    /// Time that a machine that has just been made has to answer before making it again.
+    /// Time that a machine that starts from nothing has to answer. After it, it is turned off and on
+    /// or, if it is new, made again.
     fn first_start(&self) -> Duration {
         Duration::from_secs(120)
     }
