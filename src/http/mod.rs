@@ -5,6 +5,7 @@ use std::io::{self, Cursor, Read, Write};
 #[cfg(target_os = "linux")]
 use std::net::SocketAddr;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -70,6 +71,17 @@ impl From<Vec<u8>> for Content {
     }
 }
 
+/// A connection that is still being read while it is answered. It is not duplicated: in Windows the
+/// programs started meanwhile would have the copy, and the page would wait for the end of the answer
+/// until they ended.
+struct Shared(Rc<TcpStream>);
+
+impl Read for Shared {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.as_ref().read(buffer)
+    }
+}
+
 type Writer = dyn FnOnce(&mut dyn Write) -> io::Result<()> + Send;
 
 pub enum Body {
@@ -131,12 +143,12 @@ impl Request {
             .map(|(_, value)| value)
     }
 
-    fn read(stream: &mut TcpStream) -> io::Result<Result<Self, Error>> {
+    fn read(stream: &Rc<TcpStream>) -> io::Result<Result<Self, Error>> {
         let invalid = |detail: &str| Ok(Err(Error::new(Code::InvalidRequest, detail)));
         let mut received = Vec::new();
         let mut chunk = [0; 4096];
         loop {
-            let size = stream.read(&mut chunk)?;
+            let size = stream.as_ref().read(&mut chunk)?;
             if size == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
@@ -171,7 +183,7 @@ impl Request {
                 Some(Err(_)) => return invalid("content-length"),
             };
             let begun = Cursor::new(received[end..].to_vec());
-            request.content = Content::new(size, begun.chain(stream.try_clone()?));
+            request.content = Content::new(size, begun.chain(Shared(stream.clone())));
             return Ok(Ok(request));
         }
     }
@@ -274,11 +286,12 @@ fn owner(sockets: &str, from: SocketAddr, to: SocketAddr) -> Option<u32> {
     })
 }
 
-fn attend(mut stream: TcpStream, respond: &dyn Fn(&Request) -> Response) -> io::Result<()> {
+fn attend(stream: TcpStream, respond: &dyn Fn(&Request) -> Response) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     stream.set_nodelay(true)?;
-    let response = match Request::read(&mut stream)? {
+    let stream = Rc::new(stream);
+    let response = match Request::read(&stream)? {
         Ok(request) => {
             let response = respond(&request);
             request.content.discard()?;
@@ -290,6 +303,7 @@ fn attend(mut stream: TcpStream, respond: &dyn Fn(&Request) -> Response) -> io::
     for (name, value) in &response.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
+    let mut stream = stream.as_ref();
     match response.body {
         Body::Whole(content) => {
             head.push_str(&format!("Content-Length: {}\r\n\r\n", content.len()));
@@ -361,6 +375,33 @@ mod tests {
         assert!(ask("/", 5, "whole").ends_with("unread"));
         let cut = Content::new(5, Cursor::new("cut"));
         assert_eq!(cut.read(8).unwrap_err().code, Code::InvalidRequest);
+    }
+
+    #[test]
+    fn an_answer_ends_even_if_a_program_was_started_meanwhile() {
+        let listener = bind(0).unwrap();
+        let place = listener.local_addr().unwrap();
+        let (sender, started) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            serve(listener, move |_| {
+                // It waits for something to sort.
+                let mut program = std::process::Command::new("sort");
+                program.stdin(std::process::Stdio::piped());
+                sender.send(program.spawn().unwrap()).unwrap();
+                Response::new("text/plain", "done")
+            })
+        });
+        let mut stream = TcpStream::connect(place).unwrap();
+        let limit = Some(Duration::from_secs(10));
+        stream.set_read_timeout(limit).unwrap();
+        stream.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        let read = stream.read_to_string(&mut answer);
+        let mut program = started.recv().unwrap();
+        program.kill().unwrap();
+        program.wait().unwrap();
+        read.unwrap();
+        assert!(answer.ends_with("done"));
     }
 
     #[test]
