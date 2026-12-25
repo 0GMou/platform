@@ -223,9 +223,9 @@ impl Machine {
         }
         add("device", drive);
         if let Some(installer) = &self.installer {
-            // It starts from it because its disk has nothing yet.
+            // It starts from it because its disk has nothing yet. The firmware does not look further than 31.
             add("blockdev", block("installer", "raw", text(installer), true));
-            let place = place("cd", discs + 1, 101);
+            let place = place("cd", discs + 1, 30);
             add("device", format!("{place},drive=installer,bootindex=2"));
         }
         let wire = |name: &str, socket: String| {

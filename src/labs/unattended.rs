@@ -4,6 +4,7 @@
 //! What the certification writes is not trusted: it can do anything in that machine, as its scripts can
 //! in those of a lab, but it reaches nothing else.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -43,11 +44,15 @@ const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
 const WINDOWS_LIMIT_TO_BEGIN: Duration = Duration::from_secs(45 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 const TIME_FOR_KEYS: Duration = Duration::from_secs(12);
+/// Longest time saying nothing new once it has begun. Now and then one stops halfway forever. Windows says
+/// nothing until it ends.
+const LIMIT_OF_SILENCE: Duration = Duration::from_secs(20 * 60);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(1);
 /// What is kept of what the machine says, which could have no end.
 const LONGEST_LINE: u64 = 1000;
 const MOST_LINES: usize = 2000;
+const LAST_LINES: usize = 5;
 
 /// Name of the machine in which a lab installs its systems. No machine of a certification can have it,
 /// because none begins with a dash.
@@ -148,6 +153,8 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
     };
     let mut state = State::default();
     let mut looked = Instant::now();
+    // It repeats which package it is with.
+    let mut said = (Instant::now(), String::new());
     loop {
         work.check()?;
         // Its disc only starts if someone presses a key in the first seconds. When the machine starts
@@ -156,7 +163,12 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
             provider.press_key(name)?;
         }
         match lines.recv_timeout(PAUSE) {
-            Ok(line) => state.hear(&line, work),
+            Ok(line) => {
+                state.hear(&line, work);
+                if line != said.1 {
+                    said = (Instant::now(), line);
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             // It is being turned off, or it starts again, and then the port is another one.
             Err(RecvTimeoutError::Disconnected) => {
@@ -179,6 +191,14 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
         if !state.has_begun && start.elapsed() > limit_to_begin {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
         }
+        if !machine.is_windows && state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
+            let detail = format!(
+                "nothing new in {} min\n{}",
+                LIMIT_OF_SILENCE.as_secs() / 60,
+                said.1
+            );
+            return Err(Error::new(Code::FailedInstallation, detail));
+        }
         if start.elapsed() > LIMIT {
             let detail = format!("more than {} min", LIMIT.as_secs() / 60);
             return Err(Error::new(Code::FailedInstallation, detail));
@@ -188,10 +208,11 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
     while let Ok(line) = lines.recv_timeout(PAUSE) {
         state.hear(&line, work);
     }
+    let last = Vec::from(state.last).join("\n");
     match (state.has_begun, state.is_done) {
         (_, true) => Ok(()),
-        (true, false) => Err(Error::new(Code::FailedInstallation, state.last)),
-        (false, false) => Err(Error::new(Code::IgnoredAnswers, state.last)),
+        (true, false) => Err(Error::new(Code::FailedInstallation, last)),
+        (false, false) => Err(Error::new(Code::IgnoredAnswers, last)),
     }
 }
 
@@ -223,8 +244,8 @@ struct State {
     has_begun: bool,
     is_done: bool,
     lines: usize,
-    /// What it said last.
-    last: String,
+    /// What it said last, which usually is why it failed.
+    last: VecDeque<String>,
 }
 
 impl State {
@@ -235,9 +256,12 @@ impl State {
             FAILED => self.is_done = false,
             _ => {
                 if let Some((done, total)) = packages(line) {
-                    work.progress(done, total);
+                    return work.progress(done, total);
                 }
-                self.last = line.to_string();
+                if self.last.len() == LAST_LINES {
+                    self.last.pop_front();
+                }
+                self.last.push_back(line.to_string());
             }
         }
         self.lines += 1;
@@ -247,9 +271,10 @@ impl State {
     }
 }
 
-/// How many packages are installed, when the installer says it.
+/// How many packages are installed, when the installer says it. It counts its own tasks in the same way.
 fn packages(line: &str) -> Option<(u64, u64)> {
-    let (_, rest) = line.rsplit_once('(')?;
+    let (_, rest) = line.split_once("Installing ")?;
+    let (_, rest) = rest.rsplit_once('(')?;
     let (done, total) = rest.strip_suffix(')')?.split_once('/')?;
     Some((done.parse().ok()?, total.parse().ok()?))
 }
@@ -266,16 +291,27 @@ fn read_lines(port: impl Read + Send + 'static) -> Receiver<String> {
             .read_until(b'\n', &mut line)
             .is_ok_and(|read| read > 0)
         {
-            let text = String::from_utf8_lossy(&line);
-            let text: String = text.chars().filter(|c| !c.is_control()).collect();
-            let text = text.trim();
-            if !text.is_empty() && sender.send(text.to_string()).is_err() {
+            let text = plain(&String::from_utf8_lossy(&line));
+            if !text.is_empty() && sender.send(text).is_err() {
                 return;
             }
             line.clear();
         }
     });
     lines
+}
+
+/// A line without the orders for a screen: an escape and a bracket, up to a letter.
+fn plain(line: &str) -> String {
+    let mut parts = line.split("\u{1b}[");
+    let first = parts.next().unwrap_or_default();
+    let rest = parts.map(|part| {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        end.map_or("", |end| &part[end + 1..])
+    });
+    let text: String = [first].into_iter().chain(rest).collect();
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().to_string()
 }
 
 #[cfg(test)]
@@ -285,18 +321,18 @@ mod tests {
     #[test]
     fn what_a_machine_says_is_read_without_trusting_it() {
         let said = [
-            b"\x1b[2J\r\n installation: begun\r\nInstalling one (3/12)\n\xff\xfe\n".to_vec(),
+            b"\x1b[2J\r\n\x1b[01;31m installation: begun\x1b[0m\r\nInstalling one (3/12)\n\xff\xfe\n".to_vec(),
             vec![b'x'; 2500],
         ]
         .concat();
         let lines: Vec<_> = read_lines(Box::new(std::io::Cursor::new(said)))
             .iter()
             .collect();
-        assert_eq!(lines[0], "[2J");
-        assert_eq!(lines[1], BEGUN);
-        assert_eq!(packages(&lines[2]), Some((3, 12)));
-        assert_eq!(packages("one (more)"), None);
-        assert_eq!(lines.len(), 7);
+        assert_eq!(lines[0], BEGUN);
+        assert_eq!(packages(&lines[1]), Some((3, 12)));
+        assert_eq!(packages("Task started: Installation queue (1/43)"), None);
+        assert_eq!(packages("Installing one (more)"), None);
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]

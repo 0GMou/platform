@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::account::Name;
 use super::disk::Format;
 use crate::error::{Code, Error, Result};
 
@@ -66,8 +68,9 @@ pub struct Entry {
 /// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
 /// everything that the application makes for a lab.
 pub trait Account {
-    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted.
-    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()>;
+    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted, or
+    /// if one of `others`, which are not of the lab, would lend its permissions to whoever has the key.
+    fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()>;
     fn enter(&self, prefix: &str) -> Result<Entry>;
     /// Takes away everything from the key, without deleting it.
     fn seal(&self, prefix: &str) -> Result<()>;
@@ -212,6 +215,15 @@ pub trait Provider: Send + Sync {
     fn show_screen(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
+    /// Whether it can keep the disks of a machine for others.
+    fn can_keep(&self) -> bool {
+        false
+    }
+    /// Copies the disks of a machine that is off, without points, so that they do not depend on any
+    /// other. Returns them, and the one of its system goes first. `target` begins their names.
+    fn keep(&self, machine: &str, _target: &Path) -> Result<Vec<PathBuf>> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// Everything whose name starts like this.
     fn list(&self, prefix: &str) -> Result<Inventory>;
 
@@ -265,6 +277,10 @@ pub trait Provider: Send + Sync {
     fn proxy(&self, machine: &str, port: u32) -> String;
     /// Command with which the learner enters, if it is not by that port.
     fn access(&self, _machine: &str) -> Option<String> {
+        None
+    }
+    /// Command that joins what it receives and says with a port of the machine, if the way in does not do it.
+    fn reach_port(&self, _machine: &str, _port: u64) -> Option<Command> {
         None
     }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
@@ -372,6 +388,8 @@ pub struct NewMachine<'a> {
     pub processors: u64,
     pub disk_gib: u64,
     pub extra_disks_gib: Vec<u64>,
+    /// What each of them already has. They are empty without it.
+    pub extra_bases: &'a [PathBuf],
     pub cards: Vec<NewCard<'a>>,
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,

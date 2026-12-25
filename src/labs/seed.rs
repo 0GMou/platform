@@ -7,6 +7,7 @@ use super::lab::{Lab, Machine};
 use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso, windows};
 use crate::embedded::BRAND;
+use crate::paths::{hexadecimal, random_bytes};
 
 pub const AGENT: &str = include_str!("../../guest/agent.py");
 const LINE: &str = include_str!("../../guest/line.py");
@@ -15,6 +16,8 @@ const WAY: &str = include_str!("../../guest/way.sh");
 /// It is sent when it is needed, so that the machines of any version can run it.
 pub const LINKS: &str = include_str!("../../guest/links.py");
 pub const CONSOLE: &str = include_str!("../../guest/console.sh");
+/// The same with what changes a machine that comes from one that was kept.
+pub const RENEW: &str = include_str!("../../guest/renew.py");
 
 /// Address of the card by which a machine is reached, when it does not go to the internet.
 pub const ENTRANCE: &str = "02FFFFFFFFFF";
@@ -23,7 +26,8 @@ pub fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }
 
-fn folder() -> String {
+/// Where a machine has the programs of the application, and what they need.
+pub fn folder() -> String {
     format!("/usr/local/lib/{}", name())
 }
 
@@ -62,6 +66,11 @@ pub fn open_access() -> String {
 
 pub fn give_access() -> String {
     format!("systemctl start {}-access.socket", name())
+}
+
+/// What the program of a machine asks for before obeying.
+pub fn secret() -> String {
+    hexadecimal(&random_bytes::<16>())
 }
 
 /// Keys of a lab, in the format of SSH.
@@ -379,6 +388,7 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
              \x20 IdentitiesOnly yes\n\
              \x20 UserKnownHostsFile \"{known}\"\n\
              \x20 StrictHostKeyChecking yes\n\
+             \x20 ConnectTimeout 60\n\
              \x20 ServerAliveInterval 15\n\
              \x20 LogLevel ERROR\n\
              \x20 ProxyCommand {proxy}\n",

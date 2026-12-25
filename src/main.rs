@@ -22,6 +22,9 @@ Usage: platform [options]
   --folder <path>   Where to keep everything. By default, the folder of the system.
   --port <number>   Port of this computer to use. By default, any free one.
   --no-browser      Print the address instead of opening it, and keep running without pages.
+  --test <folder>   Try the exercises of the catalog of a folder, with machines of its own, and print how
+                    each one goes. It ends with an error if any of them fails.
+  --only <name>     The certification to try, or one of its exercises: certification/exercise.
   --close           Close the application that is open, as its button does, and wait until it ends.
   --erase           Delete everything that it has made: labs, images, keys, progress and backups.
   --help            Show this help.
@@ -45,6 +48,8 @@ const GUARD_RECORD: &str = "guard";
 const CLOSE_REQUEST: &str = "close";
 /// Where a failure is said when there is no page.
 const FAILURE: &str = "failure.txt";
+/// Where the exercises are tried, apart from what the learner has.
+const TRIALS: &str = "trials";
 /// What the guard hears when everything has ended well.
 const GOODBYE: &[u8] = b"bye";
 
@@ -53,6 +58,7 @@ struct Options {
     folder: Option<PathBuf>,
     port: u16,
     no_browser: bool,
+    only: Option<String>,
     task: Task,
 }
 
@@ -64,6 +70,7 @@ enum Task {
     Guard,
     Close,
     Erase,
+    Test(PathBuf),
 }
 
 fn main() -> ExitCode {
@@ -101,7 +108,7 @@ fn main() -> ExitCode {
         eprintln!("There is no folder for the data. Use --folder.");
         return ExitCode::FAILURE;
     };
-    let done = match options.task {
+    let done = match &options.task {
         Task::Open => run(&root, &options).inspect_err(|error| {
             if !options.no_browser {
                 show_failure(&root, error);
@@ -116,6 +123,10 @@ fn main() -> ExitCode {
         }
         Task::Close => close(&root).map(drop),
         Task::Erase => erase(&root),
+        Task::Test(catalog) => match test(&root.join(TRIALS), catalog, options.only.as_deref()) {
+            Ok(false) => return ExitCode::FAILURE,
+            done => done.map(drop),
+        },
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -206,6 +217,8 @@ fn read_options(
             "--no-browser" => options.no_browser = true,
             "--close" => options.task = Task::Close,
             "--erase" => options.task = Task::Erase,
+            "--test" => options.task = Task::Test(value()?.into()),
+            "--only" => options.only = Some(value()?),
             GUARD => options.task = Task::Guard,
             "--help" => {
                 print!("{HELP}");
@@ -264,6 +277,7 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
     show(&address);
     app.watch_remote();
+    app.watch_folders();
     app.go_on_with_exam()?;
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
@@ -306,8 +320,22 @@ fn close(root: &Path) -> Result<Option<File>> {
     }
 }
 
+/// Tries the exercises of a catalog. Only the images stay, for the next time.
+fn test(root: &Path, catalog: &Path, only: Option<&str>) -> Result<bool> {
+    fs::create_dir_all(root)?;
+    let lock = lock(root)?.ok_or_else(|| Error::new(Code::Busy, root.display()))?;
+    let app = App::open(root)?;
+    let result = app.try_all(catalog, only, |line| println!("{line}"));
+    let closed = app.stop_labs();
+    drop(lock);
+    result.and_then(|is_right| closed.map(|()| is_right))
+}
+
 /// Deletes all that the application has made, and nothing else that the folder has.
 fn erase(root: &Path) -> Result<()> {
+    if root.join(TRIALS).is_dir() {
+        erase(&root.join(TRIALS))?;
+    }
     let Some(lock) = close(root)? else {
         return Ok(());
     };

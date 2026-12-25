@@ -2,6 +2,7 @@
 
 import { get, put } from "../api.js";
 import { draw, go } from "../app.js";
+import { stopped } from "../author.js";
 import { button, card, h, rich, tag } from "../dom.js";
 import { t } from "../i18n.js";
 import { overview } from "../modules/blocks.js";
@@ -32,6 +33,8 @@ export async function show({ key, lesson: id }) {
     trail: [[lesson.certification, `/certifications/${key}`], [t("module.theory"), section]],
     title: lesson.title,
     titled: true,
+    notice: stopped(certification),
+    live: certification.draft && ["library"],
     marks: [lesson.minutes && tag(t("minutes", { count: lesson.minutes })), lesson.read && tag(t("lesson.read"), "good")],
     content: h(
       "div",

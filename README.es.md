@@ -75,7 +75,7 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 - **Apagado:** las máquinas de la nube se apagan siempre al cerrar la aplicación. Si este equipo deja de responder, se apagan solas a la media hora, y las de Proxmox a las cuatro horas.
 - **Borrado:** todo se apunta antes de crearlo y lleva la marca de su laboratorio, y solo se borra eso. Si no hay conexión, se intenta de nuevo hasta conseguirlo, también después de cerrar la aplicación a la fuerza. Lo que lleva la marca pero no es de ningún laboratorio de este equipo se muestra para que puedas borrarlo.
 
-Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
+Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada. Si en la región ya hay algo que funciona, o puede funcionar, con un rol y es de un tipo que la clave puede cambiar, el laboratorio no se abre: con ella se podrían usar los permisos de ese rol. Por lo mismo, no crees algo así por tu cuenta mientras está abierto.
 
 En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en marcha, así que no hay simulacros en ella.
 
@@ -97,7 +97,7 @@ Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza d
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 
-Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
+Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo: lo que guardas en ella se ve al momento. `platform --test <carpeta>` prueba todos sus ejercicios con su solución. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
 
 ### Descarga directa o Microsoft Store
 

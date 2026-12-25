@@ -192,6 +192,7 @@ impl Provider for HyperV {
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
                 "extra_disks_gib": machine.extra_disks_gib,
+                "extra_bases": machine.extra_bases,
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
@@ -240,6 +241,14 @@ impl Provider for HyperV {
             .spawn()
             .map(drop)
             .map_err(|error| Error::new(Code::Hypervisor, error))
+    }
+
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        self.read("keep", json!({ "name": machine, "target": target }))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

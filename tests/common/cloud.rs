@@ -41,7 +41,7 @@ fn cloud() -> Aws {
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
-    let connections = super::common::connections(folder);
+    let connections = super::common::shared_connections(folder);
     let settings = json!({
         "id": "AKIDEXAMPLE", "region": REGION, "endpoint": endpoint(), "account": "123456789012",
     });

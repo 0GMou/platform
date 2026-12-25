@@ -449,6 +449,21 @@ fn create_disk(path: &str, size_gib: u64) -> Result<()> {
     run(DISK_TOOL, &["create", "-q", "-f", "qcow2", path, &size]).map(drop)
 }
 
+/// A disk that only has what changes from another one. Without a size, it has the same.
+fn create_disk_over(base: &Path, path: &str, size: &[&str]) -> Result<()> {
+    let base = text(base)?;
+    let arguments = [
+        "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, path,
+    ];
+    run(DISK_TOOL, &[&arguments, size].concat()).map(drop)
+}
+
+fn protect(disk: &Path) -> Result<()> {
+    let mut permissions = fs::metadata(disk)?.permissions();
+    permissions.set_readonly(true);
+    Ok(fs::set_permissions(disk, permissions)?)
+}
+
 /// What the firmware of a machine remembers, which begins as its template.
 fn write_settings(template: &firmware::File, path: &str) -> Result<()> {
     let (from, format) = (text(&template.path)?, &template.format);
@@ -579,9 +594,7 @@ impl Provider for Kvm {
         let source = format!("json:{source}");
         let arguments = ["convert", "-O", "qcow2", &source, text(&target)?];
         run(DISK_TOOL, &arguments).map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
-        let mut permissions = fs::metadata(&target)?.permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&target, permissions)?;
+        protect(&target)?;
         Ok(target)
     }
 
@@ -640,20 +653,17 @@ impl Provider for Kvm {
             let path = text(&path)?;
             let extra = name
                 .strip_prefix("extra")
-                .and_then(|number| number.parse::<usize>().ok())
-                .and_then(|number| new.extra_disks_gib.get(number.checked_sub(1)?));
+                .and_then(|number| number.parse::<usize>().ok()?.checked_sub(1));
             if name == "settings" {
                 write_settings(&firmware.settings, path)?;
-            } else if let Some(size) = extra {
-                create_disk(path, *size)?;
+            } else if let Some(number) = extra {
+                match new.extra_bases.get(number) {
+                    Some(base) => create_disk_over(base, path, &[])?,
+                    None => create_disk(path, new.extra_disks_gib[number])?,
+                }
             } else {
                 let size = (new.disk_gib * 1024 * 1024 * 1024).max(base_size);
-                let base = text(new.base)?;
-                let size = size.to_string();
-                let arguments = [
-                    "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, path, &size,
-                ];
-                run(DISK_TOOL, &arguments)?;
+                create_disk_over(new.base, path, &[&size.to_string()])?;
             }
         }
         Ok(machine.number.to_string())
@@ -692,6 +702,28 @@ impl Provider for Kvm {
         let settings = new.folder.join(machine.file("settings.qcow2"));
         write_settings(&firmware.settings, text(&settings)?)?;
         Ok(disk)
+    }
+
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        let (folder, machine) = self.find(machine)?;
+        let disks = machine.disks().into_iter();
+        let disks = disks.filter(|(name, _)| name != "settings");
+        let disks = disks.map(|(name, file)| {
+            let copy = target.with_extension(format!("{name}.qcow2"));
+            let disk = folder.join(file);
+            let arguments = ["convert", "-f", "qcow2", "-O", "qcow2"];
+            run(
+                DISK_TOOL,
+                &[&arguments[..], &[text(&disk)?, text(&copy)?]].concat(),
+            )?;
+            protect(&copy)?;
+            Ok(copy)
+        });
+        disks.collect()
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

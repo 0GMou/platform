@@ -84,7 +84,9 @@ impl Catalog {
         let report = standard::catalog::read(&self.folder);
         fs::write(
             self.folder.join(INDEX),
-            report.index.expect("a valid catalog"),
+            report
+                .index
+                .unwrap_or_else(|| panic!("{:?}", report.diagnostics)),
         )
         .unwrap();
     }
@@ -138,6 +140,12 @@ pub fn open_on(folder: &Path, environments: Environments, desktop: Box<dyn Deskt
 
 /// Without a server or an account.
 pub fn connections(folder: &Path) -> Arc<Connections> {
+    let paths = Paths::create(folder).unwrap();
+    Arc::new(Connections::new(&paths, Box::new(Pocket::default())))
+}
+
+/// With the keys in the store of the system, where another run of the program also finds them.
+pub fn shared_connections(folder: &Path) -> Arc<Connections> {
     let paths = Paths::create(folder).unwrap();
     Arc::new(Connections::new(
         &paths,

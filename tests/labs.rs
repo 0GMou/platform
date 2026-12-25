@@ -9,7 +9,8 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    Bench, Fake, IMAGE, Inside, SERVER, START, bench, bench_with, reopen, reopen_with,
+    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, bench, bench_with, reopen,
+    reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -577,6 +578,72 @@ fn several_machines_are_prepared_restored_and_graded_together() {
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
 }
 
+const AUTOMATE: &str = "certifications/lighthouse/exercises/automate-beacon.toml";
+
+#[test]
+fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
+    let applying =
+        |name: &str, command: &str| bench_with(name, "lighthouse", &[(AUTOMATE, APPLIED, command)]);
+    let by_hand = |bench: &Bench| {
+        let lab = bench.app.lab(&bench.lab()).unwrap();
+        let team = lab.values["tower"]["team"].clone();
+        bench
+            .fake
+            .learner_in("-beacon", &format!("groupadd {team}"));
+        team
+    };
+    let bench = applying("clean", "true");
+    let view = bench.open("automate-beacon");
+    assert_eq!(view["attempt"]["clean"], json!(["beacon"]));
+    let team = by_hand(&bench);
+    let failed = bench.grade("automate-beacon");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    let first = &failed["objectives"][0];
+    assert_eq!(first["result"]["reasons"][0]["property"], "exists");
+    // The advice leads to the lesson.
+    assert!(first["advice"].as_str().unwrap().contains("/lessons/lamp"));
+    // The learner finds it as it was, and turned on.
+    {
+        let mut state = bench.fake.state();
+        let beacon = state.machine("-beacon");
+        assert!(beacon.inside.groups.contains(&team));
+        assert_eq!((beacon.power, beacon.points.len()), (Power::On, 1));
+    }
+
+    let bench = applying("clean-applied", "groupadd {{var.team}}");
+    bench.open("automate-beacon");
+    // It would fail in the machine of the learner, where the group is already there.
+    by_hand(&bench);
+    let graded = bench.grade("automate-beacon");
+    assert_eq!(graded["points"], 1.0, "{graded}");
+
+    let bench = applying("clean-failed", "userdel -r nobody");
+    bench.open("automate-beacon");
+    let failed = bench.grade("automate-beacon");
+    for objective in failed["objectives"].as_array().unwrap() {
+        let reason = &objective["result"]["reasons"][0];
+        assert_eq!(reason["property"], "apply", "{failed}");
+    }
+}
+
+#[test]
+fn the_pages_of_a_machine_are_only_of_whoever_can_enter() {
+    let bench = bench_with("pages", "lighthouse", &[]);
+    let view = bench.open("publish-panel");
+    let port = bench.app.lab(&bench.lab()).unwrap().values["tower"]["panel-port"].clone();
+    let machines = view["lab"]["machines"].as_array().unwrap();
+    assert_eq!(machines[0]["pages"][0]["title"], "El panel");
+    assert_eq!(machines[0]["pages"][0]["port"], json!(port));
+    assert_eq!(machines[1]["pages"], json!([]));
+    let open = |machine: &str, page: &str| bench.app.open_page(&bench.lab(), machine, page);
+    let address = open("control", "panel").unwrap()["address"].clone();
+    // Not the name with which the application is opened, so its cookies stay out.
+    assert!(address.as_str().unwrap().starts_with("http://localhost:"));
+    assert_eq!(open("control", "panel").unwrap()["address"], address);
+    assert_eq!(open("control", "other").unwrap_err().code, Code::NotFound);
+    assert!(open("other", "panel").is_err());
+}
+
 #[test]
 fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
     let more = ("ideal = 1024", "ideal = 4096");
@@ -991,11 +1058,8 @@ fn an_installation_cut_with_the_application_begins_again() {
 }
 
 /// A certification with Windows, with the installers that the learner has downloaded.
-fn bench_with_windows(name: &str) -> Bench {
-    let mut bench = bench(name);
-    bench.key = bench.catalog.key("windows-office");
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
+    let bench = bench_with(name, "windows-office", changes);
     for image in ["server", "client"] {
         let mut installer = small_disk(0);
         installer[32769..32774].copy_from_slice(b"CD001");
@@ -1004,6 +1068,7 @@ fn bench_with_windows(name: &str) -> Bench {
         fs::write(&path, installer).unwrap();
         let path = path.to_str().unwrap();
         bench.app.choose_image(&bench.key, image, path).unwrap();
+        wait(&bench.app);
     }
     // It is not downloaded in the tests.
     let kept = platform::labs::windows::kept_server(&bench.app.paths);
@@ -1015,7 +1080,7 @@ fn bench_with_windows(name: &str) -> Bench {
 
 #[test]
 fn a_domain_with_windows_is_installed_restarted_and_entered() {
-    let bench = bench_with_windows("windows");
+    let bench = bench_with_windows("windows", &[]);
     assert_eq!(bench.exercise("create-account")["problems"], json!([]));
     let view = bench.open("create-account");
     {
@@ -1072,6 +1137,25 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
 }
 
 #[test]
+fn a_lab_with_windows_is_prepared_each_time() {
+    let lab = "certifications/windows-office/labs/server.toml";
+    let step = "[[prepare]]\nrun = \"groupadd keepers\"\n\n[[machines]]";
+    let changes = [
+        (lab, "[[machines]]", step),
+        (lab, "title =", "keep-prepared = true\ntitle ="),
+    ];
+    let bench = bench_with_windows("windows-not-kept", &changes);
+    for _ in 0..2 {
+        bench.open("create-user");
+        let id = bench.lab();
+        assert!(bench.app.lab(&id).unwrap().kept.is_none());
+        assert!(bench.fake.state().kept.is_empty());
+        bench.app.delete_lab(&id).unwrap();
+        bench.assert_nothing_left();
+    }
+}
+
+#[test]
 fn only_windows_has_a_screen_and_a_password() {
     let bench = bench("no-screen");
     bench.open("create-user");
@@ -1080,4 +1164,364 @@ fn only_windows_has_a_screen_and_a_password() {
     assert!(machine["password"].is_null());
     let refused = bench.app.show_screen(&bench.lab(), "server").unwrap_err();
     assert_eq!(refused.code, Code::NotFound);
+}
+
+#[test]
+fn what_takes_long_to_prepare_is_done_once() {
+    let lab = "certifications/small-network/labs/network.toml";
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let steps = "[[prepare]]\nmachine = \"web\"\nrun = \"groupadd keepers\"";
+    let bench = bench_with(
+        "kept",
+        "small-network",
+        &[
+            (lab, last, &format!("{last}\n\n{steps}")),
+            (lab, "variables =", "keep-prepared = true\nvariables ="),
+        ],
+    );
+    let kept = || {
+        let images = bench.app.labs().unwrap()["images"].clone();
+        let mut kept = images.as_array().unwrap().clone();
+        kept.retain(|image| image["is-lab"] == true);
+        kept
+    };
+    let delete = |id: &str| {
+        bench.app.delete_lab(id).unwrap();
+        bench.assert_nothing_left();
+    };
+    bench.open("copy-notice");
+    assert_eq!(bench.fake.state().machine("-web").starts, 2);
+    let first = bench.app.lab(&bench.lab()).unwrap();
+    assert!(first.kept.is_none() && kept()[0]["used"] == false);
+    delete(&first.id);
+
+    // A second time, the group would already exist. It does not need the image of the system.
+    bench.remove_image();
+    bench.open("copy-notice");
+    let second = bench.app.lab(&bench.lab()).unwrap();
+    assert!(second.kept.is_some());
+    assert_eq!(second.values["network"], first.values["network"]);
+    assert_eq!(second.address("storage"), first.address("storage"));
+    for (own, old) in second.machines.iter().zip(&first.machines) {
+        assert_ne!(own.secret, old.secret);
+        assert_ne!(own.cards[0].hardware, old.cards[0].hardware);
+    }
+    let state = |machine: &str| bench.fake.state().machine(machine).inside.clone();
+    assert!(
+        state("-web").groups.contains("keepers") && !state("-client").groups.contains("keepers")
+    );
+    assert_eq!(kept()[0]["used"], true);
+    let id = kept()[0]["id"].as_str().unwrap().to_string();
+    let error = bench.app.remove_image(&id).unwrap_err();
+    assert_eq!(error.code, Code::LabsExist);
+    delete(&second.id);
+
+    // What was kept before the change goes away.
+    bench.place_image_of(&bench.key, "debian");
+    bench
+        .catalog
+        .publish(lab, "groupadd keepers", "groupadd guards");
+    let about = "certifications/small-network/certification.toml";
+    bench.catalog.publish(about, "1.1.0", "1.2.0");
+    bench.app.refresh().unwrap();
+    wait(&bench.app);
+    bench.app.install(&bench.key).unwrap();
+    wait(&bench.app);
+    bench.open("copy-notice");
+    assert!(state("-web").groups.contains("guards"));
+    let now = kept();
+    assert!(now.len() == 1 && now[0]["id"] != *id);
+    delete(&bench.lab());
+    bench
+        .app
+        .remove_image(now[0]["id"].as_str().unwrap())
+        .unwrap();
+    assert!(kept().is_empty());
+}
+
+/// One whose lab asks for something that only the learner has. `more` goes in the lab.
+fn bench_with_data(name: &str, more: &str) -> Bench {
+    let about = "certifications/small-network/certification.toml";
+    let lab = "certifications/small-network/labs/network.toml";
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let steps = r#"
+[[prepare]]
+machine = "web"
+run = "registration-tool"
+
+[[release]]
+machine = "web"
+run = "registration-tool --remove"
+timeout-seconds = 3600
+"#;
+    let datum = r#"
+[[learner-data]]
+id = "activation-key"
+title = "Activation key"
+instructions = "Get **one**."
+pattern = "[A-Z]+-[0-9]+"
+
+[[blocks]]"#;
+    bench_with(
+        name,
+        "small-network",
+        &[
+            (about, "[[blocks]]", datum),
+            (lab, last, &format!("{last}\n{steps}")),
+            (
+                lab,
+                "variables =",
+                &format!("learner-data = [\"activation-key\"]\n{more}\nvariables ="),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
+    let bench = bench_with_data("given", "");
+    let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
+    assert_eq!(
+        bench.exercise("copy-notice")["problems"],
+        json!(["learner-data"])
+    );
+    let view = &app.learner_data("es").unwrap()[0];
+    assert!(view["given"] == false && view["secret"] == true);
+    assert_eq!(view["instructions"], "<p>Get <strong>one</strong>.</p>\n");
+    for wrong in [
+        "",
+        "key-1",
+        "KEY-1 and more",
+        &format!("K-{}", "1".repeat(2000)),
+    ] {
+        let error = app.give_data(key, id, wrong).unwrap_err();
+        assert!(error.code == Code::InvalidData && error.detail == id);
+    }
+    app.give_data(key, id, " KEY-1234 ").unwrap();
+    assert_eq!(app.learner_data("es").unwrap()[0]["given"], true);
+
+    bench.open("copy-notice");
+    let command = |text: &str| (text.to_string(), json!("KEY-1234"));
+    assert_eq!(bench.fake.state().given, [command("registration-tool")]);
+    let error = app.forget_data(key, id).unwrap_err();
+    assert_eq!(error.code, Code::LabsExist);
+    let lab = bench.lab();
+    let record = bench.folder.join("app/labs").join(&lab).join("lab.json");
+    assert!(!fs::read_to_string(record).unwrap().contains("KEY-1234"));
+    // It is on again only to give back what it had.
+    app.change_power(&lab, "saved").unwrap();
+    wait(app);
+    app.delete_lab(&lab).unwrap();
+    bench.assert_nothing_left();
+    let given = bench.fake.state().given.clone();
+    assert_eq!(given[1..], [command("registration-tool --remove")]);
+    // The certification asks for an hour, and nobody could delete the lab meanwhile.
+    assert!((1..=600).contains(&bench.fake.state().last_limit));
+
+    // What a machine repeats does not stay in the record.
+    bench.fake.state().fails = Some("registration-tool".into());
+    bench.ask("copy-notice", None);
+    let problem = bench.exercise("copy-notice")["problem"].clone();
+    assert_eq!(problem["error"], "step-failed");
+    let log = activity::list(&app.store).unwrap()[0]["log"].to_string();
+    for text in [&problem.to_string(), &log] {
+        assert!(text.contains("•••") && !text.contains("KEY-1234"), "{text}");
+    }
+    bench.assert_nothing_left();
+    assert_eq!(bench.fake.state().given.len(), 4);
+
+    // The lab is deleted although it cannot be done.
+    bench.fake.state().fails = Some("--remove".into());
+    bench.open("copy-notice");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    let problem = bench.exercise("copy-notice")["problem"].clone();
+    assert_eq!(problem["error"], "not-released");
+
+    app.forget_data(key, id).unwrap();
+    assert_eq!(
+        bench.exercise("copy-notice")["problems"],
+        json!(["learner-data"])
+    );
+    app.give_data(key, id, "KEY-1").unwrap();
+    app.remove(key).unwrap();
+    app.install(key).unwrap();
+    wait(app);
+    assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+#[test]
+fn what_was_prepared_with_the_data_of_the_learner_goes_away_with_it() {
+    let bench = bench_with_data("given-kept", "keep-prepared = true");
+    let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
+    let kept = || {
+        let images = app.labs().unwrap()["images"].clone();
+        let kept = images.as_array().unwrap().iter();
+        kept.filter(|image| image["is-lab"] == true).count()
+    };
+    let open = || {
+        bench.open("copy-notice");
+        app.lab(&bench.lab()).unwrap()
+    };
+    app.give_data(key, id, "KEY-1").unwrap();
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(kept(), 1);
+    app.give_data(key, id, "KEY-2").unwrap();
+    assert_eq!(kept(), 0);
+
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    let lab = open();
+    assert!(lab.kept.is_some());
+    // This one still needs it, but the next ones do not begin from there.
+    app.give_data(key, id, "KEY-3").unwrap();
+    assert_eq!(kept(), 1);
+    app.delete_lab(&lab.id).unwrap();
+    bench.assert_nothing_left();
+    let lab = open();
+    assert!(lab.kept.is_none() && kept() == 1);
+    app.delete_lab(&lab.id).unwrap();
+    bench.assert_nothing_left();
+
+    app.forget_data(key, id).unwrap();
+    assert_eq!(kept(), 0);
+    app.give_data(key, id, "KEY-4").unwrap();
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(kept(), 1);
+    app.remove(key).unwrap();
+    assert_eq!(kept(), 0);
+}
+
+#[test]
+fn machines_and_the_account_go_together() {
+    let folder = "certifications/single-server";
+    let mut bench = bench_with(
+        "bridge",
+        "single-server",
+        &[
+            (
+                &format!("{folder}/certification.toml"),
+                "standard = \"0.2\"",
+                "standard = \"0.3\"",
+            ),
+            (
+                &format!("{folder}/exams/accounts.toml"),
+                "internet = \"lab-offline\"",
+                "internet = \"allowed\"",
+            ),
+            (
+                SERVER,
+                "[[machines]]",
+                r#"[cloud]
+service = "aws"
+permissions = ["Create networks"]
+resources = ["AWS::EC2::VPC"]
+
+[[prepare]]
+run = "groupadd helpers"
+
+[[machines]]"#,
+            ),
+            (
+                &format!("{folder}/scenarios/crew.toml"),
+                "variables = [\"crew\"]",
+                r#"variables = ["crew"]
+
+[[prepare]]
+resource = "AWS::EC2::VPC"
+id = "far"
+name = "far"
+
+[[prepare]]
+run = "echo '{{resource.far}}' > /far""#,
+            ),
+            (
+                &format!("{folder}/exercises/create-group.toml"),
+                "checks = [{",
+                "checks = [{ kind = \"cloud-resource\", resource = \"AWS::EC2::VPC\", name = \"near\" }, {",
+            ),
+            (
+                &format!("{folder}/exercises/create-group.toml"),
+                "[[solve]]",
+                "[[solve]]\nresource = \"AWS::EC2::VPC\"\nname = \"near\"\n\n[[solve]]",
+            ),
+        ],
+    );
+    let id = "create-group";
+    assert_eq!(bench.exercise(id)["problems"], json!(["cloud"]));
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    let mine = space.make("AWS::EC2::VPC", "near", &Value::Null);
+    cloud.state().account = Some(space);
+    let both = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    let fake = bench.fake.clone();
+    bench.app = reopen_with(&bench.folder, both, &bench.desk);
+    let resources = || {
+        let state = cloud.state();
+        let all = state.account.as_ref().unwrap().resources.iter();
+        all.map(|(_, one)| one.id.clone()).collect::<Vec<_>>()
+    };
+    let inside = || fake.state().machine("-server").inside.clone();
+
+    // The account does not wait while an exam is paused.
+    let exam = bench.app.exam(&bench.key, "accounts", "es").unwrap();
+    assert_eq!(exam["problems"], json!(["exam"]));
+    // The machine is free, and what is made in the account is not known.
+    bench.ask(id, None);
+    let problem = bench.exercise(id)["problem"].clone();
+    assert_eq!(problem["error"], "cost-not-accepted");
+    assert_eq!(problem["facts"]["environment"], Value::Null);
+    assert_eq!(problem["facts"]["account"], "cloud:aws");
+    assert_eq!(fake.names(), Vec::<String>::new());
+
+    let begin = |id: &str| {
+        let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+        opened.unwrap();
+        let view = bench.exercise(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view
+    };
+    let view = begin(id);
+    assert_eq!(view["lab"]["environment"], "hyper-v");
+    assert_eq!(inside().files["/far"], "far-2");
+    assert_eq!(resources(), [&mine, "far-2"]);
+    fake.learner(&format!("groupadd {}", bench.value("team")));
+    assert_eq!(bench.grade(id)["points"], 0.0);
+    let make = |name: &str| {
+        let mut state = cloud.state();
+        let space = state.account.as_mut().unwrap();
+        space.make("AWS::EC2::VPC", name, &Value::Null)
+    };
+    make("near");
+    assert_eq!(bench.grade(id)["points"], 1.0);
+
+    // The next one goes on from both.
+    begin("create-user");
+    assert_eq!(resources(), [&mine, "far-2", "near-3"]);
+    // Again, everything is prepared from the beginning, except what the lab itself had in the machine.
+    begin("create-user");
+    assert_eq!(resources(), [&mine, "far-4", "near-5"]);
+    assert_eq!(inside().files["/far"], "far-4");
+    assert!(inside().groups.contains(&bench.value("team")));
+    bench.create_user();
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    // There is only the point of the beginning, and the learner cannot make others.
+    assert_eq!(fake.state().machine("-server").points.len(), 1);
+    let refused = bench.app.save_point(&bench.lab(), "one").unwrap_err();
+    assert_eq!(refused.code, Code::NotSupported);
+
+    // Without a connection, what is in this computer is deleted, and the rest later.
+    let lab = bench.lab();
+    assert_eq!(bench.app.connections().unwrap()[2]["labs"], 1);
+    cloud.state().is_unreachable = true;
+    bench.app.delete_lab(&lab).unwrap();
+    let left = bench.labs()[0].clone();
+    assert_eq!(left["problem"]["error"], "unreachable");
+    assert_eq!((fake.names().len(), resources().len()), (0, 3));
+    cloud.state().is_unreachable = false;
+    bench.app.delete_lab(&lab).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(resources(), [mine]);
 }

@@ -3,6 +3,7 @@
 mod account;
 mod actions;
 pub mod aws;
+pub mod clean;
 mod cloud;
 mod computer;
 pub mod console;
@@ -11,11 +12,13 @@ pub mod disk;
 pub mod environments;
 mod erase;
 mod exams;
+pub mod given;
 pub mod guest;
 #[cfg(windows)]
 pub mod hyperv;
 pub mod images;
 pub mod iso;
+mod kept;
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod kvm;
@@ -24,12 +27,14 @@ mod line;
 mod making;
 pub mod oci;
 pub mod own;
+pub mod pages;
 pub mod provider;
 pub mod proxmox;
 mod remote;
 mod room;
 mod seed;
 pub mod support;
+pub mod trial;
 mod unattended;
 pub mod windows;
 
@@ -86,7 +91,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 15] = [
+pub const STAGES: [&str; 19] = [
     "verify",
     "download",
     "install",
@@ -96,11 +101,15 @@ pub const STAGES: [&str; 15] = [
     "start",
     "configure",
     "prepare",
+    "solve",
+    "apply",
+    "keep",
     "point",
     "restore",
     "restart",
     "check",
     "stop",
+    "release",
     "delete",
 ];
 
@@ -124,7 +133,11 @@ impl Work<'_> {
     }
 
     pub fn progress(&self, done: u64, total: u64) {
-        let percent = (done * 100).checked_div(total).unwrap_or(0).min(100);
+        let percent = done
+            .saturating_mul(100)
+            .checked_div(total)
+            .unwrap_or(0)
+            .min(100);
         self.app.set_progress(self.place, percent);
     }
 

@@ -90,5 +90,312 @@
     ]
    }
   }
+ },
+ "AWS::EC2::Instance": {
+  "typeName": "AWS::EC2::Instance",
+  "primaryIdentifier": [
+   "/properties/InstanceId"
+  ],
+  "handlers": {
+   "read": {
+    "permissions": [
+     "ec2:DescribeNetworkInterfaces",
+     "ec2:DescribeVolumes",
+     "ec2:DescribeInstances",
+     "ec2:DescribeInstanceAttribute",
+     "ec2:DescribeInstanceCreditSpecifications",
+     "ec2:DescribeLaunchTemplates",
+     "ssm:DescribeAssociation",
+     "ssm:ListAssociations"
+    ]
+   },
+   "create": {
+    "permissions": [
+     "iam:PassRole",
+     "ec2:ModifyPrivateDnsNameOptions",
+     "ec2:DescribeNetworkInterfaces",
+     "ec2:DescribeVolumes",
+     "ec2:RunInstances",
+     "ec2:AssociateIamInstanceProfile",
+     "ec2:DescribeIamInstanceProfileAssociations",
+     "ec2:DescribeInstances",
+     "ec2:DescribeSubnets",
+     "ec2:DescribeKeyPairs",
+     "ec2:DescribeSecurityGroups",
+     "ec2:DescribeVpcs",
+     "ec2:DescribeInstanceAttribute",
+     "ec2:DescribeInstanceStatus",
+     "ec2:DescribeInstanceCreditSpecifications",
+     "ec2:DescribeLaunchTemplates",
+     "ec2:DescribeLaunchTemplateVersions",
+     "ec2:DetachVolume",
+     "ec2:DisassociateIamInstanceProfile",
+     "ec2:ModifyInstanceAttribute",
+     "ec2:ModifyInstanceCreditSpecification",
+     "ec2:ModifyInstancePlacement",
+     "ec2:MonitorInstances",
+     "ec2:AttachVolume",
+     "ec2:CreateTags",
+     "ec2:ReplaceIamInstanceProfileAssociation",
+     "ec2:StartInstances",
+     "ssm:CreateAssociation",
+     "ssm:DescribeAssociation",
+     "ssm:ListAssociations"
+    ]
+   },
+   "update": {
+    "permissions": [
+     "ec2:ModifyPrivateDnsNameOptions",
+     "ec2:DescribeNetworkInterfaces",
+     "ec2:AssociateIamInstanceProfile",
+     "ec2:DescribeIamInstanceProfileAssociations",
+     "ec2:DescribeInstances",
+     "ec2:DescribeSubnets",
+     "ec2:DescribeKeyPairs",
+     "ec2:DescribeSecurityGroups",
+     "ec2:DescribeVpcs",
+     "ec2:DescribeInstanceAttribute",
+     "ec2:DescribeInstanceStatus",
+     "ec2:DescribeInstanceCreditSpecifications",
+     "ec2:DescribeLaunchTemplates",
+     "ec2:DetachVolume",
+     "ec2:DisassociateIamInstanceProfile",
+     "ec2:ModifyInstanceAttribute",
+     "ec2:ModifyInstanceCreditSpecification",
+     "ec2:ModifyInstanceMaintenanceOptions",
+     "ec2:ModifyInstanceMetadataOptions",
+     "ec2:ModifyInstancePlacement",
+     "ec2:MonitorInstances",
+     "ec2:AttachVolume",
+     "ec2:CreateTags",
+     "ec2:DeleteTags",
+     "ec2:ReplaceIamInstanceProfileAssociation",
+     "ec2:StartInstances",
+     "ec2:StopInstances",
+     "ec2:UnmonitorInstances",
+     "ssm:CreateAssociation",
+     "ssm:DeleteAssociation",
+     "ssm:DescribeAssociation",
+     "ssm:ListAssociations"
+    ]
+   },
+   "list": {
+    "permissions": [
+     "ec2:DescribeInstances"
+    ]
+   },
+   "delete": {
+    "permissions": [
+     "ec2:DescribeInstances",
+     "ec2:TerminateInstances",
+     "ec2:DescribeNetworkInterfaces",
+     "ec2:DescribeVolumes",
+     "ec2:DescribeInstances",
+     "ec2:DescribeInstanceAttribute",
+     "ec2:DescribeInstanceCreditSpecifications",
+     "ec2:DescribeLaunchTemplates",
+     "ssm:DescribeAssociation",
+     "ssm:ListAssociations"
+    ]
+   }
+  },
+  "properties": {
+   "ImageId": {
+    "type": "string"
+   },
+   "IamInstanceProfile": {
+    "type": "string"
+   }
+  }
+ },
+ "AWS::Lambda::Function": {
+  "typeName": "AWS::Lambda::Function",
+  "primaryIdentifier": [
+   "/properties/FunctionName"
+  ],
+  "required": [
+   "Code",
+   "Role"
+  ],
+  "handlers": {
+   "read": {
+    "permissions": [
+     "lambda:GetFunction",
+     "kms:Decrypt",
+     "lambda:GetFunctionCodeSigningConfig",
+     "lambda:GetFunctionRecursionConfig",
+     "lambda:GetRuntimeManagementConfig",
+     "lambda:GetFunctionScalingConfig"
+    ]
+   },
+   "create": {
+    "permissions": [
+     "lambda:CreateFunction",
+     "lambda:GetFunction",
+     "lambda:PutFunctionConcurrency",
+     "iam:PassRole",
+     "s3:GetObject",
+     "s3:GetObjectVersion",
+     "ec2:DescribeSecurityGroups",
+     "ec2:DescribeSubnets",
+     "ec2:DescribeVpcs",
+     "elasticfilesystem:DescribeMountTargets",
+     "s3files:ListMountTargets",
+     "kms:CreateGrant",
+     "kms:Decrypt",
+     "kms:DescribeKey",
+     "kms:Encrypt",
+     "kms:GenerateDataKey",
+     "lambda:GetCodeSigningConfig",
+     "lambda:GetFunctionCodeSigningConfig",
+     "lambda:GetLayerVersion",
+     "lambda:GetRuntimeManagementConfig",
+     "lambda:PutRuntimeManagementConfig",
+     "lambda:TagResource",
+     "lambda:PutFunctionRecursionConfig",
+     "lambda:GetFunctionRecursionConfig",
+     "lambda:PutFunctionScalingConfig",
+     "lambda:PassCapacityProvider",
+     "lambda:AssociateRuntimeAlias",
+     "ecr:BatchGetImage",
+     "ecr:GetDownloadUrlForLayer"
+    ]
+   },
+   "update": {
+    "permissions": [
+     "lambda:DeleteFunctionConcurrency",
+     "lambda:GetFunction",
+     "lambda:PutFunctionConcurrency",
+     "lambda:TagResource",
+     "lambda:UntagResource",
+     "lambda:UpdateFunctionConfiguration",
+     "lambda:UpdateFunctionCode",
+     "iam:PassRole",
+     "s3:GetObject",
+     "s3:GetObjectVersion",
+     "ec2:DescribeSecurityGroups",
+     "ec2:DescribeSubnets",
+     "ec2:DescribeVpcs",
+     "elasticfilesystem:DescribeMountTargets",
+     "s3files:ListMountTargets",
+     "kms:CreateGrant",
+     "kms:Decrypt",
+     "kms:DescribeKey",
+     "kms:GenerateDataKey",
+     "lambda:GetRuntimeManagementConfig",
+     "lambda:PutRuntimeManagementConfig",
+     "lambda:PutFunctionCodeSigningConfig",
+     "lambda:DeleteFunctionCodeSigningConfig",
+     "lambda:GetCodeSigningConfig",
+     "lambda:GetFunctionCodeSigningConfig",
+     "lambda:PutFunctionRecursionConfig",
+     "lambda:GetFunctionRecursionConfig",
+     "lambda:PutFunctionScalingConfig",
+     "lambda:PublishVersion",
+     "lambda:PassCapacityProvider",
+     "lambda:AssociateRuntimeAlias",
+     "ecr:BatchGetImage",
+     "ecr:GetDownloadUrlForLayer"
+    ]
+   },
+   "list": {
+    "permissions": [
+     "lambda:ListFunctions"
+    ]
+   },
+   "delete": {
+    "permissions": [
+     "lambda:DeleteFunction",
+     "lambda:GetFunction",
+     "ec2:DescribeNetworkInterfaces"
+    ]
+   }
+  },
+  "properties": {
+   "Code": {
+    "type": null
+   },
+   "Role": {
+    "type": "string"
+   }
+  }
+ },
+ "AWS::EC2::LaunchTemplate": {
+  "typeName": "AWS::EC2::LaunchTemplate",
+  "primaryIdentifier": [
+   "/properties/LaunchTemplateId"
+  ],
+  "required": [
+   "LaunchTemplateData"
+  ],
+  "writeOnlyProperties": [
+   "/properties/LaunchTemplateData",
+   "/properties/VersionDescription",
+   "/properties/TagSpecifications"
+  ],
+  "properties": {
+   "LaunchTemplateData": {
+    "description": "The information for the launch template.",
+    "$ref": "#/definitions/LaunchTemplateData"
+   }
+  },
+  "definitions": {
+   "LaunchTemplateData": {
+    "type": "object",
+    "properties": {
+     "IamInstanceProfile": {
+      "description": "The name or Amazon Resource Name (ARN) of an IAM instance profile.",
+      "$ref": "#/definitions/IamInstanceProfile"
+     }
+    }
+   },
+   "IamInstanceProfile": {
+    "description": "Specifies an IAM instance profile, which is a container for an IAM role for your instance. You can use an IAM role to distribute your AWS credentials to your instances.\n If you are creating the launch template for use with an ASlong group, you can specify either the name or the ARN of the instance profile, but not both.\n ``IamInstanceProfile`` is a property of [AWS::EC2::LaunchTemplate LaunchTemplateData](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-ec2-launchtemplate-launchtemplatedata.html).",
+    "additionalProperties": false,
+    "type": "object",
+    "properties": {
+     "Arn": {
+      "description": "The Amazon Resource Name (ARN) of the instance profile.",
+      "type": "string"
+     },
+     "Name": {
+      "description": "The name of the instance profile.",
+      "type": "string"
+     }
+    }
+   }
+  },
+  "handlers": {
+   "read": {
+    "permissions": [
+     "ec2:DescribeLaunchTemplates"
+    ]
+   },
+   "create": {
+    "permissions": [
+     "ec2:CreateLaunchTemplate",
+     "ec2:CreateTags"
+    ]
+   },
+   "update": {
+    "permissions": [
+     "ec2:CreateLaunchTemplateVersion",
+     "ec2:CreateTags",
+     "ec2:DeleteTags"
+    ]
+   },
+   "list": {
+    "permissions": [
+     "ec2:DescribeLaunchTemplates"
+    ]
+   },
+   "delete": {
+    "permissions": [
+     "ec2:DeleteLaunchTemplate",
+     "ec2:DeleteTags",
+     "ec2:DescribeLaunchTemplates"
+    ]
+   }
+  }
  }
 }

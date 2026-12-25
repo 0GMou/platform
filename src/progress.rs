@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
@@ -99,19 +99,26 @@ pub fn overview(store: &Store, content: &Content, environments: &Environments) -
     let open = open_attempts(store, key)?;
     let exercises_passed = exercise::passed(store, key)?;
     let (mut all_done, mut all) = (0, 0);
+    let mut points: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let blocks: Vec<Value> = list(&resolved["certification"]["blocks"])
         .iter()
         .map(|block| {
             let id = block["id"].as_str().unwrap_or_default();
             let (mut done, mut total) = (0, 0);
-            let mut count = |is_done: bool| {
+            let mut count = |is_done: bool, lists: &[&Value]| {
                 total += 1;
                 done += usize::from(is_done);
+                let covered: BTreeSet<_> = lists.iter().flat_map(|list| strings(list)).collect();
+                for point in covered {
+                    let (done, total) = points.entry(point.to_string()).or_default();
+                    *total += 1;
+                    *done += usize::from(is_done);
+                }
             };
             let lessons: Vec<Value> = in_block(resolved, "lessons", id)
                 .into_iter()
                 .map(|(id, lesson)| {
-                    count(read.contains(id));
+                    count(read.contains(id), &[&lesson["covers"]]);
                     json!({
                         "id": id,
                         "title": lesson["title"],
@@ -123,11 +130,12 @@ pub fn overview(store: &Store, content: &Content, environments: &Environments) -
             let sets: Vec<Value> = in_block(resolved, "questions", id)
                 .into_iter()
                 .map(|(id, set)| {
-                    let states = list(&set["questions"])
-                        .iter()
-                        .map(|question| question_state(&passed, id, question));
+                    let states = list(&set["questions"]).iter().map(|question| {
+                        let state = question_state(&passed, id, question);
+                        count(state.is_done(), &[&set["covers"], &question["covers"]]);
+                        state
+                    });
                     let states: Vec<State> = states.collect();
-                    states.iter().for_each(|state| count(state.is_done()));
                     json!({
                         "id": id,
                         "title": set["title"],
@@ -141,7 +149,7 @@ pub fn overview(store: &Store, content: &Content, environments: &Environments) -
                 .map(|(id, exercise)| {
                     let revision = exercise["revision"].as_i64().unwrap_or(1);
                     let state = state(exercises_passed.get(id), revision);
-                    count(state.is_done());
+                    count(state.is_done(), &[&exercise["covers"]]);
                     json!({
                         "id": id,
                         "title": exercise["title"],
@@ -184,6 +192,18 @@ pub fn overview(store: &Store, content: &Content, environments: &Environments) -
         })
         .collect();
     let manifest = &resolved["certification"];
+    let syllabus = list(&manifest["syllabus"]).iter().map(|point| {
+        let id = point["id"].as_str().unwrap_or_default();
+        let (done, total) = points.get(id).copied().unwrap_or_default();
+        json!({
+            "block": point["block"],
+            "number": point["number"],
+            "title": point["title"],
+            "done": done,
+            "total": total,
+        })
+    });
+    let syllabus: Vec<Value> = syllabus.collect();
     Ok(json!({
         "key": key,
         "catalog": content.installed.catalog,
@@ -200,6 +220,8 @@ pub fn overview(store: &Store, content: &Content, environments: &Environments) -
         "done": all_done,
         "total": all,
         "blocks": blocks,
+        "syllabus": syllabus,
+        "report": manifest["report"],
         "exams": exams,
     }))
 }

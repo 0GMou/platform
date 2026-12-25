@@ -4,20 +4,30 @@
 
 ## Unreleased
 
-- **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Systems from their ISO:** if the certification says how, the installation ISO of a system of the Red Hat family is enough. The application installs it by itself once, without a network, and uses that disk in every lab. In Hyper-V and KVM.
 - **Machines with Windows:** exercises with Windows Server and Windows 11, alone or in a domain, in Hyper-V, KVM and Proxmox VE. You give the ISO and the application installs it by itself, without asking for any key. You enter by the desktop or by a terminal, and the lab says when an evaluation stops working.
+- **Labs that take long to prepare:** if the certification asks for it, they are prepared once and the next ones begin from there, as with a cluster that is already set up. What is kept can be seen and deleted in “Images”. In Hyper-V and KVM.
+- **What only you have:** a certification can ask you for the key of a subscription, for example. It is kept in the key store of the system, only its labs receive it, and it does not appear in the records. Deleting a lab gives back what it had in your account.
+- **Machines and cloud in the same lab:** an exercise can have machines and resources in your AWS account, and grade both sides. Not in mock exams yet, and it has only been tried with something that behaves like AWS.
 - **Machines that do not start:** exercises to recover a lost password or to repair a start, in which you only have the console of the machine, in your own terminal. In practice and in mock exams, with Hyper-V, KVM and Proxmox. If you already had a Proxmox server connected, run its script again.
 - **Format 0.3:** it still reads the certifications written for 0.2.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise.
 - **Mock exams on the same machines:** the exercises of a scenario can happen in the same ones, as in the exams with a single environment.
+- **Mock exams by parts:** each one can have its time, a rest after it, a minimum score and its own questions of each topic.
+- **Questions:** answers with a number and its margin, gaps to complete, areas of an image, options that are worth a part and cases with several questions together.
+- **Lessons:** videos and sounds with subtitles, notices, files to download and links to any other part.
+- **Official syllabus:** how far you are in each point, and how you did in it in a mock exam. When you fail an objective, what to review.
+- **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
+- **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
+- **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
 
 ## 0.9.0
 
 Security review, installers and a complete author kit.
 
+- **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
 - **Installer of Windows:** it closes the previous version saving its labs, prepares Hyper-V if you want, and warns before uninstalling if there are labs left.
 - **Installer of Linux:** for your user, without being administrator.
 - **Microsoft Store:** the same program in its package. None of the three has been published yet.

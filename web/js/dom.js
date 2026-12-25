@@ -1,5 +1,7 @@
 // Creates the elements of the page. Texts are always inserted as text, never as HTML.
 
+import { language, t } from "./i18n.js";
+
 export function h(tag, properties, ...children) {
   const element = document.createElement(tag);
   for (const [name, value] of Object.entries(properties ?? {})) {
@@ -23,7 +25,43 @@ function append(element, children) {
 export function rich(html, tag = "div") {
   const element = h(tag, { class: "text" });
   element.innerHTML = html ?? "";
+  for (const block of element.querySelectorAll("pre")) copyable(block);
+  for (const player of element.querySelectorAll("video, audio")) playable(player);
+  for (const quote of element.querySelectorAll("blockquote[class]")) {
+    const kind = quote.className.replace("markdown-alert-", "");
+    quote.className = `message ${kind}`;
+    quote.prepend(h("strong", {}, t(`notice.${kind}`)));
+  }
   return element;
+}
+
+// Some browsers do not let a page write there. Then it stays selected to copy it by hand.
+function copyable(block) {
+  const text = block.textContent;
+  const button = tool("copy", t("copy"), async () => {
+    try {
+      await navigator.clipboard.writeText(text.trimEnd());
+      button.replaceChildren(icon("check"));
+      setTimeout(() => button.replaceChildren(icon("copy")), 2000);
+    } catch {
+      getSelection().selectAllChildren(block);
+    }
+  });
+  const frame = h("div", { class: "copyable" });
+  block.replaceWith(frame);
+  frame.append(block, button);
+}
+
+// When the browser does not know its format, the file can still be opened with another program.
+function playable(player) {
+  for (const track of player.querySelectorAll("track")) {
+    track.label = t("player.subtitles");
+    track.srclang = language;
+  }
+  player.addEventListener("error", () => {
+    const name = player.getAttribute("aria-label");
+    player.replaceWith(h("a", { class: "button", href: player.src, download: true }, t("player.download", { name })));
+  });
 }
 
 export function plain(html) {

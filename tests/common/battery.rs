@@ -56,7 +56,8 @@ pub fn mocks() -> PathBuf {
     repository.parent().unwrap().join("mocks")
 }
 
-/// The catalog of the tests with some texts changed, in the folder of a test.
+/// The catalog of the tests with some texts changed, in the folder of a test, and with what the disk of
+/// the learner needs.
 fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
     let catalog = folder.join("catalog");
     let _ = fs::remove_dir_all(&catalog);
@@ -65,7 +66,12 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
         &catalog.join("certifications"),
     );
     fs::copy(mocks().join("catalog.toml"), catalog.join("catalog.toml")).unwrap();
-    for (file, from, to) in changes {
+    let own: &[&[_]] = match own_disk() {
+        Some(disk) if is_installer(&disk) => &[&LARGE, &INSTALLED],
+        Some(_) => &[&LARGE],
+        None => &[],
+    };
+    for (file, from, to) in own.iter().copied().flatten().chain(changes) {
         let file = catalog.join("certifications").join(file);
         // Without anything to change, it goes at the end.
         let content = match from.is_empty() {
@@ -87,8 +93,13 @@ fn own_disk() -> Option<PathBuf> {
     env::var_os("TEST_DISK").map(PathBuf::from)
 }
 
+fn is_installer(disk: &Path) -> bool {
+    disk.extension().is_some_and(|kind| kind == "iso")
+}
+
 /// Its machines have what the large systems need to start.
-const LARGE: [(&str, &str, &str); 4] = [
+const LARGE: [(&str, &str, &str); 5] = [
+    ("lighthouse/labs/tower.toml", LITTLE, MUCH),
     ("single-server/labs/server.toml", LITTLE, MUCH),
     ("small-network/labs/cable.toml", LITTLE, MUCH),
     ("small-network/labs/network.toml", LITTLE, MUCH),
@@ -132,10 +143,8 @@ impl Bench {
     pub fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
         let larger;
         let catalog = match own_disk() {
-            Some(disk) if *catalog == mocks() => {
-                let is_installer = disk.extension().is_some_and(|kind| kind == "iso");
-                let more: &[_] = if is_installer { &INSTALLED } else { &[] };
-                larger = changed_catalog(folder, &[&LARGE, more].concat());
+            Some(_) if *catalog == mocks() => {
+                larger = changed_catalog(folder, &[]);
                 &larger
             }
             _ => catalog,
@@ -928,12 +937,16 @@ fn several_machines_stay_together() {
     };
     let goes_on = |what: &str| {
         // What was on its way when it stopped is sent again after a few seconds.
-        let first = counted();
+        // The file is empty for a moment each time that it is written, and it could be frozen then.
+        let mut first = 0;
         let goes_on = (0..20).any(|_| {
+            if first == 0 {
+                first = counted();
+            }
             thread::sleep(Duration::from_secs(1));
-            counted() > first
+            first > 0 && counted() > first
         });
-        assert!(goes_on && first > 0, "{what}");
+        assert!(goes_on, "{what}");
     };
     thread::sleep(Duration::from_secs(1));
     goes_on("before");
@@ -1019,6 +1032,145 @@ fn the_exercises_of_several_machines_are_linked() {
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
+}
+
+/// A lab that takes long to prepare begins the second time from how it was left the first one, with its
+/// disks, and it is a new one for everything else.
+#[test]
+#[ignore = "needs real machines"]
+fn what_takes_long_to_prepare_is_done_once() {
+    let _turn = with_others();
+    let folder = other_folder("kept");
+    let lab = "small-network/labs/network.toml";
+    // A Windows Server does not have the switch that gives it.
+    let has_internet = std::env::var_os("WITHOUT_INTERNET").is_none();
+    let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
+    let changes = [
+        (
+            lab,
+            "title = \"Two networks\"",
+            "title = \"Two networks\"\nkeep-prepared = true",
+        ),
+        (lab, "cidr = \"{{var.front}}\"", &front),
+        (
+            lab,
+            "id = \"web\"",
+            "id = \"web\"\nextra-disks = [{ size-gib = 1 }]",
+        ),
+        (lab, "", PREPARED),
+    ];
+    let catalog = changed_catalog(&folder, &changes);
+    let bench = Bench::open_with(&folder, &catalog, "small-network");
+    bench.delete_labs();
+    let kept = || {
+        let images = bench.app.labs().unwrap()["images"].clone();
+        let mut kept = images.as_array().unwrap().clone();
+        kept.retain(|image| image["is-lab"] == true);
+        kept
+    };
+    // From another run.
+    for image in kept() {
+        bench
+            .app
+            .remove_image(image["id"].as_str().unwrap())
+            .unwrap();
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let view = bench.open_exercise("copy-notice");
+        bench.say(&format!("ready in {} s", start.elapsed().as_secs()));
+        let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+        assert_eq!(kept().len(), 1);
+        let web = lab.address("web").unwrap();
+        let found = bench.learner_in(&view, 1, "cat /kept/when");
+        assert!(!found.is_empty());
+        // For the other machine, it is still the one that it knew.
+        let same = format!(
+            "ssh-keyscan -t ed25519 {web} 2>/dev/null | sudo diff - /root/known_hosts && echo same"
+        );
+        assert_eq!(bench.learner_in(&view, 0, &same), "same");
+        let state = "sudo systemctl is-system-running; cat /etc/machine-id; ip -br address";
+        bench.learner_in(&view, 1, state);
+        let outside = "curl --silent --head --max-time 20 https://github.com | head -1";
+        if has_internet {
+            assert!(bench.learner_in(&view, 1, outside).contains("200"));
+        }
+        let copy = format!(
+            "sudo mkdir -p /srv/web && {} | sudo tee /srv/web/notice.txt",
+            read_notice(&lab)
+        );
+        bench.learner_in(&view, 1, &copy);
+        let passed = bench.grade("copy-notice");
+        assert_eq!(passed["points"], passed["maximum"], "{passed}");
+        seen.push((found, lab.kept.is_some(), lab.values["notice"].clone()));
+        bench.delete_labs();
+        assert_nothing_left(&bench.folder);
+    }
+    assert_eq!(seen[0].0, seen[1].0);
+    assert_eq!([seen[0].1, seen[1].1], [false, true]);
+    assert_ne!(seen[0].2, seen[1].2);
+    let id = kept()[0]["id"].as_str().unwrap().to_string();
+    bench.app.remove_image(&id).unwrap();
+    assert!(kept().is_empty());
+}
+
+/// It uses another disk, and one machine knows the other.
+const PREPARED: &str = r#"
+[[prepare]]
+machine = "web"
+run = """
+set -e
+disk=$(lsblk --noheadings --nodeps --paths --bytes --output NAME,SIZE | awk '$2 == 1073741824 { print $1 }')
+mkfs.ext4 -q -L kept "$disk"
+mkdir /kept
+echo 'LABEL=kept /kept ext4 defaults 0 2' >> /etc/fstab
+mount /kept
+date +%s%N > /kept/when
+"""
+
+[[prepare]]
+machine = "client"
+run = """
+set -e
+ssh-keyscan -t ed25519 {{machine.web.address}} > /root/known_hosts
+test -s /root/known_hosts
+"""
+"#;
+
+/// What the certification answers to an installer has a mistake. Nobody waits for a machine that waits
+/// for someone. Only with the installer of a system.
+#[test]
+#[ignore = "needs real machines"]
+fn an_installation_with_a_mistake_ends() {
+    let Some(disc) = own_disk().filter(|disk| is_installer(disk)) else {
+        return;
+    };
+    let _turn = with_others();
+    for (name, right, wrong) in [
+        ("order", "rootpw --lock", "rootpw --lock --nothing"),
+        ("package", "@^minimal-environment", "no-such-package"),
+    ] {
+        let name = format!("{}-wrong-{name}", computer::ENVIRONMENT);
+        let folder = folder().with_file_name(name);
+        let answers = ("single-server/files/system.ks", right, wrong);
+        let catalog = changed_catalog(&folder, &[answers]);
+        let bench = Bench::open_with(&folder, &catalog, "single-server");
+        let id = "create-user";
+        let opened = bench
+            .app
+            .open_exercise(&bench.certification, id, "es", None, true);
+        opened.unwrap();
+        bench.wait();
+        let view = bench.app.exercise(&bench.certification, id, "es").unwrap();
+        bench.say(&view["problem"].to_string());
+        assert_eq!(view["problem"]["error"], "failed-installation");
+        assert!(bench.labs().is_empty());
+        assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+        assert!(bench.start.elapsed() < Duration::from_secs(20 * 60));
+        assert_nothing_left(&folder);
+    }
+    assert!(disc.is_file());
 }
 
 /// Two machines joined by a link: nobody gives them an address, and they reach each other when the
@@ -1309,6 +1461,68 @@ fn a_start_is_repaired_from_its_console() {
     assert_nothing_left(&bench.folder);
 }
 
+/// What the author of a certification has, and what only the machines of another exercise can show.
+#[test]
+#[ignore = "needs real machines"]
+fn what_an_author_writes_is_tried_and_seen() {
+    let _turn = with_others();
+    let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
+    bench.delete_labs();
+    for certification in ["lighthouse", "broken-start"] {
+        let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
+            bench.say(line);
+        });
+        assert!(is_right.unwrap(), "{certification}");
+    }
+
+    let view = bench.open_exercise("automate-beacon");
+    let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+    let value = |name: &str| lab.values["tower"][name].clone();
+    let by_hand = format!("sudo groupadd {}; sudo touch /etc/by-hand", value("team"));
+    bench.learner_in(&view, 1, &by_hand);
+    let failed = bench.grade("automate-beacon");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    let script = format!(
+        "printf 'groupadd {}\\necho {} > /etc/signature\\n' > /srv/setup/setup.sh",
+        value("team"),
+        value("signature")
+    );
+    bench.learner_in(&view, 0, &script);
+    let passed = bench.grade("automate-beacon");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    // Everything is as the learner left it.
+    let view = bench.exercise("automate-beacon");
+    assert_eq!(
+        bench.learner_in(&view, 1, "ls /etc/by-hand /etc/signature"),
+        "/etc/by-hand"
+    );
+
+    let view = bench.open_exercise("publish-panel");
+    let service = format!(
+        "sed 's/8000/{}/; s/setup/panel/' /etc/systemd/system/setup.service | \
+         sudo tee /etc/systemd/system/panel.service > /dev/null && \
+         sudo systemctl enable --now panel",
+        value("panel-port")
+    );
+    bench.learner_in(&view, 0, &service);
+    let passed = bench.grade("publish-panel");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let page = bench.app.open_page(&lab.id, "control", "panel").unwrap();
+    let address = page["address"].as_str().unwrap();
+    let port = address.trim_matches(|c: char| !c.is_ascii_digit());
+    for _ in 0..3 {
+        let start = Instant::now();
+        let mut browser = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        browser.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+        let mut said = String::new();
+        browser.read_to_string(&mut said).unwrap();
+        bench.say(&format!("{:?} {said}", start.elapsed()));
+        assert!(said.contains(&value("signature")));
+    }
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
 /// An exam that is being done, with real machines.
 struct Exam {
     bench: Bench,
@@ -1349,7 +1563,7 @@ impl Exam {
 
     fn begin(&self) -> Value {
         self.bench.say("begin");
-        self.bench.app.begin_exam(self.id, false).unwrap();
+        self.bench.app.begin_exam(self.id, false, 0).unwrap();
         self.look()
     }
 

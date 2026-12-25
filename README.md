@@ -75,7 +75,7 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - **Turning off:** the machines in the cloud are always turned off when the application closes. If this computer stops answering, they turn themselves off after half an hour, and those of Proxmox after four hours.
 - **Deleting:** everything is written down before making it and carries the mark of its lab, and only that is deleted. If there is no connection, it is tried again until it is done, also after closing the application by force. What has the mark but is not of any lab of this computer is shown so that you can delete it.
 
-Some exercises happen in your own account of AWS: you make in it what they ask for. The application gives you a key that lasts for an hour and can only manage those kinds of things, and writes down what appears while the lab is open. That is what it deletes at the end. If something appeared while it was not looking, or is not yours, you say so before anything is deleted.
+Some exercises happen in your own account of AWS: you make in it what they ask for. The application gives you a key that lasts for an hour and can only manage those kinds of things, and writes down what appears while the lab is open. That is what it deletes at the end. If something appeared while it was not looking, or is not yours, you say so before anything is deleted. If the region already has something that works, or can work, with a role, of a kind that the key can change, the lab is not opened: the key could be used to act with the permissions of that role. For the same reason, do not make something like that on your own while it is open.
 
 In the cloud, a machine that is saved keeps its files but not what was running, so there are no mock exams in it.
 
@@ -97,7 +97,7 @@ All the machines are created and every task is prepared first; the clock begins 
 
 `platform --help` lists the options, such as using another folder.
 
-To try your own certifications without publishing them, link the folder of your catalog. The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains how to write them.
+To try your own certifications without publishing them, link the folder of your catalog: what you save in it is seen at once. `platform --test <folder>` tries all its exercises with their solutions. The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains how to write them.
 
 ### Direct download or Microsoft Store
 

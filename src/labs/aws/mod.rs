@@ -3,6 +3,7 @@
 //! makes it, so whatever happens there is a way to find it and to delete it.
 
 mod prices;
+mod roles;
 mod sizes;
 mod space;
 

@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::own;
-use crate::{activity, backup, exam, exercise, install, practice, progress};
+use crate::{activity, backup, exam, exercise, install, markdown, practice, progress};
 
 const COOKIE: &str = "session";
 const PAGE: &str = "index.html";
@@ -27,9 +27,9 @@ pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
 /// The page only loads what the application itself serves.
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-    img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+    img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
     frame-ancestors 'none'";
-/// An image of a certification cannot run anything, even when it is opened alone.
+/// A file of a certification cannot run anything, even when it is opened alone.
 const CONTENT_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 pub struct Server {
@@ -76,7 +76,7 @@ impl Server {
             ["api" | "cards" | "content", ..] if !has_session => Err(Code::NoSession.into()),
             ["api", path @ ..] => self.api(request, path),
             ["cards", catalog, name] => self.card(catalog, name),
-            ["content", key, path @ ..] => self.content(key, &path.join("/")),
+            ["content", key, path @ ..] => self.content(key, &path.join("/"), request),
             path => Ok(interface(&path.join("/"))),
         }
     }
@@ -182,6 +182,9 @@ impl Server {
                 )?)
             }
 
+            ("POST", ["certifications", key, "exercises", id, "test"]) => {
+                done(app.try_exercise(key, id, language, false)?)
+            }
             ("GET", ["certifications", key, "exams", id]) => app.exam(key, id, language)?,
             ("POST", ["certifications", key, "exams", id]) => {
                 let repeated = body()?["attempt"].as_i64();
@@ -201,6 +204,9 @@ impl Server {
             ("POST", ["labs", id, "forget"]) => done(app.forget_lab(id)?),
             ("POST", ["labs", id, "machines", machine, "restart"]) => {
                 done(app.press_power(id, machine)?)
+            }
+            ("POST", ["labs", id, "machines", machine, "pages", page]) => {
+                app.open_page(id, machine, page)?
             }
             ("POST", ["labs", id, "power"]) => {
                 done(app.change_power(id, text(&body()?, "power")?)?)
@@ -227,6 +233,11 @@ impl Server {
                 done(app.choose_image(key, image, text(&body()?, "path")?)?)
             }
             ("DELETE", ["own-images", key, image]) => done(app.leave_image(key, image)?),
+            ("GET", ["learner-data"]) => app.learner_data(language)?,
+            ("PUT", ["learner-data", key, id]) => {
+                done(app.give_data(key, id, text(&body()?, "value")?)?)
+            }
+            ("DELETE", ["learner-data", key, id]) => done(app.forget_data(key, id)?),
             ("POST", ["files"]) => own::browse(body()?["folder"].as_str())?,
             ("POST", ["cancel"]) => {
                 app.cancel(text(&body()?, "place")?);
@@ -297,13 +308,22 @@ impl Server {
                 app.discard_exam(id)?;
                 return Ok(done(()));
             }
-            ("POST", ["start"]) => app.begin_exam(id, body()?["whole-computer"] == true)?,
+            ("POST", ["start"]) => {
+                let body = body()?;
+                let extra = body["extra"].as_i64().unwrap_or(0);
+                app.begin_exam(id, body["whole-computer"] == true, extra)?;
+            }
             ("POST", ["cut"]) => app.cut_again(id)?,
             ("POST", ["visit"]) => app.visit_exam(id, position(&body()?)?)?,
             ("POST", ["answers"]) => {
                 let body = body()?;
                 app.answer_exam(id, position(&body)?, &body["answer"])?;
             }
+            ("POST", ["marks"]) => {
+                let body = body()?;
+                app.mark_exam(id, position(&body)?, body["marked"] == true)?;
+            }
+            ("POST", ["go-on"]) => app.end_rest(id)?,
             ("POST", ["restore"]) => app.restart_task(id)?,
             ("POST", ["pause"]) => app.pause_exam(id)?,
             ("POST", ["resume"]) => app.resume_exam(id)?,
@@ -337,17 +357,21 @@ impl Server {
         if !(is_plain(catalog) && is_plain(name)) {
             return Err(Error::new(Code::NotFound, name));
         }
-        image(&self.app.paths.cache.join(catalog).join(name))
+        file(&self.app.paths.cache.join(catalog).join(name))
     }
 
-    fn content(&self, key: &str, path: &str) -> Result<Response> {
+    fn content(&self, key: &str, path: &str, request: &Request) -> Result<Response> {
         let missing = || Error::new(Code::NotFound, path);
-        let allowed = path.starts_with("assets/") && standard::folder::admits(path);
-        if !(allowed && is_plain(key)) {
+        if !(markdown::is_open(path) && is_plain(key)) {
             return Err(missing());
         }
         let installed = install::read(&self.app.paths, key).ok_or_else(missing)?;
-        image(&install::folder(&self.app.paths, key, &installed.current).join(path))
+        let folder = install::folder(&self.app.paths, key, &installed.current);
+        let response = file(&folder.join(path))?;
+        Ok(match markdown::is_download(path) {
+            true => response.with("Content-Disposition", "attachment"),
+            false => response.part(request.header("range")),
+        })
     }
 }
 
@@ -380,7 +404,8 @@ fn interface(path: &str) -> Response {
     Response::new(kind(path), content).with("Cache-Control", "no-cache")
 }
 
-fn image(path: &std::path::Path) -> Result<Response> {
+/// A file of a certification, which cannot do anything in the page.
+fn file(path: &std::path::Path) -> Result<Response> {
     let content = fs::read(path).map_err(|error| Error::new(Code::NotFound, error))?;
     let kind = kind(&path.to_string_lossy());
     Ok(Response::new(kind, content)
@@ -400,6 +425,12 @@ fn kind(path: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "vtt" => "text/vtt; charset=utf-8",
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     }

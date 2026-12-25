@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 
-use super::actions::PAUSE;
 use super::{images, lab};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -33,7 +32,7 @@ impl App {
     /// needed to try again.
     pub fn erase(self: &Arc<Self>) -> Result<()> {
         // What the last run left halfway is already being deleted.
-        self.wait_for_all();
+        self.wait();
         for lab in lab::all(&self.paths)? {
             let title = lab.content["title"].as_str().unwrap_or(&lab.id);
             self.operate("lab-delete", lab.place(), title.into(), {
@@ -41,7 +40,7 @@ impl App {
                 move |app, work| app.close_lab(&lab, work)
             })?;
         }
-        self.wait_for_all();
+        self.wait();
         if let Some(left) = lab::all(&self.paths)?.first() {
             return Err(Error::new(Code::LabsExist, &left.id));
         }
@@ -52,11 +51,5 @@ impl App {
             self.connections.remove(&name)?;
         }
         Ok(())
-    }
-
-    fn wait_for_all(&self) {
-        while self.is_busy() {
-            thread::sleep(PAUSE);
-        }
     }
 }

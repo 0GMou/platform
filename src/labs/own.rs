@@ -93,7 +93,7 @@ pub fn put_in(
                 continue;
             };
             let disk = installation["disk-gib"].as_u64().unwrap_or_default();
-            own["disk-mib"] = json!(disk * 1024);
+            own["disk-mib"] = json!(disk.saturating_mul(1024));
             own["installation"] = match installation["kickstart"].as_str() {
                 None => installation.clone(),
                 Some(file) => {
@@ -241,7 +241,10 @@ impl App {
             let installation = installation(&image);
             let installation =
                 installation.ok_or_else(|| Error::new(Code::InstallerImage, path.display()))?;
-            found.size = installation["disk-gib"].as_u64().unwrap_or_default() * 1024 * MIB;
+            found.size = installation["disk-gib"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_mul(1024 * MIB);
         }
         let title = image["title"].as_str().unwrap_or(id).to_string();
         let (key, id) = (key.to_string(), id.to_string());

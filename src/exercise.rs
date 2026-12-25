@@ -8,6 +8,7 @@ use standard::certification::list;
 
 use crate::engine::{checks, procedure};
 use crate::error::{Code, Error, Result};
+use crate::labs::clean;
 use crate::labs::lab::Lab;
 use crate::markdown::render;
 use crate::paths::now;
@@ -140,17 +141,20 @@ pub fn values(store: &Store, id: i64) -> Result<(String, String, Value)> {
 }
 
 /// The objectives of an exercise, with what each one gave in a grading.
-pub fn objectives_view(exercise: &Value, result: &Value) -> Value {
+pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) -> Value {
     let objectives = list(&exercise["objectives"]).iter().enumerate();
     let is_graded = result["objectives"].is_array();
     let objectives = objectives.map(|(position, objective)| {
         let result = &result["objectives"][position];
+        let advice = objective["advice"].as_str();
+        let advice = advice.filter(|_| result["achieved"] == false);
         json!({
             "title": objective["title"],
             "points": objective["points"],
             // In a machine of an old version, some cannot be graded.
             "supported": checks::is_supported(objective) && !(is_graded && result.is_null()),
             "result": result,
+            "advice": advice.map(|text| render(text, certification)),
         })
     });
     objectives.collect()
@@ -184,8 +188,10 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "introduction": html(&content["introduction"]),
         "statement": html(&content["statement"]),
         "reboot": restarts(content),
+        "clean": content["clean"],
+        "applies": clean::is_needed(content),
         "grading": content["grading"],
-        "objectives": objectives_view(content, &attempt.result),
+        "objectives": objectives_view(content, &attempt.result, &attempt.certification),
         "tool-limits": content["tool-limits"],
         "records": procedure::is_needed(content),
         "breaches": attempt.result["breaches"],

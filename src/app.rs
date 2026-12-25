@@ -9,6 +9,7 @@ use std::{fs, thread};
 use serde_json::{Value, json};
 use standard::SUPPORTED_STANDARD;
 use standard::certification::strings;
+use standard::diagnostic::Diagnostic;
 
 use crate::activity::{self, Events, Task};
 use crate::catalog::index::{card_texts, compatibility, is_newer};
@@ -17,7 +18,7 @@ use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
-use crate::labs::{lab, own};
+use crate::labs::{given, lab, own};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{Paths, now};
 use crate::store::Store;
@@ -57,6 +58,12 @@ pub struct App {
     pub(crate) importing: Mutex<()>,
     /// What failed in each lab the last time.
     pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
+    /// Ports of this computer that lead to the pages of the machines.
+    pub(crate) pages: Mutex<BTreeMap<String, u16>>,
+    /// What the last trial of each exercise gave.
+    pub(crate) trials: Mutex<BTreeMap<String, Value>>,
+    /// What the standard says of the catalogs that are folders, by address.
+    pub(crate) drafts: Mutex<BTreeMap<String, Vec<Diagnostic>>>,
     pub(crate) desktop: Box<dyn Desktop>,
     /// Only one exam is open at a time.
     pub(crate) exams: Mutex<()>,
@@ -120,6 +127,9 @@ impl App {
             room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),
+            pages: Mutex::default(),
+            trials: Mutex::default(),
+            drafts: Mutex::default(),
             desktop,
             exams: Mutex::default(),
             cut: Mutex::default(),
@@ -222,7 +232,10 @@ impl App {
         work: impl FnOnce(&Task) -> Result<()>,
     ) -> Result<()> {
         let task = Task::start(&self.store, &self.events, kind, subject)?;
-        let result = work(&task);
+        let result = work(&task).map_err(|error| Error {
+            detail: task.cover(&error.detail),
+            ..error
+        });
         task.finish(&result);
         self.events.changed("library");
         result
@@ -386,12 +399,18 @@ impl App {
         Ok(())
     }
 
-    fn bring(self: &Arc<Self>, _: &Reservation, address: &str, entry: &Entry) -> Result<()> {
+    pub(crate) fn bring(
+        self: &Arc<Self>,
+        _: &Reservation,
+        address: &str,
+        entry: &Entry,
+    ) -> Result<()> {
         let old = install::read(&self.paths, &entry.key);
         let kind = if old.is_some() { "update" } else { "install" };
         self.record(kind, entry.title(), |task| {
             let (_, source) = source::parse(address)?;
-            if old.is_some() {
+            // Its author installs the same version again and again.
+            if old.is_some_and(|old| old.current.version != entry.version) {
                 backup::save(&self.store, &self.paths)?;
             }
             let installed = install::install(&self.paths, address, &source, entry, task)?;
@@ -406,6 +425,7 @@ impl App {
         let mut content = self.declared_content(key, language)?;
         let folder = install::folder(&self.paths, key, &content.installed.current);
         own::put_in(&self.store, key, &folder, &mut content.resolved)?;
+        given::mark(&self.connections, key, &mut content.resolved);
         Ok(content)
     }
 
@@ -477,6 +497,7 @@ impl App {
             .filter(|(_, entry)| is_newer(&entry.version, &content.installed.current.version));
         overview["update"] = json!(newer.map(|(_, entry)| entry.version));
         overview["busy"] = json!(self.is_reserved(key));
+        overview["draft"] = self.draft(&content.installed, language);
         Ok(overview)
     }
 
@@ -512,6 +533,7 @@ impl App {
         let record = library::record(&self.store, key)?;
         self.record("remove", &record.title, |_| {
             install::remove(&self.paths, key)?;
+            self.forget_all_data(key)?;
             library::take_out(&self.store, key)
         })
     }

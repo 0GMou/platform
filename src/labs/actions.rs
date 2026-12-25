@@ -14,7 +14,7 @@ use super::guest::Guest;
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, console, images, seed, support, windows};
+use super::{Work, clean, console, images, pages, seed, support, windows};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -170,7 +170,7 @@ impl App {
         })
     }
 
-    fn prepare_exercise(
+    pub(super) fn prepare_exercise(
         &self,
         content: &Content,
         scenario: &str,
@@ -186,19 +186,29 @@ impl App {
             // What the same one costs is already known.
             accepts_cost |= self.is_paid(found);
             let same = values.as_ref().is_none_or(|values| *values == found.values);
+            let mut is_current = true;
             if found.complete && same {
                 self.settle_lab(found)?;
                 self.leave_exercise(found, id)?;
                 values = Some(found.values.clone());
+                is_current = self.renew(found, content)?;
             }
             let again =
                 || order::plan(&found.content["exercises"], &found.done, id).map(|plan| plan.again);
             // Not all the environments can do the same exercises.
             let declared = &content.resolved["exercises"][id];
-            let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
+            let fits = support::problems_in(
+                &content.resolved,
+                declared,
+                self.provider_of(found)?,
+                &self.environments,
+            );
             let fits = declared.is_null() || fits.is_empty();
-            if !found.complete || !same || !fits || again()? {
-                self.close_lab(found, work)?;
+            if !found.complete || !same || !is_current || !fits || again()? {
+                match self.close_lab(found, work) {
+                    Err(error) if error.code == Code::NotReleased => work.log(&error.to_string()),
+                    result => result?,
+                }
                 lab = None;
             }
         }
@@ -213,7 +223,7 @@ impl App {
             lab.current = None;
             self.tidy_points(&mut lab)?;
         }
-        let safe = self.add_lab_point(&mut lab, None, work)?;
+        let safe = self.add_exercise_point(&mut lab, work)?;
         lab.unsettled = Some(safe.clone());
         lab.save(&self.paths)?;
         let prepared = self.apply(&mut lab, &plan.apply, id, safe.clone(), work);
@@ -266,7 +276,7 @@ impl App {
         }
         let start = match before {
             [] => safe,
-            _ => self.add_lab_point(lab, None, work)?,
+            _ => self.add_exercise_point(lab, work)?,
         };
         work.stage("prepare");
         let steps = lab.exercise(id)["prepare"].clone();
@@ -326,7 +336,7 @@ impl App {
     }
 
     /// Takes back what is left of an exercise that was not finished, or of the same one.
-    fn leave_exercise(&self, lab: &mut Lab, next: &str) -> Result<()> {
+    pub(super) fn leave_exercise(&self, lab: &mut Lab, next: &str) -> Result<()> {
         let Some(current) = lab.current.clone() else {
             return Ok(());
         };
@@ -346,18 +356,7 @@ impl App {
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
             let _held = app.hold_consoles(lab)?;
-            let exercise = lab.exercise(&current.exercise);
-            // They are restarted before asking them anything, because they can be in any moment of
-            // their start.
-            let has_console = !list(&exercise["console"]).is_empty();
-            let restarts = exercise["reboot"] == true && !has_console;
-            let mut silent = match has_console {
-                true => app.restart_machines(lab, work)?,
-                false => BTreeMap::new(),
-            };
-            let (result, points, maximum) =
-                app.examine(lab, &current.exercise, restarts, &mut silent, work)?;
-
+            let (result, points, maximum) = app.look(lab, &current.exercise, work)?;
             let mut attempt = current.attempt;
             if !exercise::is_open(&app.store, attempt, lab) {
                 attempt = exercise::start(&app.store, lab, &current.exercise)?;
@@ -372,12 +371,26 @@ impl App {
         })
     }
 
+    /// Grades an exercise outside an exam, and restarts its machines first if it asks for that.
+    pub(super) fn look(&self, lab: &mut Lab, id: &str, work: &Work) -> Result<(Value, f64, f64)> {
+        let exercise = lab.exercise(id).clone();
+        // They are restarted before asking them anything, because they can be in any moment of their
+        // start.
+        let has_console = !list(&exercise["console"]).is_empty();
+        let restarts = exercise["reboot"] == true && !has_console;
+        let mut silent = match has_console {
+            true => self.restart_machines(lab, work)?,
+            false => BTreeMap::new(),
+        };
+        self.examine(lab, id, restarts, &mut silent, work)
+    }
+
     /// Grades an exercise by how the machines are now: what each objective gives, the points and the
     /// most that they could be. `restarts` says whether they are restarted first. `silent` are the
     /// machines that do not answer, and why.
     pub(super) fn examine(
         &self,
-        lab: &Lab,
+        lab: &mut Lab,
         id: &str,
         restarts: bool,
         silent: &mut BTreeMap<String, String>,
@@ -393,6 +406,41 @@ impl App {
             silent.contains_key(id) || unable.contains(id)
         })?;
         let breaches = json!(procedure::breaches(&exercise["tool-limits"], &usage));
+        let results = match clean::is_needed(&exercise) {
+            true => self.in_clean(lab, id, silent, work, |lab, silent, failure| {
+                self.check_all(lab, id, &exercise, restarts, silent, &unable, failure, work)
+            })?,
+            false => self.check_all(lab, id, &exercise, restarts, silent, &unable, None, work)?,
+        };
+        let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);
+        let achieved: Vec<_> = results.iter().map(achieved).collect();
+        let (mut points, maximum) = checks::score(&exercise, &achieved);
+        if procedure::fails(&breaches) {
+            points = 0.0;
+        }
+        let objectives = achieved.iter().zip(&results).map(|(achieved, reasons)| {
+            achieved.map(|achieved| json!({ "achieved": achieved, "reasons": reasons }))
+        });
+        let objectives: Vec<_> = objectives.collect();
+        work.log(&format!("{id}: {points} / {maximum}"));
+        let result = json!({ "graded": now(), "objectives": objectives, "breaches": breaches });
+        Ok((result, points, maximum))
+    }
+
+    /// What is wrong in each objective of an exercise, or nothing if it cannot be known. `failure` is why
+    /// none of them can be achieved.
+    #[expect(clippy::too_many_arguments)]
+    fn check_all(
+        &self,
+        lab: &Lab,
+        id: &str,
+        exercise: &Value,
+        restarts: bool,
+        silent: &mut BTreeMap<String, String>,
+        unable: &BTreeSet<String>,
+        failure: Option<Value>,
+        work: &Work,
+    ) -> Result<Vec<Option<Vec<Value>>>> {
         if restarts {
             silent.extend(self.restart_machines(lab, work)?);
         }
@@ -411,24 +459,13 @@ impl App {
             });
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
+                _ if failure.is_some() => Some(failure.clone().into_iter().collect()),
                 Some(detail) => Some(vec![reason("reboot", detail)]),
                 None => Some(self.check_objective(lab, id, objective, work)?),
             };
             results.push(result);
         }
-        let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);
-        let achieved: Vec<_> = results.iter().map(achieved).collect();
-        let (mut points, maximum) = checks::score(&exercise, &achieved);
-        if procedure::fails(&breaches) {
-            points = 0.0;
-        }
-        let objectives = achieved.iter().zip(&results).map(|(achieved, reasons)| {
-            achieved.map(|achieved| json!({ "achieved": achieved, "reasons": reasons }))
-        });
-        let objectives: Vec<_> = objectives.collect();
-        work.log(&format!("{id}: {points} / {maximum}"));
-        let result = json!({ "graded": now(), "objectives": objectives, "breaches": breaches });
-        Ok((result, points, maximum))
+        Ok(results)
     }
 
     /// Machines of a lab made by a version that did not record the programs.
@@ -531,7 +568,7 @@ impl App {
             let reasons = loop {
                 work.check()?;
                 let facts = match check["kind"].as_str() {
-                    Some("command" | "script") => guest.run(check, &values),
+                    Some("command" | "script") => guest.run(check, &values, &[]),
                     _ => guest.ask(&question, &[]),
                 };
                 let reasons = match facts {
@@ -587,7 +624,7 @@ impl App {
 
     /// In an exam, the power is only of the learner in the task that is being done, and while there is
     /// time.
-    fn refuse_idle(&self, lab: &Lab) -> Result<()> {
+    pub(super) fn refuse_idle(&self, lab: &Lab) -> Result<()> {
         if let Some(sitting) = &lab.exam {
             let clock = exam::clock(&self.store, sitting.attempt)?;
             if lab.current.is_none() || !clock.is_some_and(|clock| clock.is_running()) {
@@ -648,7 +685,10 @@ impl App {
     pub(super) fn hold_access(&self, lab: &Lab, machines: &[Machine]) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
-        in_each(machines, |machine| {
+        // In those with only their console there is nothing to hold, and they may not answer.
+        let consoles = lab.consoles();
+        let can_enter = |machine: &&Machine| !consoles.contains(&machine.id);
+        in_each(machines.iter().filter(can_enter), |machine| {
             if seed::declared(lab, machine)["learner-access"] != false {
                 let _ = Guest::new(provider, lab, machine, &folder).hold_access();
             }
@@ -713,8 +753,10 @@ impl App {
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
         }
-        in_each(answering().filter(|machine| is_held(machine)), |machine| {
-            let _ = Guest::new(provider, lab, machine, &folder).give_access();
+        in_each(answering(), |machine| {
+            if is_held(machine) {
+                let _ = Guest::new(provider, lab, machine, &folder).give_access();
+            }
             Ok(())
         })?;
         self.renew_expiry(lab, &ready)
@@ -806,6 +848,15 @@ impl App {
         Ok(silent)
     }
 
+    /// Turns on the machines, and all of them have to answer.
+    pub(super) fn wake_all(&self, lab: &Lab, work: &Work) -> Result<()> {
+        work.stage("start");
+        match self.wake(lab, work)?.into_values().next() {
+            Some(detail) => Err(Error::new(Code::NoAnswer, detail)),
+            None => Ok(()),
+        }
+    }
+
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
     pub(super) fn restart_machines(
         &self,
@@ -858,7 +909,7 @@ impl App {
         self.provider_of(lab)?.rest(&lab.prefix())
     }
 
-    fn stop_machines(&self, lab: &Lab) -> Result<()> {
+    pub(super) fn stop_machines(&self, lab: &Lab) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
@@ -923,7 +974,7 @@ impl App {
         }
         self.refuse_exams(id)?;
         // There is no way to keep how an account is.
-        if !self.lab(id)?.content["lab"]["cloud"].is_null() {
+        if self.lab(id)?.cloud().is_some() {
             return Err(Error::new(Code::NotSupported, id));
         }
         self.operate_lab("point-add", id, move |app, lab, work| {
@@ -978,6 +1029,14 @@ impl App {
         Ok(id)
     }
 
+    /// The point to which an exercise goes back.
+    fn add_exercise_point(&self, lab: &mut Lab, work: &Work) -> Result<String> {
+        match &lab.ground {
+            Some(ground) => Ok(ground.clone()),
+            None => self.add_lab_point(lab, None, work),
+        }
+    }
+
     pub fn restore_point(self: &Arc<Self>, id: &str, point: &str) -> Result<()> {
         self.refuse_exams(id)?;
         let point = point.to_string();
@@ -1029,7 +1088,7 @@ impl App {
         self.empty_space(lab)?;
         lab.done = point.done;
         lab.current = point.current;
-        if !lab.content["lab"]["cloud"].is_null() {
+        if lab.cloud().is_some() {
             // Nothing is left in the account of what was already done.
             lab.done.clear();
             lab.current = None;
@@ -1076,7 +1135,8 @@ impl App {
     /// learner has to have asked for it to be deleted before.
     pub fn forget_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         let lab = self.lab(id)?;
-        if lab.complete || lab.exam.is_some() || !self.is_remote(&lab) {
+        let is_here = !self.is_remote(&lab) && !self.found(&lab)?.is_empty();
+        if lab.complete || lab.exam.is_some() || !self.is_elsewhere(&lab) || is_here {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_lab("lab-forget", id, |app, lab, _| {
@@ -1089,11 +1149,15 @@ impl App {
     }
 
     pub(super) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
-        self.destroy_lab(lab, work)?;
-        match &lab.current {
-            Some(current) if lab.exam.is_none() => exercise::leave(&self.store, current.attempt),
-            _ => Ok(()),
+        let released = self.release(lab, work);
+        let mut lab = lab.clone();
+        lab.holds = false;
+        self.destroy_lab(&lab, work)?;
+        if let Some(current) = lab.current.filter(|_| lab.exam.is_none()) {
+            exercise::leave(&self.store, current.attempt)?;
         }
+        // Everything is deleted, but the learner has to know it.
+        released.map_err(|error| Error::new(Code::NotReleased, error))
     }
 
     /// Deletes what a previous run left halfway.
@@ -1150,9 +1214,11 @@ impl App {
         if self.images_in_use()?.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }
-        let (base, environment) = images::origin(&self.paths, id)?;
-        if let Ok(provider) = self.environments.get(&environment) {
-            provider.forget(&base)?;
+        if !self.paths.images.join(id).is_dir() {
+            let (base, environment) = images::origin(&self.paths, id)?;
+            if let Ok(provider) = self.environments.get(&environment) {
+                provider.forget(&base)?;
+            }
         }
         images::remove(&self.paths, id)?;
         self.events.changed("labs");
@@ -1162,17 +1228,23 @@ impl App {
     fn images_in_use(&self) -> Result<Vec<String>> {
         let labs = lab::all(&self.paths)?;
         let used = labs.iter().flat_map(|lab| {
-            let images = lab.content["images"].as_object().into_iter().flatten();
-            images.filter_map(|(_, image)| {
+            // One that comes from what was kept does not need the images.
+            let images = lab.content["images"].as_object();
+            let images = images.filter(|_| lab.kept.is_none()).into_iter().flatten();
+            let images = images.filter_map(|(_, image)| {
                 let source = images::source_for(image, self.provider_of(lab).ok()?)?;
                 Some(images::id(source, &lab.environment))
-            })
+            });
+            images.chain(lab.kept.clone())
         });
         Ok(used.collect())
     }
 
-    fn is_paid(&self, lab: &Lab) -> bool {
-        self.provider_of(lab).is_ok_and(Provider::is_paid)
+    /// Whether its machines or its account can cost money.
+    pub(super) fn is_paid(&self, lab: &Lab) -> bool {
+        let names = lab.cloud().into_iter().chain([lab.environment.clone()]);
+        let mut providers = names.map(|name| self.environments.get(&name));
+        providers.any(|provider| provider.is_ok_and(Provider::is_paid))
     }
 
     pub(super) fn provider_of(&self, lab: &Lab) -> Result<&dyn Provider> {
@@ -1218,6 +1290,7 @@ impl App {
         let consoles = lab.consoles();
         let machines = lab.machines.iter().map(|machine| {
             let found = find(&machine.name);
+            let image = seed::declared(lab, machine)["image"].as_str();
             let is_over = lab.exam.is_some() && lab.current.is_none();
             let has_console = consoles.contains(&machine.id);
             let console = has_console.then(|| {
@@ -1232,6 +1305,7 @@ impl App {
             });
             json!({
                 "id": machine.id,
+                "system": lab.content["images"][image.unwrap_or_default()]["os"],
                 "power": found.map_or(absent, |found| found.power.name()),
                 "memory-mib": found.map_or(machine.memory_mib, |found| found.memory_mib),
                 "processors": machine.processors,
@@ -1241,6 +1315,7 @@ impl App {
                 "access": if hidden { Value::Null } else { json!(command) },
                 "password": if hidden { &None } else { &machine.password },
                 "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
+                "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
                 "console": console,
             })
         });
@@ -1268,7 +1343,9 @@ impl App {
             ("size", json!(lab.size(&self.paths))),
             ("cost", json!(lab.cost)),
             ("space", self.space_view(lab)),
+            ("account", json!(lab.cloud())),
             ("environment", json!(lab.environment)),
+            ("elsewhere", json!(self.is_elsewhere(lab))),
             (
                 "remote",
                 json!(provider.is_some_and(|provider| provider.is_remote())),
@@ -1372,12 +1449,14 @@ impl App {
             ),
             // Only if it is another computer, which is where the learner would not expect it.
             ("environment", json!(place_of_lab.map(|first| first.name()))),
+            ("account", json!(lab::cloud(declared_lab))),
             ("plan", plan),
             (
                 "next",
                 json!(next.map(|id| json!({ "id": id, "title": title(id) }))),
             ),
             ("attempt", json!(attempt)),
+            ("trial", self.trial(&content, id)),
         ] {
             view[name] = value;
         }
@@ -1484,7 +1563,7 @@ fn next_exercise<'a>(lab: &'a Lab, id: &str) -> Option<&'a str> {
     })
 }
 
-fn reason(property: &str, found: &str) -> Value {
+pub(super) fn reason(property: &str, found: &str) -> Value {
     json!({ "property": property, "expected": "", "found": found, "kind": property, "subject": null })
 }
 

@@ -34,10 +34,10 @@ pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
 fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Values> {
     let mut values = Values::new();
     let mut networks = BTreeMap::new();
-    // Addresses need the networks, and texts need everything else.
+    // Addresses need the networks, lookups the choices, and texts everything else.
     for turn in [
         &["network", "choice", "integer", "string"][..],
-        &["address"],
+        &["address", "lookup"],
         &["text"],
     ] {
         for (name, variable) in group {
@@ -47,6 +47,10 @@ fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Val
             let value = (0..TRIES).find_map(|_| {
                 let value = match kind(variable) {
                     "text" => compose(group, name, &values),
+                    "lookup" => {
+                        let source = values.get(variable["from"].as_str()?)?;
+                        plain(variable["values"].get(source)?)
+                    }
                     _ => draw(variable, name, &mut networks, random)?,
                 };
                 is_distinct(group, name, &value, &values).then_some(value)
@@ -162,6 +166,7 @@ mod tests {
             "colour": { "type": "choice", "values": ["red", 7], "distinct-from": [] },
             "code": { "type": "string", "length": 5, "characters": "digits", "distinct-from": [] },
             "port": { "type": "integer", "minimum": -2, "maximum": 2, "distinct-from": [] },
+            "pair": { "type": "lookup", "from": "colour", "values": { "red": "warm", "7": 14 } },
             "a-text": { "type": "text", "value": "{{var.link}}!" },
             "link": { "type": "text", "value": "http://{{var.address}}:{{var.port}} {{param.x}}" },
         })
@@ -181,7 +186,8 @@ mod tests {
                 .parse()
                 .unwrap();
             assert!((10..=12).contains(&position));
-            assert!(["red", "7"].contains(&values["colour"].as_str()));
+            let pair = [&values["colour"], &values["pair"]].map(String::as_str);
+            assert!([["red", "warm"], ["7", "14"]].contains(&pair));
             assert!(values["code"].len() == 5 && values["code"].parse::<u32>().is_ok());
             assert!((-2..=2).contains(&values["port"].parse::<i32>().unwrap()));
             let link = format!(

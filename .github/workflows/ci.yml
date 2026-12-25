@@ -71,6 +71,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
+          # The system gives it its own permissions a moment later, and would undo the next ones.
+          sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
       # Those with Windows need its installers, which only whoever accepts their license can have.
       - if: matrix.test == 'kvm'
