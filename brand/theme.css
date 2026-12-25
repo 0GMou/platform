@@ -17,6 +17,8 @@
   --accent-strong: #ab0d16;
   --accent-soft: light-dark(rgb(209 18 28 / 0.09), rgb(209 18 28 / 0.2));
   --on-accent: #ffffff;
+  /* The same one, for a thin drawing. */
+  --mark: light-dark(#d1121c, #ff5a55);
 
   /* Surfaces, from the deepest to the highest. */
   --sunken: light-dark(#ebebeb, #0b0b0b);
@@ -27,6 +29,9 @@
   --edge: light-dark(#b8b8b8, #484848);
   --ink: light-dark(#161616, #f0f0f0);
   --soft: light-dark(#565656, #a8a8a8);
+
+  /* What is chosen among a few. */
+  --chosen: light-dark(#ffffff, #3a3a3a);
 
   /* What is wrong, and what cannot be undone. */
   --bad: light-dark(#b50e18, #ff7f78);

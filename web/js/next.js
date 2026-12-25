@@ -1,19 +1,20 @@
 // What the learner can go on with in a certification: first what is started, and then what is new.
 
-import { card, h, icon, line, lines, tag } from "./dom.js";
-import { t } from "./i18n.js";
+import { bar, h, icon, line, tag } from "./dom.js";
+import { percent, t } from "./i18n.js";
 import { isPending } from "./modules/practice.js";
 
-export function next(certification, labs, title) {
+// Each step says to which module it belongs.
+export function stepsOf(certification, labs) {
   const address = `/certifications/${certification.key}`;
   const all = (name) => certification.blocks.flatMap((block) => block[name]);
   const lab = labs.find((lab) => lab.certification === certification.key && lab.current && !lab.current.done);
   const lesson = all("lessons").find((lesson) => !lesson.read);
   const set = all("sets").find((set) => !set.open && set.questions.some((state) => state === "new" || state === "failed"));
   const exercise = all("exercises").find((item) => isPending(item) && !item.problems.length && item.id !== lab?.current.exercise);
-  const step = (image, href, title, text, started) => line({ href, image: icon(image), title, text, side: started && tag(t("progress.open"), "notice") });
+  const step = (module, href, title, text, started = false) => ({ module, href, title, text, started });
   const exam = certification.exams.find((exam) => exam.open);
-  const steps = [
+  return [
     exam && step("exam", `/attempts/${exam.open}`, exam.title, t("next.exam"), true),
     lab && step("practice", `${address}/exercises/${lab.current.exercise}`, lab.current.title, t("next.exercise"), true),
     ...all("sets").filter((set) => set.open).map((set) => step("tests", `/attempts/${set.open.id}`, set.title, t("next.test"), true)),
@@ -21,8 +22,37 @@ export function next(certification, labs, title) {
     set && step("tests", `${address}/tests`, set.title, t("next.test")),
     exercise && step("practice", `${address}/exercises/${exercise.id}`, exercise.title, t("next.exercise")),
   ].filter(Boolean);
-  return card(
-    { title, image: "next", flush: true },
-    steps.length ? lines(steps) : h("p", { class: "note soft" }, t("next.none")),
+}
+
+export function stepLine({ module, href, title, text, started }) {
+  return line({ href, image: icon(module), title, text, side: started && tag(t("progress.open"), "notice") });
+}
+
+// One step, with the button to do it.
+export function lead({ module, href, title, text, started }) {
+  return h(
+    "div",
+    { class: "row lead" },
+    h("span", { class: "sign" }, icon(module)),
+    h("div", { class: "grow" }, h("p", { class: "small soft" }, text), h("p", { class: "name" }, title)),
+    h("a", { class: "button main", href }, t(started ? "test.continue" : "test.start")),
+  );
+}
+
+// A certification with its first step. `about` says what it is.
+export function hero(certification, [first], about) {
+  const { image, done, total } = certification;
+  const text = t("progress.percent", { percent: percent(done, total) });
+  return h(
+    "section",
+    { class: "card hero" },
+    image && h("img", { class: "picture", src: image, alt: "" }),
+    h(
+      "div",
+      { class: "stack" },
+      about,
+      total > 0 && h("div", { class: "stack tight" }, h("span", { class: "small soft" }, text), bar(done, total, t("menu.progress"))),
+      first ? lead(first) : h("p", { class: "soft" }, t("next.none")),
+    ),
   );
 }

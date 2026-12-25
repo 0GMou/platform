@@ -1,13 +1,12 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { card, h, lamp, rich, ring, section, tag } from "./dom.js";
+import { card, h, lamp, rich, ring, tag } from "./dom.js";
 import { date, number, percent, t } from "./i18n.js";
 import { fold } from "./ui.js";
 
 export function statement(attempt) {
-  return section(
-    t("exercise.statement"),
-    null,
+  return card(
+    { title: t("exercise.statement"), image: "theory" },
     attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
     rich(attempt.statement),
     limits(attempt),
@@ -56,27 +55,22 @@ export function objectives(attempt) {
     const tone = result ? (result.achieved ? "good" : "bad") : "";
     return h(
       "li",
-      { class: `card objective ${tone}` },
+      { class: "line objective" },
       result ? lamp(tone) : h("span", { class: "lamp" }, `${position + 1}`),
       h(
         "div",
-        { class: "stack tight grow" },
+        { class: "grow" },
         h("p", {}, objective.title),
-        h(
-          "div",
-          { class: "row" },
-          result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
-          supported ? tag(t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
-        ),
         result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
       ),
+      result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
+      supported ? h("span", { class: "small soft" }, t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
     );
   });
-  return section(
-    t("exercise.objectives"),
-    null,
-    h("ol", { class: "objectives" }, items),
-    attempt.grading === "all-or-nothing" && h("p", { class: "small soft" }, t("exercise.all-or-nothing")),
+  return card(
+    { title: t("exercise.objectives"), image: "check", flush: true },
+    h("ol", { class: "lines" }, items),
+    attempt.grading === "all-or-nothing" && h("p", { class: "note small soft" }, t("exercise.all-or-nothing")),
   );
 }
 

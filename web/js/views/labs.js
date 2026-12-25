@@ -1,9 +1,9 @@
 // Labs that exist in this computer.
 
 import { get } from "../api.js";
-import { card, h } from "../dom.js";
+import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
-import { lastProblem, powers, signature, summary, working } from "../labs.js";
+import { aboutOf, inside, lastProblem, powers, signature, stateOf, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show() {
@@ -20,15 +20,15 @@ export async function show() {
 }
 
 function unit(lab) {
-  const { image, title, text, side } = summary(lab);
   return [
     h(
       "div",
       { class: "row" },
-      image,
-      h("div", { class: "grow" }, h("h3", {}, h("a", { class: "whole", href: `/labs/${lab.id}` }, title)), h("p", { class: "small soft" }, text)),
-      side,
+      h("span", { class: "sign" }, icon("labs")),
+      h("div", { class: "grow" }, h("h3", {}, h("a", { class: "whole", href: `/labs/${lab.id}` }, lab.title)), h("p", { class: "small soft" }, aboutOf(lab))),
+      stateOf(lab),
     ),
+    lab.complete && inside(lab),
     lab.busy ? working(lab) : lastProblem(lab),
     lab.complete && h("div", { class: "row last" }, powers(lab)),
   ];

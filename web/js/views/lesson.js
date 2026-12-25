@@ -30,12 +30,12 @@ export async function show({ key, lesson: id }) {
     section,
     trail: [[lesson.certification, `/certifications/${key}`], [t("module.theory"), section]],
     title: lesson.title,
-    titled: lesson["has-title"],
+    titled: true,
     marks: [lesson.minutes && tag(t("minutes", { count: lesson.minutes })), lesson.read && tag(t("lesson.read"), "good")],
     content: h(
       "div",
-      { class: "reading stack wide" },
-      h("article", { lang: lesson.language }, rich(lesson.html)),
+      { class: "card reading" },
+      h("article", { lang: lesson.language }, !lesson["has-title"] && h("h1", {}, lesson.title), rich(lesson.html)),
       h("nav", { class: "pager", "aria-label": t("module.theory") }, [
         other("previous", lesson.previous),
         h("div", {}, button(t(finishText(lesson)), finish, "main"), lesson.read && button(t("lesson.forget"), forget, "quiet")),

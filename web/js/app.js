@@ -70,10 +70,10 @@ export async function draw({ moved = false } = {}) {
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
   const { side } = result;
-  const content = h("div", { class: "stack wide" }, result.content);
+  const content = h("div", { class: "stack wide" }, header(result), result.content);
   const read = side ? main.querySelector(".beside > .side")?.scrollTop : 0;
-  redraw(main, header(result), side ? h("div", { class: "beside" }, content, h("aside", { class: "side stack" }, side)) : content);
-  moveTo(result.section ?? path, result.certification);
+  redraw(main, side ? h("div", { class: "beside" }, content, h("aside", { class: "side stack" }, side)) : content);
+  moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {
     if (read) main.querySelector(".beside > .side").scrollTop = read;
     return;
@@ -84,23 +84,19 @@ export async function draw({ moved = false } = {}) {
   main.focus({ preventScroll: true });
 }
 
-// Where the learner is, what this screen is and what can be done in all of it. The text of some
-// screens already begins with its own title.
-function header({ title, titled, trail = [], text, marks, actions }) {
-  const steps = trail.map(([name, address]) => [h("a", { href: address }, name), icon("go")]);
-  return h(
-    "header",
-    { class: "row spread" },
-    h(
-      "div",
-      { class: "stack tight grow" },
-      steps.length > 0 && h("p", { class: "trail" }, steps, h("span", {}, title)),
-      !titled && h("h1", {}, title),
-      text && h("p", { class: "soft" }, text),
-      marks && h("div", { class: "row" }, marks),
-    ),
-    actions && h("div", { class: "row" }, actions),
-  );
+// Where the learner is. The text of some screens already begins with its own title.
+function heading({ title, titled, trail = [] }) {
+  const steps = titled ? trail.slice(0, -1) : trail;
+  const name = titled ? h("p", { id: "place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "place" }, title);
+  const links = steps.map(([step, address], index) => [index > 0 && icon("go"), h("a", { href: address }, step)]);
+  return h("div", { class: "grow heading" }, links.length > 0 && h("div", { class: "trail" }, links), name);
+}
+
+// What this screen is for, and what can be done in all of it.
+function header({ text, marks, actions }) {
+  const shown = [marks].flat().filter(Boolean);
+  if (!text && !shown.length && !actions) return null;
+  return h("header", { class: "row spread" }, h("div", { class: "row grow" }, text && h("p", { class: "soft" }, text), shown), actions && h("div", { class: "row" }, actions));
 }
 
 function find(path) {

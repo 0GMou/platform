@@ -4,7 +4,7 @@
 import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
-import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag } from "../dom.js";
+import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, recorded, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, machines, powers, signature, working } from "../labs.js";
@@ -93,10 +93,10 @@ function begin(item, key) {
 // Everything is made. The clock begins when the learner says so.
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
-  const whole = h("input", { type: "checkbox", id: "whole-computer", checked: true });
+  const whole = toggle({ id: "whole-computer", title: t("exam.cut"), text: t("exam.cut.help"), checked: true });
   const start = () =>
     run(async () => {
-      await post(`attempts/${open}/start`, { "whole-computer": asks && canCut && whole.checked });
+      await post(`attempts/${open}/start`, { "whole-computer": asks && canCut && whole.control.checked });
       await go(`/attempts/${open}`);
     });
   const discard = () =>
@@ -108,7 +108,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
     h("p", {}, t("exam.ready.help", { count: rules["duration-minutes"] })),
     asks &&
       (canCut
-        ? h("label", { class: "choice" }, whole, h("span", { class: "stack tight" }, t("exam.cut"), h("span", { class: "small soft" }, t("exam.cut.help"))))
+        ? h("div", { class: "lines" }, whole)
         : h("p", { class: "message" }, t("exam.cut.impossible"))),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
@@ -427,12 +427,12 @@ function works({ id, result }) {
   return result.works.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;
     const points = (work.checklist ?? []).map((text, point) =>
-      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: checked[index].has(point), onchange: mark(index, point) }), h("span", {}, text)),
+      toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
     );
     return card(
       { title: work.title, image: "theory", side: work.until && (isOpen ? clock(work.until) : tag(t("exam.work.over"))) },
       rich(work.instructions),
-      points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), h("div", { class: "choices" }, points)],
+      points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)],
     );
   });
 }

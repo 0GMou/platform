@@ -21,11 +21,10 @@ export async function show({ id }) {
     title: lab.title,
     text: `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
     marks: isWhole && stateOf(lab),
-    actions: isWhole && powers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
     content: [
       lab.busy ? working(lab) : lastProblem(lab),
-      isWhole && card({ title: t("lab.machines"), image: "labs" }, machines(lab)),
+      isWhole && card({ title: t("lab.machines"), image: "labs" }, machines(lab), h("div", { class: "row" }, powers(lab))),
       lab.networks.length > 0 && card({ title: t("labs.networks"), image: "network", flush: true }, networks(lab)),
     ],
     side: isWhole && [

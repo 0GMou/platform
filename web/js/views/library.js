@@ -9,17 +9,16 @@ import { confirmRemoval } from "./certification.js";
 
 export async function show() {
   const items = await get("certifications");
-  const catalog = (tone) => h("a", { class: `button ${tone}`, href: "/catalog" }, t("library.open-catalog"));
+  const catalog = h("a", { class: "button main", href: "/catalog" }, t("library.open-catalog"));
   return {
     title: t("menu.library"),
     live: ["library"],
-    actions: items.length > 0 && catalog(""),
-    content: items.length ? shelf(items) : empty("library", t("library.empty"), catalog("main")),
+    content: items.length ? shelf(items) : empty("library", t("library.empty"), catalog),
   };
 }
 
 export function shelf(items) {
-  return h("ul", { class: "cards" }, items.map((item) => h("li", { class: "card" }, item.problem ? damaged(item) : unit(item, items))));
+  return h("ul", { class: "cards" }, items.map((item) => h("li", { class: `card ${item.problem ? "" : "beside-picture"}` }, item.problem ? damaged(item) : unit(item, items))));
 }
 
 function unit(item, items) {
@@ -27,17 +26,25 @@ function unit(item, items) {
   const names = modulesOf(item.modules).map((module) => t(`module.${module.name}`));
   return [
     h("img", { class: "picture", src: item.image, alt: "" }),
-    h("h3", {}, h("a", { class: "whole", href: address }, item.title)),
-    origin(item, items),
-    h("p", { class: "small soft" }, names.join(" · ")),
-    item.update && h("div", {}, tag(t("update.available", { version: item.update }), "notice")),
-    item.total > 0 &&
+    h(
+      "div",
+      { class: "stack" },
       h(
         "div",
-        { class: "stack tight last" },
-        h("span", { class: "small" }, t("progress.percent", { percent: percent(item.done, item.total) })),
-        bar(item.done, item.total, t("menu.progress")),
+        { class: "stack tight" },
+        h("h3", {}, h("a", { class: "whole", href: address }, item.title)),
+        origin(item, items),
+        h("p", { class: "small soft" }, names.join(" · ")),
       ),
+      item.update && h("div", {}, tag(t("update.available", { version: item.update }), "notice")),
+      item.total > 0 &&
+        h(
+          "div",
+          { class: "stack tight last" },
+          h("span", { class: "small" }, t("progress.percent", { percent: percent(item.done, item.total) })),
+          bar(item.done, item.total, t("menu.progress")),
+        ),
+    ),
   ];
 }
 
