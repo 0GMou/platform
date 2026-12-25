@@ -537,8 +537,8 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 .machines { display: grid; gap: 10px; }
 .machines > li { display: grid; gap: 10px; padding: 14px 16px; background: var(--ground); border: 1px solid var(--line); border-radius: 12px; }
 /* The machines of a lab end together when they are side by side. */
-.command { display: flex; align-items: center; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); overflow: clip; }
-.command.closed { min-height: 38px; padding-inline: 12px; border-style: dashed; background: none; }
+.command { display: flex; align-items: center; min-height: 40px; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); overflow: clip; }
+.command.closed { padding-inline: 12px; border-style: dashed; background: none; }
 .command > code { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: nowrap; font-size: 12px; }
 .command > .button { align-self: stretch; height: auto; border-radius: 0; }
 
