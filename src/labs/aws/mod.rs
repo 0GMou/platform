@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::cloud::{self, Way, entrance_range, prefix, until};
+use super::cloud::{self, Way, entrance_range, insist, prefix, until};
 use super::lab::{host, mark};
 use super::provider::{
     Account, Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Power,
@@ -426,7 +426,12 @@ impl Amazon {
             ("AllocationId", given.as_str()),
             ("NetworkInterfaceId", entrance),
         ];
-        cloud.machines("AssociateAddress", &fields).map(drop)
+        // The cloud can still say how it was before it was asked to turn on.
+        let is_turning_on = |error: &Error| error.detail.contains("IncorrectInstanceState");
+        insist(
+            || cloud.machines("AssociateAddress", &fields).map(drop),
+            is_turning_on,
+        )
     }
 
     /// An address for a machine. One that was asked for and never used is not paid twice.

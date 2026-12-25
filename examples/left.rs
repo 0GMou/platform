@@ -14,10 +14,18 @@ const KINDS: [(&str, &str, &str); 10] = [
     ("DescribeInstances", "reservationSet", "instanceId"),
     ("DescribeVolumes", "volumeSet", "volumeId"),
     ("DescribeAddresses", "addressesSet", "allocationId"),
-    ("DescribeNetworkInterfaces", "networkInterfaceSet", "networkInterfaceId"),
+    (
+        "DescribeNetworkInterfaces",
+        "networkInterfaceSet",
+        "networkInterfaceId",
+    ),
     ("DescribeSecurityGroups", "securityGroupInfo", "groupId"),
     ("DescribeSubnets", "subnetSet", "subnetId"),
-    ("DescribeInternetGateways", "internetGatewaySet", "internetGatewayId"),
+    (
+        "DescribeInternetGateways",
+        "internetGatewaySet",
+        "internetGatewayId",
+    ),
     ("DescribeRouteTables", "routeTableSet", "routeTableId"),
     ("DescribeVpcs", "vpcSet", "vpcId"),
     ("DescribeSnapshots", "snapshotSet", "snapshotId"),
@@ -27,7 +35,9 @@ fn main() -> Result<()> {
     let root = std::env::args().nth(1).expect("the folder of the data");
     let paths = Paths::create(Path::new(&root))?;
     let connections = Connections::new(&paths, Box::new(Own));
-    let settings = connections.settings("cloud:aws").expect("AWS is not connected");
+    let settings = connections
+        .settings("cloud:aws")
+        .expect("AWS is not connected");
     let key = Key {
         id: settings["id"].as_str().unwrap_or_default().into(),
         secret: connections.key("cloud:aws")?,
@@ -38,7 +48,11 @@ fn main() -> Result<()> {
     for (action, list, id) in KINDS {
         // The copies that others share are not of the account.
         let own = [("Owner.1", "self")];
-        let fields: &[_] = if action == "DescribeSnapshots" { &own } else { &[] };
+        let fields: &[_] = if action == "DescribeSnapshots" {
+            &own
+        } else {
+            &[]
+        };
         for found in cloud.all(action, fields, list)? {
             let inside = found["instancesSet"].as_array().cloned();
             for one in inside.unwrap_or_else(|| vec![found]) {
@@ -61,6 +75,10 @@ fn show(action: &str, one: &Value, id: &str) {
         tag(one, "Name"),
         text(&one["instanceType"]),
         state.unwrap_or_default(),
-        if own { " (of the account since it was made)" } else { "" },
+        if own {
+            " (of the account since it was made)"
+        } else {
+            ""
+        },
     );
 }

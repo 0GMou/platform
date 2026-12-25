@@ -8,16 +8,25 @@ use platform::oci::{IDENTITIES, LIMITS, Oci};
 use platform::paths::{Paths, default_root};
 
 fn main() {
-    let root = std::env::var("ROOT").map(Into::into).ok().or_else(default_root);
+    let root = std::env::var("ROOT")
+        .map(Into::into)
+        .ok()
+        .or_else(default_root);
     let paths = Paths::create(&root.unwrap()).unwrap();
     let known = Connections::new(&paths, Box::new(platform::system::keys::Own));
-    let settings = known.settings("cloud:oci").expect("Oracle Cloud is not connected");
+    let settings = known
+        .settings("cloud:oci")
+        .expect("Oracle Cloud is not connected");
     let text = |name: &str| settings[name].as_str().unwrap().to_string();
     let (account, place) = (text("account"), text("place"));
     let who = format!("{account}/{}/{}", text("user"), text("fingerprint"));
     let signer = Signer::new(who, &known.key("cloud:oci").unwrap()).unwrap();
     let oci = Oci::new(signer, &text("region"), settings["endpoint"].as_str());
-    let domains = oci.get(IDENTITIES, "/availabilityDomains", &[("compartmentId", &account)]);
+    let domains = oci.get(
+        IDENTITIES,
+        "/availabilityDomains",
+        &[("compartmentId", &account)],
+    );
     let domains = domains.unwrap();
     let mut wrong = Vec::new();
     for (service, name, most) in [
@@ -29,7 +38,11 @@ fn main() {
         ("compute", "standard-e4-core-count", 0.0),
         ("compute", "standard-e5-core-count", 0.0),
     ] {
-        let fields = [("compartmentId", account.as_str()), ("serviceName", service), ("name", name)];
+        let fields = [
+            ("compartmentId", account.as_str()),
+            ("serviceName", service),
+            ("name", name),
+        ];
         let found = oci.all(LIMITS, "/limitDefinitions", &fields).unwrap();
         let Some(limit) = found.iter().find(|one| one["name"] == name) else {
             println!("{name}: this account does not have it");
@@ -53,11 +66,16 @@ fn main() {
             let whole = ask(&account).map(|one| one["used"].clone());
             let labs = ask(&place);
             println!("{name} {part:?}: used in the account {whole:?}; labs {labs:?}");
-            let quota = labs.ok().and_then(|one| one["effectiveQuotaValue"].as_f64());
+            let quota = labs
+                .ok()
+                .and_then(|one| one["effectiveQuotaValue"].as_f64());
             if quota.is_none_or(|quota| quota > most) {
                 wrong.push(format!("{name} {part:?}: {quota:?}"));
             }
         }
     }
-    assert!(wrong.is_empty(), "without a quota, make nothing: {wrong:#?}");
+    assert!(
+        wrong.is_empty(),
+        "without a quota, make nothing: {wrong:#?}"
+    );
 }
