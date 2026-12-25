@@ -981,7 +981,10 @@ fn an_installation_cut_with_the_application_begins_again() {
         disk_gib: 1,
         is_windows: false,
     };
-    bench.fake.create_installer(&machine).unwrap();
+    bench
+        .fake
+        .create_installer(&machine, &mut |_, _| Ok(()))
+        .unwrap();
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     wait(&app);
     assert_eq!(bench.fake.names(), Vec::<String>::new());

@@ -98,7 +98,11 @@ pub fn install(
         disk_gib: installation["disk-gib"].as_u64().unwrap_or_default(),
         is_windows,
     };
-    let disk = provider.create_installer(&machine)?;
+    let mut say = |done, total| {
+        work.progress(done, total);
+        work.check()
+    };
+    let disk = provider.create_installer(&machine, &mut say)?;
     work.app
         .start_alone(provider, &name, machine.memory_mib, work)?;
     if let Err(error) = follow(provider, &machine, work) {
@@ -115,10 +119,7 @@ pub fn install(
     }
 
     work.stage("import");
-    let base = provider.import(&disk, target, &mut |done, total| {
-        work.progress(done, total);
-        work.check()
-    })?;
+    let base = provider.import(&disk, target, &mut say)?;
     provider.remove_machine(&name, &folder)?;
     for file in [&disk, &seed] {
         if file.exists() {

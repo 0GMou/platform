@@ -21,7 +21,7 @@ use standard::certification::list;
 use super::disk::Format;
 use super::lab::{self, mark};
 use super::provider::{
-    Capacity, Channel, Found, Inventory, NewMachine, Outside, Power, Provider, Stream,
+    Capacity, Channel, Found, Installer, Inventory, NewMachine, Outside, Power, Provider, Stream,
 };
 use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
@@ -47,6 +47,8 @@ const RECORD: &str = "proxmox";
 /// Extension of the file with the number of a network, and of the one with that of a machine.
 const NETWORK: &str = "network";
 const NUMBER: &str = "number";
+/// How the name of a machine that is an image begins.
+const INSTALLED: &str = "installed-";
 const START: &str = "status/start";
 const STOP: &str = "status/stop";
 const TO_DISK: server::Fields = &[("todisk", "1")];
@@ -96,6 +98,82 @@ impl Machine {
         let detail = format!("{}: qm unlock {}", self.name, self.number);
         Error::new(Code::ProxmoxLock, detail)
     }
+}
+
+/// How the server is told what every machine has, and what makes this one different.
+struct Hardware<'a> {
+    name: &'a str,
+    is_windows: bool,
+    processors: u64,
+    memory_mib: u64,
+    memory_limit_mib: u64,
+}
+
+impl Hardware<'_> {
+    /// Windows only has drivers for what any computer could have.
+    fn fields(&self) -> Vec<(String, String)> {
+        let storage = name();
+        let (system, balloon) = match self.is_windows {
+            true => ("win11", 0),
+            false => ("l26", self.memory_mib),
+        };
+        let fields = [
+            ("name", self.name.to_string()),
+            ("pool", storage.into()),
+            ("ostype", system.into()),
+            ("machine", "q35".into()),
+            ("bios", "ovmf".into()),
+            ("cpu", "host".into()),
+            ("cores", self.processors.to_string()),
+            ("memory", self.memory_limit_mib.to_string()),
+            ("balloon", balloon.to_string()),
+            // The application decides the memory of each machine, and not the server.
+            ("shares", "0".into()),
+            ("scsihw", "virtio-scsi-pci".into()),
+            (
+                "efidisk0",
+                format!("{storage}:1,format=qcow2,efitype=4m,pre-enrolled-keys=0"),
+            ),
+            ("serial0", "socket".into()),
+            ("vmstatestorage", storage.into()),
+        ];
+        let fields = fields.into_iter();
+        fields
+            .map(|(name, value)| (name.to_string(), value))
+            .collect()
+    }
+}
+
+/// Where the disks of a machine are. The first one has its system.
+fn bus(is_windows: bool) -> &'static str {
+    match is_windows {
+        true => "sata",
+        false => "scsi",
+    }
+}
+
+/// The disk of the system of a machine, by the name that it has in its settings.
+fn system_disk(settings: &Value) -> Option<(&'static str, &str)> {
+    let mut disks = ["sata0", "scsi0"].into_iter();
+    disks.find_map(|disk| Some((disk, settings[disk].as_str()?)))
+}
+
+fn borrowed(fields: &[(String, String)]) -> Vec<(&str, &str)> {
+    let fields = fields.iter();
+    fields
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
+}
+
+/// The disc of the learner, while a system is installed.
+fn installer_disc(machine: &str) -> String {
+    format!("{machine}-disc.iso")
+}
+
+/// Name of the machine that keeps an installed system. The server only makes new machines from its disk,
+/// so it is never deleted nor turned on. It does not begin as those of the labs, which are not to be kept.
+fn installed_name(image: &str) -> String {
+    format!("{INSTALLED}{}-{}", name(), &image[..image.len().min(16)])
 }
 
 /// The text to paste in the server, to prepare it or to leave it as it was.
@@ -496,7 +574,7 @@ impl Proxmox {
     /// Makes the system disk as large as asked, if it was not.
     fn grow(server: &Server, machine: &Machine, disk_gib: u64) -> Result<()> {
         let settings = Self::settings(server, machine)?;
-        let disk = settings["scsi0"].as_str().unwrap_or_default();
+        let (name, disk) = system_disk(&settings).unwrap_or_default();
         let size = disk.split(',').find_map(|part| part.strip_prefix("size="));
         if size
             .and_then(size_mib)
@@ -505,8 +583,47 @@ impl Proxmox {
             return Ok(());
         }
         let size = format!("{disk_gib}G");
-        let fields = [("disk", "scsi0"), ("size", size.as_str())];
+        let fields = [("disk", name), ("size", size.as_str())];
         server.run("PUT", &machine.path("resize"), &fields)
+    }
+
+    /// The disk of an image, as a new machine asks for it.
+    fn base(server: &Server, record: &Path) -> Result<String> {
+        let kept = fs::read_to_string(record)?;
+        if !kept.starts_with(INSTALLED) {
+            return Ok(volume("import", &kept));
+        }
+        let missing = || Error::new(Code::MissingMachine, &kept);
+        let machine = Self::installed(server, &kept)?.ok_or_else(missing)?;
+        let settings = Self::settings(server, &machine)?;
+        let (_, disk) = system_disk(&settings).ok_or_else(missing)?;
+        Ok(disk.split(',').next().unwrap_or_default().to_string())
+    }
+
+    fn installed(server: &Server, name: &str) -> Result<Option<Machine>> {
+        let mut found = Self::machines(server, name)?.into_iter();
+        Ok(found.find(|machine| machine.name == name))
+    }
+
+    /// Makes an image of a machine in which a system has been installed.
+    fn keep_installed(server: &Server, record: &Path, image: &str) -> Result<String> {
+        let number: u64 = fs::read_to_string(record)?.parse().unwrap_or(0);
+        let mut found = Self::machines(server, &mark())?.into_iter();
+        let machine = found.find(|machine| machine.number == number);
+        let machine = machine.ok_or_else(|| Error::new(Code::MissingMachine, number))?;
+        let kept = installed_name(image);
+        // One that was left halfway.
+        if let Some(old) = Self::installed(server, &kept)? {
+            Self::destroy(server, &old)?;
+        }
+        Self::configure(server, &machine, &[("delete", "ide0,ide2")])?;
+        Self::configure(server, &machine, &[("name", &kept)])?;
+        Ok(kept)
+    }
+
+    fn destroy(server: &Server, machine: &Machine) -> Result<()> {
+        let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];
+        server.run("DELETE", &format!("qemu/{}", machine.number), &fields)
     }
 
     fn line(server: Arc<Server>, machine: &str, port: u32, wait: Duration) -> Result<Line> {
@@ -649,9 +766,16 @@ impl Provider for Proxmox {
     ) -> Result<PathBuf> {
         let server = self.server()?;
         let image = target.file_name().unwrap_or_default().to_string_lossy();
-        let file = format!("{image}.qcow2");
-        let size = fs::metadata(disk)?.len();
-        server.upload("import", &file, disk, |done| say(done, size))?;
+        // The disk of an installed system is already there.
+        let file = match disk.extension().is_some_and(|kind| kind == NUMBER) {
+            true => Self::keep_installed(&server, disk, &image)?,
+            false => {
+                let file = format!("{image}.qcow2");
+                let size = fs::metadata(disk)?.len();
+                server.upload("import", &file, disk, |done| say(done, size))?;
+                file
+            }
+        };
         // The image stays in the server. This only says which one it is.
         let target = target.with_extension(RECORD);
         fs::write(&target, file)?;
@@ -660,12 +784,20 @@ impl Provider for Proxmox {
 
     fn has(&self, base: &Path) -> Result<bool> {
         let file = fs::read_to_string(base)?;
-        Ok(self.server()?.files("import")?.contains(&file))
+        let server = self.server()?;
+        match file.starts_with(INSTALLED) {
+            true => Ok(Self::installed(&server, &file)?.is_some()),
+            false => Ok(server.files("import")?.contains(&file)),
+        }
     }
 
     fn forget(&self, base: &Path) -> Result<()> {
         let file = fs::read_to_string(base)?;
         let server = self.server()?;
+        if file.starts_with(INSTALLED) {
+            let machine = Self::installed(&server, &file)?;
+            return machine.map_or(Ok(()), |machine| Self::destroy(&server, &machine));
+        }
         match server.files("import")?.contains(&file) {
             true => server.remove_file("import", &file),
             false => Ok(()),
@@ -697,65 +829,57 @@ impl Provider for Proxmox {
         let disc = format!("{}.iso", new.name);
         server.upload("iso", &disc, new.seed, |_| Ok(()))?;
 
-        let base = fs::read_to_string(new.base)?;
         let storage = name();
-        let mut fields = vec![
-            ("name".to_string(), new.name.to_string()),
-            ("pool".into(), storage.into()),
-            ("ostype".into(), "l26".into()),
-            ("machine".into(), "q35".into()),
-            ("bios".into(), "ovmf".into()),
-            ("cpu".into(), "host".into()),
-            ("cores".into(), new.processors.to_string()),
-            ("memory".into(), new.memory_limit_mib.to_string()),
-            ("balloon".into(), new.memory_mib.to_string()),
-            // The application decides the memory of each machine, and not the server.
-            ("shares".into(), "0".into()),
-            ("scsihw".into(), "virtio-scsi-pci".into()),
+        let common = Hardware {
+            name: new.name,
+            is_windows: new.is_windows,
+            processors: new.processors,
+            memory_mib: new.memory_mib,
+            memory_limit_mib: new.memory_limit_mib,
+        };
+        let (bus, card_kind, agent) = match new.is_windows {
+            // It talks with the application by a serial port.
+            true => (bus(true), "e1000e", "enabled=1,type=isa"),
+            false => (bus(false), "virtio", "enabled=1"),
+        };
+        let mut fields = common.fields();
+        fields.extend([
             (
-                "efidisk0".into(),
-                format!("{storage}:1,format=qcow2,efitype=4m,pre-enrolled-keys=0"),
-            ),
-            (
-                "scsi0".into(),
+                format!("{bus}0"),
                 format!(
                     "{storage}:0,import-from={},format=qcow2,discard=on",
-                    volume("import", &base)
+                    Self::base(&server, new.base)?
                 ),
             ),
             (
                 "ide2".into(),
                 format!("{},media=cdrom", volume("iso", &disc)),
             ),
-            ("boot".into(), "order=scsi0".into()),
-            ("serial0".into(), "socket".into()),
-            ("agent".into(), "enabled=1".into()),
-            ("vmstatestorage".into(), storage.into()),
-        ];
+            ("boot".into(), format!("order={bus}0")),
+            ("agent".into(), agent.into()),
+        ]);
         for (index, size) in new.extra_disks_gib.iter().enumerate() {
             let disk = format!("{storage}:{size},format=qcow2,discard=on");
-            fields.push((format!("scsi{}", index + 1), disk));
+            fields.push((format!("{bus}{}", index + 1), disk));
         }
         let mut cards = Vec::new();
         for card in &new.cards {
             let file = new.folder.join(format!("{}.{NETWORK}", card.network));
             let number = fs::read_to_string(file)?;
             let address = hardware(card.hardware);
-            cards.push(format!("virtio={address},bridge={INSIDE},tag={number}"));
+            cards.push(format!(
+                "{card_kind}={address},bridge={INSIDE},tag={number}"
+            ));
         }
         cards.extend(new.internet.map(|address| {
             let address = hardware(address);
-            format!("virtio={address},bridge={OUTSIDE},link_down=1")
+            format!("{card_kind}={address},bridge={OUTSIDE},link_down=1")
         }));
         for (index, card) in cards.into_iter().enumerate() {
             fields.push((format!("net{index}"), card));
         }
         let record = new.folder.join(format!("{}.{NUMBER}", new.name));
-        let fields: Vec<_> = fields
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let number = self.make(&server, &record, &fields)?;
+        let number = self.make(&server, &record, &borrowed(&fields))?;
         let machine = Self::find(&server, new.name)?;
         Self::grow(&server, &machine, new.disk_gib)?;
         Ok(number.to_string())
@@ -908,13 +1032,13 @@ impl Provider for Proxmox {
             } else if matches!(found.power, Power::On | Power::Moving) {
                 let _ = server.run("POST", &found.path(STOP), &[]);
             }
-            let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];
-            server.run("DELETE", &format!("qemu/{}", found.number), &fields)?;
+            Self::destroy(&server, &found)?;
         }
-        match server.files("iso")?.contains(&disc) {
-            true => server.remove_file("iso", &disc),
-            false => Ok(()),
-        }
+        let kept = server.files("iso")?;
+        let discs = [disc, installer_disc(machine)].into_iter();
+        discs
+            .filter(|disc| kept.contains(disc))
+            .try_for_each(|disc| server.remove_file("iso", &disc))
     }
 
     fn remove_network(&self, _: &str) -> Result<()> {
@@ -941,6 +1065,65 @@ impl Provider for Proxmox {
 
     fn proxy(&self, machine: &str, port: u32) -> String {
         super::enter_command(&self.program, &self.root, NAME, machine, port)
+    }
+
+    fn create_installer(
+        &self,
+        new: &Installer,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
+        let server = self.server()?;
+        let (disc, answers) = (installer_disc(new.name), format!("{}.iso", new.name));
+        let size = fs::metadata(new.disc)?.len();
+        server.upload("iso", &disc, new.disc, |done| say(done, size))?;
+        server.upload("iso", &answers, new.seed, |_| Ok(()))?;
+
+        let common = Hardware {
+            name: new.name,
+            is_windows: new.is_windows,
+            processors: new.processors,
+            memory_mib: new.memory_mib,
+            memory_limit_mib: new.memory_mib,
+        };
+        let disk = format!("{}0", bus(new.is_windows));
+        let mut fields = common.fields();
+        // While its disk is empty, it starts from the disc.
+        fields.push(("boot".into(), format!("order={disk};ide0")));
+        let content = format!("{}:{},format=qcow2,discard=on", name(), new.disk_gib);
+        fields.push((disk, content));
+        for (place, disc) in [("ide0", disc), ("ide2", answers)] {
+            let content = format!("{},media=cdrom", volume("iso", &disc));
+            fields.push((place.into(), content));
+        }
+        // Whoever imports it knows by this which machine has the disk.
+        let record = new.folder.join(format!("{}.{NUMBER}", new.name));
+        self.make(&server, &record, &borrowed(&fields))?;
+        Ok(record)
+    }
+
+    fn runs_windows(&self) -> bool {
+        true
+    }
+
+    fn resizes_windows(&self) -> bool {
+        false
+    }
+
+    fn press_key(&self, machine: &str) -> Result<()> {
+        let server = self.server()?;
+        let machine = Self::find(&server, machine)?;
+        server.run("PUT", &machine.path("sendkey"), &[("key", "spc")])
+    }
+
+    fn has_screens(&self) -> bool {
+        true
+    }
+
+    /// In its own page, because the key of the application cannot be given to another program.
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        let server = self.server()?;
+        let found = Self::find(&server, machine)?;
+        crate::system::open(&server.screen(found.number, machine)).map_err(Error::from)
     }
 
     fn has_console(&self) -> bool {
@@ -1032,6 +1215,38 @@ mod tests {
         assert_eq!(size_mib("1T"), Some(1024 * 1024));
         assert_eq!(size_mib(""), None);
         assert_eq!(size_mib("ñ"), None);
+    }
+
+    #[test]
+    fn windows_only_has_what_it_knows() {
+        let machine = |is_windows| Hardware {
+            name: "one",
+            is_windows,
+            processors: 2,
+            memory_mib: 1024,
+            memory_limit_mib: 2048,
+        };
+        let has = |machine: Hardware, name: &str, value: &str| {
+            machine
+                .fields()
+                .contains(&(name.to_string(), value.to_string()))
+        };
+        // Its memory does not change while it is on.
+        assert!(has(machine(true), "balloon", "0") && has(machine(false), "balloon", "1024"));
+        assert!(has(machine(true), "ostype", "win11") && has(machine(false), "ostype", "l26"));
+        for (settings, wanted) in [
+            (
+                json!({ "sata0": "labs:9/disk" }),
+                Some(("sata0", "labs:9/disk")),
+            ),
+            (
+                json!({ "scsi0": "labs:9/disk" }),
+                Some(("scsi0", "labs:9/disk")),
+            ),
+            (json!({ "ide2": "none" }), None),
+        ] {
+            assert_eq!(system_disk(&settings), wanted);
+        }
     }
 
     #[test]

@@ -187,8 +187,14 @@ pub trait Provider: Send + Sync {
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
-    /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk.
-    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+    /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk,
+    /// or what `import` understands as it. `say` receives how much of the disc has been sent, where the
+    /// machine is in another computer, and stops it if it fails.
+    fn create_installer(
+        &self,
+        machine: &Installer,
+        _say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         Err(Error::new(Code::NotSupported, machine.name))
     }
     /// Whether its machines can have Windows.

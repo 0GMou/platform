@@ -12,6 +12,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
 using System.IO;
+using System.IO.Ports;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -38,6 +39,7 @@ class Agent : ServiceBase
     static Access access;
     // How the application gets here where there is no internal channel: by a card that only leads to it.
     static Facts way;
+    static Lease lease;
 
     static void Main()
     {
@@ -54,8 +56,10 @@ class Agent : ServiceBase
             way = (Facts)found;
             Begin(KeepOpen);
         }
+        lease = new Lease(settings["lease"] == null ? 0 : Number(settings, "lease"));
         access = new Access(Number(settings, "access-port"), Folder);
         Listen(Number(settings, "agent-port"), Attend);
+        if (settings["line"] != null) Begin(() => Line.Carry(Text(settings, "line")));
     }
 
     protected override void OnStop()
@@ -133,6 +137,11 @@ class Agent : ServiceBase
 
     static void Listen(int port, Action<Socket> attend)
     {
+        if (settings["line"] != null)
+        {
+            Line.Programs[port] = attend;
+            return;
+        }
         var from = way == null ? null : IPAddress.Parse(Text(way, "from"));
         var listener = way == null
             ? new Socket((AddressFamily)34, SocketType.Stream, (ProtocolType)1)
@@ -155,6 +164,280 @@ class Agent : ServiceBase
                 });
             }
         });
+    }
+
+    // Takes to a program of the machine what the application says through Proxmox, which can only talk with
+    // what it believes to be the agent of QEMU. It does the same as line.py in the others, by a serial port,
+    // because that is what Windows has a driver for.
+    static class Line
+    {
+        // What is given at once. The port is slow, and Proxmox does not wait for long.
+        const int Chunk = 32 * 1024;
+        // A conversation that nobody listens to anymore. Whoever has one open asks much more often.
+        static readonly TimeSpan Silence = TimeSpan.FromSeconds(60);
+        public static readonly Dictionary<int, Action<Socket>> Programs = new Dictionary<int, Action<Socket>>();
+        static readonly Dictionary<int, Conversation> lines = new Dictionary<int, Conversation>();
+
+        // Its answer waits until it is asked for.
+        class Conversation
+        {
+            public readonly Socket Program;
+            public readonly Stopwatch Heard = Stopwatch.StartNew();
+            readonly MemoryStream waiting = new MemoryStream();
+            bool isOver;
+
+            public Conversation(int port)
+            {
+                Program = Join(Programs[port]);
+                Begin(Hear);
+            }
+
+            void Hear()
+            {
+                var content = new byte[65536];
+                while (true)
+                {
+                    int size;
+                    try { size = Program.Receive(content); }
+                    catch (SocketException) { size = 0; }
+                    catch (ObjectDisposedException) { size = 0; }
+                    lock (waiting)
+                    {
+                        waiting.Write(content, 0, size);
+                        isOver = size == 0;
+                        if (isOver) return;
+                        // Without this, a program that says a lot would fill the memory.
+                        while (waiting.Length >= 4 * content.Length) Monitor.Wait(waiting);
+                    }
+                }
+            }
+
+            public byte[] Read(out bool hasEnded)
+            {
+                lock (waiting)
+                {
+                    Heard.Restart();
+                    var all = waiting.ToArray();
+                    var content = all.Take(Chunk).ToArray();
+                    waiting.SetLength(0);
+                    waiting.Write(all, content.Length, all.Length - content.Length);
+                    Monitor.PulseAll(waiting);
+                    hasEnded = isOver && waiting.Length == 0;
+                    return content;
+                }
+            }
+
+            public void Close()
+            {
+                Program.Close();
+                lock (waiting)
+                {
+                    waiting.SetLength(0);
+                    Monitor.PulseAll(waiting);
+                }
+            }
+        }
+
+        // The two ends of a connection inside this program. Nobody else can take the other one.
+        static Socket Join(Action<Socket> attend)
+        {
+            var near = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            using (var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                listener.Listen(16);
+                near.Connect(listener.LocalEndPoint);
+                var far = listener.Accept();
+                while (!far.RemoteEndPoint.Equals(near.LocalEndPoint))
+                {
+                    far.Close();
+                    far = listener.Accept();
+                }
+                Begin(() => { using (far) attend(far); });
+            }
+            return near;
+        }
+
+        public static void Carry(string name)
+        {
+            while (true)
+            {
+                try
+                {
+                    using (var port = new SerialPort(name, 115200) { ReadBufferSize = 1024 * 1024, ReadTimeout = 1000 })
+                    {
+                        port.Open();
+                        Attend(port);
+                    }
+                }
+                catch (Exception error) { Complain(error); }
+                Thread.Sleep(5000);
+            }
+        }
+
+        static void Attend(SerialPort port)
+        {
+            var content = new byte[65536];
+            var message = new List<byte>();
+            while (true)
+            {
+                var size = 0;
+                try { size = port.Read(content, 0, content.Length); }
+                catch (System.TimeoutException) { }
+                foreach (var pair in lines.Where(pair => pair.Value.Heard.Elapsed > Silence).ToArray()) End(pair.Key);
+                for (var index = 0; index < size; index++)
+                {
+                    // This byte begins a conversation, whatever was left of the previous one.
+                    if (content[index] == 0xff) message.Clear();
+                    else if (content[index] != '\n') message.Add(content[index]);
+                    else
+                    {
+                        var order = Utf8.GetString(message.ToArray()).Trim();
+                        message.Clear();
+                        var said = order == "" ? null : Answer(order);
+                        if (said == null) continue;
+                        var start = order.Contains("guest-sync-delimited") ? new byte[] { 0xff } : new byte[0];
+                        said = start.Concat(said).ToArray();
+                        port.Write(said, 0, said.Length);
+                    }
+                }
+            }
+        }
+
+        static byte[] Answer(string message)
+        {
+            object said;
+            try
+            {
+                var order = Json().Deserialize<Facts>(message);
+                var name = Text(order, "execute");
+                var request = order.ContainsKey("arguments") ? (Facts)order["arguments"] : new Facts();
+                if (name == "guest-shutdown")
+                {
+                    Power(Text(request, "mode") == "reboot" ? "restart" : "off");
+                    return null;
+                }
+                said = new Facts { { "return", Do(name, request) } };
+            }
+            catch (Exception error)
+            {
+                said = new Facts { { "error", new Facts { { "class", "GenericError" }, { "desc", error.GetType().Name + ": " + error.Message } } } };
+            }
+            return Utf8.GetBytes(Json().Serialize(said) + "\n");
+        }
+
+        static object Do(string name, Facts request)
+        {
+            switch (name)
+            {
+                case "guest-ping": return new Facts();
+                case "guest-sync":
+                case "guest-sync-delimited": return request["id"];
+                case "guest-info":
+                    var known = new[] { "guest-ping", "guest-sync", "guest-sync-delimited", "guest-info", "guest-fsfreeze-status", "guest-exec", "guest-exec-status", "guest-shutdown" };
+                    return new Facts { { "version", "0" }, { "supported_commands", known.Select(one => new Facts {
+                        { "name", one }, { "enabled", true }, { "success-response", true } }).ToArray() } };
+                case "guest-fsfreeze-status": return "thawed";
+                case "guest-exec": return Execute(request);
+                case "guest-exec-status": return State(Number(request, "pid"));
+                default: throw new NotSupportedException(name);
+            }
+        }
+
+        static Facts Execute(Facts request)
+        {
+            object more;
+            var parts = request.TryGetValue("arg", out more) ? ((IEnumerable)more).Cast<object>().Select(part => part.ToString()).ToArray() : new string[0];
+            var number = int.Parse(parts[0]);
+            var action = Text(request, "path");
+            if (action == "open") lines[number] = new Conversation(int.Parse(parts[1]));
+            else if (action == "close") End(number);
+            else
+            {
+                var line = lines[number];
+                line.Heard.Restart();
+                if (action == "end") line.Program.Shutdown(SocketShutdown.Send);
+                else if (action == "write") line.Program.Send(Convert.FromBase64String(Utf8.GetString(Convert.FromBase64String(Text(request, "input-data")))));
+                else throw new NotSupportedException(action);
+            }
+            return new Facts { { "pid", number } };
+        }
+
+        static Facts State(int number)
+        {
+            bool isOver;
+            var content = lines[number].Read(out isOver);
+            // Proxmox takes out one of the two, and what is left has to be text.
+            var said = Convert.ToBase64String(Utf8.GetBytes(Convert.ToBase64String(content)));
+            var facts = new Facts { { "exited", isOver }, { "out-data", said } };
+            if (isOver)
+            {
+                facts["exitcode"] = 0;
+                End(number);
+            }
+            return facts;
+        }
+
+        static void End(int number)
+        {
+            lines[number].Close();
+            lines.Remove(number);
+        }
+    }
+
+    // Turns the machine off when nobody uses it: the computer of the learner could have been turned off
+    // without time to do it.
+    class Lease
+    {
+        readonly TimeSpan limit;
+        // It does not count the time in which the machine is stopped or saved.
+        readonly Stopwatch unused = Stopwatch.StartNew();
+        int busy;
+        bool isHeld;
+
+        public Lease(int seconds)
+        {
+            limit = TimeSpan.FromSeconds(seconds);
+            if (seconds > 0) Begin(Watch);
+        }
+
+        public void Enter()
+        {
+            lock (unused)
+            {
+                busy++;
+                isHeld = false;
+            }
+        }
+
+        public void Leave()
+        {
+            lock (unused)
+            {
+                busy--;
+                unused.Restart();
+            }
+        }
+
+        // The learner wants it on whatever happens. It lasts until the application uses it again.
+        public void Hold()
+        {
+            lock (unused) isHeld = true;
+        }
+
+        void Watch()
+        {
+            while (true)
+            {
+                Thread.Sleep(10000);
+                lock (unused)
+                {
+                    if (busy > 0 || isHeld || unused.Elapsed < limit) continue;
+                    unused.Restart();
+                }
+                Power("off");
+            }
+        }
     }
 
     // The firewall lets the application in. What the learner does with its rules can take this one away.
@@ -206,7 +489,9 @@ class Agent : ServiceBase
                 var content = new byte[request.ContainsKey("size") ? Number(request, "size") : 0];
                 for (int done = 0, read; done < content.Length; done += read)
                     if ((read = stream.Read(content, done, content.Length - done)) == 0) return;
-                answer = Do(request, content);
+                lease.Enter();
+                try { answer = Do(request, content); }
+                finally { lease.Leave(); }
             }
             catch (Exception error)
             {
@@ -239,6 +524,7 @@ class Agent : ServiceBase
             case "clock": SetClock(Convert.ToInt64(request["now"])); return new Facts();
             case "memory": return new Facts { { "available-mib", AvailableMemory() } };
             case "sync": Sync(); return new Facts();
+            case "hold": lease.Hold(); return new Facts();
             default: throw new ArgumentException(Text(request, "do"));
         }
     }

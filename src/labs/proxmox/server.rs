@@ -183,6 +183,20 @@ impl Server {
         answer(path, sent)
     }
 
+    /// The page of the server with the screen of a machine. Whoever has not entered in it before has to.
+    pub fn screen(&self, number: u64, machine: &str) -> String {
+        let number = number.to_string();
+        let fields = form(&[
+            ("console", "kvm"),
+            ("novnc", "1"),
+            ("vmid", &number),
+            ("vmname", machine),
+            ("node", &self.node),
+            ("resize", "scale"),
+        ]);
+        format!("{}/?{fields}", self.address.url)
+    }
+
     /// Asks for a conversation of its own. What the server answers has not been read yet.
     pub fn converse(&self, path: &str, fields: Fields, headers: &str) -> Result<Connection> {
         let failed = |error: std::io::Error| Error::new(Code::Unreachable, error);

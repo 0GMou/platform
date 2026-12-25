@@ -200,7 +200,11 @@ impl Provider for HyperV {
         )
     }
 
-    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+    fn create_installer(
+        &self,
+        machine: &Installer,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         self.read(
             "create-installer",
             json!({

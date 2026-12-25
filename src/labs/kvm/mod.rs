@@ -709,7 +709,11 @@ impl Provider for Kvm {
         Ok(machine.number.to_string())
     }
 
-    fn create_installer(&self, new: &Installer) -> Result<PathBuf> {
+    fn create_installer(
+        &self,
+        new: &Installer,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
         let machine = Machine {
             name: new.name.to_string(),

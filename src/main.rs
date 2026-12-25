@@ -453,23 +453,9 @@ fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> 
     guard
 }
 
-/// Opens an address or a file with the program that the system has for it.
+/// Without a program that opens it, it is at least said.
 fn open(target: &str) {
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("rundll32");
-        command.arg("url.dll,FileProtocolHandler");
-        command
-    } else if cfg!(target_os = "macos") {
-        Command::new("open")
-    } else {
-        Command::new("xdg-open")
-    };
-    let command = command
-        .arg(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if command.spawn().is_err() {
+    if platform::system::open(target).is_err() {
         println!("{target}");
     }
 }

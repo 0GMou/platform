@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
 use super::lab::{Lab, Machine};
-use super::provider::{Provider, Way};
+use super::provider::{Channel, Provider, Way};
 use super::seed::{Files, Keys, declared, name};
 use super::{ACCESS_PORT, AGENT_PORT, Work};
 use crate::catalog::source;
@@ -42,6 +42,9 @@ const LANGUAGE: &str = "en-US";
 const SERVER: &str = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.0.0.0p2-Preview/OpenSSH-Win64.zip";
 const SERVER_CHECKSUM: &str = "23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5";
 const SERVER_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// The port of the agent of QEMU in a machine of a server. The first one is that of its console.
+const LINE: &str = "COM2";
 
 /// Whether the application knows how to prepare the machines of an image.
 pub fn can_prepare(image: &Value) -> bool {
@@ -153,6 +156,8 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         "agent-port": AGENT_PORT,
         "access-port": ACCESS_PORT,
         "way": way.map(|way| json!({ "from": way.from, "shift": way.shift })),
+        "line": (provider.channel() == Channel::Line).then_some(LINE),
+        "lease": provider.lease().map(|lease| lease.as_secs()),
     });
     let mut files = vec![
         // Which one it looks for depends on the version.
@@ -211,17 +216,24 @@ pub fn settings(lab: &Lab, machine: &Machine, provider: &dyn Provider) -> Value 
     let cards = machine.cards.iter().map(
         |card| json!({ "name": card.network, "hardware": card.hardware, "address": card.address }),
     );
-    // These receive their address.
-    let way = provider.way().map(|way| ("application", way.hardware));
-    let internet = machine.internet.as_deref();
-    let others = internet.map(|hardware| ("internet", hardware)).into_iter();
-    let others = others.chain(way);
-    let others =
-        others.map(|(name, hardware)| json!({ "name": name, "hardware": hardware, "address": "" }));
+    let internet = machine.internet.as_deref().map(|hardware| {
+        let mut card = json!({ "name": "internet", "hardware": hardware, "address": "" });
+        if let Some(outside) = provider.outside(hardware) {
+            let written = |address: [u8; 4]| address.map(|part| part.to_string()).join(".");
+            card["address"] = json!(format!("{}/{}", written(outside.address), outside.size));
+            card["router"] = json!(written(outside.router));
+            card["names"] = json!(outside.names.map(written));
+        }
+        card
+    });
+    // It receives its address.
+    let way = provider.way();
+    let way =
+        way.map(|way| json!({ "name": "application", "hardware": way.hardware, "address": "" }));
     json!({
         "learner": machine.learner,
         "admin": declared(lab, machine)["learner-admin"] != false,
-        "cards": cards.chain(others).collect::<Vec<_>>(),
+        "cards": cards.chain(internet).chain(way).collect::<Vec<_>>(),
     })
 }
 

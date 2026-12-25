@@ -384,7 +384,11 @@ impl Provider for Fake {
         Ok(id)
     }
 
-    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+    fn create_installer(
+        &self,
+        machine: &Installer,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         assert!(machine.disc.is_file());
         let answers = fs::read(machine.seed).unwrap();
         let mut state = self.state();

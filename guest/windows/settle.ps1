@@ -28,7 +28,9 @@ foreach ($card in $settings.cards) {
     if ($found.Name -ne $card.name) { $found | Rename-NetAdapter -NewName $card.name }
     if ($card.address) {
         $address, $size = $card.address.Split('/')
-        $found | New-NetIPAddress -IPAddress $address -PrefixLength $size | Out-Null
+        $way = if ($card.router) { @{ DefaultGateway = $card.router } } else { @{} }
+        New-NetIPAddress -InterfaceIndex $found.ifIndex -IPAddress $address -PrefixLength $size @way | Out-Null
+        if ($card.names) { Set-DnsClientServerAddress -InterfaceIndex $found.ifIndex -ServerAddresses $card.names }
     }
 }
 

@@ -83,9 +83,9 @@ In the cloud, a machine that is saved keeps its files but not what was running, 
 
 **AWS and Oracle Cloud, not tested in a real account yet:** what is asked to AWS and Oracle Cloud has only been tested against something that behaves like them, with real virtual machines behind it. Until it is, look in the console of each one that nothing is left.
 
-**Windows.** The exercises with Windows ask for the ISO that the certification says, which is chosen in “Images”, and they work in Hyper-V and KVM. The first time, the application installs it by itself in a few minutes.
+**Windows.** The exercises with Windows ask for the ISO that the certification says, which is chosen in “Images”, and they work in Hyper-V, KVM and Proxmox VE. The first time, the application installs it by itself in a few minutes.
 
-- **Entering:** by the desktop or by a terminal. In KVM, the desktop needs the viewer of TigerVNC (`vncviewer`).
+- **Entering:** by the desktop or by a terminal. In KVM, the desktop needs the viewer of TigerVNC (`vncviewer`). In Proxmox VE it opens in the page of the server, where you have to have entered before.
 - **Evaluation:** the lab says until when it works. That of Windows 11 has to be activated through the internet from the first day, or it turns itself off every hour. The application does not activate anything.
 - **KVM:** the application talks with Windows by a network card of its own, `application`. If you take it out or close the firewall completely, it stops answering.
 
