@@ -15,7 +15,7 @@ use standard::certification::{list, strings};
 use super::disk::Format;
 use super::lab::Lab;
 use super::provider::Provider;
-use super::{Work, computer, disk, own, proxmox, unattended};
+use super::{Work, computer, disk, own, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, remove_folder, unique};
@@ -44,7 +44,8 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
 
 /// Whether the application knows how to prepare the machines of an image.
 pub fn can_prepare(image: &Value) -> bool {
-    image["os"] == "linux" && image["initialization"] == "cloud-init"
+    windows::can_prepare(image)
+        || (image["os"] == "linux" && image["initialization"] == "cloud-init")
 }
 
 /// Whether the learner has to give the disk of an image for an environment.

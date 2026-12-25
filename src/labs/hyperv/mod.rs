@@ -192,6 +192,7 @@ impl Provider for HyperV {
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
+                "windows": machine.is_windows,
             }),
         )
     }
@@ -207,8 +208,30 @@ impl Provider for HyperV {
                 "memory_mib": machine.memory_mib,
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
+                "windows": machine.is_windows,
             }),
         )
+    }
+
+    fn runs_windows(&self) -> bool {
+        true
+    }
+
+    fn press_key(&self, machine: &str) -> Result<()> {
+        self.tell("press-key", json!({ "name": machine }))
+    }
+
+    fn has_screens(&self) -> bool {
+        true
+    }
+
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        // It is the window that Windows has for this, and it goes on when the application is closed.
+        Command::new(system_program("vmconnect.exe"))
+            .args(["localhost", machine])
+            .spawn()
+            .map(drop)
+            .map_err(|error| Error::new(Code::Hypervisor, error))
     }
 
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {

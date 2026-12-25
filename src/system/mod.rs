@@ -31,6 +31,27 @@ pub trait Desktop: Send + Sync {
     fn cut_internet(&self) -> Result<Box<dyn Cut>>;
 }
 
+/// The keyboard of the learner, as the answers of a Windows installer write it: language and layout.
+#[cfg(windows)]
+pub fn keyboard() -> Option<String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, GetKeyboardLayoutNameW,
+    };
+    let mut layout = [0; 9];
+    // SAFETY: the buffer has the length that the function asks for.
+    let (is_known, language) = unsafe {
+        let is_known = GetKeyboardLayoutNameW(layout.as_mut_ptr()) != 0;
+        (is_known, GetKeyboardLayout(0) as usize & 0xffff)
+    };
+    let layout = String::from_utf16_lossy(&layout[..layout.len() - 1]);
+    is_known.then(|| format!("{language:04x}:{layout}"))
+}
+
+#[cfg(not(windows))]
+pub fn keyboard() -> Option<String> {
+    None
+}
+
 /// The computer in which the application runs.
 pub struct Own;
 

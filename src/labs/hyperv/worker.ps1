@@ -60,7 +60,9 @@ function New-Machine($disk) {
         CheckpointType = 'Standard'; AutomaticStartAction = 'Nothing'; AutomaticStopAction = 'Save'
     }
     Set-VM -VM $machine @options
-    Set-VMFirmware -VM $machine -SecureBootTemplate MicrosoftUEFICertificateAuthority
+    # Each system has its own signature.
+    $signer = if ($order.windows) { 'MicrosoftWindows' } else { 'MicrosoftUEFICertificateAuthority' }
+    Set-VMFirmware -VM $machine -SecureBootTemplate $signer
     $machine
 }
 
@@ -124,6 +126,11 @@ $orders = @{
         Add-VMDvdDrive -VM $machine -Path $order.seed
         Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
         $disk
+    }
+    'press-key' = {
+        $id = (Find-Machine $order.name).Id
+        $keyboard = Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_Keyboard -Filter ('SystemName=''' + $id + '''')
+        Invoke-CimMethod -InputObject $keyboard -MethodName TypeKey -Arguments @{ keyCode = [uint32]32 } | Out-Null
     }
     list = { Read-Steadily {
         $machines = @(Get-VM | Where-Object { $_.Name.StartsWith($order.prefix, 'Ordinal') } | ForEach-Object {

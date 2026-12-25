@@ -86,6 +86,12 @@ impl Inside {
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
             }
             "script" => json!({ "code": 0, "output": "", "errors": "" }),
+            // Only the machines with Windows are asked for this one.
+            "access" => {
+                self.is_closed = request["state"] != "open";
+                json!({})
+            }
+            "clock" | "sync" => json!({}),
             "write" => json!({}),
             "record" => {
                 self.record = (request["on"] == true).then(Vec::new);
@@ -190,6 +196,9 @@ pub struct State {
     pub said: Option<String>,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
+    /// Machines in which a key was pressed, and those whose screen was opened.
+    pub keys: BTreeSet<String>,
+    pub screens: Vec<String>,
 }
 
 impl State {
@@ -333,6 +342,24 @@ impl Provider for Fake {
         let disk = machine.folder.join("installed");
         fs::write(&disk, "installed").unwrap();
         Ok(disk)
+    }
+
+    fn runs_windows(&self) -> bool {
+        !self.state().is_container
+    }
+
+    fn press_key(&self, machine: &str) -> Result<()> {
+        self.state().keys.insert(machine.into());
+        Ok(())
+    }
+
+    fn has_screens(&self) -> bool {
+        !self.state().is_container
+    }
+
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        self.state().screens.push(machine.into());
+        Ok(())
     }
 
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
@@ -525,6 +552,16 @@ impl Read for Line {
                 if command.contains("MemAvailable") {
                     let unused = made.memory_mib.saturating_sub(used);
                     return json!({ "code": 0, "output": unused.to_string() });
+                }
+                if request["do"] == "memory" {
+                    return json!({ "available-mib": made.memory_mib.saturating_sub(used) });
+                }
+                if request["do"] == "power" {
+                    match request["how"] == "restart" {
+                        true => made.starts += 1,
+                        false => made.power = Power::Off,
+                    }
+                    return json!({});
                 }
                 if command.contains("reboot") {
                     if made.breaks {

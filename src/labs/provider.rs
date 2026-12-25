@@ -184,6 +184,22 @@ pub trait Provider: Send + Sync {
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
         Err(Error::new(Code::NotSupported, machine))
     }
+    /// Whether its machines can have Windows.
+    fn runs_windows(&self) -> bool {
+        false
+    }
+    /// Presses a key of a machine, as the disc of Windows asks to start from it.
+    fn press_key(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Whether it can show the screen of a machine.
+    fn has_screens(&self) -> bool {
+        false
+    }
+    /// Opens a window with the screen of a machine, in the desktop of the learner.
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// Everything whose name starts like this.
     fn list(&self, prefix: &str) -> Result<Inventory>;
 
@@ -332,6 +348,7 @@ pub struct NewMachine<'a> {
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,
     pub nested: bool,
+    pub is_windows: bool,
 }
 
 /// A machine that only exists while a system is installed. It has no card, so what the certification
@@ -346,6 +363,7 @@ pub struct Installer<'a> {
     pub memory_mib: u64,
     pub processors: u64,
     pub disk_gib: u64,
+    pub is_windows: bool,
 }
 
 pub struct NewCard<'a> {

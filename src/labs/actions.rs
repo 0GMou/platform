@@ -14,7 +14,7 @@ use super::guest::Guest;
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, images, seed, support};
+use super::{Work, images, seed, support, windows};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -484,6 +484,18 @@ impl App {
     }
 
     // The machines.
+
+    /// Opens the screen of a machine in the desktop of the learner.
+    pub fn show_screen(&self, id: &str, machine: &str) -> Result<()> {
+        let lab = self.lab(id)?;
+        let machine = lab.machine(&json!(machine))?;
+        let provider = self.provider_of(&lab)?;
+        let is_over = lab.exam.is_some() && lab.current.is_none();
+        if is_over || !windows::has_screen(&lab, machine, provider) {
+            return Err(Error::new(Code::NotFound, &machine.id));
+        }
+        provider.show_screen(&machine.name)
+    }
 
     pub fn change_power(self: &Arc<Self>, id: &str, wanted: &str) -> Result<()> {
         let lab = self.lab(id)?;
@@ -997,6 +1009,8 @@ impl App {
                 "addresses": machine.cards.iter().map(|card| (card.network.clone(), json!(card.host()))).collect::<serde_json::Map<_, _>>(),
                 "internet": machine.internet.is_some(),
                 "access": if hidden { Value::Null } else { json!(command) },
+                "password": if hidden { &None } else { &machine.password },
+                "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
             })
         });
         let mut networks = lab.content["lab"]["networks"].clone();
@@ -1016,6 +1030,7 @@ impl App {
             ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
             ("version", json!(lab.version)),
             ("created", json!(lab.created)),
+            ("expires", json!(expiry(lab))),
             ("complete", json!(lab.complete)),
             ("machines", machines.collect()),
             ("networks", json!(networks)),
@@ -1238,4 +1253,12 @@ fn explain(reason: checks::Reason, check: &Value) -> Value {
     reason["kind"] = check["kind"].clone();
     reason["subject"] = json!(subject.next());
     reason
+}
+
+/// When the first system that has an end stops working.
+fn expiry(lab: &Lab) -> Option<i64> {
+    const DAY: i64 = 24 * 60 * 60;
+    let images = lab.content["images"].as_object()?.values();
+    let days = images.filter_map(|image| image["license"]["expires-days"].as_i64());
+    Some(lab.created + days.min()? * DAY)
 }

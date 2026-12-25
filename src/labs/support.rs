@@ -5,7 +5,7 @@ use standard::certification::list;
 
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
-use super::{images, lab};
+use super::{images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
@@ -65,8 +65,10 @@ pub fn problems_in(
         "cloud",
         lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
     );
-    let prepares =
-        |image: &Value| images::can_prepare(image) || (is_container && image["os"] == "linux");
+    let prepares = |image: &Value| match windows::is_system(image) {
+        true => windows::can_prepare(image) && provider.runs_windows(),
+        false => images::can_prepare(image) || (is_container && image["os"] == "linux"),
+    };
     let lacks_own = |image: &Value| {
         images::source_for(image, provider).is_none()
             && images::is_for_learner(image, provider.name())

@@ -29,6 +29,7 @@ mod room;
 mod seed;
 pub mod support;
 mod unattended;
+pub mod windows;
 
 use std::path::Path;
 use std::sync::Arc;

@@ -43,6 +43,7 @@ function about(lab) {
       lab.machines.length > 0 && [t("lab.memory"), bytes(memoryOf(lab))],
       [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],
+      lab.expires && [t("labs.expires"), date(lab.expires)],
       lab.current && [t("next.exercise"), lab.current.title],
     ]),
     costs(lab),

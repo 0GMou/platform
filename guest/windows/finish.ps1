@@ -1,0 +1,30 @@
+# Leaves the system that has just been installed ready to be copied, and says through the serial port how
+# it goes.
+$ErrorActionPreference = 'Stop'
+$port = New-Object IO.Ports.SerialPort 'COM1'
+$port.Open()
+function Say($text) { $port.WriteLine($text) }
+try {
+    # Its disk would be encrypted by itself, and then no copy could start.
+    New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' -Force | Out-Null
+    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' PreventDeviceEncryption 1
+    powercfg.exe /hibernate off
+    # Kept only for this: the disc is not there while the system is sealed.
+    $answers = "$env:windir\Temp\generalize.xml"
+    Copy-Item "$PSScriptRoot\generalize.xml" $answers
+    Get-Process sysprep -ErrorAction SilentlyContinue | Stop-Process -Force
+    Say 'Sealing the system'
+    $sysprep = "$env:windir\System32\Sysprep"
+    Start-Process "$sysprep\sysprep.exe" "/generalize /oobe /quit /quiet /unattend:$answers" -Wait
+    $state = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
+    if ($state -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') {
+        Get-Content "$sysprep\Panther\setuperr.log" -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Say $_ }
+        throw "It has not been sealed: $state"
+    }
+    Say 'installation: done'
+} catch {
+    Say $_.Exception.Message
+    Say 'installation: failed'
+}
+$port.Close()
+shutdown.exe /s /t 0

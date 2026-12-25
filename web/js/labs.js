@@ -185,17 +185,34 @@ export function toUse(lab, ...more) {
   if (!lab.machines.length) return null;
   const canEnter = lab.machines.some(({ access }) => access);
   const enter = (machine) => {
-    const { id, access, power } = machine;
-    if (access) return tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled: !isOn(machine) });
+    const { id, access, power, screen } = machine;
+    const disabled = !isOn(machine);
+    const terminal = access && tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled });
+    if (screen) return [tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal];
+    if (access) return terminal;
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
   };
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
     canEnter && h("p", { class: "note thin small soft" }, t("labs.copy.help")),
     machines(lab, enter),
+    passwords(lab),
     controls(lab, ...more),
   );
 }
+
+// Those of its machines, which are almost always the same one.
+function passwords({ machines }) {
+  const all = [...new Map(machines.filter(({ password }) => password).map((machine) => [machine.user + machine.password, machine])).values()];
+  return all.length > 0 && h("div", { class: "note stack enter" }, all.map(credentials));
+}
+
+function credentials({ user, password }) {
+  return [h("p", { class: "small soft" }, t("labs.password", { user })), command({ access: password })];
+}
+
+// It is opened by the application, because a page cannot.
+const show = (lab, { id }) => attempt(() => post(`labs/${lab.id}/machines/${id}/screen`));
 
 // The address of a machine in a network, or why there is none to say.
 export function address(machine, network) {
@@ -205,7 +222,8 @@ export function address(machine, network) {
 }
 
 // A machine, with everything that there is to say of it.
-export function whole(machine, { networks, machines }) {
+export function whole(machine, lab) {
+  const { networks, machines } = lab;
   const about = [
     bytes(machine["memory-mib"] * MIB),
     t("labs.processors", { count: machine.processors }),
@@ -220,7 +238,7 @@ export function whole(machine, { networks, machines }) {
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
-    machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter),
+    machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }
 

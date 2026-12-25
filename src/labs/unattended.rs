@@ -15,11 +15,12 @@ use serde_json::Value;
 
 use super::lab::Lab;
 use super::provider::{Installer, Power, Provider};
-use super::{Work, computer, iso};
+use super::{Work, computer, iso, windows};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
 
 const MEMORY_MIB: u64 = 3072;
+const WINDOWS_MEMORY_MIB: u64 = 4096;
 const PROCESSORS: u64 = 4;
 /// Name of the disc in which the installers of the Red Hat family look for their answers without anyone
 /// telling them.
@@ -34,6 +35,7 @@ const FAILED: &str = "installation: failed";
 /// Longest time until the installer reads the answers. Before that, it can check its whole disc.
 const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+const TIME_FOR_KEYS: Duration = Duration::from_secs(12);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(1);
 /// What is kept of what the machine says, which could have no end.
@@ -63,21 +65,36 @@ pub fn install(
     let folder = lab.folder(&work.app.paths);
     let seed = folder.join(format!("{name}.iso"));
     let installation = &source["installation"];
-    let written = answers(installation["answers"].as_str().unwrap_or_default());
-    write_private(&seed, &iso::build(LABEL, &[(ANSWERS, written.as_bytes())]))?;
+    let is_windows = installation["edition"].is_string();
+    let written = match is_windows {
+        true => windows::installer(installation)?,
+        false => {
+            let own = installation["answers"].as_str().unwrap_or_default();
+            vec![(ANSWERS, answers(own))]
+        }
+    };
+    let files: Vec<_> = written
+        .iter()
+        .map(|(name, content)| (*name, content.as_bytes()))
+        .collect();
+    write_private(&seed, &iso::build(LABEL, &files))?;
     let machine = Installer {
         name: &name,
         folder: &folder,
         disc: Path::new(source["path"].as_str().unwrap_or_default()),
         seed: &seed,
-        memory_mib: MEMORY_MIB,
+        memory_mib: match is_windows {
+            true => WINDOWS_MEMORY_MIB,
+            false => MEMORY_MIB,
+        },
         processors: provider.capacity(&folder)?.processors.min(PROCESSORS),
         disk_gib: installation["disk-gib"].as_u64().unwrap_or_default(),
+        is_windows,
     };
     let disk = provider.create_installer(&machine)?;
     work.app
         .start_alone(provider, &name, machine.memory_mib, work)?;
-    follow(provider, &name, &folder, work)?;
+    follow(provider, &machine, work)?;
 
     work.stage("import");
     let base = provider.import(&disk, target, &mut |done, total| {
@@ -94,7 +111,8 @@ pub fn install(
 }
 
 /// Waits until the machine turns itself off, and fails if it has not said that everything went well.
-fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Result<()> {
+fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<()> {
+    let name = machine.name;
     let start = Instant::now();
     let port = loop {
         match provider.listen(name) {
@@ -108,6 +126,11 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
     let mut looked = Instant::now();
     loop {
         work.check()?;
+        // Its disc only starts if someone presses a key in the first seconds. When the machine starts
+        // again nobody does, so it goes on from its disk.
+        if machine.is_windows && !state.has_begun && start.elapsed() < TIME_FOR_KEYS {
+            provider.press_key(name)?;
+        }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => state.hear(&line, work),
             Err(RecvTimeoutError::Timeout) => {}
@@ -118,7 +141,7 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
             continue;
         }
         looked = Instant::now();
-        computer::check_disk(folder)?;
+        computer::check_disk(machine.folder)?;
         let found = provider.list(name)?.machines;
         let found = found.iter().find(|machine| machine.name == name);
         if found.is_none_or(|machine| machine.power == Power::Off) {

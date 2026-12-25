@@ -159,6 +159,7 @@ impl Bench {
             files: &[("user-data", "#cloud-config\n".into())],
             memory_mib: size.1,
             memory_limit_mib: size.1,
+            is_windows: false,
             processors: size.0,
             disk_gib: 8,
             extra_disks_gib: extra.to_vec(),
