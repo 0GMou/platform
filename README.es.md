@@ -82,7 +82,7 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 - **Puntos:** el simulador no guarda la memoria de un equipo. Al guardar un laboratorio o volver a un punto, cada equipo arranca con la configuración que tenía.
 - **Límite:** la edición gratuita enciende 5 equipos a la vez, y los tuyos cuentan.
 
-**Todavía sin probar en un Cisco Modeling Labs real:** solo con algo que se comporta como él, con routers FRR reales detrás.
+**Probado con Cisco Modeling Labs Free 2.11**, instalado por la aplicación en Hyper-V, con routers `iol-xe`, conmutadores `ioll2-xe` y ordenadores `alpine`. En KVM, en un servidor tuyo o con otros equipos, solo se ha probado con algo que se comporta como él.
 
 Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
 
