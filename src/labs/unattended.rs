@@ -198,16 +198,27 @@ fn read_lines(port: Box<dyn Read + Send>) -> Receiver<String> {
             .read_until(b'\n', &mut line)
             .is_ok_and(|read| read > 0)
         {
-            let text = String::from_utf8_lossy(&line);
-            let text: String = text.chars().filter(|c| !c.is_control()).collect();
-            let text = text.trim();
-            if !text.is_empty() && sender.send(text.to_string()).is_err() {
+            let text = plain(&String::from_utf8_lossy(&line));
+            if !text.is_empty() && sender.send(text).is_err() {
                 return;
             }
             line.clear();
         }
     });
     lines
+}
+
+/// A line without the orders for a screen: an escape and a bracket, up to a letter.
+fn plain(line: &str) -> String {
+    let mut parts = line.split("\u{1b}[");
+    let first = parts.next().unwrap_or_default();
+    let rest = parts.map(|part| {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        end.map_or("", |end| &part[end + 1..])
+    });
+    let text: String = [first].into_iter().chain(rest).collect();
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().to_string()
 }
 
 #[cfg(test)]
@@ -217,19 +228,18 @@ mod tests {
     #[test]
     fn what_a_machine_says_is_read_without_trusting_it() {
         let said = [
-            b"\x1b[2J\r\n installation: begun\r\nInstalling one (3/12)\n\xff\xfe\n".to_vec(),
+            b"\x1b[2J\r\n\x1b[01;31m installation: begun\x1b[0m\r\nInstalling one (3/12)\n\xff\xfe\n".to_vec(),
             vec![b'x'; 2500],
         ]
         .concat();
         let lines: Vec<_> = read_lines(Box::new(std::io::Cursor::new(said)))
             .iter()
             .collect();
-        assert_eq!(lines[0], "[2J");
-        assert_eq!(lines[1], BEGUN);
-        assert_eq!(packages(&lines[2]), Some((3, 12)));
+        assert_eq!(lines[0], BEGUN);
+        assert_eq!(packages(&lines[1]), Some((3, 12)));
         assert_eq!(packages("Task started: Installation queue (1/43)"), None);
         assert_eq!(packages("Installing one (more)"), None);
-        assert_eq!(lines.len(), 7);
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]

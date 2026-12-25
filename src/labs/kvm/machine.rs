@@ -182,9 +182,9 @@ impl Machine {
         }
         add("device", drive);
         if let Some(installer) = &self.installer {
-            // It starts from it because its disk has nothing yet.
+            // It starts from it because its disk has nothing yet. The firmware does not look further than 31.
             add("blockdev", block("installer", "raw", text(installer), true));
-            let drive = "scsi-cd,bus=scsi.0,scsi-id=101,drive=installer,bootindex=2";
+            let drive = "scsi-cd,bus=scsi.0,scsi-id=30,drive=installer,bootindex=2";
             add("device", drive.into());
             let path = self.file("serial");
             let socket = format!("socket,id=serial,path={path},server=on,wait=off");
