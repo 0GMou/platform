@@ -2,7 +2,8 @@
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
-use std::{env, fs};
+use std::time::Duration;
+use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::labs::environments::Environments;
@@ -121,6 +122,9 @@ pub fn remove_machine(_: &Path, name: &str) {
     let (_, machine) = machines.iter().find(|(own, _)| own == name).unwrap();
     let path = format!("/instances/{}", machine["id"].as_str().unwrap());
     cloud().delete(&path, &[]).unwrap();
+    while all("/instances").iter().any(|(own, _)| own == name) {
+        thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// Nothing of this computer changes.
