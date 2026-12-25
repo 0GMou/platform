@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{Bench, START, bench_with, reopen};
+use common::machines::{APPLIED, Bench, START, bench_with, reopen};
 use common::wait;
 use platform::activity;
 use platform::app::App;
@@ -550,6 +550,63 @@ fn a_machine_that_does_not_start_again_is_a_result() {
     let reason = &attempt.state.results[&0].result["objectives"][0]["reasons"][0];
     assert_eq!(reason["property"], "reboot");
     assert_eq!(attempt.state.phase, Phase::Done);
+}
+
+#[test]
+fn an_exam_also_checks_in_clean_machines() {
+    let watch = "certifications/lighthouse/exams/watch.toml";
+    let theory = "[[sections]]
+id = \"theory\"
+title = \"Before going up\"
+questions = [\"lamp\", \"storm\"]
+quotas = { lamp = 3 }
+minimum = 50
+duration-minutes = 15
+break-minutes = 5
+allowed-material = []
+
+";
+    let translated = "certifications/lighthouse/translations/es/exams/watch.toml";
+    let file = "certifications/lighthouse/exercises/automate-beacon.toml";
+    let panel = "certifications/lighthouse/exercises/publish-panel.toml";
+    for (name, shared) in [("exam-clean", false), ("exam-clean-shared", true)] {
+        let kind = format!("shared-machines = {shared}\nnavigation = \"free\"");
+        let changes = [
+            (translated, "theory.title = \"Antes de subir\"\n", ""),
+            (watch, theory, ""),
+            (watch, "navigation = \"by-section\"", &kind),
+            (
+                watch,
+                "\"automate-beacon\"",
+                "\"automate-beacon\", \"publish-panel\"",
+            ),
+            (file, APPLIED, "groupadd {{var.team}}"),
+            (panel, ", retry-seconds = 20", ""),
+        ];
+        let sitting = sit(name, "lighthouse", "watch", &changes);
+        let fake = &sitting.bench.fake;
+        let content = sitting.content();
+        let [clean, panel] = [0, 1].map(|index| {
+            let items = content["items"].as_array().unwrap();
+            let id = ["automate-beacon", "publish-panel"][index];
+            items.iter().position(|item| item["id"] == id).unwrap()
+        });
+        sitting.begin();
+        sitting.visit(clean);
+        fake.learner_in("-beacon", "groupadd by-hand");
+        sitting.visit(panel);
+        fake.learner_in("-control", "systemctl enable --now panel.service");
+        sitting.finish();
+        let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
+        let achieved = |position: usize, objective: usize| {
+            attempt.state.results[&position].result["objectives"][objective]["achieved"].clone()
+        };
+        assert_eq!(achieved(clean, 0), true, "{name}");
+        assert_eq!(achieved(clean, 1), false);
+        // What is done in one machine is still there after checking another one clean.
+        assert_eq!(achieved(panel, 0), true);
+        sitting.bench.assert_nothing_left();
+    }
 }
 
 #[test]

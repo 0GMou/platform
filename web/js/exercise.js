@@ -32,6 +32,12 @@ export function breaches(list) {
   return h("div", { class: "message bad stack tight" }, list.map(one));
 }
 
+// What happens with the machines when it is checked.
+export function treated({ reboot, clean = [], applies }) {
+  const texts = [clean.length ? t("exercise.clean", { names: clean.join(", ") }) : applies && t("exercise.apply"), reboot && t("exercise.reboots")];
+  return texts.filter(Boolean).map((text) => h("p", { class: "small soft" }, text));
+}
+
 export function recorded() {
   return h("p", { class: "small soft" }, t("exercise.recorded"));
 }

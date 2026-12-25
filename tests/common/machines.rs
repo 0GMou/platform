@@ -628,6 +628,14 @@ pub struct Bench {
 }
 
 pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
+/// Those of the certifications that these tests use.
+pub const IMAGES: [&str; 3] = [
+    IMAGE,
+    "certifications/broken-start/images/debian.toml",
+    "certifications/lighthouse/images/debian.toml",
+];
+/// What `beacon` runs to prepare itself, which these machines cannot do.
+pub const APPLIED: &str = "python3 -c 'import urllib.request as r; print(r.urlopen(\\\"http://{{machine.control.address}}:8000/setup.sh\\\").read().decode())' > /tmp/setup.sh && sh -e /tmp/setup.sh";
 pub const START: &str = "broken-start";
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 
@@ -641,7 +649,7 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    for image in [IMAGE, "certifications/broken-start/images/debian.toml"] {
+    for image in IMAGES {
         catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
     }
     for (file, from, to) in changes {

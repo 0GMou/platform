@@ -14,7 +14,7 @@ use super::guest::Guest;
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, console, images, seed, support};
+use super::{Work, clean, console, images, pages, seed, support};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -362,8 +362,8 @@ impl App {
     }
 
     /// Grades an exercise outside an exam, and restarts its machines first if it asks for that.
-    pub(super) fn look(&self, lab: &Lab, id: &str, work: &Work) -> Result<(Value, f64, f64)> {
-        let exercise = lab.exercise(id);
+    pub(super) fn look(&self, lab: &mut Lab, id: &str, work: &Work) -> Result<(Value, f64, f64)> {
+        let exercise = lab.exercise(id).clone();
         // They are restarted before asking them anything, because they can be in any moment of their
         // start.
         let has_console = !list(&exercise["console"]).is_empty();
@@ -380,7 +380,7 @@ impl App {
     /// machines that do not answer, and why.
     pub(super) fn examine(
         &self,
-        lab: &Lab,
+        lab: &mut Lab,
         id: &str,
         restarts: bool,
         silent: &mut BTreeMap<String, String>,
@@ -396,6 +396,41 @@ impl App {
             silent.contains_key(id) || unable.contains(id)
         })?;
         let breaches = json!(procedure::breaches(&exercise["tool-limits"], &usage));
+        let results = match clean::is_needed(&exercise) {
+            true => self.in_clean(lab, id, silent, work, |lab, silent, failure| {
+                self.check_all(lab, id, &exercise, restarts, silent, &unable, failure, work)
+            })?,
+            false => self.check_all(lab, id, &exercise, restarts, silent, &unable, None, work)?,
+        };
+        let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);
+        let achieved: Vec<_> = results.iter().map(achieved).collect();
+        let (mut points, maximum) = checks::score(&exercise, &achieved);
+        if procedure::fails(&breaches) {
+            points = 0.0;
+        }
+        let objectives = achieved.iter().zip(&results).map(|(achieved, reasons)| {
+            achieved.map(|achieved| json!({ "achieved": achieved, "reasons": reasons }))
+        });
+        let objectives: Vec<_> = objectives.collect();
+        work.log(&format!("{id}: {points} / {maximum}"));
+        let result = json!({ "graded": now(), "objectives": objectives, "breaches": breaches });
+        Ok((result, points, maximum))
+    }
+
+    /// What is wrong in each objective of an exercise, or nothing if it cannot be known. `failure` is why
+    /// none of them can be achieved.
+    #[expect(clippy::too_many_arguments)]
+    fn check_all(
+        &self,
+        lab: &Lab,
+        id: &str,
+        exercise: &Value,
+        restarts: bool,
+        silent: &mut BTreeMap<String, String>,
+        unable: &BTreeSet<String>,
+        failure: Option<Value>,
+        work: &Work,
+    ) -> Result<Vec<Option<Vec<Value>>>> {
         if restarts {
             silent.extend(self.restart_machines(lab, work)?);
         }
@@ -414,24 +449,13 @@ impl App {
             });
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
+                _ if failure.is_some() => Some(failure.clone().into_iter().collect()),
                 Some(detail) => Some(vec![reason("reboot", detail)]),
                 None => Some(self.check_objective(lab, id, objective, work)?),
             };
             results.push(result);
         }
-        let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);
-        let achieved: Vec<_> = results.iter().map(achieved).collect();
-        let (mut points, maximum) = checks::score(&exercise, &achieved);
-        if procedure::fails(&breaches) {
-            points = 0.0;
-        }
-        let objectives = achieved.iter().zip(&results).map(|(achieved, reasons)| {
-            achieved.map(|achieved| json!({ "achieved": achieved, "reasons": reasons }))
-        });
-        let objectives: Vec<_> = objectives.collect();
-        work.log(&format!("{id}: {points} / {maximum}"));
-        let result = json!({ "graded": now(), "objectives": objectives, "breaches": breaches });
-        Ok((result, points, maximum))
+        Ok(results)
     }
 
     /// Machines of a lab made by a version that did not record the programs.
@@ -578,7 +602,7 @@ impl App {
 
     /// In an exam, the power is only of the learner in the task that is being done, and while there is
     /// time.
-    fn refuse_idle(&self, lab: &Lab) -> Result<()> {
+    pub(super) fn refuse_idle(&self, lab: &Lab) -> Result<()> {
         if let Some(sitting) = &lab.exam {
             let clock = exam::clock(&self.store, sitting.attempt)?;
             if lab.current.is_none() || !clock.is_some_and(|clock| clock.is_running()) {
@@ -1179,6 +1203,7 @@ impl App {
                 "addresses": machine.cards.iter().map(|card| (card.network.clone(), json!(card.host()))).collect::<serde_json::Map<_, _>>(),
                 "internet": machine.internet.is_some(),
                 "access": if hidden { Value::Null } else { json!(command) },
+                "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
                 "console": console,
             })
         });
@@ -1404,7 +1429,7 @@ fn next_exercise<'a>(lab: &'a Lab, id: &str) -> Option<&'a str> {
     })
 }
 
-fn reason(property: &str, found: &str) -> Value {
+pub(super) fn reason(property: &str, found: &str) -> Value {
     json!({ "property": property, "expected": "", "found": found, "kind": property, "subject": null })
 }
 

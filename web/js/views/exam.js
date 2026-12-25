@@ -5,7 +5,7 @@ import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, paper, recorded, repeating, statement as task } from "../exercise.js";
+import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
@@ -346,7 +346,7 @@ function waiting({ item }, steps) {
 }
 
 function inExercise({ item, position, total }, steps) {
-  const end = [item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps].filter(Boolean);
+  const end = [...treated(item), steps].filter(Boolean);
   return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
     objectives(item, { more: end.length > 0 && h("div", { class: "note stack last" }, end) }),

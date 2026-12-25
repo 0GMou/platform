@@ -719,6 +719,8 @@ impl Attempt {
                     "introduction": html(&exercise["introduction"]),
                     "statement": html(&exercise["statement"]),
                     "reboot": crate::exercise::restarts(exercise) || self.content["reboot"] == true,
+                    "clean": exercise["clean"],
+                    "applies": crate::labs::clean::is_needed(exercise),
                     "grading": exercise["grading"],
                     "tool-limits": exercise["tool-limits"],
                     "objectives": objectives_view(exercise, &Value::Null, &self.certification),

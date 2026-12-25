@@ -58,6 +58,8 @@ pub struct App {
     pub(crate) importing: Mutex<()>,
     /// What failed in each lab the last time.
     pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
+    /// Ports of this computer that lead to the pages of the machines.
+    pub(crate) pages: Mutex<BTreeMap<String, u16>>,
     /// What the last trial of each exercise gave.
     pub(crate) trials: Mutex<BTreeMap<String, Value>>,
     /// What the standard says of the catalogs that are folders, by address.
@@ -125,6 +127,7 @@ impl App {
             room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),
+            pages: Mutex::default(),
             trials: Mutex::default(),
             drafts: Mutex::default(),
             desktop,

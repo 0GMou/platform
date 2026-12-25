@@ -205,6 +205,9 @@ impl Server {
             ("POST", ["labs", id, "machines", machine, "restart"]) => {
                 done(app.press_power(id, machine)?)
             }
+            ("POST", ["labs", id, "machines", machine, "pages", page]) => {
+                app.open_page(id, machine, page)?
+            }
             ("POST", ["labs", id, "power"]) => {
                 done(app.change_power(id, text(&body()?, "power")?)?)
             }

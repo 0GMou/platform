@@ -1129,7 +1129,7 @@ dependencies = [
 [[package]]
 name = "standard"
 version = "0.3.0"
-source = "git+https://github.com/0GMou/standard?rev=8a968aec319a55e1cac2657888016ca1c8e12f6a#8a968aec319a55e1cac2657888016ca1c8e12f6a"
+source = "git+https://github.com/0GMou/standard?rev=cc75507f70db6e18bb494bd9a22083d70631e8b6#cc75507f70db6e18bb494bd9a22083d70631e8b6"
 dependencies = [
  "jsonschema",
  "pulldown-cmark",

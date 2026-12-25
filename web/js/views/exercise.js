@@ -6,7 +6,7 @@ import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement, ungraded } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -120,9 +120,9 @@ function own({ attempt, lab, next, busy }, key, start) {
   );
 }
 
-function notes({ records, reboot, finished }) {
-  const reboots = reboot && !finished;
-  return (records || reboots) && h("div", { class: "note stack last" }, records && recorded(), reboots && h("p", { class: "small soft" }, t("exercise.reboots")));
+function notes(attempt) {
+  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt))].filter(Boolean);
+  return parts.length > 0 && h("div", { class: "note stack last" }, parts);
 }
 
 function hint(attempt, disabled) {

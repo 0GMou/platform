@@ -82,7 +82,8 @@ fn own_disk() -> Option<PathBuf> {
 }
 
 /// Its machines have what the large systems need to start.
-const LARGE: [(&str, &str, &str); 4] = [
+const LARGE: [(&str, &str, &str); 5] = [
+    ("lighthouse/labs/tower.toml", LITTLE, MUCH),
     ("single-server/labs/server.toml", LITTLE, MUCH),
     ("small-network/labs/cable.toml", LITTLE, MUCH),
     ("small-network/labs/network.toml", LITTLE, MUCH),
@@ -1267,6 +1268,68 @@ fn a_start_is_repaired_from_its_console() {
     drop(screen);
     let attempt = bench.grade("repair-mounts");
     assert_eq!(attempt["points"], attempt["maximum"], "{attempt}");
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
+/// What the author of a certification has, and what only the machines of another exercise can show.
+#[test]
+#[ignore = "needs real machines"]
+fn what_an_author_writes_is_tried_and_seen() {
+    let _turn = with_others();
+    let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
+    bench.delete_labs();
+    for certification in ["lighthouse", "broken-start"] {
+        let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
+            bench.say(line);
+        });
+        assert!(is_right.unwrap(), "{certification}");
+    }
+
+    let view = bench.open_exercise("automate-beacon");
+    let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+    let value = |name: &str| lab.values["tower"][name].clone();
+    let by_hand = format!("sudo groupadd {}; sudo touch /etc/by-hand", value("team"));
+    bench.learner_in(&view, 1, &by_hand);
+    let failed = bench.grade("automate-beacon");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    let script = format!(
+        "printf 'groupadd {}\\necho {} > /etc/signature\\n' > /srv/setup/setup.sh",
+        value("team"),
+        value("signature")
+    );
+    bench.learner_in(&view, 0, &script);
+    let passed = bench.grade("automate-beacon");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    // Everything is as the learner left it.
+    let view = bench.exercise("automate-beacon");
+    assert_eq!(
+        bench.learner_in(&view, 1, "ls /etc/by-hand /etc/signature"),
+        "/etc/by-hand"
+    );
+
+    let view = bench.open_exercise("publish-panel");
+    let service = format!(
+        "sed 's/8000/{}/; s/setup/panel/' /etc/systemd/system/setup.service | \
+         sudo tee /etc/systemd/system/panel.service > /dev/null && \
+         sudo systemctl enable --now panel",
+        value("panel-port")
+    );
+    bench.learner_in(&view, 0, &service);
+    let passed = bench.grade("publish-panel");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let page = bench.app.open_page(&lab.id, "control", "panel").unwrap();
+    let address = page["address"].as_str().unwrap();
+    let port = address.trim_matches(|c: char| !c.is_ascii_digit());
+    for _ in 0..3 {
+        let start = Instant::now();
+        let mut browser = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        browser.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+        let mut said = String::new();
+        browser.read_to_string(&mut said).unwrap();
+        bench.say(&format!("{:?} {said}", start.elapsed()));
+        assert!(said.contains(&value("signature")));
+    }
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
 }

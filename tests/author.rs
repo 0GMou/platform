@@ -4,7 +4,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::machines::{Bench, Desk, Fake, IMAGE, SERVER, START, bench, reopen};
+use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, bench, reopen};
 use common::{Catalog, wait, workspace};
 use platform::error::Code;
 use platform::paths::key;
@@ -16,7 +16,7 @@ const EXERCISES: &str = "certifications/single-server/exercises";
 fn draft(name: &str, id: &str) -> Bench {
     let folder = workspace(name);
     let catalog = Catalog::serve(&folder);
-    for image in [IMAGE, "certifications/broken-start/images/debian.toml"] {
+    for image in IMAGES {
         catalog.change(image, "https://cloud.debian.org", "https://127.0.0.1:1");
     }
     let (fake, desk) = (Fake::default(), Desk::default());

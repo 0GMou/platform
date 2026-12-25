@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    Bench, Fake, IMAGE, Inside, SERVER, START, bench, bench_with, reopen, reopen_with,
+    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, bench, bench_with, reopen, reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -575,6 +575,72 @@ fn several_machines_are_prepared_restored_and_graded_together() {
     // One in the middle is ready with everything it needs before.
     let view = bench.open("name-server");
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
+}
+
+const AUTOMATE: &str = "certifications/lighthouse/exercises/automate-beacon.toml";
+
+#[test]
+fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
+    let applying =
+        |name: &str, command: &str| bench_with(name, "lighthouse", &[(AUTOMATE, APPLIED, command)]);
+    let by_hand = |bench: &Bench| {
+        let lab = bench.app.lab(&bench.lab()).unwrap();
+        let team = lab.values["tower"]["team"].clone();
+        bench
+            .fake
+            .learner_in("-beacon", &format!("groupadd {team}"));
+        team
+    };
+    let bench = applying("clean", "true");
+    let view = bench.open("automate-beacon");
+    assert_eq!(view["attempt"]["clean"], json!(["beacon"]));
+    let team = by_hand(&bench);
+    let failed = bench.grade("automate-beacon");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    let first = &failed["objectives"][0];
+    assert_eq!(first["result"]["reasons"][0]["property"], "exists");
+    // The advice leads to the lesson.
+    assert!(first["advice"].as_str().unwrap().contains("/lessons/lamp"));
+    // The learner finds it as it was, and turned on.
+    {
+        let mut state = bench.fake.state();
+        let beacon = state.machine("-beacon");
+        assert!(beacon.inside.groups.contains(&team));
+        assert_eq!((beacon.power, beacon.points.len()), (Power::On, 1));
+    }
+
+    let bench = applying("clean-applied", "groupadd {{var.team}}");
+    bench.open("automate-beacon");
+    // It would fail in the machine of the learner, where the group is already there.
+    by_hand(&bench);
+    let graded = bench.grade("automate-beacon");
+    assert_eq!(graded["points"], 1.0, "{graded}");
+
+    let bench = applying("clean-failed", "userdel -r nobody");
+    bench.open("automate-beacon");
+    let failed = bench.grade("automate-beacon");
+    for objective in failed["objectives"].as_array().unwrap() {
+        let reason = &objective["result"]["reasons"][0];
+        assert_eq!(reason["property"], "apply", "{failed}");
+    }
+}
+
+#[test]
+fn the_pages_of_a_machine_are_only_of_whoever_can_enter() {
+    let bench = bench_with("pages", "lighthouse", &[]);
+    let view = bench.open("publish-panel");
+    let port = bench.app.lab(&bench.lab()).unwrap().values["tower"]["panel-port"].clone();
+    let machines = view["lab"]["machines"].as_array().unwrap();
+    assert_eq!(machines[0]["pages"][0]["title"], "El panel");
+    assert_eq!(machines[0]["pages"][0]["port"], json!(port));
+    assert_eq!(machines[1]["pages"], json!([]));
+    let open = |machine: &str, page: &str| bench.app.open_page(&bench.lab(), machine, page);
+    let address = open("control", "panel").unwrap()["address"].clone();
+    // Not the name with which the application is opened, so its cookies stay out.
+    assert!(address.as_str().unwrap().starts_with("http://localhost:"));
+    assert_eq!(open("control", "panel").unwrap()["address"], address);
+    assert_eq!(open("control", "other").unwrap_err().code, Code::NotFound);
+    assert!(open("other", "panel").is_err());
 }
 
 #[test]

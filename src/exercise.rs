@@ -8,6 +8,7 @@ use standard::certification::list;
 
 use crate::engine::{checks, procedure};
 use crate::error::{Code, Error, Result};
+use crate::labs::clean;
 use crate::labs::lab::Lab;
 use crate::markdown::render;
 use crate::paths::now;
@@ -187,6 +188,8 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "introduction": html(&content["introduction"]),
         "statement": html(&content["statement"]),
         "reboot": restarts(content),
+        "clean": content["clean"],
+        "applies": clean::is_needed(content),
         "grading": content["grading"],
         "objectives": objectives_view(content, &attempt.result, &attempt.certification),
         "tool-limits": content["tool-limits"],

@@ -914,7 +914,7 @@ impl App {
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
                 let restarts = restarts(&lab, &task.exercise) && !is_restarted;
                 let (result, points, maximum) =
-                    self.examine(&lab, &task.exercise, restarts, &mut silent, work)?;
+                    self.examine(&mut lab, &task.exercise, restarts, &mut silent, work)?;
                 woken = Some((silent, is_restarted || restarts));
                 let graded = Graded {
                     result,
@@ -941,7 +941,7 @@ impl App {
     }
 
     /// The learner has nothing more to do in the machines.
-    fn close_access(&self, lab: &Lab, work: &Work) {
+    pub(super) fn close_access(&self, lab: &Lab, work: &Work) {
         let folder = lab.folder(&self.paths);
         let Ok(provider) = self.provider_of(lab) else {
             return;

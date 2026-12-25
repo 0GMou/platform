@@ -662,7 +662,6 @@
   "account.open": "Abrir la consola",
   "account.copy": "Copiar para el terminal",
   "account.copied": "Copiado. Pégalo en un terminal: dura una hora.",
-  "account.blocked": "El navegador no ha dejado abrir la consola. Permite las ventanas emergentes de esta página.",
   "account.nothing": "Todavía no has creado nada.",
   "account.seen": "Consultado el {date}",
   "account.not-own": "No es del laboratorio",
@@ -760,5 +759,11 @@
   "author.unsolved.help": "El ejercicio no tiene pasos en «solve», así que solo se ha comprobado que empieza sin hacer.",
   "author.starts-done": "Todo está conseguido antes de empezar, así que el ejercicio no pide nada.",
   "author.before": "Ya estaba conseguido antes de la solución",
-  "author.objectives": "Resultado de la solución"
+  "author.objectives": "Resultado de la solución",
+  "stage.apply": "Aplicando lo que has hecho",
+  "reason.apply": "Lo que has hecho no se ha podido aplicar",
+  "exercise.clean": "Al corregir, {names} vuelve a como estaba al empezar y se aplica ahí lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
+  "exercise.apply": "Al corregir se aplica lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
+  "labs.page": "Abrir {title}",
+  "ui.blocked": "El navegador no ha dejado abrir la página. Permite las ventanas emergentes de esta aplicación."
 }

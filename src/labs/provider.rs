@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -229,6 +230,10 @@ pub trait Provider: Send + Sync {
     fn proxy(&self, machine: &str, port: u32) -> String;
     /// Command with which the learner enters, if it is not by that port.
     fn access(&self, _machine: &str) -> Option<String> {
+        None
+    }
+    /// Command that joins what it receives and says with a port of the machine, if the way in does not do it.
+    fn reach_port(&self, _machine: &str, _port: u64) -> Option<Command> {
         None
     }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
