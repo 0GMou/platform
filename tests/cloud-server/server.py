@@ -52,6 +52,7 @@ def launch(*command, inside=None, **options):
 
 class Metadata(http.server.BaseHTTPRequestHandler):
     folder = None
+    asked = set()
 
     def log_message(self, *_):
         pass
@@ -70,7 +71,18 @@ class Metadata(http.server.BaseHTTPRequestHandler):
     def do_PUT(self):
         self.answer(200 if self.facts() else 403, b"token")
 
+    def is_first_time(self):
+        """Whether the program of a lab asks for the first time from this machine."""
+        machine = self.client_address[0]
+        if not self.headers.get("User-Agent", "").startswith("Python-urllib") or machine in self.asked:
+            return False
+        self.asked.add(machine)
+        return True
+
     def do_GET(self):
+        if self.is_first_time():
+            # The cloud does not always answer, and the machine has to ask again.
+            return self.answer(503)
         facts = self.facts()
         if facts is None:
             return self.answer(403)

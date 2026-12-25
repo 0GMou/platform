@@ -110,6 +110,6 @@ jobs:
             printf test | gnome-keyring-daemon --unlock --components=secrets
             cargo test --locked --test aws -- --ignored --nocapture --test-threads=1'
       - if: failure() && matrix.test == 'cloud'
-        run: sudo sh -c 'tail -n 60 "$1"/*.log "$1"/work/logs/*' - "$RUNNER_TEMP/cloud"
+        run: sudo sh -c 'tail -n 60 "$1"/*.log; tail -n 1000 "$1"/work/logs/*' - "$RUNNER_TEMP/cloud"
       - if: failure() && matrix.test == 'proxmox'
         run: docker exec proxmox-server sh -c 'journalctl --no-pager | grep -v "QemuServer.pm line" | tail -n 3000'
