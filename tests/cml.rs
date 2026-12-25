@@ -450,9 +450,18 @@ fn a_real_machine_is_installed_and_used() {
     let say = |what: &str| println!("{what}: {} s", start.elapsed().as_secs());
     if app.connections().unwrap()[1]["settings"].is_null() {
         app.install_simulator(&files).unwrap();
-        bench.wait_for(LIMIT * 60);
-        let log = activity::list(&app.store).unwrap()[0]["log"].clone();
-        println!("{}", log.as_str().unwrap());
+        let mut said = 0;
+        loop {
+            let is_done = !app.is_busy();
+            let log = activity::list(&app.store).unwrap()[0]["log"].clone();
+            let log = log.as_str().unwrap();
+            print!("{}", &log[said..]);
+            said = log.len();
+            if is_done {
+                break;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
         let problem = app.connections().unwrap()[1]["home"]["problem"].clone();
         assert!(problem.is_null(), "{problem}");
         say("installed");
