@@ -1006,6 +1006,43 @@ fn the_exercises_of_several_machines_are_linked() {
     assert_nothing_left(&bench.folder);
 }
 
+/// What the certification answers to an installer has a mistake. Nobody waits for a machine that waits
+/// for someone. Only with the installer of a system.
+#[test]
+#[ignore = "needs real machines"]
+fn an_installation_with_a_mistake_ends() {
+    let Some(disc) = own_disk().filter(|disk| disk.extension().is_some_and(|kind| kind == "iso"))
+    else {
+        return;
+    };
+    let _turn = with_others();
+    for (name, right, wrong) in [
+        ("order", "rootpw --lock", "rootpw --lock --nothing"),
+        ("package", "@^minimal-environment", "no-such-package"),
+    ] {
+        let name = format!("{}-wrong-{name}", computer::ENVIRONMENT);
+        let folder = folder().with_file_name(name);
+        let answers = ("single-server/files/system.ks", right, wrong);
+        let changes = [&LARGE[..], &INSTALLED[..], &[answers]].concat();
+        let catalog = changed_catalog(&folder, &changes);
+        let bench = Bench::open_with(&folder, &catalog, "single-server");
+        let id = "create-user";
+        let opened = bench
+            .app
+            .open_exercise(&bench.certification, id, "es", None, true);
+        opened.unwrap();
+        bench.wait();
+        let view = bench.app.exercise(&bench.certification, id, "es").unwrap();
+        bench.say(&view["problem"].to_string());
+        assert_eq!(view["problem"]["error"], "failed-installation");
+        assert!(bench.labs().is_empty());
+        assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+        assert!(bench.start.elapsed() < Duration::from_secs(20 * 60));
+        assert_nothing_left(&folder);
+    }
+    assert!(disc.is_file());
+}
+
 /// Two machines joined by a link: nobody gives them an address, and they reach each other when the
 /// learner does it.
 #[test]

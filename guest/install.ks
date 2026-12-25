@@ -1,6 +1,6 @@
 
 # From here on, by the application.
-cmdline --non-interactive
+cmdline
 cdrom
 eula --agreed
 firstboot --disable
@@ -15,6 +15,16 @@ python3
 
 %pre
 echo "installation: begun" > /dev/ttyS0
+# It says how it goes, and turns the machine off if the installer ends without doing it. With a mistake
+# in the answers, it would wait forever for someone to look at its screen.
+cat > /tmp/watch.sh << 'END'
+tail -n +1 -F /tmp/anaconda.log > /dev/ttyS0 2> /dev/null &
+while [ -d "/proc/$1" ]; do sleep 2; done
+sleep 60
+echo "installation: failed" > /dev/ttyS0
+poweroff -f
+END
+systemd-run --no-block /bin/sh /tmp/watch.sh "$PPID"
 %end
 
 %post --erroronfail
@@ -30,9 +40,7 @@ echo "installation: done" > /dev/ttyS0
 %end
 
 %onerror
-{
-    tail -n 30 /tmp/anaconda.log
-    echo "installation: failed"
-} > /dev/ttyS0
+sleep 5
+echo "installation: failed" > /dev/ttyS0
 poweroff -f
 %end
