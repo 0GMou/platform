@@ -82,7 +82,7 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - **Points:** the simulator does not keep the memory of a device. When a lab is saved or goes back to a point, each device starts with the configuration that it had.
 - **Limit:** the free edition turns on 5 devices at once, and yours count.
 
-**Not tested in a real Cisco Modeling Labs yet:** only against something that behaves like it, with real routers of FRR behind it.
+**Tested with Cisco Modeling Labs Free 2.11**, installed by the application in Hyper-V, with `iol-xe` routers, `ioll2-xe` switches and `alpine` computers. In KVM, in a server of yours or with other devices, it has only been tested against something that behaves like it.
 
 Some exercises happen in your own account of AWS: you make in it what they ask for. The application gives you a key that lasts for an hour and can only manage those kinds of things, and writes down what appears while the lab is open. That is what it deletes at the end. If something appeared while it was not looking, or is not yours, you say so before anything is deleted.
 

@@ -92,7 +92,8 @@ impl Bench {
     }
 
     fn wait(&self) {
-        self.wait_for(LIMIT * 10);
+        // More than what a device can take, so that the application says why it does not answer.
+        self.wait_for(LIMIT * 15);
     }
 
     fn wait_for(&self, limit: Duration) {
@@ -449,13 +450,15 @@ fn a_real_machine_is_installed_and_used() {
     let start = Instant::now();
     let say = |what: &str| println!("{what}: {} s", start.elapsed().as_secs());
     if app.connections().unwrap()[1]["settings"].is_null() {
+        let before = activity::list(&app.store).unwrap().len();
         app.install_simulator(&files).unwrap();
         let mut said = 0;
         loop {
             let is_done = !app.is_busy();
             let all = activity::list(&app.store).unwrap();
             let install = |one: &&Value| one["kind"] == "simulator-install";
-            let log = all.iter().find(install);
+            let new = &all[..all.len() - before];
+            let log = new.iter().find(install);
             let log = log.map_or("", |one| one["log"].as_str().unwrap());
             // The log only keeps its end when it is long.
             print!("{}", log.get(said..).unwrap_or(log));
@@ -468,6 +471,13 @@ fn a_real_machine_is_installed_and_used() {
         let problem = app.connections().unwrap()[1]["home"]["problem"].clone();
         assert!(problem.is_null(), "{problem}");
         say("installed");
+    }
+    // What another time left halfway.
+    for lab in app.labs().unwrap()["labs"].as_array().unwrap() {
+        if lab["simulator"] == false {
+            app.delete_lab(lab["id"].as_str().unwrap()).unwrap();
+            bench.wait();
+        }
     }
     use_after_rest(&bench);
     bench.delete();

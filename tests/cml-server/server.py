@@ -290,6 +290,8 @@ class Device(Console):
             self.host = words[1]
         elif words[:2] == ["enable", "secret"]:
             self.secret = " ".join(words[2:]) if words[2] == "9" else self.hash(words[2])
+            # As the real one does with any that is easy to guess.
+            self.say("% Use 'show aaa common-criteria policy name aaa_default_policy' to view the default policy criteria\r\n")
         elif words[0] == "exit":
             self.mode, self.place = ("(config)#", None) if self.place else ("#", None)
         elif card:
@@ -752,6 +754,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(accept.encode()).digest()).decode())
         self.end_headers()
+        # Who opens it goes in the first message.
+        try:
+            who = json.loads(self.read_message() or b"{}")
+        except (OSError, ValueError, struct.error):
+            who = {}
+        if who.get("token") != TOKEN % self.server_state.passes:
+            self.connection.sendall(b"\x88\x02\x0b\xb8")
+            self.close_connection = True
+            return
         said = queue.Queue()
         console.listeners.append(said)
         threading.Thread(target=self.send_all, args=(said,), daemon=True).start()

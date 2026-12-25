@@ -1,6 +1,6 @@
 //! The interface of a server of Cisco Modeling Labs: how to ask it for something.
 
-use std::io;
+use std::io::{self, Write};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -198,7 +198,15 @@ impl Server {
             Way::Inside(door, shown) => behind::connect(door, *shown, wait),
         };
         let host = self.address.url().trim_start_matches("https://");
-        let opened = stream.and_then(|stream| Socket::open(stream, host, &path));
+        let opened = stream.and_then(|stream| {
+            let mut socket = Socket::open(stream, host, &path)?;
+            // It waits to be told who opens it. The key of the console has just been asked for, so the
+            // pass is still good.
+            let who = json!({ "token": *self.pass() });
+            socket.write_all(who.to_string().as_bytes())?;
+            socket.flush()?;
+            Ok(socket)
+        });
         opened.map_err(|error| Error::new(Code::NoAnswer, error))
     }
 }

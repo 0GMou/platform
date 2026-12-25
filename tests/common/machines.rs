@@ -41,6 +41,12 @@ pub struct Inside {
 impl Inside {
     /// Returns the exit code. Of what is written in a file, only the last line stays.
     pub fn run(&mut self, command: &str) -> i64 {
+        // These are looked at first, because they can also have a redirection.
+        if command.contains("-access") {
+            let opens = ["systemctl start", "systemctl enable"];
+            self.is_closed = !opens.iter().any(|one| command.starts_with(one));
+            return 0;
+        }
         if let Some((start, path)) = command.rsplit_once('>')
             && let Some(text) = start.split('\'').nth(1)
         {
@@ -55,10 +61,6 @@ impl Inside {
         }
         let words: Vec<&str> = command.split_whitespace().collect();
         match words[..] {
-            ["systemctl", "enable", ..] if command.contains("-access") => {
-                self.is_closed = false;
-                0
-            }
             ["systemctl", "enable", "--now", service] => {
                 let name = service.trim_end_matches(".service");
                 i64::from(!self.services.insert(name.into()))
@@ -78,14 +80,6 @@ impl Inside {
             ["install", "-d", "-o", owner, "-g", group, "-m", mode, path] => {
                 let folder = [owner, group, mode].map(str::to_string);
                 self.folders.insert(path.into(), folder);
-                0
-            }
-            ["systemctl", "disable", ..] if command.contains("-access") => {
-                self.is_closed = true;
-                0
-            }
-            ["systemctl", action @ ("stop" | "start"), ..] if command.contains("-access") => {
-                self.is_closed = action == "stop";
                 0
             }
             ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
