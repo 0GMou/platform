@@ -4,7 +4,7 @@ import { get, patch, post } from "../api.js";
 import { state } from "../app.js";
 import { button, card, facts, h, line, lines, segments, toggle } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
-import { attempt, confirm, fold } from "../ui.js";
+import { attempt, confirm, fold, quietly } from "../ui.js";
 
 export async function show() {
   const copies = await get("backups");
@@ -15,7 +15,7 @@ export async function show() {
   };
 }
 
-const change = (name, value) => attempt(() => patch("settings", { [name]: value }));
+const change = (name, value) => quietly(() => patch("settings", { [name]: value }));
 
 // A name at one side, and what changes it at the other.
 function choice(id, title, control, text) {

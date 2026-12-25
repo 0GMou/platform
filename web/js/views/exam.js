@@ -10,7 +10,7 @@ import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, statement } from "../questions.js";
-import { attempt as run, confirm, fold } from "../ui.js";
+import { attempt as run, confirm, fold, quietly } from "../ui.js";
 
 const LIVE = ["exam", "labs"];
 
@@ -185,7 +185,7 @@ function write(attempt, answer) {
   const send = () => {
     unsaved = null;
     // One after another, so that the last one is the one that stays.
-    saving = saving.then(() => run(() => post(`attempts/${id}/answers`, { position, answer: answer.value() })));
+    saving = saving.then(() => quietly(() => post(`attempts/${id}/answers`, { position, answer: answer.value() })));
     return saving;
   };
   unsaved = { send, timer: setTimeout(send, WAIT) };
@@ -441,7 +441,7 @@ function works({ id, result }) {
   const mark = (work, point) => (event) => {
     if (event.target.checked) checked[work].add(point);
     else checked[work].delete(point);
-    run(() => post(`attempts/${id}/review`, { checked: checked.map((points) => [...points]) }));
+    quietly(() => post(`attempts/${id}/review`, { checked: checked.map((points) => [...points]) }));
   };
   return result.works.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;
