@@ -39,7 +39,8 @@ impl App {
             "prepare": proxmox::script("prepare"),
             "remove": proxmox::script("remove"),
         });
-        let policy = serde_json::to_string_pretty(&aws::policy())?;
+        let policy = aws::policy(&self.managed_services()?);
+        let policy = serde_json::to_string_pretty(&policy)?;
         Ok(json!([
             view(proxmox::NAME, scripts),
             view(aws::NAME, json!({ "policy": policy })),
@@ -118,6 +119,7 @@ impl App {
                     for lab in &labs {
                         app.call_machines(lab, "hello");
                         app.rest(lab);
+                        app.watch_space(lab);
                     }
                     renewed = Instant::now();
                 }

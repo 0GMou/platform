@@ -259,6 +259,7 @@ impl App {
             lab.save(&self.paths)?;
         }
         self.write_access(lab)?;
+        self.make_space(lab)?;
 
         work.stage("start");
         self.start_machines(lab, work)?;
@@ -326,6 +327,7 @@ impl App {
         };
         let prefix = lab.prefix();
         let remove = || -> Result<()> {
+            self.remove_space(lab)?;
             for machine in &lab.machines {
                 provider.remove_machine(&machine.name, &folder)?;
             }
@@ -359,7 +361,11 @@ impl App {
                 Ok(()) if turns == 0 => return Ok(()),
                 Ok(()) => thread::sleep(pause),
                 // Without a way to it, waiting here is of no use: it is tried again later.
-                Err(error) if start.elapsed() > limit || error.code == Code::Unreachable => {
+                // Nor without what only the learner knows.
+                Err(error)
+                    if start.elapsed() > limit
+                        || [Code::Unreachable, Code::UnclearResources].contains(&error.code) =>
+                {
                     return Err(error);
                 }
                 // The environment can be using something still.
@@ -375,6 +381,7 @@ impl App {
 /// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
 fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
     let declared = list(&lab.content["lab"]["machines"]);
+    let kinds = &lab.content["lab"]["cloud"]["resources"];
     let needs = lab
         .machines
         .iter()
@@ -394,7 +401,11 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
                 extra_disks_gib: extra.sum(),
             }
         });
-    let cost = provider.cost(&needs.collect::<Vec<_>>());
+    // What the learner is going to make is not known.
+    let cost = match kinds.is_null() {
+        true => provider.cost(&needs.collect::<Vec<_>>()),
+        false => Ok(None),
+    };
     if is_accepted {
         return Ok(cost.unwrap_or_default());
     }
@@ -404,7 +415,7 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
         Err(error) if error.code == Code::NotSupported => return Err(error),
         Err(error) => (None, Some(error.view())),
     };
-    let facts = json!({ "environment": provider.name(), "cost": cost, "problem": problem });
+    let facts = json!({ "environment": provider.name(), "cost": cost, "problem": problem, "resources": kinds });
     Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 

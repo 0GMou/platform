@@ -190,6 +190,10 @@ impl Server {
                 done(app.change_power(id, text(&body()?, "power")?)?)
             }
             ("POST", ["labs", id, "grade"]) => done(app.grade(id)?),
+            ("POST", ["labs", id, "entry"]) => json!(app.enter_space(id)?),
+            ("POST", ["labs", id, "resources"]) => {
+                done(app.claim_resources(id, body()?["own"] == true)?)
+            }
             ("POST", ["labs", id, "points"]) => done(app.save_point(id, text(&body()?, "title")?)?),
             ("POST", ["labs", id, "points", point]) => done(app.restore_point(id, point)?),
             ("DELETE", ["labs", id, "points", point]) => done(app.remove_point(id, point)?),

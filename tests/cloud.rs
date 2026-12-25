@@ -1,7 +1,7 @@
-//! Machines in the cloud, against a program that behaves like it: Moto, in the address that `MOTO` has.
-//! Nothing here turns on a real machine nor costs anything, and so it does not prove that the real cloud
-//! admits it: `moto_server -p 5000`, and then `MOTO=http://127.0.0.1:5000 cargo test --test cloud --
-//! --ignored`.
+//! What is asked to the cloud of Amazon, against something that behaves like it, in the address that
+//! `MOTO` has. Nothing here turns on a real machine nor costs anything, and so it does not prove that the
+//! real cloud admits it: `tests/cloud-server/server.py - <folder> 5000`, and then
+//! `MOTO=http://127.0.0.1:5000 cargo test --test cloud -- --ignored`.
 
 mod common;
 
@@ -10,12 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::{env, fs};
 
+use platform::app::App;
 use platform::aws::{Aws, Key};
 use platform::connections::Connections;
 use platform::error::{Code, Result};
 use platform::labs::aws::{Amazon, NAME};
+use platform::labs::environments::Environments;
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
 use platform::paths::Paths;
+use platform::system::Own;
 use platform::system::keys::{KeyStore, Secret};
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -46,6 +49,8 @@ impl KeyStore for Pocket {
 }
 
 struct Bench {
+    endpoint: String,
+    connections: Arc<Connections>,
     cloud: Aws,
     amazon: Amazon,
     /// Of the lab.
@@ -53,6 +58,9 @@ struct Bench {
     base: PathBuf,
     prefix: String,
 }
+
+/// The one of the server of the tests.
+const IMAGE: &str = "136693071363/debian-13-amd64-20261217-2695";
 
 const KINDS: [(&str, &str); 9] = [
     ("DescribeInstances", "reservationSet"),
@@ -74,7 +82,7 @@ impl Bench {
         let paths = Paths::create(&root).unwrap();
         let secret = Secret::new("secret");
         let settings =
-            json!({ "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "1" });
+            json!({ "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012" });
         let connections = Connections::new(&paths, Box::new(Pocket::default()));
         connections.save(NAME, settings, &secret).unwrap();
         let key = Key {
@@ -83,22 +91,16 @@ impl Bench {
             session: None,
         };
         let cloud = Aws::new(key, region, Some(&endpoint));
-        let amazon = Amazon::new(&paths, Arc::new(connections));
-        let images = cloud
-            .machines("DescribeImages", &[("Owner.1", "amazon")])
-            .unwrap();
-        let image = list(&images["imagesSet"])
-            .iter()
-            .find(|image| image["rootDeviceName"] == "/dev/sda1")
-            .unwrap();
-        let text = |name: &str| image[name].as_str().unwrap().to_string();
-        let reference = format!("{}/{}", text("imageOwnerId"), text("name"));
+        let connections = Arc::new(connections);
+        let amazon = Amazon::new(&paths, connections.clone());
         let target = paths.images.join("image");
-        let base = amazon.pull(&reference, &target, &mut |_| Ok(())).unwrap();
+        let base = amazon.pull(IMAGE, &target, &mut |_| Ok(())).unwrap();
         assert!(amazon.has(&base).unwrap());
         let folder = paths.labs.join("0a1b2c3d");
         fs::create_dir_all(&folder).unwrap();
         Bench {
+            endpoint,
+            connections,
             cloud,
             amazon,
             folder,
@@ -304,4 +306,137 @@ fn a_machine_that_does_not_fit_is_said() {
         .amazon
         .start(&["learning-platform-0a1b2c3d-none"], true);
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
+}
+
+/// The learner makes things in the account, with the key of the lab.
+#[test]
+#[ignore = "needs Moto"]
+fn a_lab_in_the_account_only_deletes_what_is_its_own() {
+    let bench = Bench::new("cloud-account", "eu-north-1");
+    let network = |cloud: &Aws, range: &str| -> String {
+        let made = cloud
+            .machines("CreateVpc", &[("CidrBlock", range)])
+            .unwrap();
+        made["vpc"]["vpcId"].as_str().unwrap().to_string()
+    };
+    // The learner already had this one.
+    network(&bench.cloud, "10.99.0.0/16");
+    let before = bench.everything();
+
+    let folder = common::workspace("cloud-account-lab");
+    let catalog = common::Catalog::serve(&folder);
+    let open = || {
+        let paths = Paths::create(&folder.join("app")).unwrap();
+        let environments = Environments::new(vec![Arc::new(Amazon::new(
+            &paths,
+            bench.connections.clone(),
+        ))]);
+        let connections = bench.connections.clone();
+        App::open_with(
+            &folder.join("app"),
+            environments,
+            connections,
+            Box::new(Own),
+        )
+        .unwrap()
+    };
+    let app = open();
+    app.link(&catalog.address).unwrap();
+    common::wait(&app);
+    let key = catalog.key("other-environments");
+    app.install(&key).unwrap();
+    common::wait(&app);
+    let policy = app.connections().unwrap()[1]["texts"]["policy"].to_string();
+    assert!(policy.contains("role/learning-platform-*"), "{policy}");
+
+    let look = |app: &App| {
+        common::wait(app);
+        app.exercise(&key, "create-network", "es").unwrap()
+    };
+    assert_eq!(look(&app)["problems"], json!([]));
+    // Nobody knows what it will cost, and it says so before making anything.
+    app.open_exercise(&key, "create-network", "es", None, false)
+        .unwrap();
+    let problem = look(&app)["problem"].clone();
+    assert_eq!(problem["error"], "cost-not-accepted");
+    assert_eq!(problem["facts"]["cost"], Value::Null);
+    assert_eq!(
+        problem["facts"]["resources"],
+        json!(["AWS::EC2::Subnet", "AWS::EC2::VPC"])
+    );
+    let roles = || {
+        let found = bench
+            .cloud
+            .ask(platform::aws::IDENTITIES, "ListRoles", &[])
+            .unwrap();
+        list(&found["ListRolesResult"]["Roles"]).len()
+    };
+    assert_eq!(roles(), 0);
+
+    app.open_exercise(&key, "create-network", "es", None, true)
+        .unwrap();
+    let view = look(&app);
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let id = view["lab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(roles(), 1);
+    let entry = app.enter_space(&id).unwrap();
+    let text = |name: &str| entry.variables[name].clone();
+    let own = Key {
+        id: text("AWS_ACCESS_KEY_ID"),
+        secret: Secret::new(text("AWS_SECRET_ACCESS_KEY")),
+        session: Some(Secret::new(text("AWS_SESSION_TOKEN"))),
+    };
+    let learner = Aws::new(own, &text("AWS_DEFAULT_REGION"), Some(&bench.endpoint));
+    let grade = |app: &Arc<App>| {
+        app.grade(&id).unwrap();
+        let view = look(app);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view["attempt"]["points"].as_f64().unwrap()
+    };
+    assert_eq!(grade(&app), 0.0);
+    let name = |id: &str, name: &str| {
+        let fields = [
+            ("ResourceId.1", id),
+            ("Tag.1.Key", "Name"),
+            ("Tag.1.Value", name),
+        ];
+        learner.machines("CreateTags", &fields).unwrap();
+    };
+    let made = network(&learner, "10.20.0.0/16");
+    name(&made, "lumen");
+    assert_eq!(grade(&app), 1.0);
+    let fields = [("VpcId", made.as_str()), ("CidrBlock", "10.20.30.0/24")];
+    let part = learner.machines("CreateSubnet", &fields).unwrap();
+    name(part["subnet"]["subnetId"].as_str().unwrap(), "offices");
+    assert_eq!(grade(&app), 2.0);
+    let space = look(&app)["lab"]["space"].clone();
+    assert_eq!(list(&space["own"]).len(), 2);
+
+    // Once closed, what appears is not of the lab.
+    app.stop_labs().unwrap();
+    let mine = network(&bench.cloud, "10.98.0.0/16");
+    let app = open();
+    app.enter_space(&id).unwrap();
+    // The computer loses its power, and nobody looks for a while.
+    let record = folder.join("app/labs").join(&id).join("space.json");
+    let mut written: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    written["seen"] = json!(0);
+    fs::write(&record, written.to_string()).unwrap();
+    let unclear = network(&learner, "10.21.0.0/16");
+    app.delete_lab(&id).unwrap();
+    common::wait(&app);
+    let left = app.labs().unwrap()["labs"][0].clone();
+    assert_eq!(left["problem"]["error"], "unclear-resources", "{left}");
+    assert_eq!(left["space"]["unclear"][0]["id"], unclear.as_str());
+    // What was known is already deleted, and nobody can make anything else.
+    assert_eq!((list(&left["space"]["own"]).len(), roles()), (0, 0));
+    app.claim_resources(&id, true).unwrap();
+    app.delete_lab(&id).unwrap();
+    common::wait(&app);
+    assert_eq!(app.labs().unwrap()["labs"], json!([]));
+    bench
+        .cloud
+        .machines("DeleteVpc", &[("VpcId", &mine)])
+        .unwrap();
+    assert_eq!(bench.everything(), before);
 }

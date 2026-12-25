@@ -51,7 +51,17 @@ pub fn problems_in(
             problems.push(reason);
         }
     };
-    add("cloud", lab.get("cloud").is_some());
+    // A lab in the account of the learner has no machines, or they would not be in the same place.
+    let is_in_account = |cloud: &Value| {
+        provider.account().is_some()
+            && cloud["service"].as_str() == provider.name().strip_prefix("cloud:")
+            && !list(&cloud["resources"]).is_empty()
+            && machines.is_empty()
+    };
+    add(
+        "cloud",
+        lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
+    );
     add(
         "image",
         machines.iter().map(image).any(|image| {

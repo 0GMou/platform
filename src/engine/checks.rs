@@ -61,6 +61,8 @@ pub fn question(check: &Value) -> Option<Value> {
             }
         }
         "procedure" => json!({ "do": "procedure", "programs": procedure::programs(check) }),
+        // It is asked to the cloud.
+        "cloud-resource" => json!({ "do": "cloud" }),
         _ => return None,
     })
 }
@@ -123,6 +125,27 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         "procedure" => {
             let record = Vec::deserialize(&facts["used"]).unwrap_or_default();
             reasons = procedure::judge(check, &record);
+        }
+        "cloud-resource" => {
+            let exists = facts["exists"] == true;
+            if check["exists"] == false || !exists {
+                let should = check["exists"] != false;
+                expect("exists", exists == should, &facts["exists"]);
+                return reasons;
+            }
+            for (name, expected) in check["properties"].as_object().into_iter().flatten() {
+                // What is inside of another thing is named with points.
+                let found = name
+                    .split('.')
+                    .fold(&facts["properties"], |all, part| &all[part]);
+                if plain(expected) != plain(found) {
+                    reasons.push(Reason {
+                        property: name.clone(),
+                        expected: plain(expected),
+                        found: plain(found),
+                    });
+                }
+            }
         }
         "port" => expect("open", facts["open"] == check["open"], &facts["open"]),
         "file" | "user" | "group" => {

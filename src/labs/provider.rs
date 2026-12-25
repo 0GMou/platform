@@ -1,11 +1,13 @@
 //! What the application needs from whatever runs the machines. Each environment implements it in its
 //! own folder, and the rest of the application does not know which one it is using.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::disk::Format;
 use crate::error::{Code, Error, Result};
@@ -41,6 +43,40 @@ pub struct Outside {
     pub size: u8,
     pub router: [u8; 4],
     pub names: [[u8; 4]; 2],
+}
+
+/// Something in the account of the learner.
+#[derive(Clone, Debug)]
+pub struct Resource {
+    /// As the cloud calls it.
+    pub kind: String,
+    pub id: String,
+    pub properties: Value,
+}
+
+/// How the learner enters in a lab of the account.
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    /// It opens the console of the cloud.
+    pub address: String,
+    /// With which the tools of the terminal enter.
+    pub variables: BTreeMap<&'static str, String>,
+}
+
+/// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
+/// everything that the application makes for a lab.
+pub trait Account {
+    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted.
+    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()>;
+    fn enter(&self, prefix: &str) -> Result<Entry>;
+    /// Takes away everything from the key, without deleting it.
+    fn seal(&self, prefix: &str) -> Result<()>;
+    fn close(&self, prefix: &str) -> Result<()>;
+    /// Everything of some kinds, of whomever it is.
+    fn list(&self, kinds: &[String]) -> Result<Vec<Resource>>;
+    /// One of them by its name, with all that is known about it.
+    fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>>;
+    fn remove(&self, resources: &[Resource]) -> Result<()>;
 }
 
 pub trait Provider: Send + Sync {
@@ -176,6 +212,10 @@ pub trait Provider: Send + Sync {
     /// is lost when it is saved.
     fn keeps_memory(&self) -> bool {
         true
+    }
+    /// The account in which there can be labs without machines.
+    fn account(&self) -> Option<&dyn Account> {
+        None
     }
     /// Whether each hour of a machine costs money.
     fn is_paid(&self) -> bool {

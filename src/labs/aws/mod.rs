@@ -4,8 +4,9 @@
 
 mod prices;
 mod sizes;
+mod space;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -24,7 +25,8 @@ use standard::certification::list;
 
 use super::lab::{self, host, mark};
 use super::provider::{
-    Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Power, Provider, Stream,
+    Account, Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Power,
+    Provider, Stream,
 };
 use super::{ACCESS_PORT, AGENT_PORT, seed};
 use crate::aws::{Aws, Key, gone, is_missing, tag};
@@ -114,10 +116,35 @@ pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
     Ok((settings, key))
 }
 
-/// What the key needs to do, to write it in the account.
-pub fn policy() -> Value {
+/// What the key needs to do, to write it in the account. `services` are those of the labs that happen in
+/// it.
+pub fn policy(services: &BTreeSet<String>) -> Value {
     let allow = |actions: &[&str]| json!({ "Effect": "Allow", "Action": actions, "Resource": "*" });
-    json!({ "Version": "2012-10-17", "Statement": [allow(&["ec2:*", "pricing:GetProducts"])] })
+    let mut all = vec![allow(&["ec2:*", "pricing:GetProducts"])];
+    if !services.is_empty() {
+        let services = services.iter().map(|service| format!("{service}:*"));
+        let services: Vec<_> = services.collect();
+        let mut actions: Vec<_> = services.iter().map(String::as_str).collect();
+        actions.extend([
+            "cloudformation:DescribeType",
+            "cloudformation:ListResources",
+            "cloudformation:GetResource",
+            "cloudformation:DeleteResource",
+            "cloudformation:GetResourceRequestStatus",
+        ]);
+        all.push(allow(&actions));
+        // The key of each lab.
+        let mut keys = allow(&[
+            "iam:CreateRole",
+            "iam:PutRolePolicy",
+            "iam:DeleteRolePolicy",
+            "iam:DeleteRole",
+            "sts:AssumeRole",
+        ]);
+        keys["Resource"] = json!(format!("arn:aws:iam::*:role/{}*", mark()));
+        all.push(keys);
+    }
+    json!({ "Version": "2012-10-17", "Statement": all })
 }
 
 fn enter(settings: &Value, secret: Secret) -> Aws {
@@ -827,6 +854,10 @@ impl Provider for Amazon {
 
     fn is_paid(&self) -> bool {
         true
+    }
+
+    fn account(&self) -> Option<&dyn Account> {
+        Some(self)
     }
 
     fn cost(&self, machines: &[Needs]) -> Result<Option<Cost>> {

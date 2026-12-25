@@ -363,6 +363,23 @@ impl App {
         Ok(())
     }
 
+    /// What is wrong in something of the account.
+    fn check_resource(&self, lab: &Lab, check: &Value, work: &Work) -> Result<Vec<Value>> {
+        let limit = Duration::from_secs(check["retry-seconds"].as_u64().unwrap_or(0));
+        let start = Instant::now();
+        loop {
+            work.check()?;
+            let reasons = checks::judge(check, &self.ask_space(lab, check)?);
+            if reasons.is_empty() || start.elapsed() >= limit {
+                return Ok(reasons
+                    .into_iter()
+                    .map(|reason| explain(reason, check))
+                    .collect());
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
     /// What is wrong in an objective, with the checks that say it.
     fn check_objective(
         &self,
@@ -375,6 +392,10 @@ impl App {
         let values = lab.values_for(Some(exercise));
         let mut wrong = Vec::new();
         for check in list(&objective["checks"]) {
+            if check["kind"] == "cloud-resource" {
+                wrong.extend(self.check_resource(lab, check, work)?);
+                continue;
+            }
             let mut machine = lab.machine(&check["machine"])?;
             let mut question = checks::question(check).unwrap_or_default();
             if !check["from"].is_null() {
@@ -407,17 +428,7 @@ impl App {
                 }
                 thread::sleep(PAUSE);
             };
-            let subject = ["path", "name", "port", "run", "script"];
-            let subject = subject
-                .iter()
-                .map(|name| &check[*name])
-                .find(|value| !value.is_null());
-            wrong.extend(reasons.into_iter().map(|reason| {
-                let mut reason = json!(reason);
-                reason["kind"] = check["kind"].clone();
-                reason["subject"] = json!(subject);
-                reason
-            }));
+            wrong.extend(reasons.into_iter().map(|reason| explain(reason, check)));
         }
         Ok(wrong)
     }
@@ -583,6 +594,10 @@ impl App {
             return Err(Error::new(Code::InvalidRequest, "title"));
         }
         self.refuse_exams(id)?;
+        // There is no way to keep how an account is.
+        if !self.lab(id)?.content["lab"]["cloud"].is_null() {
+            return Err(Error::new(Code::NotSupported, id));
+        }
         self.operate_lab("point-add", id, move |app, lab, work| {
             app.settle_lab(lab)?;
             app.add_lab_point(lab, Some(title), work).map(drop)
@@ -677,6 +692,7 @@ impl App {
         lab.unsettled = Some(point.id);
         lab.save(&self.paths)?;
         self.provider_of(lab)?.restore_point(&lab.names(), id)?;
+        self.empty_space(lab)?;
         lab.done = point.done;
         lab.current = point.current;
         lab.unsettled = None;
@@ -750,7 +766,10 @@ impl App {
         let saves = self.settings()?["labs-on-close"] == "save";
         // One that fails does not leave the others on.
         let mut labs = lab::all(&self.paths)?;
+        let mut sealed = Vec::new();
         labs.retain(|lab| {
+            // Nobody would be looking at what is made.
+            sealed.push(self.seal_space(lab));
             let is_saved = saves || lab.exam.is_some();
             if !is_saved {
                 self.hold(lab);
@@ -758,7 +777,7 @@ impl App {
             is_saved
         });
         let saved: Vec<_> = labs.iter().map(|lab| self.save_machines(lab)).collect();
-        saved.into_iter().collect()
+        saved.into_iter().chain(sealed).collect()
     }
 
     /// Whether something that was halfway has not been deleted.
@@ -878,6 +897,9 @@ impl App {
             ("machines", machines.collect()),
             ("networks", json!(networks)),
             ("size", json!(lab.size(&self.paths))),
+            ("cost", json!(lab.cost)),
+            ("space", self.space_view(lab)),
+            ("environment", json!(lab.environment)),
             ("done", lab.done.iter().map(|id| title(id)).collect()),
             (
                 "current",
@@ -1070,4 +1092,15 @@ fn reason(property: &str, found: &str) -> Value {
 fn lab_title(lab: &Lab) -> String {
     let title = lab.content["scenario"]["title"].as_str();
     title.unwrap_or(&lab.scenario).to_string()
+}
+
+/// A reason, with the check that gives it.
+fn explain(reason: checks::Reason, check: &Value) -> Value {
+    let subject = ["path", "name", "port", "run", "script"];
+    let subject = subject.iter().map(|name| &check[*name]);
+    let mut subject = subject.filter(|value| !value.is_null());
+    let mut reason = json!(reason);
+    reason["kind"] = check["kind"].clone();
+    reason["subject"] = json!(subject.next());
+    reason
 }

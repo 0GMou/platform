@@ -1,5 +1,6 @@
 //! Labs: the machines in which the exercises happen, from their creation until nothing is left.
 
+mod account;
 mod actions;
 pub mod aws;
 mod computer;

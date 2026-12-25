@@ -5,11 +5,15 @@ what is asked.
 
     server.py <image of the disk> <folder> [port]
 
+With `-` instead of the image there are no machines, and only what is asked is looked at.
+
 It needs to be root, Moto (`pip install 'moto[ec2,server]'`), qemu-system-x86_64, dnsmasq, socat and ip.
 """
 
 import base64
+import html
 import http.server
+import io
 import ipaddress
 import json
 import os
@@ -21,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 OWNER, IMAGE = "136693071363", "debian-13-amd64-20261217-2695"
 PLACE = "/dev/xvda"
@@ -88,6 +93,136 @@ class Metadata(http.server.BaseHTTPRequestHandler):
 def serve_metadata(folder):
     Metadata.folder = pathlib.Path(folder)
     http.server.ThreadingHTTPServer((METADATA, 80), Metadata).serve_forever()
+
+
+# What is asked, compared with what Amazon says that can be asked: Moto ignores what it does not know.
+
+
+class Model:
+    def __init__(self):
+        import botocore.session
+
+        session = botocore.session.get_session()
+        # Those with the same way of asking, by their versions.
+        self.services = {
+            model.api_version: model
+            for model in map(session.get_service_model, ("ec2", "iam", "sts", "cloudformation"))
+        }
+        names = {"CloudApiService": "cloudcontrol", "AWSPriceListService": "pricing"}
+        self.targets = {name: session.get_service_model(own) for name, own in names.items()}
+
+    @staticmethod
+    def field(shape, name, member, is_ec2):
+        """How a field of a question is written."""
+        written = member.serialization.get("queryName")
+        written = written or member.serialization.get("name", name)
+        return written[:1].upper() + written[1:] if is_ec2 else written
+
+    def follow(self, shape, path, is_ec2):
+        """Whether a path as `Filter.1.Name` leads somewhere."""
+        if shape.type_name == "structure":
+            if not path:
+                return False
+            for name, member in shape.members.items():
+                if self.field(shape, name, member, is_ec2) == path[0]:
+                    return self.follow(member, path[1:], is_ec2)
+            return False
+        if shape.type_name == "list":
+            if not is_ec2 and path[:1] == ["member"]:
+                path = path[1:]
+            return bool(path) and path[0].isdigit() and self.follow(shape.member, path[1:], is_ec2)
+        return not path
+
+    def check(self, target, asked):
+        """The same with what is asked in JSON."""
+        from botocore.validate import ParamValidator
+
+        service, action = target.split(".")
+        shape = self.targets[service].operation_model(action).input_shape
+        unknown = asked.keys() - shape.members.keys()
+        report = ParamValidator().validate(asked, shape)
+        return f"{action} does not know {unknown}" if unknown else report.generate_report()
+
+    def problem(self, fields):
+        model = self.services.get(fields.get("Version", [""])[0])
+        action = fields.get("Action", [""])[0]
+        if model is None or action not in model.operation_names:
+            return f"{action} does not exist"
+        shape = model.operation_model(action).input_shape
+        is_ec2 = model.service_name == "ec2"
+        for name in fields.keys() - {"Action", "Version"}:
+            if shape is None or not self.follow(shape, name.split("."), is_ec2):
+                return f"{action} does not know {name}"
+        written = [name.split(".")[0] for name in fields]
+        for name in shape.required_members if shape else []:
+            if self.field(shape, name, shape.members[name], is_ec2) not in written:
+                return f"{action} needs {name}"
+        return None
+
+
+# What Moto does not have. The kinds of things and the prices are those that Amazon publishes.
+
+FOLDER = pathlib.Path(__file__).parent
+TYPES = json.loads((FOLDER / "types.json").read_text())
+PRICES = json.loads((FOLDER / "prices.json").read_text())
+
+
+class Unknown(Exception):
+    pass
+
+
+class Others:
+    def __init__(self):
+        self.requests = {}
+
+    @staticmethod
+    def things(backend, kind):
+        def tags(one):
+            return [{"Key": tag["key"], "Value": tag["value"]} for tag in one.get_tags()]
+
+        if kind == "AWS::EC2::VPC":
+            return {
+                one.id: {"VpcId": one.id, "CidrBlock": one.cidr_block, "Tags": tags(one)}
+                for one in backend.vpcs.values()
+            }
+        return {
+            one.id: {"SubnetId": one.id, "VpcId": one.vpc_id, "CidrBlock": one.cidr_block, "Tags": tags(one)}
+            for one in backend.describe_subnets()
+        }
+
+    def answer(self, backend, action, asked):
+        if action == "GetProducts":
+            filters = {one["Field"]: one["Value"] for one in asked["Filters"]}
+            filters["servicecode"] = asked["ServiceCode"]
+
+            def is_wanted(product):
+                product = product["product"]
+                facts = {"productFamily": product["productFamily"], **product["attributes"]}
+                return all(facts.get(name) == value for name, value in filters.items())
+
+            return {"PriceList": [json.dumps(one) for one in PRICES if is_wanted(one)]}
+        if action == "GetResourceRequestStatus":
+            return {"ProgressEvent": self.requests[asked["RequestToken"]]}
+        kind, name = asked["TypeName"], asked.get("Identifier")
+        things = self.things(backend, kind)
+        if action == "ListResources":
+            # Only what identifies each one is always there.
+            found = [{"Identifier": name, "Properties": "{}"} for name in things]
+            return {"TypeName": kind, "ResourceDescriptions": found}
+        if name not in things:
+            raise Unknown
+        if action == "GetResource":
+            whole = {"Identifier": name, "Properties": json.dumps(things[name])}
+            return {"TypeName": kind, "ResourceDescription": whole}
+        token = f"request-{len(self.requests)}"
+        event = {"TypeName": kind, "Identifier": name, "RequestToken": token, "Operation": "DELETE"}
+        try:
+            backend.delete_vpc(name) if kind == "AWS::EC2::VPC" else backend.delete_subnet(name)
+            self.requests[token] = event | {"OperationStatus": "SUCCESS"}
+        except Exception as error:
+            failure = {"OperationStatus": "FAILED", "ErrorCode": "GeneralServiceException"}
+            self.requests[token] = event | failure | {"StatusMessage": str(error)}
+        return {"ProgressEvent": event | {"OperationStatus": "IN_PROGRESS"}}
 
 
 # The machines.
@@ -336,6 +471,7 @@ def main(image, folder, port="5000"):
     folder = pathlib.Path(folder).resolve()
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
+    has_machines = image != "-"
     images = [
         {
             "ami_id": "ami-0123456789abcdef0", "name": IMAGE, "owner_id": OWNER, "state": "available",
@@ -356,11 +492,56 @@ def main(image, folder, port="5000"):
     cloud = Cloud(pathlib.Path(image).resolve(), folder)
     moto = DomainDispatcherApplication(create_backend_app)
 
+    model, others = Model(), Others()
+
+    def answer_others(environment, start, asked):
+        """What is not for Moto."""
+        from moto.ec2.models import ec2_backends
+
+        target = environment.get("HTTP_X_AMZ_TARGET", "")
+        if target.split(".")[0] in model.targets:
+            asked = json.loads(asked)
+            problem = model.check(target, asked)
+            if problem:
+                print("WRONG", problem, flush=True)
+                status, said = "400 Bad Request", {"__type": "ValidationException", "message": problem}
+            else:
+                region = environment["HTTP_AUTHORIZATION"].split("/")[2]
+                backend = ec2_backends["123456789012"][region]
+                try:
+                    status, said = "200 OK", others.answer(backend, target.split(".")[1], asked)
+                except Unknown:
+                    status, said = "400 Bad Request", {"__type": "ResourceNotFoundException"}
+            start(status, [("Content-Type", "application/x-amz-json-1.0")])
+            return [json.dumps(said).encode()]
+        if b"Action=DescribeType&" in asked:
+            kind = TYPES.get(urllib.parse.parse_qs(asked.decode())["TypeName"][0])
+            schema = html.escape(json.dumps(kind))
+            start("200 OK", [("Content-Type", "text/xml")])
+            result = f"<DescribeTypeResult><Schema>{schema}</Schema></DescribeTypeResult>"
+            return [f"<DescribeTypeResponse>{result}</DescribeTypeResponse>".encode()]
+        return None
+
     def answer(environment, start):
+        size = int(environment.get("CONTENT_LENGTH") or 0)
+        asked = environment["wsgi.input"].read(size)
+        environment["wsgi.input"] = io.BytesIO(asked)
+        if environment.get("CONTENT_TYPE", "").startswith("application/x-www-form-urlencoded"):
+            problem = model.problem(urllib.parse.parse_qs(asked.decode(), keep_blank_values=True))
+            if problem:
+                print("WRONG", problem, flush=True)
+                start("400 Bad Request", [("Content-Type", "text/xml")])
+                error = f"<Error><Code>UnknownParameter</Code><Message>{problem}</Message></Error>"
+                return [f"<Response><Errors>{error}</Errors></Response>".encode()]
+        with cloud.lock:
+            content = answer_others(environment, start, asked)
+        if content:
+            return content
         # What was asked for is done, or has begun, when the answer arrives.
         with cloud.lock:
             content = list(moto(environment, start))
-            cloud.sync()
+            if has_machines:
+                cloud.sync()
             return content
 
     def watch():
@@ -374,7 +555,8 @@ def main(image, folder, port="5000"):
 
     signal.signal(signal.SIGTERM, leave)
     signal.signal(signal.SIGINT, leave)
-    threading.Thread(target=watch, daemon=True).start()
+    if has_machines:
+        threading.Thread(target=watch, daemon=True).start()
     run_simple("127.0.0.1", int(port), answer, threaded=True)
 
 
