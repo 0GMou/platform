@@ -4,6 +4,7 @@
 //! What the certification writes is not trusted: it can do anything in that machine, as its scripts can
 //! in those of a lab, but it reaches nothing else.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// What is kept of what the machine says, which could have no end.
 const LONGEST_LINE: u64 = 1000;
 const MOST_LINES: usize = 2000;
+const LAST_LINES: usize = 5;
 
 /// Name of the machine in which a lab installs its systems. No machine of a certification can have it.
 pub fn name(lab: &Lab) -> String {
@@ -136,10 +138,11 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
     while let Ok(line) = lines.recv_timeout(PAUSE) {
         state.hear(&line, work);
     }
+    let last = Vec::from(state.last).join("\n");
     match (state.has_begun, state.is_done) {
         (_, true) => Ok(()),
-        (true, false) => Err(Error::new(Code::FailedInstallation, state.last)),
-        (false, false) => Err(Error::new(Code::IgnoredAnswers, state.last)),
+        (true, false) => Err(Error::new(Code::FailedInstallation, last)),
+        (false, false) => Err(Error::new(Code::IgnoredAnswers, last)),
     }
 }
 
@@ -148,8 +151,8 @@ struct State {
     has_begun: bool,
     is_done: bool,
     lines: usize,
-    /// What it said last.
-    last: String,
+    /// What it said last, which usually is why it failed.
+    last: VecDeque<String>,
 }
 
 impl State {
@@ -160,9 +163,12 @@ impl State {
             FAILED => self.is_done = false,
             _ => {
                 if let Some((done, total)) = packages(line) {
-                    work.progress(done, total);
+                    return work.progress(done, total);
                 }
-                self.last = line.to_string();
+                if self.last.len() == LAST_LINES {
+                    self.last.pop_front();
+                }
+                self.last.push_back(line.to_string());
             }
         }
         self.lines += 1;

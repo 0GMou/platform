@@ -16,11 +16,17 @@ python3
 %pre
 echo "installation: begun" > /dev/ttyS0
 # It says how it goes, and turns the machine off if the installer ends without doing it. With a mistake
-# in the answers, it would wait forever for someone to look at its screen.
+# in the answers, it would wait forever for someone to look at its screen. How many packages are done and
+# what has failed are only in that screen.
 cat > /tmp/watch.sh << 'END'
 tail -n +1 -F /tmp/anaconda.log > /dev/ttyS0 2> /dev/null &
-while [ -d "/proc/$1" ]; do sleep 2; done
+screen() { tmux capture-pane -p -t anaconda:1 2> /dev/null | grep -v "^ *$"; }
+while [ -d "/proc/$1" ]; do
+    sleep 2
+    screen | grep "^Installing " | tail -n 1 > /dev/ttyS0
+done
 sleep 60
+screen > /dev/ttyS0
 echo "installation: failed" > /dev/ttyS0
 poweroff -f
 END
