@@ -544,6 +544,9 @@ class Server:
     def __init__(self, folder):
         self.folder, self.labs, self.passes = folder, {}, 0
         self.user = {"username": USER, "password": PASSWORD}
+        # Who says it when it is installed as the real one.
+        if (folder / "user.json").exists():
+            self.user = json.loads((folder / "user.json").read_text())
 
     def answer(self, method, path, fields, body):
         """What the interface answers to whoever has entered."""

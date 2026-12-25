@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use common::machines::Fake;
+use platform::activity;
 use platform::app::App;
 use platform::connections::Connections;
 use platform::error::Code;
@@ -26,7 +27,8 @@ use serde_json::{Value, json};
 
 struct Bench {
     app: Arc<App>,
-    cml: Cml,
+    /// To look at what there is without the application.
+    own: Environments,
     key: String,
     folder: PathBuf,
 }
@@ -52,15 +54,24 @@ impl Bench {
 
     /// Without any simulator yet. `computers` are where it can be installed.
     fn open_in(folder: PathBuf, computers: Vec<Arc<dyn Provider>>) -> Self {
+        Bench::open_with(folder, |paths, connections| {
+            let cml = Cml::new(paths, connections.clone(), computers.clone());
+            let cml: Arc<dyn Provider> = Arc::new(cml);
+            Environments::new(computers.iter().cloned().chain([cml]).collect())
+        })
+    }
+
+    fn open_with(
+        folder: PathBuf,
+        environments: impl Fn(&Paths, &Arc<Connections>) -> Environments,
+    ) -> Self {
         let catalog = common::Catalog::serve(&folder);
         let root = folder.join("app");
         let paths = Paths::create(&root).unwrap();
         let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
         let connections = Arc::new(connections);
-        let own = || Cml::new(&paths, connections.clone(), computers.clone());
-        let mut all = computers.clone();
-        all.push(Arc::new(own()));
-        let environments = Environments::new(all);
+        let own = environments(&paths, &connections);
+        let environments = environments(&paths, &connections);
         let app = App::open_with(&root, environments, connections.clone(), Box::new(Own)).unwrap();
         app.store
             .lock()
@@ -71,17 +82,25 @@ impl Bench {
         app.install(&key).unwrap();
         common::wait(&app);
         Bench {
-            cml: own(),
+            own,
             app,
             key,
             folder,
         }
     }
 
+    fn cml(&self) -> &dyn Provider {
+        self.own.get(cml::NAME).unwrap()
+    }
+
     fn wait(&self) {
+        self.wait_for(LIMIT * 5);
+    }
+
+    fn wait_for(&self, limit: Duration) {
         let start = Instant::now();
         while self.app.is_busy() {
-            assert!(start.elapsed() < LIMIT * 5, "it does not finish");
+            assert!(start.elapsed() < limit, "it does not finish");
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -138,7 +157,7 @@ impl Bench {
             .unwrap();
         let image = &lab.content["images"][declared["image"].as_str().unwrap()];
         let shell = Shell::of(image, &[]).unwrap();
-        let mut console = Console::new(self.cml.console(&machine.name, SILENCE).unwrap(), &shell);
+        let mut console = Console::new(self.cml().console(&machine.name, SILENCE).unwrap(), &shell);
         console.enter(LIMIT).unwrap();
         let facts = console.run(commands, LIMIT).unwrap();
         assert_eq!(facts["code"], 0, "{facts}");
@@ -159,7 +178,7 @@ impl Bench {
     fn delete(self) {
         self.app.delete_lab(&self.lab()).unwrap();
         self.wait();
-        assert_eq!(self.cml.names("").unwrap(), Vec::<String>::new());
+        assert_eq!(self.cml().names("").unwrap(), Vec::<String>::new());
         assert_eq!(self.app.labs().unwrap()["labs"], json!([]));
         assert!(
             self.folder
@@ -381,5 +400,53 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
     let shares: Vec<_> = blocks.map(|block| &block["share"]).collect();
     assert_eq!(shares, [&json!(1.0), &json!(0.0)]);
     bench.wait();
-    assert_eq!(bench.cml.names("").unwrap(), Vec::<String>::new());
+    assert_eq!(bench.cml().names("").unwrap(), Vec::<String>::new());
+}
+
+/// Leaves nothing in the computer, however the test ends.
+struct Clean(Arc<App>);
+
+impl Drop for Clean {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.erase() {
+            println!("something is left: {error}");
+        }
+    }
+}
+
+/// The files of `CML_FILES` are those of Cisco, or those that `tests/cml-server/files.sh <folder>` makes. It
+/// needs Hyper-V or KVM, 8 GB of free memory and the internet.
+#[test]
+#[ignore = "it needs the files of Cisco and a real machine"]
+fn a_real_machine_is_installed_and_used() {
+    let Ok(files) = env::var("CML_FILES") else {
+        println!("without files");
+        return;
+    };
+    let folder = common::workspace("cml-real");
+    let bench = Bench::open_with(folder, Environments::of_the_learner);
+    let app = &bench.app;
+    let _clean = Clean(app.clone());
+    app.install_simulator(&files).unwrap();
+    let start = Instant::now();
+    bench.wait_for(LIMIT * 60);
+    let log = activity::list(&app.store).unwrap()[0]["log"].clone();
+    println!("{}", log.as_str().unwrap());
+    let problem = app.connections().unwrap()[1]["home"]["problem"].clone();
+    assert!(problem.is_null(), "{problem}");
+    println!("installed in {} s", start.elapsed().as_secs());
+
+    let home = bench.view(true)["id"].as_str().unwrap().to_string();
+    bench.open("join-routers");
+    println!("opened after {} s", start.elapsed().as_secs());
+    bench.learner("r1", ADDRESS);
+    bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
+    assert_eq!(bench.grade("join-routers"), [true, true]);
+    app.change_power(&home, "off").unwrap();
+    bench.wait();
+    bench.power("on");
+    println!("back after {} s", start.elapsed().as_secs());
+    assert_eq!(bench.grade("join-routers"), [true, true]);
+    app.erase().unwrap();
+    assert_eq!(app.labs().unwrap()["labs"], json!([]));
 }
