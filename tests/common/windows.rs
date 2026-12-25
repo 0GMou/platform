@@ -158,7 +158,7 @@ fn windows_domain_from_beginning_to_end() {
         0,
         &format!(
             "New-ADOrganizationalUnit Archive; \
-             New-ADUser {user} -Path 'OU=Archive,DC=vela,DC=example' -Enabled $true \
+             New-ADUser {user} -Path 'OU=Archive,DC=vela,DC=test' -Enabled $true \
              -AccountPassword (ConvertTo-SecureString Example-2025 -AsPlainText -Force)"
         ),
     );
