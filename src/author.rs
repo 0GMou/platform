@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::catalog::{CATALOG, CERTIFICATIONS};
 use standard::certification::list;
-use standard::diagnostic::Language;
+use standard::diagnostic::{Diagnostic, Language};
 
 use crate::app::App;
 use crate::catalog::source::{self, Source};
@@ -124,10 +124,18 @@ impl App {
         }
         let language = Language::from_tag(language).unwrap_or_default();
         let drafts = self.drafts.lock().unwrap();
+        let own = format!("{CERTIFICATIONS}/{}/", installed.id);
+        // An error in another certification also stops this one, but its warnings are only its own.
+        let matters = |found: &&Diagnostic| {
+            found.is_error()
+                || found.file.starts_with(&own)
+                || !found.file.starts_with(CERTIFICATIONS)
+        };
         let mut found: Vec<_> = drafts
             .get(&installed.catalog)
             .into_iter()
             .flatten()
+            .filter(matters)
             .collect();
         found.sort_by_key(|found| !found.is_error());
         let found = found.into_iter().map(|found| {

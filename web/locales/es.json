@@ -764,6 +764,6 @@
   "reason.apply": "Lo que has hecho no se ha podido aplicar",
   "exercise.clean": "Al corregir, {names} vuelve a como estaba al empezar y se aplica ahí lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
   "exercise.apply": "Al corregir se aplica lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
-  "labs.page": "Abrir {title}",
+  "labs.page": "Abrir «{title}»",
   "ui.blocked": "El navegador no ha dejado abrir la página. Permite las ventanas emergentes de esta aplicación."
 }

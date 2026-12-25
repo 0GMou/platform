@@ -764,6 +764,6 @@
   "reason.apply": "What you have made could not be applied",
   "exercise.clean": "When it is checked, {names} goes back to how it was at the beginning and what you have made is applied there. Then you get everything back as you left it, but your sessions are closed.",
   "exercise.apply": "When it is checked, what you have made is applied. Then you get everything back as you left it, but your sessions are closed.",
-  "labs.page": "Open {title}",
+  "labs.page": "Open “{title}”",
   "ui.blocked": "The browser did not allow the page to open. Allow the pop-up windows of this application."
 }

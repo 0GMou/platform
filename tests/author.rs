@@ -132,6 +132,13 @@ fn what_is_saved_is_seen_at_once() {
     let found = problems();
     let errors = found.as_array().unwrap().iter();
     assert_eq!(errors.filter(|one| one["is-error"] == true).count(), 0);
+    // The warnings of other certifications are told in theirs.
+    let mut files = found.as_array().unwrap().iter().map(|one| &one["file"]);
+    let own = "certifications/single-server/";
+    assert!(
+        files.all(|file| file.as_str().unwrap().starts_with(own)),
+        "{found}"
+    );
 }
 
 #[test]
