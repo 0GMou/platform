@@ -46,7 +46,7 @@ $program = "$env:LOCALAPPDATA\Microsoft\WindowsApps\$family\$($brand.identifier)
 Assert (Test-Path $program) 'it can be called by its name'
 
 $reading = "$Catalog\certifications\reading-room\exams\general.toml"
-Set-Content $reading (@('timer = "floating"') + (Get-Content $reading))
+Set-Content $reading ((Get-Content $reading -Raw).Replace('timer = "page"', 'timer = "floating"'))
 $run = Start-Process $program '--no-browser' -PassThru
 $address = Wait-For { Get-Content "$data\address" -ErrorAction Ignore } 'it opens, and its data can be seen from outside'
 $hidden = "$env:LOCALAPPDATA\Packages\$family\LocalCache\Local\$($brand.identifier)"
