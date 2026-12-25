@@ -809,6 +809,7 @@ impl App {
                     Some(woken) => woken,
                     None => {
                         self.go_to_task(&mut lab, &task, end, work)?;
+                        work.stage("start");
                         let silent = self.wake(&lab, work)?;
                         self.close_access(&lab, work);
                         (silent, false)
@@ -840,31 +841,6 @@ impl App {
             self.destroy_lab(&lab, work)?;
         }
         self.finish_exam(id)
-    }
-
-    /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
-    /// that is a result, and not a failure. Returns those, and why.
-    fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
-        work.stage("start");
-        let started = self.start_machines(lab, work)?;
-        let folder = lab.folder(&self.paths);
-        let mut silent = BTreeMap::new();
-        for machine in &lab.machines {
-            match Guest::new(self.provider_of(lab)?, lab, machine, &folder).wait(work, None) {
-                Err(error) if error.code == Code::NoAnswer => {
-                    silent.insert(machine.id.clone(), error.detail);
-                }
-                result => result?,
-            }
-        }
-        let answers = |name: &String| {
-            lab.machines
-                .iter()
-                .any(|one| one.name == *name && !silent.contains_key(&one.id))
-        };
-        let started: Vec<_> = started.into_iter().filter(answers).collect();
-        self.wait_links(lab, &started, work)?;
-        Ok(silent)
     }
 
     /// The learner has nothing more to do in the machines.

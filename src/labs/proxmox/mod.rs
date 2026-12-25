@@ -613,6 +613,10 @@ impl Provider for Proxmox {
         self.server()?.get("status").map(drop)
     }
 
+    fn first_start(&self) -> Option<Duration> {
+        Some(Duration::from_secs(180))
+    }
+
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         let server = self.server()?;
         let facts = server.get("status")?;
