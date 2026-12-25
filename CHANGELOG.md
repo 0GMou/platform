@@ -11,6 +11,11 @@ Labs on Linux, and containers.
 - **Several environments at once:** each exercise goes to the first one that can do it, and its lab stays there. If one stops answering, the labs of the others go on working.
 - **Mock exams on Linux:** internet can also be cut in the whole computer. The clock is still only in the page.
 
+Fixed in Hyper-V:
+
+- **Network:** when turning on a lab or going back to a point, the machines had no network for some seconds when they could already be used. Now it is not ready, and the clock of a mock exam does not begin, until the network works. It takes some seconds more.
+- **Labs of 0.5:** an exercise that had already been started lost the points of the programs used, which were not recorded then. Now they do not count for the score.
+
 The labs of 0.6 still work.
 
 ## 0.6.0

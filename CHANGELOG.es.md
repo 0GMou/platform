@@ -11,6 +11,11 @@ Laboratorios en Linux, y contenedores.
 - **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
 - **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
 
+Correcciones en Hyper-V:
+
+- **Red:** al encender un laboratorio o volver a un punto, las máquinas se quedaban sin red durante unos segundos cuando ya se podía usar. Ahora no está listo, ni empieza el reloj de un simulacro, hasta que la red funciona. Tarda unos segundos más.
+- **Laboratorios de la 0.5:** un ejercicio que ya estaba empezado perdía los puntos de los programas usados, que entonces no se registraban. Ahora no cuentan en la nota.
+
 Los laboratorios de la 0.6 siguen funcionando.
 
 ## 0.6.0
