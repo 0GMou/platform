@@ -4,6 +4,8 @@
 pub mod machines;
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -183,4 +185,37 @@ impl KeyStore for Pocket {
         self.0.lock().unwrap().remove(name);
         Ok(())
     }
+}
+
+/// The way to the cloud, which can be cut, also for whoever was already talking.
+pub fn line(target: &str, is_cut: Arc<AtomicBool>) -> String {
+    let target = target.trim_start_matches("http://").to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let carry = |mut from: TcpStream, mut to: TcpStream, is_cut: Arc<AtomicBool>| {
+        thread::spawn(move || {
+            let mut piece = [0; 16 * 1024];
+            while let Ok(size @ 1..) = from.read(&mut piece) {
+                if is_cut.load(Ordering::Relaxed) {
+                    let _ = from.shutdown(Shutdown::Both);
+                    break;
+                }
+                if to.write_all(&piece[..size]).is_err() {
+                    break;
+                }
+            }
+            let _ = to.shutdown(Shutdown::Write);
+        });
+    };
+    thread::spawn(move || {
+        for near in listener.incoming().flatten() {
+            if !is_cut.load(Ordering::Relaxed) {
+                let far = TcpStream::connect(&target).unwrap();
+                let (way, back) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+                carry(way, back, is_cut.clone());
+                carry(far, near, is_cut.clone());
+            }
+        }
+    });
+    address
 }

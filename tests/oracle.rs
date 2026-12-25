@@ -8,19 +8,25 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
+use platform::app::App;
 use platform::connections::Connections;
 use platform::error::Code;
+use platform::labs::environments::Environments;
 use platform::labs::oci::{NAME, Oracle};
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
 use platform::oci::signature::{Signer, make_key};
 use platform::oci::{CORE, Oci};
 use platform::paths::Paths;
+use platform::system::Own;
 use serde_json::{Value, json};
 
 struct Bench {
     endpoint: String,
+    connections: Arc<Connections>,
     oracle: Oracle,
     cloud: Oci,
     account: String,
@@ -77,7 +83,8 @@ impl Bench {
             "eu-madrid-1",
             Some(&endpoint),
         );
-        let oracle = Oracle::new(&paths, Arc::new(connections));
+        let connections = Arc::new(connections);
+        let oracle = Oracle::new(&paths, connections.clone());
         oracle.check().unwrap();
         let target = paths.images.join("image");
         let base = oracle.pull(IMAGE, &target, &mut |_| Ok(())).unwrap();
@@ -87,6 +94,7 @@ impl Bench {
         }
         Bench {
             endpoint,
+            connections,
             oracle,
             cloud,
             account,
@@ -332,7 +340,7 @@ fn only_what_is_free_is_made() {
         .unwrap();
     // The cloud goes on counting for a while what has been deleted, and it is known.
     while oracle.names(&bench.name("other")).unwrap() != Vec::<String>::new() {
-        thread::sleep(std::time::Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
     }
     oracle.start(&names, true).unwrap();
     bench.remove(LAB);
@@ -344,7 +352,7 @@ fn only_what_is_free_is_made() {
         "others",
         &json!({ "account": bench.account, "used": others }),
     );
-    thread::sleep(std::time::Duration::from_secs(4));
+    thread::sleep(Duration::from_secs(4));
     oracle
         .create_network(&bench.name("front"), "10.30.0.0/24")
         .unwrap();
@@ -422,4 +430,48 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(error.unwrap_err().code, Code::InvalidImage);
     let missing = oracle.start(&[&bench.name("none")], true);
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
+}
+
+/// Without a connection in the middle of making a lab, what there already was is deleted when there is
+/// one, without asking again.
+#[test]
+#[ignore = "needs what behaves like the cloud"]
+fn cut_at_any_moment_nothing_is_left() {
+    let bench = Bench::new("oracle-cut");
+    let is_cut = Arc::new(AtomicBool::new(false));
+    let mut settings = bench.connections.settings(NAME).unwrap();
+    settings["endpoint"] = json!(common::line(&bench.endpoint, is_cut.clone()));
+    let secret = bench.connections.key(NAME).unwrap();
+    bench.connections.save(NAME, settings, &secret).unwrap();
+
+    let folder = common::workspace("oracle-cut-lab");
+    let catalog = common::Catalog::serve(&folder);
+    let folder = folder.join("app");
+    let connections = bench.connections.clone();
+    let oracle = Oracle::new(&Paths::create(&folder).unwrap(), connections.clone());
+    let environments = Environments::new(vec![Arc::new(oracle)]);
+    let app = App::open_with(&folder, environments, connections, Box::new(Own)).unwrap();
+    app.link(&catalog.address).unwrap();
+    common::wait(&app);
+    let key = catalog.key("single-server");
+    app.install(&key).unwrap();
+    common::wait(&app);
+    app.watch_remote();
+    for seconds in [3, 6, 10] {
+        app.open_exercise(&key, "create-user", "es", None, true)
+            .unwrap();
+        thread::sleep(Duration::from_secs(seconds));
+        println!("{seconds} s: {:?}", bench.everything());
+        is_cut.store(true, Ordering::Relaxed);
+        common::wait(&app);
+        assert_eq!(app.labs().unwrap()["labs"][0]["complete"], false);
+        is_cut.store(false, Ordering::Relaxed);
+        let start = Instant::now();
+        while app.labs().unwrap()["labs"] != json!([]) {
+            assert!(start.elapsed() < Duration::from_secs(90));
+            thread::sleep(Duration::from_millis(500));
+        }
+        assert_eq!(bench.everything(), BTreeMap::new());
+    }
+    bench.check_free();
 }

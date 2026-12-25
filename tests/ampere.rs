@@ -3,6 +3,9 @@
 //! here proves that the cloud admits what is asked. The variable `ORACLE` has its address. Those with
 //! several machines never fit in what is free, so only two of the tests are for it: `cargo test --test
 //! ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life`.
+//!
+//! An emulated processor takes about six minutes to be ready, even with the minimal image of Ubuntu, and
+//! the application waits less than that (`START_LIMIT`), so it has to be raised only to run them.
 #![cfg(target_os = "linux")]
 
 #[path = "common/battery.rs"]
