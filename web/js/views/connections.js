@@ -45,7 +45,7 @@ function known(one) {
     later(`check ${name}`, () => get(`connections/${name}`), works),
     later(`lost ${name}`, () => get(`connections/${name}/lost`), (found) => lost(name, found), () => null),
     texts.policy && fold(`policy ${name}`, {}, t("connection.policy"), h("p", { class: "small soft" }, t("connection.policy.again")), copying(t("connection.policy.copy"), texts.policy)),
-    texts.remove && fold(`remove ${name}`, {}, t("connection.undo"), h("p", { class: "small soft" }, t("connection.undo.help")), copying(t("connection.script.copy"), texts.remove)),
+    texts.remove && fold(`remove ${name}`, {}, t("connection.undo"), h("p", { class: "small soft" }, t(`connection.${name}.undo`)), copying(t("connection.script.copy"), texts.remove)),
     h("div", { class: "buttons last" }, h("a", { class: "button", href: addressOf(one) }, t("connection.change")), button(t("connection.forget"), forget, "danger", { disabled: labs > 0 })),
   );
 }

@@ -9,6 +9,7 @@ repository = "https://github.com/0GMou/platform"
 publish = false
 
 [dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23"
 flate2 = "1.1"
 getrandom = "0.4"
@@ -21,7 +22,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "632e7ba70e164060429ad8c8d5942ea8ecabc1e5" }
+standard = { git = "https://github.com/0GMou/standard", rev = "3b9cd0486651d51a6025c665195e133a676c45cf" }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

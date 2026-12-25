@@ -10,8 +10,8 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::Guest;
-use super::lab::{Card, Lab, Machine, Network, Sitting, minimum};
-use super::provider::{Cost, Kind, Needs, NewCard, NewMachine, Provider};
+use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
+use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
 use super::{Work, images, keys, room, seed};
 use crate::app::App;
 use crate::engine::random::Random;
@@ -58,6 +58,8 @@ impl App {
         if provider.is_paid() {
             lab.cost = accept_cost(&lab, provider, accepts_cost)?;
         }
+        let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
+        provider.check_room(&needed)?;
         lab.save(&self.paths)?;
         let made = self.make_lab(content, &mut lab, provider, work);
         if let Err(error) = made {
@@ -99,7 +101,7 @@ impl App {
         let least = minimum(declared);
         let sources = images
             .values()
-            .filter_map(|image| images::source_for(image, provider.name()));
+            .filter_map(|image| images::source_for(image, provider));
         let download: u64 = sources
             .map(|source| images::needed_disk(&self.paths, source, provider.name()))
             .sum();
@@ -163,7 +165,7 @@ impl App {
                 name: name(id),
             })
             .collect();
-        lab.machines = describe_machines(&lab, free.processors, provider.is_paid(), name)?;
+        lab.machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
         Ok(lab)
     }
 
@@ -191,7 +193,7 @@ impl App {
         }
         let mut bases = BTreeMap::new();
         for (id, image) in lab.content["images"].as_object().into_iter().flatten() {
-            let source = images::source_for(image, provider.name());
+            let source = images::source_for(image, provider);
             let source = source.ok_or(Code::NotSupported)?;
             // Two labs with the same image do not prepare it twice.
             let _turn = self
@@ -381,30 +383,14 @@ impl App {
 
 /// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
 fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
-    let declared = list(&lab.content["lab"]["machines"]);
     let kinds = &lab.content["lab"]["cloud"]["resources"];
-    let needs = lab
-        .machines
-        .iter()
-        .zip(declared)
-        .map(|(machine, declared)| {
-            let extra = list(&declared["extra-disks"]).iter();
-            let extra = extra.filter_map(|disk| disk["size-gib"].as_u64());
-            let image = declared["image"].as_str().unwrap_or_default();
-            let source = images::source_for(&lab.content["images"][image], provider.name());
-            let reference = source.and_then(|source| source["reference"].as_str());
-            Needs {
-                image: reference.unwrap_or_default(),
-                memory_mib: machine.memory_mib,
-                processors: machine.processors,
-                cards: machine.cards.len() as u64,
-                disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
-                extra_disks_gib: extra.sum(),
-            }
-        });
     // What the learner is going to make is not known.
     let cost = match kinds.is_null() {
-        true => provider.cost(&needs.collect::<Vec<_>>()),
+        true => provider.cost(&needs(
+            &lab.content["lab"],
+            &lab.content["images"],
+            provider,
+        )),
         false => Ok(None),
     };
     if is_accepted {
@@ -440,7 +426,7 @@ fn complete_values(
 fn describe_machines(
     lab: &Lab,
     processors: u64,
-    is_paid: bool,
+    is_scarce: bool,
     name: impl Fn(&str) -> String,
 ) -> Result<Vec<Machine>> {
     let mut declared = lab.content["lab"].clone();
@@ -500,8 +486,8 @@ fn describe_machines(
                 .to_string(),
             // It receives more when it starts, if there is more.
             memory_mib: room::even(number(&machine["memory-mib"]["minimum"])),
-            // What is not needed would be paid for.
-            processors: match is_paid {
+            // What is not needed would be paid for, or would be missing in another lab.
+            processors: match is_scarce {
                 true => number(&machine["cpus"]["minimum"]),
                 false => number(&machine["cpus"]["ideal"]).min(processors),
             },

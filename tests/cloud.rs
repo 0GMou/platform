@@ -16,40 +16,15 @@ use std::{env, fs, io, thread};
 use platform::app::App;
 use platform::aws::{Aws, Key};
 use platform::connections::Connections;
-use platform::error::{Code, Result};
+use platform::error::Code;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
 use platform::paths::Paths;
 use platform::system::Own;
-use platform::system::keys::{KeyStore, Secret};
+use platform::system::keys::Secret;
 use serde_json::{Value, json};
 use standard::certification::list;
-
-/// Keys that only last as long as the test.
-#[derive(Default)]
-struct Pocket(Mutex<BTreeMap<String, Secret>>);
-
-impl KeyStore for Pocket {
-    fn check(&self) -> Result<()> {
-        Ok(())
-    }
-
-    fn read(&self, name: &str) -> Result<Option<Secret>> {
-        Ok(self.0.lock().unwrap().get(name).cloned())
-    }
-
-    fn write(&self, name: &str, secret: &Secret) -> Result<()> {
-        let mut keys = self.0.lock().unwrap();
-        keys.insert(name.into(), secret.clone());
-        Ok(())
-    }
-
-    fn remove(&self, name: &str) -> Result<()> {
-        self.0.lock().unwrap().remove(name);
-        Ok(())
-    }
-}
 
 struct Bench {
     endpoint: String,
@@ -85,7 +60,7 @@ impl Bench {
         let paths = Paths::create(&root).unwrap();
         let secret = Secret::new("secret");
         let settings = json!({ "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012" });
-        let connections = Connections::new(&paths, Box::new(Pocket::default()));
+        let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
         connections.save(NAME, settings, &secret).unwrap();
         let key = Key {
             id: "AKIDEXAMPLE".into(),

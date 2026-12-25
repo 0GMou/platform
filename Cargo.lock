@@ -713,6 +713,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "platform"
 version = "0.8.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "flate2",
  "getrandom 0.4.4",
@@ -1126,7 +1127,7 @@ dependencies = [
 [[package]]
 name = "standard"
 version = "0.2.0"
-source = "git+https://github.com/0GMou/standard?rev=632e7ba70e164060429ad8c8d5942ea8ecabc1e5#632e7ba70e164060429ad8c8d5942ea8ecabc1e5"
+source = "git+https://github.com/0GMou/standard?rev=3b9cd0486651d51a6025c665195e133a676c45cf#3b9cd0486651d51a6025c665195e133a676c45cf"
 dependencies = [
  "jsonschema",
  "pulldown-cmark",

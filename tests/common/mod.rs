@@ -3,17 +3,20 @@
 
 pub mod machines;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::connections::Connections;
+use platform::error::Result;
 use platform::http::{self, Response};
 use platform::labs::environments::Environments;
 use platform::paths::{Paths, key};
+use platform::system::keys::{KeyStore, Secret};
 use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
 
@@ -154,5 +157,30 @@ pub fn wait(app: &App) {
             "it does not finish"
         );
         thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Keys that only last as long as the test.
+#[derive(Default)]
+pub struct Pocket(Mutex<BTreeMap<String, Secret>>);
+
+impl KeyStore for Pocket {
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn read(&self, name: &str) -> Result<Option<Secret>> {
+        Ok(self.0.lock().unwrap().get(name).cloned())
+    }
+
+    fn write(&self, name: &str, secret: &Secret) -> Result<()> {
+        let mut keys = self.0.lock().unwrap();
+        keys.insert(name.into(), secret.clone());
+        Ok(())
+    }
+
+    fn remove(&self, name: &str) -> Result<()> {
+        self.0.lock().unwrap().remove(name);
+        Ok(())
     }
 }
