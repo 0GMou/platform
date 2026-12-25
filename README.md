@@ -42,7 +42,7 @@ This version cannot do exercises with Windows machines, containers or the cloud:
 All the machines are created and every task is prepared first; the clock begins later, when you say so. Each exercise has its own starting point, so a mistake in one does not affect the others, and you can go back to a previous one as you left it. When you hand it in, or when the time ends, the machines are frozen, you can no longer enter and it is graded. The result only shows what the certification says, which can be nothing, as in the real exam.
 
 - **Time:** on Windows, if the exam asks for it, it is shown in a small window above the others. Unless it can be paused, the clock goes on even if you close the application.
-- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, you can accept it or not. A separate process does it, which needs the permission of an administrator and can do nothing else. Windows undoes the cut as soon as that process ends, also if the application is killed.
+- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, that only happens if you turn it on and confirm it. A separate process does it, which needs the permission of an administrator and can do nothing else. Windows undoes the cut as soon as that process ends, also if the application is killed.
 
 `platform --help` lists the options, such as using another folder.
 

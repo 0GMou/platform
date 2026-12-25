@@ -1,0 +1,102 @@
+//! What happens when the application is killed and the system takes a while to release its lock.
+
+mod common;
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::workspace;
+
+/// Longer than the pauses between attempts.
+const A_WHILE: Duration = Duration::from_millis(700);
+/// Nobody is there: the port is never given to a program.
+const OLD: &str = "http://127.0.0.1:1/?session=old";
+
+fn run(folder: &Path, option: &str) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_platform"))
+        .args([option, "--folder"])
+        .arg(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// The folder as a killed run leaves it, while the system still keeps its lock.
+fn killed(test: &str) -> (PathBuf, File) {
+    let folder = workspace(test);
+    fs::write(folder.join("address"), OLD).unwrap();
+    let lock = File::create(folder.join("lock")).unwrap();
+    lock.try_lock().unwrap();
+    (folder, lock)
+}
+
+fn record(folder: &Path) -> String {
+    fs::read_to_string(folder.join("guard")).unwrap_or_default()
+}
+
+fn wait_for(folder: &Path, text: &str) {
+    let start = Instant::now();
+    while !record(folder).contains(text) {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "{}",
+            record(folder)
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_guard_waits_until_the_lock_is_released() {
+    let (folder, lock) = killed("guard-waits");
+    let mut guard = run(&folder, "--guard");
+    wait_for(&folder, "waiting for the application");
+    drop(guard.stdin.take());
+    wait_for(&folder, "waiting for the lock");
+    thread::sleep(A_WHILE);
+    assert!(guard.try_wait().unwrap().is_none());
+    assert!(folder.join("address").exists());
+    drop(lock);
+    guard.wait().unwrap();
+    assert!(!folder.join("address").exists());
+    assert!(record(&folder).starts_with("done"), "{}", record(&folder));
+}
+
+#[test]
+fn the_guard_leaves_it_to_a_new_run() {
+    let (folder, _lock) = killed("guard-leaves");
+    let mut guard = run(&folder, "--guard");
+    wait_for(&folder, "waiting for the application");
+    drop(guard.stdin.take());
+    wait_for(&folder, "waiting for the lock");
+    fs::write(folder.join("address"), "http://127.0.0.1:1/?session=new").unwrap();
+    guard.wait().unwrap();
+    assert!(folder.join("address").exists());
+    assert!(
+        record(&folder).contains("opened again"),
+        "{}",
+        record(&folder)
+    );
+}
+
+#[test]
+fn opening_it_again_does_not_lead_to_the_killed_run() {
+    let (folder, lock) = killed("guard-reopen");
+    let mut program = run(&folder, "--no-browser");
+    thread::sleep(A_WHILE);
+    drop(lock);
+    let mut address = String::new();
+    let mut output = BufReader::new(program.stdout.take().unwrap());
+    output.read_line(&mut address).unwrap();
+    let is_open = program.try_wait().unwrap().is_none();
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert!(is_open);
+    assert!(address.starts_with("http://127.0.0.1:"), "{address}");
+    assert_ne!(address.trim(), OLD);
+}

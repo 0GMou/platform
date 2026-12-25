@@ -9,7 +9,7 @@ Simulacros de examen completos, de principio a fin.
 - **Preparación:** se eligen las preguntas y las tareas, y se crean todas las máquinas antes de que empiece el reloj.
 - **Reloj:** siempre a la vista en la página y, en Windows, en una ventana por encima de las demás. Al acabar el tiempo se entrega solo. Se puede pausar si el examen lo permite.
 - **Ejercicios independientes:** cada uno parte de su propio punto y se conserva como lo dejas al pasar a otro.
-- **Internet:** cortado en las máquinas o, si aceptas, en todo el equipo. Vuelve al entregar y también si la aplicación se cierra a la fuerza.
+- **Internet:** cortado en las máquinas o, si lo activas y lo confirmas, en todo el equipo. Vuelve al entregar y también si la aplicación se cierra a la fuerza.
 - **Entrega:** congela las máquinas, cierra tu acceso y corrige, reiniciando antes si la certificación lo exige. Una máquina que ya no arranca cuenta como tarea sin conseguir.
 - **Resultado:** la nota, los bloques o todo corregido, según lo que muestre el examen real. Los trabajos escritos se revisan con una lista.
 - **Procedimiento:** los ejercicios pueden comprobar qué programas has usado, y limitar algunos. Se avisa antes, y el registro se borra con el laboratorio.
@@ -20,6 +20,11 @@ La interfaz está más ordenada:
 - **Menú:** siempre a la vista, sin plegarse. Desde él se cambia de una certificación a otra.
 - **Pantallas:** el título está en la barra de arriba, y cada una aprovecha todo el ancho. El inicio y el resumen de cada certificación muestran lo siguiente que hacer, con su botón.
 - **Aspecto:** esquinas más redondeadas, interruptores de encendido y apagado, y ninguna barra de desplazamiento a la vista. Lo que continúa se difumina en el borde.
+
+Corregido:
+
+- **Cierre a la fuerza:** los laboratorios se guardan también cuando Windows tarda en soltar los archivos de la aplicación, y volver a abrirla en ese momento ya no lleva a una página que no responde.
+- **Encender un laboratorio:** ya no falla si a la vez se borra otra máquina de Hyper-V.
 
 ## 0.5.0
 

@@ -93,12 +93,15 @@ function begin(item, key) {
 // Everything is made. The clock begins when the learner says so.
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
-  const whole = toggle({ id: "whole-computer", title: t("exam.cut"), text: t("exam.cut.help"), checked: true });
+  const whole = toggle({ id: "whole-computer", title: t("exam.cut"), text: t("exam.cut.help") });
+  const cuts = () => asks && canCut && whole.control.checked;
+  const begin = async () => {
+    await post(`attempts/${open}/start`, { "whole-computer": cuts() });
+    await go(`/attempts/${open}`);
+  };
+  // Windows may not ask anything, depending on its settings.
   const start = () =>
-    run(async () => {
-      await post(`attempts/${open}/start`, { "whole-computer": asks && canCut && whole.control.checked });
-      await go(`/attempts/${open}`);
-    });
+    cuts() ? confirm(t("exam.cut"), t("exam.cut.question"), t("exam.cut.start"), begin, "danger") : run(begin);
   const discard = () =>
     confirm(t("exam.discard"), t("exam.discard.question"), t("exam.discard"), async () => {
       await remove(`attempts/${open}`);

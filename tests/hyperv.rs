@@ -621,7 +621,11 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
             lock.try_lock().is_ok()
         };
         while !is_done() {
-            assert!(start.elapsed() < Duration::from_secs(90), "{wait} {stage}");
+            let guard = fs::read_to_string(folder.join("guard"));
+            assert!(
+                start.elapsed() < Duration::from_secs(90),
+                "{wait} {stage}, guard: {guard:?}"
+            );
             thread::sleep(Duration::from_millis(500));
         }
     }
@@ -1122,11 +1126,19 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     let bench = &exam.bench;
     let view = exam.begin();
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
-    let copy = format!(
-        "sudo mkdir -p /srv/web && {} | sudo tee /srv/web/notice.txt",
-        read_notice(&lab)
-    );
-    bench.learner_in(&view, 1, &copy);
+    // With many machines just turned on, the other one can take a while to answer.
+    let read = read_notice(&lab);
+    let start = Instant::now();
+    while bench.learner_in(&view, 1, &read).is_empty() {
+        let errors = read.replace(" 2>/dev/null", " 2>&1 | tail -n 1");
+        let error = bench.learner_in(&view, 1, &errors);
+        assert!(start.elapsed() < Duration::from_secs(120), "{error}");
+        thread::sleep(Duration::from_secs(1));
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    println!("storage answers in {seconds:.1} s");
+    let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
+    assert_ne!(bench.learner_in(&view, 1, &copy), "");
     // Going back to the start of an exercise only loses what was done in it.
     let view = exam.visit(1);
     bench.learner_in(&view, 1, "sudo systemctl disable --now web");

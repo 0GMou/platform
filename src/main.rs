@@ -3,6 +3,7 @@
 
 use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, ExitCode, Stdio};
 use std::sync::Arc;
@@ -31,6 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const HANDOVER: Duration = Duration::from_secs(120);
 /// Option with which the application starts its own guard. It is not for people.
 const GUARD: &str = "--guard";
+/// Where the last guard says what it is doing, or how it ended.
+const GUARD_RECORD: &str = "guard";
 /// What the guard hears when everything has ended well.
 const GOODBYE: &[u8] = b"bye";
 
@@ -71,8 +74,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     if options.guard {
-        // Nobody is looking. What it could not do is done in the next start.
-        let _ = guard(&root);
+        // Nobody is looking, so it writes down how it ended. What it could not do is done in the next
+        // start.
+        let end = guard(&root).unwrap_or_else(|error| error.to_string());
+        let _ = fs::write(root.join(GUARD_RECORD), end);
         return ExitCode::SUCCESS;
     }
     match run(&root, &options) {
@@ -128,7 +133,9 @@ fn run(root: &Path, options: &Options) -> Result<()> {
         }
         // Without an address, the other run is starting or ending.
         match fs::read_to_string(&address_file) {
-            Ok(address) if !address.is_empty() => {
+            // One that was killed leaves its address, and the system can take a while to release its
+            // lock.
+            Ok(address) if answers(&address) => {
                 show(&address);
                 return Ok(());
             }
@@ -175,6 +182,15 @@ fn lock(root: &Path) -> Result<Option<File>> {
     }
 }
 
+/// Whether there is someone at the address of a run.
+fn answers(address: &str) -> bool {
+    let place = address.strip_prefix("http://").unwrap_or_default();
+    let place = place.split('/').next().unwrap_or_default();
+    place
+        .parse()
+        .is_ok_and(|place| TcpStream::connect_timeout(&place, Duration::from_secs(1)).is_ok())
+}
+
 /// Starts a process that only waits. If this one is killed, it deletes what was halfway and saves the
 /// machines that are on.
 fn start_guard(root: &Path) -> Option<ChildStdin> {
@@ -188,19 +204,41 @@ fn start_guard(root: &Path) -> Option<ChildStdin> {
     command.spawn().ok()?.stdin.take()
 }
 
-fn guard(root: &Path) -> Result<()> {
+/// Returns how it ended.
+fn guard(root: &Path) -> Result<String> {
+    let say = |what: &str| fs::write(root.join(GUARD_RECORD), what);
+    let address_file = root.join("address");
+    let watched = fs::read_to_string(&address_file).unwrap_or_default();
+    let _ = say("waiting for the application to end");
     let mut heard = Vec::new();
     // It ends when the application ends, however that happens.
     let _ = std::io::stdin().read_to_end(&mut heard);
     if heard == GOODBYE {
-        return Ok(());
+        return Ok("the application ended well".into());
     }
-    // If the learner has opened it again, the new run does it.
-    let Some(_lock) = lock(root)? else {
-        return Ok(());
+    let _ = say("waiting for the lock");
+    let start = Instant::now();
+    // The system can take a while to release the lock of a process that was killed.
+    let _lock = loop {
+        let problem = match lock(root) {
+            Ok(Some(lock)) => break lock,
+            Ok(None) => Code::Busy.into(),
+            Err(error) => error,
+        };
+        let address = fs::read_to_string(&address_file).unwrap_or_default();
+        if !address.is_empty() && address != watched {
+            return Ok("the application was opened again, and the new run does it".into());
+        }
+        if start.elapsed() > HANDOVER {
+            return Err(problem);
+        }
+        thread::sleep(Duration::from_millis(100));
     };
-    let _ = fs::remove_file(root.join("address"));
-    App::open(root)?.stop_labs()
+    let waited = start.elapsed().as_millis();
+    let _ = say(&format!("stopping the labs, {waited} ms after the end"));
+    let _ = fs::remove_file(&address_file);
+    App::open(root)?.stop_labs()?;
+    Ok(format!("done, with the lock {waited} ms after the end"))
 }
 
 /// Waits until the learner closes the application or all its pages. Returns the guard, which only
