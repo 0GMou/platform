@@ -67,6 +67,20 @@ impl fmt::Debug for Fingerprint {
     }
 }
 
+/// Percent encoding of everything that is not plain.
+pub fn encode(text: &str) -> String {
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                encoded.push(byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
 /// An agent for one server. It also returns those that are not successful, with what they say, and
 /// it never follows a server to another one, which would receive the key.
 pub fn agent(trust: &Trust, patience: Duration) -> Agent {

@@ -11,7 +11,7 @@ use standard::certification::list;
 use ureq::Agent;
 use ureq::http::Request;
 
-use crate::client::{self, Fingerprint, Trust};
+use crate::client::{self, Fingerprint, Trust, encode};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::system::keys::Secret;
@@ -70,20 +70,6 @@ pub fn parse_address(written: &str) -> Result<String> {
         Ok(_) => Ok(url),
         Err(_) => Err(invalid()),
     }
-}
-
-/// Percent encoding of everything that is not plain.
-pub fn encode(text: &str) -> String {
-    let mut encoded = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                encoded.push(byte as char);
-            }
-            _ => encoded.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    encoded
 }
 
 fn form(fields: Fields) -> String {

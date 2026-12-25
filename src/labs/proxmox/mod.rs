@@ -21,12 +21,12 @@ use super::lab::mark;
 use super::provider::{
     Capacity, Channel, Found, Inventory, NewMachine, Outside, Power, Provider, Stream,
 };
-use crate::client::{Fingerprint, Trust};
+use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use line::Line;
-use server::{Address, Server, encode, name, volume};
+use server::{Address, Server, name, volume};
 
 pub const NAME: &str = "proxmox";
 /// What prepares a server, or leaves it as it was.
@@ -295,10 +295,15 @@ impl Proxmox {
             return work();
         }
         Self::run_all(server, &saved, "status/start", &[])?;
-        Self::run_all(server, &saved, "status/suspend", &[])?;
         let done = work();
-        Self::run_all(server, &saved, "status/suspend", &[("todisk", "1")])?;
+        Self::save_all(server, &saved)?;
         done
+    }
+
+    fn save_all(server: &Server, machines: &[Machine]) -> Result<()> {
+        // Frozen all at once, none notices that another one is no longer there.
+        Self::run_all(server, machines, "status/suspend", &[])?;
+        Self::run_all(server, machines, "status/suspend", &[("todisk", "1")])
     }
 
     /// The lab to which something belongs, by its name.
@@ -647,9 +652,7 @@ impl Provider for Proxmox {
         let machines = Self::find_all(&server, machines)?;
         let on = |machine: &Machine| matches!(machine.power, Power::On | Power::Moving);
         let machines: Vec<_> = machines.into_iter().filter(on).collect();
-        // Frozen all at once, none notices that another one is no longer there.
-        Self::run_all(&server, &machines, "status/suspend", &[])?;
-        Self::run_all(&server, &machines, "status/suspend", &[("todisk", "1")])
+        Self::save_all(&server, &machines)
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
@@ -680,22 +683,11 @@ impl Provider for Proxmox {
         let server = self.server()?;
         let machines = Self::find_all(&server, machines)?;
         Self::awake(&server, &machines, || {
-            let on: Vec<_> = machines
-                .iter()
-                .filter(|machine| machine.power == Power::On)
-                .map(|machine| Machine {
-                    name: machine.name.clone(),
-                    ..*machine
-                })
-                .collect();
-            let frozen = Self::run_all(&server, &on, "status/suspend", &[]);
+            // The server stops each one for a moment. If they were already frozen, it could not make
+            // them go on afterwards.
             let point = point_name(point);
-            let kept = frozen.and_then(|()| {
-                let fields = [("snapname", point.as_str()), ("vmstate", "1")];
-                Self::run_all(&server, &machines, "snapshot", &fields)
-            });
-            let resumed = Self::run_all(&server, &on, "status/resume", &[]);
-            kept.and(resumed)
+            let fields = [("snapname", point.as_str()), ("vmstate", "1")];
+            Self::run_all(&server, &machines, "snapshot", &fields)
         })
     }
 

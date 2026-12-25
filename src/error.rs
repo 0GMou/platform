@@ -66,6 +66,11 @@ codes! {
     NoProxmox "no-proxmox" 409
     NoProxmoxAccess "no-proxmox-access" 409
     NoProxmoxPermission "no-proxmox-permission" 409
+    Cloud "cloud" 502
+    CloudLimit "cloud-limit" 409
+    CostNotAccepted "cost-not-accepted" 409
+    NoCloudAccess "no-cloud-access" 409
+    NoCloudPermission "no-cloud-permission" 409
     NoEnvironment "no-environment" 409
     NoAccessTool "no-access-tool" 409
     Hypervisor "hypervisor" 502
