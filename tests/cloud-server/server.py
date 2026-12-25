@@ -7,7 +7,7 @@ what is asked.
 
 With `-` instead of the image there are no machines, and only what is asked is looked at.
 
-It needs to be root, Moto (`pip install 'moto[ec2,server]'`), qemu-system-x86_64, dnsmasq, socat and ip.
+It needs to be root, Moto (`start.sh` says which one), qemu-system-x86_64, dnsmasq, socat and ip.
 """
 
 import base64

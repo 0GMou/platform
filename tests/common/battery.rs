@@ -878,6 +878,10 @@ fn the_exercises_of_several_machines_are_linked() {
 #[test]
 #[ignore = "needs real machines"]
 fn two_labs_live_together() {
+    // In the cloud, what a lab takes is not taken from any other.
+    if !computer::KEEPS_MEMORY {
+        return;
+    }
     let _turn = alone();
     const LAB: &str = "single-server/labs/server.toml";
     const MINIMUM: u64 = 1024;
@@ -1081,6 +1085,10 @@ impl Exam {
 #[test]
 #[ignore = "needs real machines"]
 fn an_exam_from_beginning_to_end() {
+    // Without it there are no mock exams.
+    if !computer::KEEPS_MEMORY {
+        return;
+    }
     let _turn = with_others();
     let internet = (
         "single-server/labs/server.toml",
@@ -1120,6 +1128,10 @@ fn an_exam_from_beginning_to_end() {
 #[test]
 #[ignore = "needs real machines"]
 fn an_exam_of_several_machines_is_graded_after_a_restart() {
+    // Without it there are no mock exams.
+    if !computer::KEEPS_MEMORY {
+        return;
+    }
     let _turn = with_others();
     let tasks = (
         "small-network/exams/network.toml",
