@@ -54,7 +54,7 @@ function about(lab) {
 
 // Each network, with the machines that it joins hanging from it.
 function networks(lab) {
-  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id));
+  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id, true));
   const one = (network) =>
     h(
       "div",

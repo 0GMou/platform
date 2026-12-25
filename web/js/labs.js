@@ -209,8 +209,9 @@ function inMachines(lab, more) {
 }
 
 // The address of a machine in a network, or why there is none to say.
-export function address(machine, network) {
-  const known = machine.addresses[network];
+export function address(machine, network, isShort) {
+  // An empty one only has that of its card, which is long.
+  const known = !(isShort && machine.empty) && machine.addresses[network];
   if (known) return h("code", {}, known);
   return h("span", { class: "soft" }, t(network in machine.addresses ? "labs.network.link" : "labs.network.none"));
 }
