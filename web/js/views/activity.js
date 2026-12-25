@@ -24,12 +24,13 @@ function record(tasks) {
 }
 
 // The last operations, in one piece of another screen.
-export function lately(tasks, most = 4) {
+export function lately(tasks, most = 8) {
+  if (!tasks.length) return null;
   const one = ({ kind, subject, state, started }) =>
     line({ image: state === "running" ? icon("running") : lamp(STATES[state][0], t(`activity.state.${state}`)), title: t(`activity.${kind}`, { subject }), text: date(started) });
   return card(
-    { title: t("menu.activity"), image: "activity", side: tasks.length > 0 && h("a", { href: "/activity" }, t("see-all")), flush: true, size: "grows" },
-    tasks.length ? lines(tasks.slice(0, most).map(one), "brief") : h("p", { class: "note soft" }, t("activity.empty")),
+    { title: t("menu.activity"), image: "activity", side: h("a", { href: "/activity" }, t("see-all")), flush: true, size: "grows" },
+    lines(tasks.slice(0, most).map(one), "brief some"),
   );
 }
 

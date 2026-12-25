@@ -117,8 +117,8 @@ export function picture(address) {
   return image;
 }
 
-// A piece of a screen, with its name and what can be done with it at the top. `size` says how it
-// takes the squares of the screen.
+// A piece of a screen, with its name and what can be done with it at the top. `size` says how many
+// columns it takes.
 export function card({ title, image, side, flush, size = "" }, ...content) {
   const head = title && h("header", {}, image && icon(image), h("h2", {}, title), side && h("div", { class: "row end" }, side));
   return h("section", { class: `card ${flush ? "flush" : ""} ${size}` }, head, content);
@@ -128,6 +128,7 @@ export function section(title, side, ...content) {
   return h("section", { class: "stack" }, h("div", { class: "row spread" }, h("h2", {}, title), side), content);
 }
 
+// With `some`, a list shows as many as there is room for.
 export function lines(list, kind = "") {
   return h("ul", { class: `lines ${kind}` }, list.map((item) => h("li", {}, item)));
 }

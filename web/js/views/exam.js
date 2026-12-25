@@ -5,7 +5,7 @@ import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, recorded, repeating, statement as task } from "../exercise.js";
+import { breaches, limits, objectives, paper, recorded, repeating, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { passMark } from "../modules/exam.js";
@@ -27,9 +27,10 @@ export async function show({ key, exam: id }) {
     section,
     trail: [[item.certification, `/certifications/${key}`], [t("module.exam"), section]],
     title: rules.title,
-    text: `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`,
+    text: about(rules),
+    actions: item.busy && preparing(item),
     live: LIVE,
-    notice: item.busy ? preparing(item) : lastProblem(item),
+    notice: !item.busy && lastProblem(item),
     content: [
       card(
         { title: t(rules.instructions ? "exam.instructions" : "exam.parts"), image: "exam", size: "grows" },
@@ -48,6 +49,8 @@ export async function show({ key, exam: id }) {
     side: [begin(item, key), past(item)],
   };
 }
+
+const about = (rules) => `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`;
 
 // Once it begins to open its first exercise, there is nothing to cancel.
 function preparing(item) {
@@ -126,13 +129,14 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
 }
 
 function past({ attempts }) {
+  if (!attempts.length) return null;
   const one = ({ id, finished, points, maximum, passed }) =>
     line({
       href: `/attempts/${id}`,
       title: date(finished),
       side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: number(points), maximum: number(maximum) }), passed ? "good" : "bad"),
     });
-  return card({ title: t("exam.past"), image: "progress", flush: true }, attempts.length ? lines(attempts.map(one)) : h("p", { class: "note soft" }, t("progress.no-attempts")));
+  return card({ title: t("exam.past"), image: "progress", flush: true }, lines(attempts.map(one)));
 }
 
 function material(rules) {
@@ -153,12 +157,15 @@ export function of(attempt) {
   if (["preparing", "ready"].includes(phase)) return show({ key: certification, exam });
   const section = `/certifications/${certification}/exam`;
   const views = { running, paused, grading, done };
+  // Only with them there is something that takes time, and it is told at the same height as this text.
+  const hasLabs = attempt.items?.some(({ kind }) => kind === "exercise");
   return {
     certification,
     section,
     trail: [[t("module.exam"), section]],
     title: attempt.title,
-    text: attempt.finished && `${date(attempt.handed)} · ${t("version", { version: attempt.version })}`,
+    text: attempt.finished ? `${date(attempt.handed)} · ${t("version", { version: attempt.version })}` : hasLabs && about(attempt.rules),
+    actions: attempt.busy && working(attempt, false),
     live: LIVE,
     ...views[phase](attempt),
   };
@@ -222,7 +229,7 @@ function running(attempt) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    notice: [busy ? working(attempt, false) : lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
+    notice: [!busy && lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
     content: (isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       card(
@@ -307,10 +314,10 @@ function inQuestion(attempt, steps) {
 }
 
 function inExercise({ item, position, total }, steps) {
-  return [
+  return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
     objectives(item, h("div", { class: "note stack last" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
-  ];
+  );
 }
 
 // Only some exams limit how many times.
@@ -335,7 +342,7 @@ function paused(attempt) {
   };
   const finish = () => confirm(t("exam.finish"), t("exam.finish.question"), t("exam.finish"), act("finish"));
   return {
-    notice: busy ? working(attempt, false) : lastProblem(attempt),
+    notice: !busy && lastProblem(attempt),
     content: card(
       { title: t("exam.paused"), image: "exam" },
       h("span", { class: "clock" }, time(left)),
@@ -353,7 +360,7 @@ function grading(attempt) {
       await draw();
     });
   return {
-    notice: attempt.busy ? working(attempt, false) : lastProblem(attempt),
+    notice: !attempt.busy && lastProblem(attempt),
     content: card({ title: t("exam.handed"), image: "exam" }, h("p", {}, t("exam.grading")), button(t("exam.grade-again"), again, "main", { disabled: attempt.busy })),
   };
 }

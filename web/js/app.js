@@ -50,7 +50,7 @@ export function go(path) {
   return draw({ moved: true });
 }
 
-// Draws the current screen. A view gives its title and what goes around it, what is happening now in
+// Draws the current screen. A view gives its title and what goes around it, what has gone wrong in
 // it, its content, what goes at its side, the part of the menu to which it belongs and what makes it
 // change.
 export async function draw({ moved = false } = {}) {
@@ -75,7 +75,7 @@ export async function draw({ moved = false } = {}) {
   const content = h("div", { class: "board" }, result.content);
   const read = side ? main.querySelector(".side")?.scrollTop : 0;
   redraw(main, header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
-  layOut();
+  layOut({ moved });
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {
     if (read) main.querySelector(".side").scrollTop = read;

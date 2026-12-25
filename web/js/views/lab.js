@@ -21,13 +21,13 @@ export async function show({ id }) {
     title: lab.title,
     text: `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
     marks: isWhole && stateOf(lab),
-    actions: isWhole && powers(lab),
+    actions: lab.busy ? working(lab) : powers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
-    notice: lab.busy ? working(lab) : lastProblem(lab),
+    notice: !lab.busy && lastProblem(lab),
     content: isWhole && [
       lab.machines.map((machine) => whole(machine, lab)),
       !lab.exam && points(lab, "grows"),
-      lab.networks.length > 0 && networks(lab),
+      lab.machines.length > 1 && networks(lab),
       about(lab),
     ],
   };
