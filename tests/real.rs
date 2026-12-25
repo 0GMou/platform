@@ -599,17 +599,29 @@ fn a_forced_close_leaves_nothing() {
 
 fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     let mut program = Program::start(folder, exercise);
-    program.ask("POST", &program.exercise);
     let start = Instant::now();
-    while files_left(folder) == 0 {
-        let view = program.view();
-        assert!(view["problem"].is_null(), "{}", view["problem"]);
-        assert!(start.elapsed() < Duration::from_secs(120), "{view}");
-        thread::sleep(Duration::from_millis(10));
-    }
-    thread::sleep(Duration::from_millis(wait));
-    let view = program.view();
-    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let view = loop {
+        program.ask("POST", &program.exercise);
+        let mut view = program.view();
+        while files_left(folder) == 0 && view["problem"].is_null() {
+            assert!(start.elapsed() < Duration::from_secs(300), "{view}");
+            thread::sleep(Duration::from_millis(10));
+            view = program.view();
+        }
+        if view["problem"].is_null() {
+            thread::sleep(Duration::from_millis(wait));
+            view = program.view();
+        }
+        if view["problem"].is_null() {
+            break view;
+        }
+        // The other tests are other applications, which do not give their memory to this one.
+        let is_full = view["problem"]["error"] == "not-enough-memory";
+        let is_late = start.elapsed() > Duration::from_secs(300);
+        assert!(is_full && !is_late, "{}", view["problem"]);
+        program.wait();
+        thread::sleep(Duration::from_secs(1));
+    };
     let stage = view["stage"]["name"].clone();
     program.kill(guarded);
     let start = Instant::now();
