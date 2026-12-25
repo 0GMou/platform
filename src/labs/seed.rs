@@ -361,6 +361,7 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
              \x20 IdentitiesOnly yes\n\
              \x20 UserKnownHostsFile \"{known}\"\n\
              \x20 StrictHostKeyChecking yes\n\
+             \x20 ConnectTimeout 60\n\
              \x20 ServerAliveInterval 15\n\
              \x20 LogLevel ERROR\n\
              \x20 ProxyCommand {proxy}\n",
