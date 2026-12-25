@@ -1039,8 +1039,10 @@ fn what_takes_long_to_prepare_is_done_once() {
     let _turn = with_others();
     let folder = other_folder("kept");
     let lab = "small-network/labs/network.toml";
-    // A Windows Server does not have the switch that gives it.
-    let has_internet = std::env::var_os("WITHOUT_INTERNET").is_none();
+    // A Windows Server does not have the switch that gives it, and what behaves like a cloud does not
+    // take the machines out of its networks.
+    let is_without = std::env::var_os("WITHOUT_INTERNET").is_some();
+    let has_internet = !is_without && computer::ENVIRONMENT != "aws";
     let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
     let changes = [
         (
