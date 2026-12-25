@@ -1126,8 +1126,8 @@ fn what_takes_long_to_prepare_is_done_once() {
     assert!(kept().is_empty());
 }
 
-#[test]
-fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
+/// One whose lab asks for something that only the learner has. `more` goes in the lab.
+fn bench_with_data(name: &str, more: &str) -> Bench {
     let about = "certifications/small-network/certification.toml";
     let lab = "certifications/small-network/labs/network.toml";
     let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
@@ -1139,6 +1139,7 @@ run = "registration-tool"
 [[release]]
 machine = "web"
 run = "registration-tool --remove"
+timeout-seconds = 3600
 "#;
     let datum = r#"
 [[learner-data]]
@@ -1148,19 +1149,24 @@ instructions = "Get **one**."
 pattern = "[A-Z]+-[0-9]+"
 
 [[blocks]]"#;
-    let bench = bench_with(
-        "given",
+    bench_with(
+        name,
         "small-network",
         &[
             (about, "[[blocks]]", datum),
+            (lab, last, &format!("{last}\n{steps}")),
             (
                 lab,
                 "variables =",
-                "learner-data = [\"activation-key\"]\nvariables =",
+                &format!("learner-data = [\"activation-key\"]\n{more}\nvariables ="),
             ),
-            (lab, last, &format!("{last}\n{steps}")),
         ],
-    );
+    )
+}
+
+#[test]
+fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
+    let bench = bench_with_data("given", "");
     let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
     assert_eq!(
         bench.exercise("copy-notice")["problems"],
@@ -1196,6 +1202,8 @@ pattern = "[A-Z]+-[0-9]+"
     bench.assert_nothing_left();
     let given = bench.fake.state().given.clone();
     assert_eq!(given[1..], [command("registration-tool --remove")]);
+    // The certification asks for an hour, and nobody could delete the lab meanwhile.
+    assert!((1..=600).contains(&bench.fake.state().last_limit));
 
     // What a machine repeats does not stay in the record.
     bench.fake.state().fails = Some("registration-tool".into());
@@ -1227,6 +1235,50 @@ pattern = "[A-Z]+-[0-9]+"
     app.install(key).unwrap();
     wait(app);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+#[test]
+fn what_was_prepared_with_the_data_of_the_learner_goes_away_with_it() {
+    let bench = bench_with_data("given-kept", "keep-prepared = true");
+    let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
+    let kept = || {
+        let images = app.labs().unwrap()["images"].clone();
+        let kept = images.as_array().unwrap().iter();
+        kept.filter(|image| image["is-lab"] == true).count()
+    };
+    let open = || {
+        bench.open("copy-notice");
+        app.lab(&bench.lab()).unwrap()
+    };
+    app.give_data(key, id, "KEY-1").unwrap();
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(kept(), 1);
+    app.give_data(key, id, "KEY-2").unwrap();
+    assert_eq!(kept(), 0);
+
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    let lab = open();
+    assert!(lab.kept.is_some());
+    // This one still needs it, but the next ones do not begin from there.
+    app.give_data(key, id, "KEY-3").unwrap();
+    assert_eq!(kept(), 1);
+    app.delete_lab(&lab.id).unwrap();
+    bench.assert_nothing_left();
+    let lab = open();
+    assert!(lab.kept.is_none() && kept() == 1);
+    app.delete_lab(&lab.id).unwrap();
+    bench.assert_nothing_left();
+
+    app.forget_data(key, id).unwrap();
+    assert_eq!(kept(), 0);
+    app.give_data(key, id, "KEY-4").unwrap();
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(kept(), 1);
+    app.remove(key).unwrap();
+    assert_eq!(kept(), 0);
 }
 
 #[test]

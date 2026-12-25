@@ -230,6 +230,8 @@ pub struct State {
     pub fails: Option<String>,
     /// Each command, with what the learner gave to it.
     pub given: Vec<(String, Value)>,
+    /// Seconds that the last of them had to end.
+    pub last_limit: u64,
     /// What had inside each machine that was kept.
     pub kept: Vec<Inside>,
     /// It is a cloud, which only has what is made in the account of the learner.
@@ -710,6 +712,7 @@ impl Read for Line {
             if command.contains("registration-tool") {
                 let mut state = self.fake.state();
                 state.given.push((command.to_string(), own.clone()));
+                state.last_limit = request["timeout"].as_u64().unwrap_or_default();
                 if state
                     .fails
                     .as_ref()
