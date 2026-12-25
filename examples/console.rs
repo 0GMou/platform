@@ -8,7 +8,6 @@ use base64::engine::general_purpose::STANDARD;
 use platform::aws::{Aws, Key, tag};
 use platform::connections::Connections;
 use platform::error::Result;
-use platform::labs::cloud::own_address;
 use platform::paths::Paths;
 use platform::system::keys::Own;
 
@@ -23,7 +22,6 @@ fn main() -> Result<()> {
         session: None,
     };
     let cloud = Aws::new(key, settings["region"].as_str().unwrap_or_default(), None);
-    println!("This computer goes out by {}", own_address()?);
     for group in cloud.all("DescribeSecurityGroups", &[], "securityGroupInfo")? {
         println!("group {}: in {}", tag(&group, "Name"), group["ipPermissions"]);
     }
