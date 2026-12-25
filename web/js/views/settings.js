@@ -11,7 +11,7 @@ export async function show() {
   return {
     title: t("menu.settings"),
     live: ["library", "settings"],
-    content: [general(), labs(), updates(), backups(copies), about()],
+    content: [general(), labs(), backups(copies), about()],
   };
 }
 
@@ -35,19 +35,19 @@ function general() {
     lines([
       choice("language", t("settings.language"), select, t("settings.language.help")),
       line({ title: t("settings.theme"), side: segments(t("settings.theme"), themes, state.settings.theme, (value) => change("theme", value)) }),
+      updates(),
     ]),
   );
 }
 
 function updates() {
-  const automatic = toggle({
+  return toggle({
     id: "automatic-updates",
     title: t("settings.updates.automatic"),
     text: t("settings.updates.help"),
     checked: state.settings["automatic-updates"],
     onchange: (event) => change("automatic-updates", event.target.checked),
   });
-  return card({ title: t("settings.updates"), image: "catalog", flush: true }, lines([automatic]));
 }
 
 function labs() {

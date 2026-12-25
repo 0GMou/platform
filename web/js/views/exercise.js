@@ -4,7 +4,7 @@ import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, recorded, score, statement } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -23,6 +23,8 @@ export async function show({ key, exercise: id }) {
     title: item.title,
     text: item.scenario,
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
+    actions: item.busy && working(item),
+    notice: !item.busy && lastProblem(item),
     live: ["labs"],
     watch: lab && {
       value: signature([lab]),
@@ -55,16 +57,15 @@ async function before(item, start, certification) {
   const attempts = (await attemptsOf(certification.key)).filter(({ exercise }) => exercise === item.id);
   const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
   return {
-    notice: item.busy ? working(item) : lastProblem(item),
     content: [
       card(
         { title: t("lab.title"), image: "labs" },
-        h("p", {}, t(lab ? "exercise.uses-lab" : "exercise.makes-lab")),
-        !lab && facts(costs),
+        h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
+        !lab?.complete && facts(costs),
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
-      card({ title: block.title, image: "practice", flush: true, size: "wide" }, practice.exercisesOf(certification, block.exercises, item.id)),
+      card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
     ],
@@ -72,10 +73,9 @@ async function before(item, start, certification) {
 }
 
 function doing(item, key, start) {
-  const { attempt, lab, busy } = item;
+  const { attempt, lab } = item;
   return {
-    notice: busy ? working(item) : lastProblem(item),
-    content: [statement(attempt, { more: helps(attempt, hint(attempt)) }), objectives(attempt, notes(attempt))],
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt)) }), objectives(attempt, notes(attempt))),
     side: [own(item, key, start), toUse(lab)],
   };
 }

@@ -56,6 +56,9 @@ export function repeating(text, repeat) {
   return card({ title: t("test.once-more"), image: "tests" }, h("p", { class: "soft" }, text), button(t("test.repeat"), repeat));
 }
 
+// What it asks and how it is graded, in one piece.
+export const paper = (...parts) => h("section", { class: "card flush panel long" }, parts);
+
 // `more` goes after them.
 export function objectives(attempt, more) {
   const items = attempt.objectives.map((objective, position) => {

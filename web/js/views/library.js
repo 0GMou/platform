@@ -27,9 +27,9 @@ function whole(items) {
 // Those of the linked catalogs that are not here yet.
 function others(catalogs) {
   const found = catalogs.flatMap((catalog) => catalog.certifications.filter((item) => !item.installed));
-  return card(
+  return found.length > 0 && card(
     { title: t("library.more"), image: "catalog", side: h("a", { href: "/catalog" }, t("menu.catalog")), flush: true, size: "grows" },
-    found.length ? lines(found.map((item) => line({ title: item.title, text: item.description }))) : h("p", { class: "note soft" }, t("library.no-more")),
+    lines(found.map((item) => line({ title: item.title, text: item.description }))),
   );
 }
 

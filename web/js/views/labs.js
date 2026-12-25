@@ -25,7 +25,8 @@ function unit(lab) {
   return card(
     { title: h("a", { class: "whole", href: `/labs/${lab.id}` }, lab.title), image: "labs", side: stateOf(lab), flush: true },
     h("p", { class: "note thin small soft" }, aboutOf(lab)),
-    (lab.busy || lab.problem) && h("div", { class: "note" }, lab.busy ? working(lab) : lastProblem(lab)),
-    lab.complete && [machines(lab, memoryIn), controls(lab)],
+    !lab.busy && lab.problem && h("div", { class: "note" }, lastProblem(lab)),
+    lab.complete && machines(lab, memoryIn),
+    lab.busy ? h("div", { class: "note last" }, working(lab)) : lab.complete && controls(lab),
   );
 }

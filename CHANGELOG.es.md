@@ -29,7 +29,7 @@ Simulacros de examen completos, de principio a fin.
 La interfaz está más ordenada:
 
 - **Menú:** siempre a la vista, sin plegarse. Desde él se cambia de una certificación a otra.
-- **Pantallas:** el título está en la barra de arriba, y todas siguen la misma regla: una cuadrícula de tres cuadros por fila, en la que dos filas llenan la ventana. Cada caja ocupa cuadros enteros, así que las de una fila empiezan y acaban juntas. El orden es siempre el mismo: lo que toca hacer, el contenido y los datos de consulta. El inicio y el resumen de cada certificación muestran lo siguiente que hacer, con su botón.
+- **Pantallas:** el título está en la barra de arriba, y todas siguen la misma regla: cada caja mide lo que contiene y se apilan en tres columnas, con el mismo espacio entre ellas y repartidas para que acaben lo más parejas posible. Ninguna cambia de sitio mientras se trabaja con un laboratorio: lo que se está haciendo ocupa el lugar de los botones. El orden es siempre el mismo: lo que toca hacer, el contenido y los datos de consulta. El inicio y el resumen de cada certificación muestran lo siguiente que hacer, con su botón.
 - **Laboratorios:** cada uno enseña el esquema de sus redes, con las máquinas que une cada una, y se ve cuánta memoria y disco usan entre todos.
 - **Aspecto:** esquinas más redondeadas, interruptores de encendido y apagado, y ninguna barra de desplazamiento a la vista. Lo que continúa se difumina en el borde.
 

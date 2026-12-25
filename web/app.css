@@ -152,28 +152,31 @@ main { container-type: inline-size; display: grid; gap: var(--gap); align-conten
 /* With something above the columns, they end before too, so that nothing is moved without need. */
 main:has(> header) { --sight: calc(100vh - var(--top) - 104px); }
 main:focus { outline: none; }
+main > header { min-height: 38px; }
 main header.spread > .grow { flex-basis: min(100%, 320px); }
+/* What is being done takes the place of the buttons, so that nothing is moved. */
+.working { flex: 1; flex-wrap: nowrap; min-height: 38px; }
+.working .row { flex-wrap: nowrap; }
+.working .row > span { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.working .bar { height: 4px; }
+.note > .working { font-size: 13px; }
+main > header > .row:has(.working) { flex: 0 1 380px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }
 .trail a { text-decoration: none; }
 .trail a:hover, #place > a:hover { color: var(--ink); text-decoration: underline; }
 .trail .icon { width: 13px; height: 13px; }
 
-/* Every screen is laid out on equal squares, three in each row, and two rows fill the window. Each
-   piece takes whole squares, which `board.js` counts, so the pieces of a row begin and end together. */
-main { --columns: 3; --square: clamp(300px, min((100cqi - (var(--columns) - 1) * var(--gap)) / var(--columns), (var(--sight) - var(--gap)) / 2), 400px); }
-.board { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: var(--square); grid-auto-flow: dense; gap: var(--gap); }
-.board.loose { grid-auto-rows: auto; align-items: start; }
-
-/* Only one list or text is as long as it needs, and at least as the window. */
-.long { grid-column: 1 / -1; }
-.board:has(> .long) { grid-auto-rows: minmax(calc(2 * var(--square) + var(--gap)), auto); }
-form.long { display: grid; }
+/* Three columns. `board.js` puts each piece, with its own height, under others. */
+main { --columns: 3; }
+.board { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.board.laid { position: relative; display: block; }
+.board.laid > * { position: absolute; }
 
 /* Two columns for what is being done, and the third one for what goes with it. */
 .thirds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
-.thirds > :first-child { grid-column: span 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.side { position: sticky; top: calc(var(--top) + 24px); grid-template-columns: minmax(0, 1fr); max-height: calc(max(var(--sight), 2 * var(--square) + var(--gap)) + 24px); margin-bottom: -24px; border-radius: var(--corner); }
+.thirds > :first-child { --columns: 2; grid-column: span 2; }
+.side { --columns: 1; position: sticky; top: calc(var(--top) + 24px); max-height: calc(var(--sight) + 24px); margin-bottom: -24px; border-radius: var(--corner); }
 
 /* Cards */
 
@@ -225,7 +228,7 @@ a.card:hover, .card:not(.flush):has(.whole:hover) { border-color: var(--edge); b
 .picture { width: 100%; max-width: none; object-fit: contain; background: var(--raised); filter: grayscale(1); }
 /* Under its picture. */
 .pictured { gap: 0; padding: 0; overflow: clip; }
-.pictured > .picture { flex: 1 0 80px; height: 80px; min-height: 0; }
+.pictured > .picture { flex: 1 0 auto; height: auto; aspect-ratio: 2; }
 .pictured > .stack { flex: none; gap: 12px; padding: 18px 20px; }
 
 /* At one side of its picture, which is as high as the text. */
@@ -389,6 +392,10 @@ option { background: var(--plate); }
 /* Lists and tables */
 
 .lines > li + li { border-top: 1px solid var(--line); }
+/* When its card is higher, each line takes a part. */
+.card.flush > .lines { display: grid; flex: 1 0 auto; }
+.card.flush > .lines, .lines > li { grid-template-columns: minmax(0, 1fr); }
+.lines > li:not(.line) { display: grid; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 56px; padding: 9px 20px; text-decoration: none; transition: background-color 0.15s; }
 .line > .grow { flex: 1 1 60%; display: grid; gap: 2px; }
 .line:has(> .button, > select, > .segments) > .grow { flex-basis: 200px; }
@@ -411,7 +418,8 @@ label.line > .grow { flex-basis: 0; }
 .table { container-type: inline-size; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 .table > table { table-layout: fixed; }
-.table th:first-child { width: 40%; }
+.table th:first-child { width: 31%; }
+.table :is(th, td):not(:first-child) { padding-inline: 14px; }
 th, td { padding: 10px 20px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
 th { color: var(--soft); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .table tr { position: relative; }
@@ -534,12 +542,18 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 .objective > .small { min-width: 7ch; text-align: end; }
 .reason + .reason { margin-top: 10px; }
 
-/* Lists that fit in one square: two short lines for each thing. */
+/* Lists of a few things: two short lines for each thing. */
 .brief .line { flex-wrap: nowrap; min-height: 47px; padding-block: 4px; line-height: 1.35; }
 .brief .line > .grow { flex: 1; gap: 0; }
 .brief .line > :not(.grow) { flex: none; }
-.brief :is(.name, .grow > .small) { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.brief .name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .enter { gap: 8px; }
+
+/* What each module has, one next to another when there is room for it. */
+@container (min-width: 560px) {
+  .parts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .parts > li + li { border-top: 0; border-inline-start: 1px solid var(--line); }
+}
 
 /* Each network is a line from which its machines hang. */
 .networks { display: grid; gap: 18px; }
@@ -586,13 +600,12 @@ dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: v
   main { --columns: 2; }
   .thirds { grid-template-columns: minmax(0, 1fr); }
   .thirds > :first-child { grid-column: 1; }
-  .side { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; margin-bottom: 0; overflow: visible; }
+  .side { --columns: 2; position: static; max-height: none; margin-bottom: 0; overflow: visible; }
 }
 
 @media (max-width: 720px) {
   main { --columns: 1; }
-  .board, .thirds > :first-child, .side { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
-  .board:has(> .long) { grid-auto-rows: auto; }
+  .thirds > :first-child, .side { --columns: 1; }
 }
 
 @media (max-width: 900px) {

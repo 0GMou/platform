@@ -54,10 +54,11 @@ export async function attemptsOf(key) {
 }
 
 // The last attempts, in one piece of another screen.
-export function lastAttempts(attempts, size, most = 4) {
+export function lastAttempts(attempts, size, most = 8) {
+  if (!attempts.length) return null;
   const rows = attempts.slice(0, most).map((attempt) => line({ href: `/attempts/${attempt.id}`, title: attempt.title, text: date(attempt.started), side: scoreOf(attempt) }));
   return card(
-    { title: t("exam.past"), image: "activity", side: attempts.length > most && h("a", { href: "/progress" }, t("see-all")), flush: true, size },
-    rows.length ? lines(rows, "brief") : h("p", { class: "note soft" }, t("progress.no-attempts")),
+    { title: t("exam.past"), image: "activity", side: h("a", { href: "/progress" }, t("see-all")), flush: true, size },
+    lines(rows, "brief some"),
   );
 }
