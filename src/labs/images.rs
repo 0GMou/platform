@@ -14,8 +14,9 @@ use standard::certification::{list, strings};
 
 use super::device::Shell;
 use super::disk::Format;
+use super::lab::Lab;
 use super::provider::Provider;
-use super::{Work, computer, disk, proxmox};
+use super::{Work, computer, disk, own, proxmox, unattended};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, remove_folder, unique};
@@ -51,21 +52,26 @@ pub fn can_prepare(image: &Value) -> bool {
 pub fn is_for_learner(image: &Value, provider: &str) -> bool {
     list(&image["sources"]).iter().any(|source| {
         source["kind"] == "learner"
-            && source["format"] != "iso"
+            && is_usable(source, provider)
             && strings(&source["providers"]).any(|name| name == provider)
     })
 }
 
+/// Whether an environment can have the disk of a source. The disks are converted here, and only from the
+/// formats that can be read. An installer needs someone who says what to answer.
+fn is_usable(source: &Value, provider: &str) -> bool {
+    let format = &source["format"];
+    match provider {
+        proxmox::NAME => format == "raw" || format == "qcow2",
+        _ => format != "iso" || source["installation"].is_object(),
+    }
+}
+
 fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Value> {
     let sources = list(&image["sources"]).iter();
-    // The disks are converted here, and only from the formats that can be read.
-    let is_known = move |format: &Value| match provider {
-        proxmox::NAME => format == "raw" || format == "qcow2",
-        _ => format != "iso",
-    };
     sources.filter(move |source| match source["kind"].as_str() {
         Some("disk" | "own") => {
-            is_known(&source["format"])
+            is_usable(source, provider)
                 && strings(&source["providers"]).any(|name| name == provider)
         }
         Some("container") => provider == "container",
@@ -82,13 +88,15 @@ fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Val
 }
 
 /// What tells an image from the others: its checksum, or the reference that has it. One that is in
-/// another computer is not the same as the one that is in this one.
+/// another computer is not the same as the one that is in this one. One that is installed also depends on
+/// how.
 pub fn id(source: &Value, provider: &str) -> String {
     let own = ["checksum", "reference", "node"].iter();
     let mut own = own.filter_map(|name| source[name].as_str());
     let own = own.next().unwrap_or_default();
     match provider {
         proxmox::NAME => key(&[own, provider]),
+        _ if source["format"] == "iso" => key(&[own, &source["installation"].to_string()]),
         _ => key(&[own]),
     }
 }
@@ -114,6 +122,8 @@ pub fn needed_disk(paths: &Paths, source: &Value, provider: &str) -> u64 {
         None => {
             let size = source["size-mib"].as_u64().unwrap_or(0);
             match source["disk-mib"].as_u64() {
+                // The installer is read where it is.
+                Some(disk) if source["format"] == "iso" => disk,
                 Some(disk) => size + disk,
                 None => size * GROWTH,
             }
@@ -126,6 +136,7 @@ pub fn ensure(
     provider: &dyn Provider,
     image: &Value,
     source: &Value,
+    lab: &Lab,
     work: &Work,
 ) -> Result<PathBuf> {
     if let Some(ready) = ready(paths, source, provider.name()) {
@@ -137,7 +148,7 @@ pub fn ensure(
     }
     let staging = paths.staging.join(unique());
     fs::create_dir_all(&staging)?;
-    let result = bring(paths, provider, source, &staging, work);
+    let result = bring(paths, provider, source, &staging, lab, work);
     let _ = remove_folder(&staging);
     let path = result?;
     // One of the learner is not that of the certification.
@@ -161,6 +172,7 @@ fn bring(
     provider: &dyn Provider,
     source: &Value,
     staging: &Path,
+    lab: &Lab,
     work: &Work,
 ) -> Result<PathBuf> {
     let text = |name: &str| source[name].as_str().unwrap_or_default();
@@ -189,10 +201,29 @@ fn bring(
             work.check()
         })?);
     }
+    let changed = |detail: String| Error::new(Code::ChangedImage, detail);
+    if text("format") == "iso" {
+        work.stage("verify");
+        work.log(text("path"));
+        let installer = Path::new(text("path"));
+        let found = own::checksum(installer, work).map_err(|error| match error.code {
+            Code::Files => changed(error.detail),
+            _ => error,
+        })?;
+        if found.0 != text("checksum") {
+            return Err(changed(found.0));
+        }
+        return keep(unattended::install(
+            provider,
+            source,
+            &staging.join(own),
+            lab,
+            work,
+        )?);
+    }
     if source["kind"] == "own" {
         work.stage("verify");
         work.log(text("path"));
-        let changed = |detail: String| Error::new(Code::ChangedImage, detail);
         let file = File::open(text("path")).map_err(|error| changed(error.to_string()))?;
         save(|| Ok(file), source, &packed, work).map_err(|error| match error.code {
             Code::InvalidImage | Code::TooLarge => changed(error.detail),

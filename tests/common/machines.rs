@@ -16,7 +16,7 @@ use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream,
+    Capacity, Found, Installer, Inventory, Kind, NewMachine, Power, Provider, Stream,
 };
 use platform::system::{Clock, Cut, Desktop};
 use serde_json::{Value, json};
@@ -183,6 +183,22 @@ pub struct Made {
 }
 
 impl Made {
+    fn new(name: &str, memory_mib: u64) -> Self {
+        Made {
+            id: format!("id of {name}"),
+            power: Power::Off,
+            memory_mib,
+            least_mib: u64::MAX,
+            has_internet: false,
+            is_offline: false,
+            hangs: 0,
+            is_mute: false,
+            starts: 0,
+            inside: Inside::default(),
+            points: BTreeMap::new(),
+        }
+    }
+
     fn begin(&mut self) {
         self.starts += 1;
         self.is_mute = self.hangs > 0 || self.inside.is_broken();
@@ -218,6 +234,10 @@ pub struct State {
     pub simulator: Option<String>,
     /// What the application has taken into the machines to install it.
     pub taken: BTreeMap<String, Vec<u8>>,
+    /// What the installer of a system says. Without it, it never ends.
+    pub said: Option<String>,
+    /// What each installation was told to answer.
+    pub answers: Vec<String>,
 }
 
 impl State {
@@ -380,24 +400,38 @@ impl Provider for Fake {
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
-        let id = format!("id of {}", machine.name);
-        let is_mute = state.mute > 0;
+        let mut made = Made::new(machine.name, machine.memory_mib);
+        made.has_internet = machine.internet.is_some();
+        made.hangs = u64::from(state.mute > 0);
         state.mute = state.mute.saturating_sub(1);
-        let made = Made {
-            id: id.clone(),
-            power: Power::Off,
-            memory_mib: machine.memory_mib,
-            least_mib: u64::MAX,
-            has_internet: machine.internet.is_some(),
-            is_offline: false,
-            hangs: u64::from(is_mute),
-            is_mute: false,
-            starts: 0,
-            inside: Inside::default(),
-            points: BTreeMap::new(),
-        };
+        let id = made.id.clone();
         assert!(state.machines.insert(machine.name.into(), made).is_none());
         Ok(id)
+    }
+
+    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+        assert!(machine.disc.is_file());
+        let answers = fs::read(machine.seed).unwrap();
+        let mut state = self.state();
+        state
+            .answers
+            .push(String::from_utf8_lossy(&answers).into_owned());
+        let made = Made::new(machine.name, machine.memory_mib);
+        assert!(state.machines.insert(machine.name.into(), made).is_none());
+        let disk = machine.folder.join("installed");
+        fs::write(&disk, "installed").unwrap();
+        Ok(disk)
+    }
+
+    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+        let said = self.state().said.clone();
+        match said {
+            Some(said) => {
+                self.cut_power(machine)?;
+                Ok(Box::new(Cursor::new(said)))
+            }
+            None => Ok(Box::new(io::empty())),
+        }
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

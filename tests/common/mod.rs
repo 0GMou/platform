@@ -91,7 +91,9 @@ impl Catalog {
 
     pub fn change(&self, file: &str, from: &str, to: &str) {
         let path = self.folder.join(file);
-        let content = fs::read_to_string(&path).unwrap();
+        // One that does not exist yet begins empty.
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let content = fs::read_to_string(&path).unwrap_or_default();
         assert!(content.contains(from), "{file}: {from}");
         fs::write(path, content.replacen(from, to, 1)).unwrap();
     }

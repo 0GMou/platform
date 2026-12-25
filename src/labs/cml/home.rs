@@ -252,7 +252,7 @@ impl App {
             })?;
         }
 
-        work.stage("install");
+        work.stage("set-up");
         let word = || hexadecimal(&random_bytes::<16>());
         let key = Secret::new(word());
         let settings = settings(&key, &word(), &word(), &machine.id);

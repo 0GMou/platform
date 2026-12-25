@@ -12,7 +12,7 @@ use standard::network;
 use super::guest::{Guest, START_LIMIT, is_device};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, cml, images, keys, room, seed};
+use super::{Work, cml, images, keys, room, seed, unattended};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -215,7 +215,7 @@ impl App {
                 .lock()
                 .unwrap_or_else(|broken| broken.into_inner());
             work.check()?;
-            let base = images::ensure(&self.paths, provider, image, source, work)?;
+            let base = images::ensure(&self.paths, provider, image, source, lab, work)?;
             bases.insert(id.clone(), base);
         }
 
@@ -380,6 +380,10 @@ impl App {
             self.remove_space(lab)?;
             for machine in &lab.machines {
                 provider.remove_machine(&machine.name, &folder)?;
+            }
+            // Only if it was being installed when it was interrupted.
+            if !lab.complete {
+                provider.remove_machine(&unattended::name(lab), &folder)?;
             }
             for network in &lab.networks {
                 provider.remove_network(&network.name)?;

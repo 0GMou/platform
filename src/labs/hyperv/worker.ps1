@@ -60,6 +60,19 @@ function Update-Rules($found) {
     Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress $own -Direction Inbound -Action Allow
 }
 
+# A machine without cards nor discs.
+function New-Machine($disk) {
+    $machine = New-VM -Name $order.name -Generation 2 -MemoryStartupBytes ($order.memory_mib * 1MB) -VHDPath $disk -Path $order.folder
+    $machine | Get-VMNetworkAdapter | Remove-VMNetworkAdapter
+    $options = @{
+        ProcessorCount = $order.processors; StaticMemory = $true; AutomaticCheckpointsEnabled = $false
+        CheckpointType = 'Standard'; AutomaticStartAction = 'Nothing'; AutomaticStopAction = 'Save'
+    }
+    Set-VM -VM $machine @options
+    Set-VMFirmware -VM $machine -SecureBootTemplate MicrosoftUEFICertificateAuthority
+    $machine
+}
+
 $orders = @{
     check = {
         $user = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -92,14 +105,7 @@ $orders = @{
         $disk = Join-Path $order.folder ($order.name + '.vhdx')
         New-VHD -Path $disk -ParentPath $order.base -Differencing | Out-Null
         if ($order.disk_gib * 1GB -gt (Get-VHD -Path $disk).Size) { Resize-VHD -Path $disk -SizeBytes ($order.disk_gib * 1GB) }
-        $machine = New-VM -Name $order.name -Generation 2 -MemoryStartupBytes ($order.memory_mib * 1MB) -VHDPath $disk -Path $order.folder
-        $machine | Get-VMNetworkAdapter | Remove-VMNetworkAdapter
-        $options = @{
-            ProcessorCount = $order.processors; StaticMemory = $true; AutomaticCheckpointsEnabled = $false
-            CheckpointType = 'Standard'; AutomaticStartAction = 'Nothing'; AutomaticStopAction = 'Save'
-        }
-        Set-VM -VM $machine @options
-        Set-VMFirmware -VM $machine -SecureBootTemplate MicrosoftUEFICertificateAuthority
+        $machine = New-Machine $disk
         # Its serial port. Only the administrators of Hyper-V can open the other end.
         Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
         if ($order.nested) { Set-VMProcessor -VM $machine -ExposeVirtualizationExtensions $true }
@@ -118,6 +124,17 @@ $orders = @{
         }
         Add-VMDvdDrive -VM $machine -Path $order.seed
         $machine.Id.ToString()
+    }
+    'create-installer' = {
+        $disk = Join-Path $order.folder ($order.name + '.vhdx')
+        New-VHD -Path $disk -SizeBytes ($order.disk_gib * 1GB) -Dynamic | Out-Null
+        $machine = New-Machine $disk
+        # It starts from the disc because its disk has nothing yet.
+        $drive = Add-VMDvdDrive -VM $machine -Path $order.disc -Passthru
+        Set-VMFirmware -VM $machine -FirstBootDevice $drive
+        Add-VMDvdDrive -VM $machine -Path $order.seed
+        Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
+        $disk
     }
     list = { Read-Steadily {
         $machines = @(Get-VM | Where-Object { $_.Name.StartsWith($order.prefix, 'Ordinal') } | ForEach-Object {

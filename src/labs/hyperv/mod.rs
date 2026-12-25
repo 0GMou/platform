@@ -4,7 +4,8 @@
 mod pipe;
 mod socket;
 
-use std::io::{BufRead, BufReader, Write};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -16,7 +17,7 @@ use std::{env, thread};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::provider::{Capacity, Channel, Inventory, NewMachine, Provider, Stream};
+use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
@@ -194,6 +195,28 @@ impl Provider for HyperV {
                 "nested": machine.nested,
             }),
         )
+    }
+
+    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+        self.read(
+            "create-installer",
+            json!({
+                "name": machine.name,
+                "folder": machine.folder,
+                "disc": machine.disc,
+                "seed": machine.seed,
+                "memory_mib": machine.memory_mib,
+                "processors": machine.processors,
+                "disk_gib": machine.disk_gib,
+            }),
+        )
+    }
+
+    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+        let port = File::open(format!(r"\\.\pipe\{machine}"));
+        Ok(Box::new(port.map_err(|error| {
+            Error::new(Code::Hypervisor, format!("{machine}: {error}"))
+        })?))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

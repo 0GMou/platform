@@ -67,16 +67,22 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
     fs::copy(mocks().join("catalog.toml"), catalog.join("catalog.toml")).unwrap();
     for (file, from, to) in changes {
         let file = catalog.join("certifications").join(file);
-        let content = fs::read_to_string(&file).unwrap();
-        assert!(content.contains(from), "{from}");
-        fs::write(file, content.replace(from, to)).unwrap();
+        // Without anything to change, it goes at the end.
+        let content = match from.is_empty() {
+            true => fs::read_to_string(&file).unwrap_or_default() + to,
+            false => fs::read_to_string(&file).unwrap().replace(from, to),
+        };
+        assert!(content.contains(to), "{from}");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
     }
     let index = standard::catalog::read(&catalog).index;
     fs::write(catalog.join(INDEX), index.expect("a valid catalog")).unwrap();
     catalog
 }
 
-/// A disk of the learner, to do the same tests with another system.
+/// A disk of the learner, or the installer of a system of the Red Hat family, to do the same tests with
+/// another system.
 fn own_disk() -> Option<PathBuf> {
     env::var_os("TEST_DISK").map(PathBuf::from)
 }
@@ -92,6 +98,29 @@ const LARGE: [(&str, &str, &str); 4] = [
         MUCH,
     ),
 ];
+/// How the system of that installer is installed.
+const INSTALLED: [(&str, &str, &str); 5] = [
+    (
+        "single-server/certification.toml",
+        "standard = \"0.2\"",
+        "standard = \"0.3\"",
+    ),
+    ("single-server/images/debian.toml", "", SOURCE),
+    ("single-server/files/system.ks", "", ANSWERS),
+    ("small-network/images/debian.toml", "", SOURCE),
+    ("small-network/files/system.ks", "", ANSWERS),
+];
+const SOURCE: &str = r#"
+[[sources]]
+kind = "learner"
+id = "installer"
+providers = ["hyper-v", "kvm"]
+url = "https://example.com/"
+format = "iso"
+instructions = "Download it."
+installation = { kickstart = "files/system.ks" }
+"#;
+const ANSWERS: &str = include_str!("system.ks");
 const LITTLE: &str = "minimum = 512, ideal = 1024";
 const MUCH: &str = "minimum = 2048, ideal = 2048";
 
@@ -103,8 +132,10 @@ impl Bench {
     fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
         let larger;
         let catalog = match own_disk() {
-            Some(_) if *catalog == mocks() => {
-                larger = changed_catalog(folder, &LARGE);
+            Some(disk) if *catalog == mocks() => {
+                let is_installer = disk.extension().is_some_and(|kind| kind == "iso");
+                let more: &[_] = if is_installer { &INSTALLED } else { &[] };
+                larger = changed_catalog(folder, &[&LARGE, more].concat());
                 &larger
             }
             _ => catalog,
@@ -166,6 +197,10 @@ impl Bench {
 
     fn exercise(&self, id: &str) -> Value {
         let view = self.app.exercise(&self.certification, id, "es").unwrap();
+        if !view["problem"].is_null() {
+            let done = platform::activity::list(&self.app.store).unwrap();
+            println!("{}", done[0]["log"].as_str().unwrap_or_default());
+        }
         assert!(view["problem"].is_null(), "{}", view["problem"]);
         view
     }
@@ -981,6 +1016,43 @@ fn the_exercises_of_several_machines_are_linked() {
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
+}
+
+/// What the certification answers to an installer has a mistake. Nobody waits for a machine that waits
+/// for someone. Only with the installer of a system.
+#[test]
+#[ignore = "needs real machines"]
+fn an_installation_with_a_mistake_ends() {
+    let Some(disc) = own_disk().filter(|disk| disk.extension().is_some_and(|kind| kind == "iso"))
+    else {
+        return;
+    };
+    let _turn = with_others();
+    for (name, right, wrong) in [
+        ("order", "rootpw --lock", "rootpw --lock --nothing"),
+        ("package", "@^minimal-environment", "no-such-package"),
+    ] {
+        let name = format!("{}-wrong-{name}", computer::ENVIRONMENT);
+        let folder = folder().with_file_name(name);
+        let answers = ("single-server/files/system.ks", right, wrong);
+        let changes = [&LARGE[..], &INSTALLED[..], &[answers]].concat();
+        let catalog = changed_catalog(&folder, &changes);
+        let bench = Bench::open_with(&folder, &catalog, "single-server");
+        let id = "create-user";
+        let opened = bench
+            .app
+            .open_exercise(&bench.certification, id, "es", None, true);
+        opened.unwrap();
+        bench.wait();
+        let view = bench.app.exercise(&bench.certification, id, "es").unwrap();
+        bench.say(&view["problem"].to_string());
+        assert_eq!(view["problem"]["error"], "failed-installation");
+        assert!(bench.labs().is_empty());
+        assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+        assert!(bench.start.elapsed() < Duration::from_secs(20 * 60));
+        assert_nothing_left(&folder);
+    }
+    assert!(disc.is_file());
 }
 
 /// Two machines joined by a link: nobody gives them an address, and they reach each other when the

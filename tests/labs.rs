@@ -858,3 +858,130 @@ fn only_the_files_that_the_certification_admits_are_used() {
     assert_eq!(accepted["own"]["admitted"], true);
     bench.open("create-user");
 }
+
+/// A certification that says how to install its system, and the installer of the learner.
+fn bench_with_installer(name: &str) -> (Bench, String) {
+    let source = "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
+         url = \"https://example.com/\"\nformat = \"iso\"\ninstructions = \"Sign in.\"\n\
+         installation = { kickstart = \"files/system.ks\" }\n\n[[sources]]";
+    let changes = [
+        (
+            "certifications/single-server/certification.toml",
+            "standard = \"0.2\"",
+            "standard = \"0.3\"",
+        ),
+        (
+            "certifications/single-server/files/system.ks",
+            "",
+            "autopart --type=lvm\nreboot\n",
+        ),
+        (IMAGE, "[[sources]]", source),
+        (IMAGE, "\"hyper-v\", \"kvm\"", "\"kvm\""),
+    ];
+    let bench = bench_with(name, "single-server", &changes);
+    bench.remove_image();
+    let mut installer = small_disk(0);
+    installer[32769..32774].copy_from_slice(b"CD001");
+    let path = bench.folder.join("system.iso");
+    fs::write(&path, installer).unwrap();
+    let path = path.to_str().unwrap().to_string();
+    bench.app.choose_image(&bench.key, "debian", &path).unwrap();
+    assert!(bench.exercise("create-user")["problems"] == json!([]));
+    (bench, path)
+}
+
+#[test]
+fn a_system_is_installed_once_from_the_disc_of_the_learner() {
+    let (bench, _) = bench_with_installer("installer");
+    let own = bench.app.own_images("es").unwrap()[0].clone();
+    assert_eq!(own["installs"], true);
+    bench.fake.state().said =
+        Some("installation: begun\nInstalling one (1/2)\ninstallation: done\n".into());
+    bench.open("create-user");
+    {
+        let state = bench.fake.state();
+        let answers = &state.answers[0];
+        // What the application needs goes last, so it wins.
+        let places = ["autopart --type=lvm", "\nreboot\n", "\npoweroff\n"];
+        let places = places.map(|text| answers.find(text).unwrap());
+        assert!(places.is_sorted());
+        assert_eq!(state.machines.len(), 1);
+    }
+    let images = bench.app.labs().unwrap()["images"].clone();
+    assert_eq!(images[0]["title"], "system.iso");
+    assert_eq!(images[0]["used"], true);
+
+    // The next lab does not install it again.
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    bench.open("create-user");
+    assert_eq!(bench.fake.state().answers.len(), 1);
+}
+
+#[test]
+fn an_installation_that_does_not_end_well_leaves_nothing() {
+    let (bench, path) = bench_with_installer("failed-installer");
+    for (said, error) in [
+        ("Welcome\n", "ignored-answers"),
+        (
+            "installation: begun\nno package\ninstallation: failed\n",
+            "failed-installation",
+        ),
+    ] {
+        bench.fake.state().said = Some(said.into());
+        bench.ask("create-user", None);
+        assert_eq!(bench.exercise("create-user")["problem"]["error"], error);
+        bench.assert_nothing_left();
+        assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+    }
+
+    // One that never ends can be cancelled.
+    bench.fake.state().said = None;
+    bench.ask("create-user", None);
+    let place = loop {
+        let view = bench.app.exercise(&bench.key, "create-user", "es").unwrap();
+        if view["stage"]["name"] == "install" && !bench.fake.names().is_empty() {
+            break view["place"].as_str().unwrap().to_string();
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    bench.app.cancel(&place);
+    let cancelled = bench.exercise("create-user");
+    assert!(cancelled["problem"].is_null() || cancelled["problem"]["error"] == "cancelled");
+    bench.assert_nothing_left();
+
+    // It is another file.
+    fs::write(&path, "changed").unwrap();
+    bench.ask("create-user", None);
+    let changed = bench.exercise("create-user");
+    assert_eq!(changed["problem"]["error"], "changed-image");
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn an_installation_cut_with_the_application_begins_again() {
+    let (bench, _) = bench_with_installer("cut-installer");
+    let mut state = bench.fake.state();
+    state.said = Some("installation: begun\ninstallation: done\n".into());
+    drop(state);
+    // What an application that was killed left halfway.
+    bench.open("create-user");
+    let id = bench.lab();
+    let record = bench.app.paths.labs.join(&id).join("lab.json");
+    let mut lab: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    lab["complete"] = json!(false);
+    fs::write(&record, lab.to_string()).unwrap();
+    let machine = platform::labs::provider::Installer {
+        name: &format!("{}{id}-_installer", platform::labs::lab::mark()),
+        folder: &bench.app.paths.labs.join(&id),
+        disc: &record,
+        seed: &record,
+        memory_mib: 1024,
+        processors: 1,
+        disk_gib: 1,
+    };
+    bench.fake.create_installer(&machine).unwrap();
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    wait(&app);
+    assert_eq!(bench.fake.names(), Vec::<String>::new());
+}

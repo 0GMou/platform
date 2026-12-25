@@ -1,5 +1,6 @@
 //! Disks that the learner gives for the machines: because the certification cannot share them, or
-//! because they want another system. The application never changes the file, only reads it.
+//! because they want another system. It can also be the installer of a system that the certification says
+//! how to install. The application never changes the file, only reads it.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -20,10 +21,13 @@ use crate::store::Store;
 use crate::{exam, library};
 
 const MIB: u64 = 1024 * 1024;
-/// Endings of the files that can be a disk. The installers are there to explain that they are not.
+/// Endings of the files that can be a disk or an installer.
 pub const ENDINGS: &[&str] = &["qcow2", "vhdx", "vhd", "raw", "img", "iso"];
 /// Environments that can start a disk of the learner.
 const PROVIDERS: [&str; 3] = ["hyper-v", "kvm", "proxmox"];
+
+/// The format of an installer.
+const INSTALLER: &str = "iso";
 
 /// The disk that the learner has chosen for an image of a certification.
 struct Choice {
@@ -53,23 +57,29 @@ fn choices(store: &Store, certification: &str) -> Result<Vec<Choice>> {
     Ok(choices.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Puts the disks of the learner in a certification, in place of those that would be downloaded.
-pub fn put_in(store: &Store, certification: &str, resolved: &mut Value) -> Result<()> {
+/// Puts the disks of the learner in a certification, in place of those that would be downloaded. `folder`
+/// is that of its files.
+pub fn put_in(
+    store: &Store,
+    certification: &str,
+    folder: &Path,
+    resolved: &mut Value,
+) -> Result<()> {
     for choice in choices(store, certification)? {
         let Some(image) = resolved["images"].get_mut(&choice.image) else {
             continue;
         };
         // The certification could have changed after it was chosen.
-        if check_admitted(image, &choice.checksum).is_err() {
+        if check_admitted(image, &choice.format, &choice.checksum).is_err() {
             continue;
         }
-        let mut providers: Vec<_> = from_learner(image)
+        let mut providers: Vec<_> = from_learner(image, &choice.format)
             .flat_map(|source| strings(&source["providers"]))
             .collect();
         if providers.is_empty() {
             providers = PROVIDERS.to_vec();
         }
-        let own = json!({
+        let mut own = json!({
             "kind": "own",
             "providers": providers,
             "path": choice.path,
@@ -78,6 +88,19 @@ pub fn put_in(store: &Store, certification: &str, resolved: &mut Value) -> Resul
             "size-mib": mebibytes(choice.size),
             "disk-mib": mebibytes(choice.disk),
         });
+        if choice.format == INSTALLER {
+            let Some(installation) = installation(image) else {
+                continue;
+            };
+            let file = installation["kickstart"].as_str().unwrap_or_default();
+            // One that is damaged already says so when it is opened.
+            let Ok(answers) = fs::read_to_string(folder.join(file)) else {
+                continue;
+            };
+            let disk = installation["disk-gib"].as_u64().unwrap_or_default();
+            own["disk-mib"] = json!(disk * 1024);
+            own["installation"] = json!({ "answers": answers, "disk-gib": disk });
+        }
         if let Some(sources) = image["sources"].as_array_mut() {
             sources.retain(|source| source["kind"] != "disk");
             sources.insert(0, own);
@@ -90,20 +113,33 @@ fn mebibytes(size: i64) -> u64 {
     size.unsigned_abs().div_ceil(MIB)
 }
 
-fn from_learner(image: &Value) -> impl Iterator<Item = &Value> {
+/// The sources of an image that the learner can give with a file of a format. An installer is not a disk.
+fn from_learner<'a>(image: &'a Value, format: &str) -> impl Iterator<Item = &'a Value> {
+    let is_installer = format == INSTALLER;
     let sources = list(&image["sources"]).iter();
-    sources.filter(|source| source["kind"] == "learner")
+    sources.filter(move |source| {
+        source["kind"] == "learner" && (source["format"] == INSTALLER) == is_installer
+    })
 }
 
-/// The only files that the certification admits, if it says so.
-fn admitted(image: &Value) -> Vec<&Value> {
-    from_learner(image)
+/// How the system of an image is installed, if the certification says it.
+fn installation(image: &Value) -> Option<&Value> {
+    from_learner(image, INSTALLER).find_map(|source| source.get("installation"))
+}
+
+/// The only files that the certification admits in place of one of a format, if it says so. One that only
+/// asks for an installer does not admit any disk instead, nor the other way round.
+fn admitted<'a>(image: &'a Value, format: &str) -> Vec<&'a Value> {
+    let has_own = from_learner(image, format).next().is_some();
+    let other = if format == INSTALLER { "" } else { INSTALLER };
+    let sources = from_learner(image, if has_own { format } else { other });
+    sources
         .flat_map(|source| list(&source["admitted"]))
         .collect()
 }
 
-fn check_admitted(image: &Value, checksum: &str) -> Result<()> {
-    let admitted = admitted(image);
+fn check_admitted(image: &Value, format: &str, checksum: &str) -> Result<()> {
+    let admitted = admitted(image, format);
     if admitted.is_empty() || admitted.iter().any(|file| file["checksum"] == checksum) {
         return Ok(());
     }
@@ -132,7 +168,14 @@ impl App {
                 if !images::can_prepare(image) {
                     continue;
                 }
-                let source = from_learner(image).next();
+                let given = list(&image["sources"])
+                    .iter()
+                    .filter(|source| source["kind"] == "learner");
+                let installs = installation(image).is_some();
+                // Without answers, an installer is of no use.
+                let source = given
+                    .clone()
+                    .find(|source| source["format"] != INSTALLER || installs);
                 let has_disk = list(&image["sources"])
                     .iter()
                     .any(|source| source["kind"] == "disk");
@@ -141,7 +184,9 @@ impl App {
                 }
                 let own = choices.iter().find(|choice| choice.image == *id);
                 let instructions = source.and_then(|source| source["instructions"].as_str());
-                let names = admitted(image).into_iter().map(|file| file["name"].clone());
+                let names = given
+                    .flat_map(|source| list(&source["admitted"]))
+                    .map(|file| file["name"].clone());
                 let mut view = self.operation(&place(&record.key, id), &Inventory::default());
                 for (name, value) in [
                     ("certification", json!(record.key)),
@@ -159,12 +204,13 @@ impl App {
                         json!(instructions.map(|text| markdown::render(text, &record.key))),
                     ),
                     ("admitted", names.collect()),
+                    ("installs", json!(installs)),
                     (
                         "own",
                         json!(own.map(|own| json!({
                             "path": own.path,
                             "size": own.size,
-                            "admitted": check_admitted(image, &own.checksum).is_ok(),
+                            "admitted": check_admitted(image, &own.format, &own.checksum).is_ok(),
                         }))),
                     ),
                 ] {
@@ -186,7 +232,13 @@ impl App {
             return Err(Error::new(Code::NotFound, id));
         }
         let path = own_path(path)?;
-        let found = disk::recognise(&path)?;
+        let mut found = disk::recognise(&path)?;
+        if found.format == INSTALLER {
+            let installation = installation(&image);
+            let installation =
+                installation.ok_or_else(|| Error::new(Code::InstallerImage, path.display()))?;
+            found.size = installation["disk-gib"].as_u64().unwrap_or_default() * 1024 * MIB;
+        }
         let title = image["title"].as_str().unwrap_or(id).to_string();
         let (key, id) = (key.to_string(), id.to_string());
         self.operate("image-choose", place(&key, &id), title, move |app, work| {
@@ -194,7 +246,7 @@ impl App {
             work.log(&path.display().to_string());
             let (checksum, size) = checksum(&path, work)?;
             work.log(&checksum);
-            check_admitted(&image, &checksum)?;
+            check_admitted(&image, found.format, &checksum)?;
             app.store.lock().execute(
                 "INSERT OR REPLACE INTO own_images
                  (certification, image, path, format, checksum, size, disk)
@@ -223,7 +275,7 @@ impl App {
     }
 }
 
-fn checksum(path: &Path, work: &Work) -> Result<(String, u64)> {
+pub(super) fn checksum(path: &Path, work: &Work) -> Result<(String, u64)> {
     let mut file = File::open(path)?;
     let total = file.metadata()?.len();
     let (mut sum, mut done) = (Sha256::new(), 0);
