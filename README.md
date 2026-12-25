@@ -94,7 +94,7 @@ All the machines are created and every task is prepared first; the clock begins 
 
 `platform --help` lists the options, such as using another folder.
 
-To try your own certifications without publishing them, link the folder of your catalog. The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains how to write them.
+To try your own certifications without publishing them, link the folder of your catalog: what you save in it is seen at once. `platform --test <folder>` tries all its exercises with their solutions. The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains how to write them.
 
 ### Direct download or Microsoft Store
 

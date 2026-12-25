@@ -94,7 +94,7 @@ Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza d
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 
-Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
+Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo: lo que guardas en ella se ve al momento. `platform --test <carpeta>` prueba todos sus ejercicios con su solución. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
 
 ### Descarga directa o Microsoft Store
 

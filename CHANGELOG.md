@@ -11,6 +11,13 @@
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise.
 - **Mock exams on the same machines:** the exercises of a scenario can happen in the same ones, as in the exams with a single environment.
+- **Mock exams by parts:** each one can have its time, a rest after it, a minimum score and its own questions of each topic.
+- **Questions:** answers with a number and its margin, gaps to complete, areas of an image, options that are worth a part and cases with several questions together.
+- **Lessons:** videos and sounds with subtitles, notices, files to download and links to any other part.
+- **Official syllabus:** how far you are in each point, and how you did in it in a mock exam. When you fail an objective, what to review.
+- **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
+- **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
+- **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
 
 ## 0.9.0
 

@@ -185,7 +185,7 @@ impl App {
                 let problems = support::problems(&content.resolved, declared, &self.environments);
                 let name = format!("{}/{id}", entry.id);
                 if !problems.is_empty() {
-                    say(&format!("-  {name}: {}", problems.join(", ")));
+                    say(&format!("skipped   {name}: {}", problems.join(", ")));
                     continue;
                 }
                 tried += 1;
@@ -216,14 +216,15 @@ impl App {
             let problems = self.lab_problems.lock().unwrap();
             let problem = problems.get(&place).cloned().unwrap_or_default();
             let text = |name: &str| problem[name].as_str().unwrap_or_default().to_string();
-            say(&format!("✗  {name}: {} {}", text("error"), text("detail")));
+            say(&format!(
+                "failed    {name}: {} {}",
+                text("error"),
+                text("detail")
+            ));
             return Ok(false);
         };
         let is_right = state != "failed";
-        say(&format!(
-            "{}  {name}: {state}",
-            if is_right { "✓" } else { "✗" }
-        ));
+        say(&format!("{state:9} {name}"));
         for objective in list(&result["objectives"]) {
             let title = objective["title"].as_str().unwrap_or_default();
             if objective["result"]["achieved"] == false {

@@ -149,7 +149,7 @@ fn all_the_exercises_of_a_folder_are_tried() {
     assert!(result.unwrap(), "{said:?}");
     assert_eq!(
         said,
-        ["✓  single-server/create-user: passed", "1 tried, 0 failed"]
+        ["passed    single-server/create-user", "1 tried, 0 failed"]
     );
     bench.assert_nothing_left();
     let (result, _) = run("single-server/none");
@@ -160,7 +160,7 @@ fn all_the_exercises_of_a_folder_are_tried() {
     bench.catalog.change(&file, right, "run = \"true\"");
     let (result, said) = run("single-server/create-group");
     assert!(!result.unwrap());
-    assert_eq!(said[0], "✗  single-server/create-group: failed");
+    assert_eq!(said[0], "failed    single-server/create-group");
     assert!(said[1].starts_with("     not achieved by its solution"));
 }
 
