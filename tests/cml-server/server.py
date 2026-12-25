@@ -547,6 +547,32 @@ class Server:
         # Who says it when it is installed as the real one.
         if (folder / "user.json").exists():
             self.user = json.loads((folder / "user.json").read_text())
+        if (folder / "labs.json").exists():
+            for facts in json.loads((folder / "labs.json").read_text()):
+                self.recover(facts)
+
+    def recover(self, facts):
+        lab = Lab(self, facts["title"])
+        lab.id = facts["id"]
+        self.labs[lab.id] = lab
+        for known in facts["nodes"]:
+            node = Node(lab, known)
+            node.__dict__.update(known["kept"], folder=self.folder / known["kept"]["id"])
+            lab.nodes[node.id] = node
+        for id, ends in facts["links"].items():
+            lab.links[id] = Link(lab, *ends)
+
+    def leave(self):
+        """Turns everything off and keeps it for the next start."""
+        labs = []
+        for lab in self.labs.values():
+            nodes = []
+            for node in lab.nodes.values():
+                node.stop()
+                kept = {name: getattr(node, name) for name in ("id", "key", "state", "space", "interfaces")}
+                nodes.append({"label": node.label, "node_definition": node.definition, "configuration": node.configuration, "kept": kept})
+            labs.append({"id": lab.id, "title": lab.title, "nodes": nodes, "links": {link.id: link.ends for link in lab.links.values()}})
+        (self.folder / "labs.json").write_text(json.dumps(labs))
 
     def answer(self, method, path, fields, body):
         """What the interface answers to whoever has entered."""
@@ -767,7 +793,8 @@ def main():
     folder, port = pathlib.Path(sys.argv[1]), int(sys.argv[2])
     folder.mkdir(parents=True, exist_ok=True)
     key, certificate = folder / "key.pem", folder / "certificate.pem"
-    run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", 30, "-subj", "/CN=cml", "-keyout", key, "-out", certificate)
+    if not certificate.exists():
+        run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", 30, "-subj", "/CN=cml", "-keyout", key, "-out", certificate)
     run("ip", "netns", "add", FABRIC)
     Handler.server_state = Server(folder)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -776,9 +803,7 @@ def main():
     server.socket = settings.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 
     def leave(*_):
-        for lab in Handler.server_state.labs.values():
-            for node in lab.nodes.values():
-                node.stop()
+        Handler.server_state.leave()
         run("ip", "netns", "del", FABRIC)
         os._exit(0)
 

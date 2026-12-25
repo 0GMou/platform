@@ -268,6 +268,23 @@ fn use_switch(bench: &Bench) {
     bench.delete();
 }
 
+/// The devices keep what they have, although nobody has saved it, when where they are is turned off.
+fn use_after_rest(bench: &Bench) {
+    bench.open("join-routers");
+    bench.learner("r1", ADDRESS);
+    bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
+    assert_eq!(bench.grade("join-routers"), [true, true]);
+    let home = bench.view(true)["id"].as_str().unwrap().to_string();
+    bench.app.change_power(&home, "off").unwrap();
+    bench.wait();
+    for lab in [bench.view(true), bench.view(false)] {
+        let mut machines = lab["machines"].as_array().unwrap().iter();
+        assert!(machines.all(|one| one["power"] == "off"));
+    }
+    bench.power("on");
+    assert_eq!(bench.grade("join-routers"), [true, true]);
+}
+
 #[test]
 #[ignore = "it needs the server of the tests"]
 fn the_application_installs_it_in_this_computer_and_uses_it() {
@@ -324,25 +341,8 @@ fn the_application_installs_it_in_this_computer_and_uses_it() {
 
     let is_on = || fake.state().machine("simulator").power == Power::On;
     let home = view["id"].as_str().unwrap();
-    bench.open("join-routers");
-    bench.learner("r1", ADDRESS);
-    bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
-    assert_eq!(bench.grade("join-routers"), [true, true]);
-    // The devices keep what they have, although nobody has saved it.
-    app.change_power(home, "off").unwrap();
-    bench.wait();
-    assert!(!is_on());
-    let powers = bench.view(false)["machines"].clone();
-    assert!(
-        powers
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|one| one["power"] == "off")
-    );
-    bench.power("on");
+    use_after_rest(&bench);
     assert!(is_on());
-    assert_eq!(bench.grade("join-routers"), [true, true]);
 
     let refused = app.delete_lab(home).unwrap_err();
     assert_eq!(refused.code, Code::LabsExist);
@@ -453,9 +453,12 @@ fn a_real_machine_is_installed_and_used() {
         let mut said = 0;
         loop {
             let is_done = !app.is_busy();
-            let log = activity::list(&app.store).unwrap()[0]["log"].clone();
-            let log = log.as_str().unwrap();
-            print!("{}", &log[said..]);
+            let all = activity::list(&app.store).unwrap();
+            let install = |one: &&Value| one["kind"] == "simulator-install";
+            let log = all.iter().find(install);
+            let log = log.map_or("", |one| one["log"].as_str().unwrap());
+            // The log only keeps its end when it is long.
+            print!("{}", log.get(said..).unwrap_or(log));
             said = log.len();
             if is_done {
                 break;
@@ -466,6 +469,9 @@ fn a_real_machine_is_installed_and_used() {
         assert!(problem.is_null(), "{problem}");
         say("installed");
     }
+    use_after_rest(&bench);
+    bench.delete();
+    say("what is kept");
     use_switch(&bench);
     say("the switch");
     use_routers(&bench);
