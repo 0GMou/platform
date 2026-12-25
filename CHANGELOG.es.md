@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md)
 
+## 0.8.0
+
+Laboratorios en otros equipos: un servidor Proxmox VE, o una cuenta de AWS.
+
+- **Proxmox:** los mismos ejercicios y simulacros, en tu servidor. Un script lo prepara una sola vez, y la clave de la aplicación no puede ver nada más allí.
+- **AWS:** los ejercicios con máquinas, en redes propias. El precio se consulta a Amazon y no se crea nada hasta que lo aceptas.
+- **Tu cuenta:** algunos ejercicios se hacen en la propia cuenta, con una clave que dura una hora. La aplicación corrige lo que creas y lo borra al final, y nada más.
+- **Claves:** en el almacén de credenciales del sistema, y en ningún otro sitio.
+- **Nada encendido:** lo que se borra se intenta de nuevo hasta conseguirlo, también tras un cierre a la fuerza o sin conexión. Las máquinas se apagan solas si este equipo deja de responder, y los restos de otros laboratorios se muestran para que puedas borrarlos.
+- **Servidores y nube:** una página nueva para conectarlos y elegir dónde se hacen los laboratorios.
+
+Los laboratorios de la 0.7 siguen funcionando.
+
 ## 0.7.0
 
 Laboratorios en Linux, y contenedores.

@@ -2,6 +2,19 @@
 
 [Español](CHANGELOG.es.md)
 
+## 0.8.0
+
+Labs on other computers: a server of Proxmox VE, or an account of AWS.
+
+- **Proxmox:** the same exercises and mock exams, on your server. A script prepares it once, and the key of the application cannot see anything else there.
+- **AWS:** the exercises with machines, in networks of their own. The price is asked to Amazon and nothing is made until you accept it.
+- **Your account:** some exercises are done in the account itself, with a key that lasts for an hour. The application grades what you make and deletes it at the end, and nothing else.
+- **Keys:** in the credential store of the system, and nowhere else.
+- **Nothing left on:** what is deleted is tried again until it is done, also after a forced close or without connection. The machines turn themselves off if this computer stops answering, and the remains of other labs are shown so that you can delete them.
+- **Servers and cloud:** a new page to connect them and to choose where the labs are made.
+
+The labs of 0.7 still work.
+
 ## 0.7.0
 
 Labs on Linux, and containers.

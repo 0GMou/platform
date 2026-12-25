@@ -2,9 +2,9 @@
 
 [Español](README.es.md)
 
-A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, and grades the result automatically.
+A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, on your server or in your account in the cloud, and grades the result automatically.
 
-**Status:** early development (0.7). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers and mock exams, in Spanish and English.
+**Status:** early development (0.8). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers, on this computer or on others, and mock exams, in Spanish and English.
 
 ## Use
 
@@ -27,6 +27,8 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | Hyper-V | Windows, except the Home edition | Those below |
 | KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
 | Containers | Windows and Linux | Podman or Docker |
+| Proxmox | Any | A server with Proxmox VE 9 or later |
+| AWS | Any | An account. Amazon charges you for what the labs use |
 
 **Hyper-V.** It is prepared once, in PowerShell **as administrator**:
 
@@ -57,14 +59,26 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - It can only have internet on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
 - With Docker, two labs cannot use the same addresses at once.
 
-This version cannot do exercises with Windows machines or the cloud: each one says why.
+**Proxmox** and **AWS** are connected in **Servers and cloud**, which says what to do step by step. On Linux the key needs a credential store such as GNOME Keyring or KWallet, and `secret-tool`.
+
+- **Keys:** they are only in the credential store of the system. They are not in the backups or in the records, and no certification receives them. The one of Proxmox only sees what its script prepares for the labs.
+- **Choice:** this computer is used first, then your server, and the cloud only if nothing else can do the exercise. You can choose another order in the same page.
+- **Cost:** before making anything that is paid you see what it costs in your region, on and off, and nothing is made until you accept. There is no limit of expense. What goes on being paid is always in sight in the top bar.
+- **Turning off:** the machines in the cloud are always turned off when the application closes. If this computer stops answering, they turn themselves off after half an hour, and those of Proxmox after four hours.
+- **Deleting:** everything is written down before making it and carries the mark of its lab, and only that is deleted. If there is no connection, it is tried again until it is done, also after closing the application by force. What has the mark but is not of any lab of this computer is shown so that you can delete it.
+
+Some exercises happen in your own account of AWS: you make in it what they ask for. The application gives you a key that lasts for an hour and can only manage those kinds of things, and writes down what appears while the lab is open. That is what it deletes at the end. If something appeared while it was not looking, or is not yours, you say so before anything is deleted.
+
+In the cloud, a machine that is saved keeps its files but not what was running, so there are no mock exams in it.
+
+This version cannot do exercises with Windows machines: each one says why.
 
 ### Mock exams
 
 All the machines are created and every task is prepared first; the clock begins later, when you say so. Each exercise has its own starting point, so a mistake in one does not affect the others, and you can go back to a previous one as you left it. When you hand it in, or when the time ends, the machines are frozen, you can no longer enter and it is graded. The result only shows what the certification says, which can be nothing, as in the real exam. While a mock exam is open, the tests and the exercises of that certification cannot be done, because they could give away the answers.
 
 - **Time:** on Windows, if the exam asks for it, it is shown in a small window above the others. Unless it can be paused, the clock goes on even if you close the application.
-- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, that only happens if you turn it on and confirm it. A separate process does it, which needs the permission of an administrator and can do nothing else. The system undoes the cut as soon as that process ends, also if the application is killed. On Linux that process is `nft`, and `pkexec` asks for the permission; if either is missing, only the machines are cut off.
+- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, that only happens if you turn it on and confirm it. A separate process does it, which needs the permission of an administrator and can do nothing else. The system undoes the cut as soon as that process ends, also if the application is killed. On Linux that process is `nft`, and `pkexec` asks for the permission; if either is missing, or if the machines are on a server, only the machines are cut off.
 
 `platform --help` lists the options, such as using another folder.
 
@@ -107,8 +121,9 @@ cargo run
 | --- | --- |
 | `src/engine/` | Values of the variables and grading |
 | `src/exam/` | Attempts of the mock exams and their score |
-| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`) is a folder that implements `provider.rs` |
-| `src/system/` | Clock above the other windows, and cut of internet |
+| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `aws/`) is a folder that implements `provider.rs` |
+| `src/aws/` | Signed questions to the cloud of Amazon |
+| `src/system/` | Clock above the other windows, cut of internet and store of the keys |
 | `guest/` | Program that answers from inside each machine |
 | `src/catalog/` | Linked catalogs |
 | `src/store/` | The learner's data |
@@ -123,6 +138,9 @@ cargo run
 | --- | --- |
 | `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both |
 | `cargo test --test containers -- --ignored --nocapture` | Real containers, with Podman or Docker |
+| `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `tests/proxmox-server/start.sh` says. That script makes one in Docker |
+| `cargo test --test cloud -- --ignored` | Something that behaves like AWS, without machines. `tests/cloud-server/start.sh` starts it, and `MOTO` has its address |
+| `cargo test --test aws -- --ignored --nocapture --test-threads=1` | The same with real machines of QEMU. They do not prove that Amazon admits what is asked |
 | `cargo test --test cut -- --ignored` | Leaves the computer without internet for a moment. It needs an administrator on Windows, and `sudo` without a password on Linux |
 
 ## Contributing and security

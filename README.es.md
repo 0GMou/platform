@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo y corrige el resultado automáticamente.
+Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo, en tu servidor o en tu cuenta en la nube y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.7). Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales o contenedores y simulacros de examen, en español e inglés.
+**Estado:** desarrollo inicial (0.8). Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales o contenedores, en este equipo o en otros, y simulacros de examen, en español e inglés.
 
 ## Usar
 
@@ -27,6 +27,8 @@ Cada ejercicio usa el entorno que necesita, y cada laboratorio se queda en el su
 | Hyper-V | Windows, salvo la edición Home | Los de abajo |
 | KVM | Linux de 64 bits (x86-64) | QEMU 7.2 o posterior, su firmware UEFI y OpenSSH |
 | Contenedores | Windows y Linux | Podman o Docker |
+| Proxmox | Cualquiera | Un servidor con Proxmox VE 9 o posterior |
+| AWS | Cualquiera | Una cuenta. Amazon te cobra lo que usen los laboratorios |
 
 **Hyper-V.** Se prepara una sola vez, en PowerShell **como administrador**:
 
@@ -57,14 +59,26 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 - Solo puede tener internet en Linux con Podman, `ip` y `nsenter`, porque con Docker vería tu red.
 - Con Docker, dos laboratorios no pueden usar las mismas direcciones a la vez.
 
-Esta versión no puede hacer ejercicios con máquinas Windows ni la nube: cada uno dice el motivo.
+**Proxmox** y **AWS** se conectan en **Servidores y nube**, que dice paso a paso qué hacer. En Linux la clave necesita un almacén de credenciales como GNOME Keyring o KWallet, y `secret-tool`.
+
+- **Claves:** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. La de Proxmox solo ve lo que su script prepara para los laboratorios.
+- **Elección:** primero se usa este equipo, después tu servidor, y la nube solo si nada más puede hacer el ejercicio. En la misma página puedes elegir otro orden.
+- **Coste:** antes de crear algo de pago ves lo que cuesta en tu región, encendido y apagado, y no se crea nada hasta que lo aceptas. No hay tope de gasto. Lo que sigue costando está siempre a la vista en la barra de arriba.
+- **Apagado:** las máquinas de la nube se apagan siempre al cerrar la aplicación. Si este equipo deja de responder, se apagan solas a la media hora, y las de Proxmox a las cuatro horas.
+- **Borrado:** todo se apunta antes de crearlo y lleva la marca de su laboratorio, y solo se borra eso. Si no hay conexión, se intenta de nuevo hasta conseguirlo, también después de cerrar la aplicación a la fuerza. Lo que lleva la marca pero no es de ningún laboratorio de este equipo se muestra para que puedas borrarlo.
+
+Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
+
+En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en marcha, así que no hay simulacros en ella.
+
+Esta versión no puede hacer ejercicios con máquinas Windows: cada uno dice el motivo.
 
 ### Simulacros
 
 Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza después, cuando tú digas. Cada ejercicio tiene su propio punto de partida, así que un error en uno no afecta a los demás, y puedes volver a uno anterior tal como lo dejaste. Al entregar, o al acabar el tiempo, las máquinas se congelan, ya no puedes entrar y se corrige. El resultado muestra solo lo que diga la certificación, que puede ser nada, como en el examen real. Mientras hay un simulacro abierto, no se pueden hacer los tests ni los ejercicios de esa certificación, que podrían dar las respuestas.
 
 - **Tiempo:** en Windows, si el simulacro lo pide, se ve en una ventana pequeña por encima de las demás. Salvo que se pueda pausar, el reloj sigue aunque cierres la aplicación.
-- **Internet:** si el simulacro lo pide, las máquinas se quedan sin internet. Si pide cortarlo en todo el equipo, solo se corta si lo activas y lo confirmas. Lo hace un proceso aparte, que necesita el permiso de administrador y solo sabe hacer eso. El sistema deshace el corte en cuanto ese proceso termina, también si la aplicación se cierra a la fuerza. En Linux ese proceso es `nft`, y el permiso lo pide `pkexec`; si falta alguno de los dos, solo se corta en las máquinas.
+- **Internet:** si el simulacro lo pide, las máquinas se quedan sin internet. Si pide cortarlo en todo el equipo, solo se corta si lo activas y lo confirmas. Lo hace un proceso aparte, que necesita el permiso de administrador y solo sabe hacer eso. El sistema deshace el corte en cuanto ese proceso termina, también si la aplicación se cierra a la fuerza. En Linux ese proceso es `nft`, y el permiso lo pide `pkexec`; si falta alguno de los dos, o si las máquinas están en un servidor, solo se corta en las máquinas.
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 
@@ -107,8 +121,9 @@ cargo run
 | --- | --- |
 | `src/engine/` | Valores de las variables y corrección |
 | `src/exam/` | Intentos de los simulacros y su nota |
-| `src/labs/` | Laboratorios. Cada entorno (`hyperv/`, `kvm/`, `container/`) es una carpeta que implementa `provider.rs` |
-| `src/system/` | Reloj por encima de las demás ventanas y corte de internet |
+| `src/labs/` | Laboratorios. Cada entorno (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `aws/`) es una carpeta que implementa `provider.rs` |
+| `src/aws/` | Peticiones firmadas a la nube de Amazon |
+| `src/system/` | Reloj por encima de las demás ventanas, corte de internet y almacén de las claves |
 | `guest/` | Programa que responde desde dentro de cada máquina |
 | `src/catalog/` | Catálogos vinculados |
 | `src/store/` | Datos del alumno |
@@ -123,6 +138,9 @@ cargo run
 | --- | --- |
 | `cargo test --test real -- --ignored --nocapture` | Máquinas reales, en Hyper-V o en KVM. Son las mismas pruebas en los dos |
 | `cargo test --test containers -- --ignored --nocapture` | Contenedores reales, con Podman o Docker |
+| `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | Un servidor Proxmox VE, con las variables que dice `tests/proxmox-server/start.sh`. Ese script crea uno en Docker |
+| `cargo test --test cloud -- --ignored` | Algo que se comporta como AWS, sin máquinas. Lo enciende `tests/cloud-server/start.sh`, y `MOTO` tiene su dirección |
+| `cargo test --test aws -- --ignored --nocapture --test-threads=1` | Lo mismo con máquinas reales de QEMU. No demuestran que Amazon admita lo que se le pide |
 | `cargo test --test cut -- --ignored` | Deja el equipo sin internet un momento. Necesita ser administrador en Windows, y `sudo` sin contraseña en Linux |
 
 ## Contribuir y seguridad

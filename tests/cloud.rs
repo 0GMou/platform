@@ -6,9 +6,12 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::{env, fs};
+use std::time::{Duration, Instant};
+use std::{env, fs, io, thread};
 
 use platform::app::App;
 use platform::aws::{Aws, Key};
@@ -307,10 +310,121 @@ fn a_machine_that_does_not_fit_is_said() {
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
 }
 
+/// Only one looks at a time at the keys of the labs, which are the same in every region.
+static ACCOUNT: Mutex<()> = Mutex::new(());
+
+fn open_app(bench: &Bench, folder: &Path) -> Arc<App> {
+    let folder = folder.join("app");
+    let paths = Paths::create(&folder).unwrap();
+    let connections = bench.connections.clone();
+    let amazon = Amazon::new(&paths, connections.clone());
+    let environments = Environments::new(vec![Arc::new(amazon)]);
+    App::open_with(&folder, environments, connections, Box::new(Own)).unwrap()
+}
+
+/// The certification that has a lab in the account. It returns its key.
+fn install(app: &Arc<App>, catalog: &common::Catalog) -> String {
+    app.link(&catalog.address).unwrap();
+    common::wait(app);
+    let key = catalog.key("other-environments");
+    app.install(&key).unwrap();
+    common::wait(app);
+    key
+}
+
+/// The way to the cloud, which can be cut.
+fn line(target: &str, is_cut: Arc<AtomicBool>) -> String {
+    let target = target.trim_start_matches("http://").to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let carry = |mut from: TcpStream, mut to: TcpStream| {
+        thread::spawn(move || {
+            let _ = io::copy(&mut from, &mut to);
+            let _ = to.shutdown(Shutdown::Write);
+        });
+    };
+    thread::spawn(move || {
+        for near in listener.incoming().flatten() {
+            if !is_cut.load(Ordering::Relaxed) {
+                let far = TcpStream::connect(&target).unwrap();
+                carry(near.try_clone().unwrap(), far.try_clone().unwrap());
+                carry(far, near);
+            }
+        }
+    });
+    address
+}
+
+/// What is deleted without a connection is deleted when there is one, without asking again.
+#[test]
+#[ignore = "needs Moto"]
+fn without_a_connection_it_is_deleted_later() {
+    let _turn = ACCOUNT.lock().unwrap_or_else(|broken| broken.into_inner());
+    let bench = Bench::new("cloud-line", "eu-west-2");
+    let is_cut = Arc::new(AtomicBool::new(false));
+    let mut settings = bench.connections.settings(NAME).unwrap();
+    settings["endpoint"] = json!(line(&bench.endpoint, is_cut.clone()));
+    let secret = Secret::new("secret");
+    bench.connections.save(NAME, settings, &secret).unwrap();
+    let before = bench.everything();
+
+    let folder = common::workspace("cloud-line-lab");
+    let catalog = common::Catalog::serve(&folder);
+    let app = open_app(&bench, &folder);
+    let key = install(&app, &catalog);
+    app.open_exercise(&key, "create-network", "es", None, true)
+        .unwrap();
+    common::wait(&app);
+    let labs = || app.labs().unwrap()["labs"].clone();
+    let id = labs()[0]["id"].as_str().unwrap().to_string();
+    // The other key makes it, and while the lab is open it is of the lab.
+    let made = bench
+        .cloud
+        .machines("CreateVpc", &[("CidrBlock", "10.20.0.0/16")]);
+    made.unwrap();
+    app.grade(&id).unwrap();
+    common::wait(&app);
+    assert_ne!(bench.everything(), before);
+
+    is_cut.store(true, Ordering::Relaxed);
+    app.watch_remote();
+    app.delete_lab(&id).unwrap();
+    common::wait(&app);
+    assert_eq!(labs()[0]["problem"]["error"], "unreachable", "{}", labs());
+    assert_eq!(labs()[0]["complete"], false);
+    is_cut.store(false, Ordering::Relaxed);
+    let start = Instant::now();
+    while labs() != json!([]) {
+        assert!(start.elapsed() < Duration::from_secs(90), "{}", labs());
+        thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(bench.everything(), before);
+
+    // One that cannot be reached any more can be forgotten, only after asking for its deletion.
+    app.open_exercise(&key, "create-network", "es", None, true)
+        .unwrap();
+    common::wait(&app);
+    let id = labs()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(app.forget_lab(&id).unwrap_err().code, Code::InvalidRequest);
+    is_cut.store(true, Ordering::Relaxed);
+    app.delete_lab(&id).unwrap();
+    common::wait(&app);
+    app.forget_lab(&id).unwrap();
+    common::wait(&app);
+    assert_eq!(labs(), json!([]));
+    // And it is still possible to see that it is there.
+    is_cut.store(false, Ordering::Relaxed);
+    assert_eq!(app.lost_labs(NAME).unwrap()[0]["id"], id);
+    app.delete_lost(NAME, &id).unwrap();
+    common::wait(&app);
+    assert_eq!(app.lost_labs(NAME).unwrap(), json!([]));
+}
+
 /// The learner makes things in the account, with the key of the lab.
 #[test]
 #[ignore = "needs Moto"]
 fn a_lab_in_the_account_only_deletes_what_is_its_own() {
+    let _turn = ACCOUNT.lock().unwrap_or_else(|broken| broken.into_inner());
     let bench = Bench::new("cloud-account", "eu-north-1");
     let network = |cloud: &Aws, range: &str| -> String {
         let made = cloud
@@ -324,27 +438,9 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
 
     let folder = common::workspace("cloud-account-lab");
     let catalog = common::Catalog::serve(&folder);
-    let open = || {
-        let paths = Paths::create(&folder.join("app")).unwrap();
-        let environments = Environments::new(vec![Arc::new(Amazon::new(
-            &paths,
-            bench.connections.clone(),
-        ))]);
-        let connections = bench.connections.clone();
-        App::open_with(
-            &folder.join("app"),
-            environments,
-            connections,
-            Box::new(Own),
-        )
-        .unwrap()
-    };
+    let open = || open_app(&bench, &folder);
     let app = open();
-    app.link(&catalog.address).unwrap();
-    common::wait(&app);
-    let key = catalog.key("other-environments");
-    app.install(&key).unwrap();
-    common::wait(&app);
+    let key = install(&app, &catalog);
     let policy = app.connections().unwrap()[1]["texts"]["policy"].to_string();
     assert!(policy.contains("role/learning-platform-*"), "{policy}");
 
