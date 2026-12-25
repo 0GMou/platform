@@ -73,7 +73,7 @@ impl App {
         self.refuse_idle(lab)?;
         let found = lab.machine(&json!(machine))?;
         let is_closed = seed::declared(lab, found)["learner-access"] == false;
-        if is_closed || lab.consoles().contains(machine) {
+        if is_closed || found.is_empty || lab.consoles().contains(machine) {
             return Err(Error::new(Code::InvalidRequest, machine));
         }
         let own = self.provider_of(lab)?.reach_port(&found.name, port);

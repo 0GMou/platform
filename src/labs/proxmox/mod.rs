@@ -16,10 +16,11 @@ use serde_json::Value;
 use standard::certification::list;
 
 use super::disk::Format;
-use super::lab::{self, mark};
+use super::lab::{self, mark, written_hardware};
 use super::line::{self, Line};
 use super::provider::{
-    Capacity, Channel, Found, Installer, Inventory, NewMachine, Outside, Power, Provider, Stream,
+    Capacity, Channel, Found, Installer, Inventory, Key, NewMachine, Outside, Power, Provider,
+    Stream,
 };
 use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
@@ -48,6 +49,7 @@ const NUMBER: &str = "number";
 const INSTALLED: &str = "installed-";
 const START: &str = "status/start";
 const STOP: &str = "status/stop";
+const SHUTDOWN: &str = "status/shutdown";
 const TO_DISK: server::Fields = &[("todisk", "1")];
 /// How long it waits for what the server was already doing with a machine.
 const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
@@ -261,12 +263,6 @@ fn outside(hardware: &str) -> [u8; 4] {
     let (high, low) = (part(8).unwrap_or(1), part(10).unwrap_or(1));
     // The first ones are of the server, and the last one is for all of them.
     [172, 29, high.clamp(1, 254), low]
-}
-
-/// Colons between each two digits.
-fn hardware(address: &str) -> String {
-    let pairs = address.as_bytes().chunks(2).map(String::from_utf8_lossy);
-    pairs.collect::<Vec<_>>().join(":")
 }
 
 /// The points of the server cannot begin with a digit.
@@ -799,10 +795,14 @@ impl Provider for Proxmox {
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
         let server = self.server()?;
-        let disc = format!("{}.iso", new.name);
-        server.upload("iso", &disc, new.seed, |_| Ok(()))?;
-
         let storage = name();
+        let disk = match new.base {
+            Some(base) => {
+                let base = Self::base(&server, base)?;
+                format!("{storage}:0,import-from={base},format=qcow2,discard=on")
+            }
+            None => format!("{storage}:{},format=qcow2,discard=on", new.disk_gib),
+        };
         let common = Hardware {
             name: new.name,
             is_windows: new.is_windows,
@@ -816,21 +816,21 @@ impl Provider for Proxmox {
             false => (bus(false), "virtio", "enabled=1"),
         };
         let mut fields = common.fields();
-        fields.extend([
-            (
-                format!("{bus}0"),
-                format!(
-                    "{storage}:0,import-from={},format=qcow2,discard=on",
-                    Self::base(&server, new.base)?
-                ),
-            ),
-            (
-                "ide2".into(),
-                format!("{},media=cdrom", volume("iso", &disc)),
-            ),
-            ("boot".into(), format!("order={bus}0")),
-            ("agent".into(), agent.into()),
-        ]);
+        fields.extend([(format!("{bus}0"), disk)]);
+        if let Some(seed) = new.seed {
+            let disc = format!("{}.iso", new.name);
+            server.upload("iso", &disc, seed, |_| Ok(()))?;
+            let drive = format!("{},media=cdrom", volume("iso", &disc));
+            fields.push(("ide2".into(), drive));
+        }
+        let mut start = vec![format!("{bus}0")];
+        if new.by_network {
+            start.extend((0..new.cards.len()).map(|index| format!("net{index}")));
+        } else {
+            // Without it, the server presses the power button.
+            fields.push(("agent".into(), agent.into()));
+        }
+        fields.push(("boot".into(), format!("order={}", start.join(";"))));
         for (index, size) in new.extra_disks_gib.iter().enumerate() {
             let disk = format!("{storage}:{size},format=qcow2,discard=on");
             fields.push((format!("{bus}{}", index + 1), disk));
@@ -839,13 +839,13 @@ impl Provider for Proxmox {
         for card in &new.cards {
             let file = new.folder.join(format!("{}.{NETWORK}", card.network));
             let number = fs::read_to_string(file)?;
-            let address = hardware(card.hardware);
+            let address = written_hardware(card.hardware);
             cards.push(format!(
                 "{card_kind}={address},bridge={INSIDE},tag={number}"
             ));
         }
         cards.extend(new.internet.map(|address| {
-            let address = hardware(address);
+            let address = written_hardware(address);
             format!("{card_kind}={address},bridge={OUTSIDE},link_down=1")
         }));
         for (index, card) in cards.into_iter().enumerate() {
@@ -920,6 +920,16 @@ impl Provider for Proxmox {
             Self::run_all(&server, &machines, START, &[])?;
         }
         Self::run_all(&server, &machines, STOP, &[])
+    }
+
+    fn has_network_start(&self) -> bool {
+        true
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        let server = self.server()?;
+        let machines = Self::find_all(&server, &[machine])?;
+        Self::run_all(&server, &machines, SHUTDOWN, &[("timeout", "15")])
     }
 
     fn eject(&self, machine: &str) -> Result<()> {
@@ -1082,10 +1092,14 @@ impl Provider for Proxmox {
         false
     }
 
-    fn press_key(&self, machine: &str) -> Result<()> {
+    fn has_nosy_firmware(&self) -> bool {
+        true
+    }
+
+    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
         let server = self.server()?;
         let machine = Self::find(&server, machine)?;
-        server.run("PUT", &machine.path("sendkey"), &[("key", "spc")])
+        server.run("PUT", &machine.path("sendkey"), &[("key", key.name())])
     }
 
     fn has_screens(&self) -> bool {

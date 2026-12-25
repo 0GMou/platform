@@ -16,7 +16,7 @@ use std::{env, thread};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
+use super::provider::{Capacity, Channel, Installer, Inventory, Key, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
@@ -197,6 +197,7 @@ impl Provider for HyperV {
                 "internet": machine.internet,
                 "nested": machine.nested,
                 "windows": machine.is_windows,
+                "by_network": machine.by_network,
             }),
         )
     }
@@ -225,8 +226,12 @@ impl Provider for HyperV {
         true
     }
 
-    fn press_key(&self, machine: &str) -> Result<()> {
-        self.tell("press-key", json!({ "name": machine }))
+    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
+        let key = match key {
+            Key::Space => 32,
+            Key::Enter => 13,
+        };
+        self.tell("press-key", json!({ "name": machine, "key": key }))
     }
 
     fn has_screens(&self) -> bool {
@@ -292,6 +297,23 @@ impl Provider for HyperV {
         self.tell("cut-power", json!({ "name": machine }))
     }
 
+    fn has_network_start(&self) -> bool {
+        true
+    }
+
+    fn screen(&self, machine: &str) -> Option<String> {
+        // It comes with the tools of Hyper-V, which can be missing.
+        let system = std::env::var_os("SystemRoot")?;
+        let viewer = Path::new(&system).join("System32").join("vmconnect.exe");
+        viewer
+            .is_file()
+            .then(|| format!("vmconnect localhost {machine}"))
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        self.tell("press-button", json!({ "name": machine }))
+    }
+
     fn eject(&self, machine: &str) -> Result<()> {
         self.tell("eject", json!({ "name": machine }))
     }
@@ -324,11 +346,7 @@ impl Provider for HyperV {
 
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
         let stream = socket::connect(id, port, PATIENCE_TO_CONNECT)
-            .and_then(|stream| {
-                stream.set_read_timeout(Some(wait))?;
-                stream.set_write_timeout(Some(wait))?;
-                Ok(stream)
-            })
+            .and_then(|stream| socket::Line::new(stream, wait))
             .map_err(|error| Error::new(Code::NoAnswer, error))?;
         Ok(Box::new(stream))
     }

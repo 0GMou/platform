@@ -11,6 +11,9 @@ It only connects to others for what you ask it to do:
 | The catalogs that you link, such as those of GitHub | When opening the application, if you link one or if you look for news | Your IP address, as with any page |
 | Who offers the system of a lab: its download page or its registry of containers | The first time that you do an exercise with that system | Your IP address |
 | Your Proxmox server | If you connect it | Your key, and what the labs need |
+| Your Cisco Modeling Labs | If you connect it | Your user and password, and what the labs need |
+| Cisco, from the Cisco Modeling Labs installed on this computer | If you install it, while it is on | The statistics of use that the program sends. In the free edition [they cannot be turned off](https://developer.cisco.com/docs/modeling-labs/2-9/cml-free/) |
+| Ubuntu and Docker, from where what Cisco Modeling Labs asks for is downloaded | If you install it on this computer | Your IP address |
 | Your account in a cloud | If you connect it | Your requests, signed with your key, and what the labs need |
 | `checkip.amazonaws.com` | If you make labs in a cloud | Your IP address: only it will be able to enter your machines |
 

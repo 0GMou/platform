@@ -77,15 +77,32 @@ jobs:
       # Those with Windows need its installers, which only whoever accepts their license can have.
       - if: matrix.test == 'kvm'
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip windows_
+      # The same as below, inside a machine in which the application installs it.
+      - if: matrix.test == 'kvm' && matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get install --yes --no-install-recommends xorriso
+          tests/cml-server/files.sh "$RUNNER_TEMP/files"
+          CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture
       # These two need the switch that gives internet, which a Windows Server does not have. A computer
-      # with Windows runs them.
+      # with Windows runs them, and the others do without it.
       - if: matrix.test == 'hyper-v'
+        env:
+          WITHOUT_INTERNET: 1
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip windows_ --skip an_exam_from_beginning_to_end --skip two_labs_live_together
       # The first one that answers is used.
       - if: matrix.test == 'docker'
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
       - if: matrix.test == 'podman' || matrix.test == 'docker'
         run: cargo test --locked --test containers -- --ignored --nocapture
+      # Something that behaves like Cisco Modeling Labs, with real routers. Once is enough.
+      - if: matrix.test == 'podman' && matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends frr iproute2 iputils-ping
+          sudo systemctl disable --now frr
+          sudo python3 tests/cml-server/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
+          timeout 30 sh -c 'until curl --insecure --silent https://127.0.0.1:9443 > /dev/null; do sleep 1; done'
+          CML=https://127.0.0.1:9443 cargo test --locked --test cml -- --ignored --nocapture --test-threads=1 --skip a_real_machine
       # The key goes to a store as the one of any desktop.
       - if: matrix.test == 'proxmox'
         run: |

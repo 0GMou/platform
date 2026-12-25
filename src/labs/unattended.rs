@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::lab::Lab;
-use super::provider::{Installer, Power, Provider};
+use super::provider::{Installer, Key, Power, Provider};
 use super::{Work, computer, iso, windows};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
@@ -160,7 +160,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
         // Its disc only starts if someone presses a key in the first seconds. When the machine starts
         // again nobody does, so it goes on from its disk.
         if machine.is_windows && !state.has_begun && start.elapsed() < TIME_FOR_KEYS {
-            provider.press_key(name)?;
+            provider.press_key(name, Key::Space)?;
         }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => {

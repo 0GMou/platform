@@ -27,6 +27,8 @@ pub const ENVIRONMENT: &str = "proxmox";
 pub const SAVED: &str = "Saved";
 /// Whether what is running goes on where it was.
 pub const KEEPS_MEMORY: bool = true;
+/// Whether what takes long to prepare can be kept.
+pub const KEEPS_LABS: bool = false;
 /// All the machines go to the internet by the same network, where each one has its address.
 pub const SHARES_INTERNET: bool = true;
 

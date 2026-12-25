@@ -115,7 +115,7 @@ fn two_certifications_show_different_modules_without_internet() {
     assert_eq!(last(&app)["state"], "failed");
     let catalogs = app.catalogs("en").unwrap();
     assert_eq!(catalogs[0]["problem"], "refused");
-    assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 7);
+    assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 8);
 }
 
 #[test]

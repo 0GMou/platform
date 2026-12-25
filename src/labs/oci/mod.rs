@@ -853,7 +853,7 @@ impl Provider for Oracle {
         let cloud = self.cloud()?;
         let range = new.cards.first().map_or("", |card| card.address);
         let space = cloud.space(new.name, range)?;
-        let base: Value = serde_json::from_slice(&fs::read(new.base)?)?;
+        let base: Value = serde_json::from_slice(&fs::read(new.base.ok_or(Code::NotSupported)?)?)?;
         let needs = Needs {
             image: text(&base, "image"),
             memory_mib: new.memory_mib,

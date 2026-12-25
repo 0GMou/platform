@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::firmware::File;
 use crate::error::Result;
+use crate::labs::lab::written_hardware;
 use crate::paths::write_whole;
 
 const RECORD: &str = "machine";
@@ -75,6 +76,9 @@ pub struct Machine {
     /// Its system is Windows, which does not know the devices that only exist in virtual machines.
     #[serde(default)]
     pub windows: bool,
+    /// It starts by its networks while its disk cannot.
+    #[serde(default)]
+    pub by_network: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -109,12 +113,6 @@ pub fn network_socket(network: &str) -> String {
 
 pub fn written(address: [u8; 4]) -> String {
     std::net::Ipv4Addr::from(address).to_string()
-}
-
-/// Colons between each two digits.
-fn hardware(address: &str) -> String {
-    let pairs = address.as_bytes().chunks(2).map(String::from_utf8_lossy);
-    pairs.collect::<Vec<_>>().join(":").to_lowercase()
 }
 
 impl Machine {
@@ -245,15 +243,19 @@ impl Machine {
         for (index, card) in self.cards.iter().enumerate() {
             let name = format!("card{index}");
             add("netdev", wire(&name, network_socket(&card.network)));
-            let hardware = hardware(&card.hardware);
-            let device = format!("{kind},id=nic{index},netdev={name},mac={hardware},romfile=");
+            let hardware = written_hardware(&card.hardware);
+            let mut device = format!("{kind},id=nic{index},netdev={name},mac={hardware},romfile=");
+            if self.by_network {
+                // The firmware does it, after trying with the disk.
+                device.push_str(&format!(",bootindex={}", index + 2));
+            }
             add("device", device);
         }
         if let Some(address) = &self.internet {
             // What goes out passes first through the process that carries the networks, which decides
             // whether it can.
             add("netdev", wire("internet", self.file("in")));
-            let hardware = hardware(address);
+            let hardware = written_hardware(address);
             let device = format!("{kind},id=outside,netdev=internet,mac={hardware},romfile=");
             add("device", device);
             add("netdev", wire("allowed", self.file("out")));
@@ -300,13 +302,16 @@ impl Machine {
         );
         add("mon", "chardev=control,mode=control".into());
         let ports = [(SERIAL, self.serial), (LINE, self.windows)].into_iter();
-        for (name, _) in ports.filter(|(_, has)| *has) {
+        for (index, (name, _)) in ports.enumerate().filter(|(_, (_, has))| *has) {
             let socket = self.file(name);
             add(
                 "chardev",
                 format!("socket,id={name},path={socket},server=on,wait=off"),
             );
-            add("device", format!("isa-serial,chardev={name}"));
+            // The firmware takes as keys what the first two ports of a computer receive, and the menu of the
+            // start of Windows would open. The third one has the interruption of the second.
+            let place = ["", ",index=2,irq=3"][index];
+            add("device", format!("isa-serial,chardev={name}{place}"));
         }
         add(
             "sandbox",
@@ -390,6 +395,7 @@ mod tests {
             frozen: false,
             serial: true,
             windows: false,
+            by_network: false,
         }
     }
 
@@ -420,12 +426,15 @@ mod tests {
         let arguments = machine.arguments(Path::new("/labs/a"));
         assert!(!arguments.iter().any(|argument| argument.contains("virtio")));
         let has = |text: &str| arguments.iter().any(|argument| argument.contains(text));
-        // The second serial port, after that of the console.
+        // The firmware does not know the port of the agent.
         let ports = arguments.iter().filter(|one| one.starts_with("isa-serial"));
         let ports: Vec<_> = ports.collect();
         assert_eq!(
             ports,
-            ["isa-serial,chardev=serial", "isa-serial,chardev=line"]
+            [
+                "isa-serial,chardev=serial",
+                "isa-serial,chardev=line,index=2,irq=3"
+            ]
         );
         // Each one in its place, with the discs after the disks.
         for place in [

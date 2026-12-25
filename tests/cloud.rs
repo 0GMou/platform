@@ -127,8 +127,8 @@ impl Bench {
             name: &name,
             host: "server",
             folder: &self.folder,
-            base: &self.base,
-            seed: Path::new(""),
+            base: Some(&self.base),
+            seed: Some(Path::new("")),
             files: &[("user-data", "#cloud-config\n{}".into())],
             memory_mib: 1024,
             memory_limit_mib: 4096,
@@ -140,6 +140,7 @@ impl Bench {
             cards: cards.collect(),
             internet: internet.then_some("020A0B0C0D0E"),
             nested: false,
+            by_network: false,
         });
         assert_eq!(made.unwrap(), name);
     }

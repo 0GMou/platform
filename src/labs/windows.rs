@@ -43,9 +43,6 @@ const SERVER: &str = "https://github.com/PowerShell/Win32-OpenSSH/releases/downl
 const SERVER_CHECKSUM: &str = "23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5";
 const SERVER_LIMIT: u64 = 16 * 1024 * 1024;
 
-/// The port of the agent of QEMU in a machine. The first one is that of its console.
-const LINE: &str = "COM2";
-
 /// Whether the application knows how to prepare the machines of an image.
 pub fn can_prepare(image: &Value) -> bool {
     is_system(image) && image["initialization"] == "windows-unattend"
@@ -153,7 +150,7 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         "secret": machine.secret,
         "agent-port": AGENT_PORT,
         "access-port": ACCESS_PORT,
-        "line": provider.has_line().then_some(LINE),
+        "line": provider.has_line().then_some(true),
         "lease": provider.lease().map(|lease| lease.as_secs()),
     });
     let mut files = vec![

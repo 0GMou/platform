@@ -51,7 +51,7 @@ class Agent : ServiceBase
         lease = new Lease(Text(settings, "lease") == null ? 0 : Number(settings, "lease"));
         access = new Access(Number(settings, "access-port"), Folder);
         Listen(Number(settings, "agent-port"), Attend);
-        if (Text(settings, "line") != null) Begin(() => Line.Carry(Text(settings, "line")));
+        if (Text(settings, "line") != null) Begin(Line.Carry);
     }
 
     protected override void OnStop()
@@ -239,12 +239,14 @@ class Agent : ServiceBase
             return near;
         }
 
-        public static void Carry(string name)
+        public static void Carry()
         {
             while (true)
             {
                 try
                 {
+                    // The first one is that of the console, and the name of the other depends on the environment.
+                    var name = SerialPort.GetPortNames().First(one => one != "COM1");
                     using (var port = new SerialPort(name, 115200) { ReadBufferSize = 1024 * 1024, ReadTimeout = 1000 })
                     {
                         port.Open();

@@ -14,7 +14,7 @@ use super::{Body, Request, Response};
 use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
-use crate::labs::own;
+use crate::labs::{cml, own};
 use crate::{activity, backup, exam, exercise, install, markdown, practice, progress};
 
 const COOKIE: &str = "session";
@@ -198,6 +198,9 @@ impl Server {
             ("DELETE", ["connections", name]) => done(app.disconnect(name)?),
             ("GET", ["connections", name, "lost"]) => app.lost_labs(name)?,
             ("DELETE", ["connections", name, "lost", id]) => done(app.delete_lost(name, id)?),
+            ("POST", ["connections", cml::NAME, "install"]) => {
+                done(app.install_simulator(text(&body()?, "folder")?)?)
+            }
 
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
@@ -238,7 +241,14 @@ impl Server {
                 done(app.give_data(key, id, text(&body()?, "value")?)?)
             }
             ("DELETE", ["learner-data", key, id]) => done(app.forget_data(key, id)?),
-            ("POST", ["files"]) => own::browse(body()?["folder"].as_str())?,
+            ("POST", ["files"]) => {
+                let body = body()?;
+                let endings = match body["for"].as_str() {
+                    Some(cml::NAME) => cml::home::ENDINGS,
+                    _ => own::ENDINGS,
+                };
+                own::browse(body["folder"].as_str(), endings)?
+            }
             ("POST", ["cancel"]) => {
                 app.cancel(text(&body()?, "place")?);
                 done(())

@@ -3,17 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Cursor, Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use platform::app::App;
+use platform::client::behind::{self, Door};
 use platform::error::{Code, Error, Result};
+use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
+    Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
     Resource, Stream,
 };
 use platform::system::{Clock, Cut, Desktop};
@@ -179,6 +182,10 @@ pub struct Made {
     /// The least that it has had while it was on.
     pub least_mib: u64,
     pub has_internet: bool,
+    /// Nothing is installed in it, so nobody has anything to ask it.
+    pub is_empty: bool,
+    /// How many times its button has been pressed.
+    pub pressed: u64,
     pub is_offline: bool,
     /// Its next starts do not get to the end, as many as this.
     pub hangs: u64,
@@ -198,6 +205,8 @@ impl Made {
             memory_mib,
             least_mib: u64::MAX,
             has_internet: false,
+            is_empty: false,
+            pressed: 0,
             is_offline: false,
             hangs: 0,
             is_mute: false,
@@ -224,6 +233,7 @@ pub struct State {
     pub mute: u64,
     pub without_internet: bool,
     pub without_console: bool,
+    pub without_network_start: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// They are containers, and not whole computers.
@@ -238,6 +248,10 @@ pub struct State {
     pub used_mib: u64,
     /// Which machine tried to reach which address.
     pub reached: Vec<(String, String)>,
+    /// Where the server is that is installed in a machine, and it is reached by its internal channel.
+    pub simulator: Option<String>,
+    /// What the application has taken into the machines to install it.
+    pub taken: BTreeMap<String, Vec<u8>>,
     /// What the installer of a system says, with an empty line each time that it starts again. Without
     /// it, it never ends.
     pub said: Option<String>,
@@ -342,6 +356,36 @@ impl Fake {
             let (program, arguments) = command.split_once(' ').unwrap_or((command, ""));
             record.push([program, arguments].map(str::to_string));
         }
+    }
+
+    /// What the installation of a simulator asks to its machine. It is already there, so it only receives
+    /// its password.
+    fn install(&self, request: &Value, content: &[u8]) -> Option<Value> {
+        let mut state = self.state();
+        let address = state.simulator.clone()?;
+        let text = |name: &str| request[name].as_str().unwrap_or_default();
+        if text("do") == "write" {
+            let taken = state.taken.entry(text("path").into()).or_default();
+            if request["append"] != true {
+                taken.clear();
+            }
+            taken.extend(content);
+            return Some(json!({}));
+        }
+        if text("command").starts_with("systemd-run") {
+            let mut taken = state.taken.iter();
+            let (_, settings) = taken.find(|(path, _)| path.ends_with("settings.json"))?;
+            let settings: Value = serde_json::from_slice(settings).unwrap();
+            let user = settings["admins"]["controller"].to_string();
+            let door: Door = Arc::new(move |_| Ok(Box::new(TcpStream::connect(&address)?)));
+            let shown = behind::fingerprint(&door).unwrap();
+            let agent = behind::agent(door, shown, Duration::from_secs(10));
+            let sent = agent.post("https://server/api/v0/test/user").send(&user);
+            assert_eq!(sent.unwrap().status(), 200);
+            return Some(json!({ "code": 0, "output": "", "errors": "" }));
+        }
+        let is_question = text("command").contains("/result");
+        is_question.then(|| json!({ "code": 0, "output": "0\nInstalled\n", "errors": "" }))
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -489,13 +533,20 @@ impl Provider for Fake {
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
         let mut state = self.state();
-        assert!(machine.base.is_file() && (state.is_container || machine.seed.is_file()));
+        let is_file = |path: Option<&Path>| path.is_some_and(Path::is_file);
+        match machine.by_network {
+            true => assert!(machine.seed.is_none() && machine.internet.is_none()),
+            false => assert!(is_file(machine.base)),
+        }
+        assert!(state.is_container || machine.by_network || is_file(machine.seed));
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
-        let base = fs::read_to_string(machine.base).unwrap_or_default();
+        made.is_empty = machine.by_network;
+        let base = machine.base.map(fs::read_to_string);
+        let base = base.and_then(io::Result::ok).unwrap_or_default();
         if let Some(number) = base.strip_prefix("kept ") {
             made.inside = state.kept[number.parse::<usize>().unwrap()].clone();
         }
@@ -543,7 +594,7 @@ impl Provider for Fake {
         !self.state().is_container
     }
 
-    fn press_key(&self, machine: &str) -> Result<()> {
+    fn press_key(&self, machine: &str, _: Key) -> Result<()> {
         self.state().keys.insert(machine.into());
         Ok(())
     }
@@ -644,7 +695,20 @@ impl Provider for Fake {
         self.change(machine, |made| made.power = Power::Off)
     }
 
+    fn has_network_start(&self) -> bool {
+        !self.state().without_network_start
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        self.change(machine, |made| {
+            assert!(made.is_empty);
+            made.pressed += 1;
+            made.power = Power::Off;
+        })
+    }
+
     fn eject(&self, machine: &str) -> Result<()> {
+        assert!(!self.state().machines[machine].is_empty);
         self.change(machine, |_| ())
     }
 
@@ -689,10 +753,20 @@ impl Provider for Fake {
         Ok(())
     }
 
-    fn connect(&self, id: &str, _: u32, _: Duration) -> Result<Box<dyn Stream>> {
+    fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
         let state = self.state();
+        let is_on = |made: &Made| made.id == id && made.power == Power::On;
+        if let Some(address) = &state.simulator
+            && port == SIMULATOR_PORT
+            && state.machines.values().any(is_on)
+        {
+            let stream = TcpStream::connect(address)?;
+            stream.set_read_timeout(Some(wait))?;
+            return Ok(Box::new(stream));
+        }
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
+        assert!(found.is_none_or(|(_, made)| !made.is_empty));
         match found {
             Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),
@@ -773,6 +847,10 @@ impl Read for Line {
                     self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
                     return self.read(target);
                 }
+            }
+            if let Some(answer) = self.fake.install(&request, &self.asked[first.len() + 1..]) {
+                self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
+                return self.read(target);
             }
             let (used, is_old) = {
                 let state = self.fake.state();

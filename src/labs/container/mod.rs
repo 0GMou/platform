@@ -334,7 +334,7 @@ impl Provider for Containers {
         let container = Container {
             name: machine.name.to_string(),
             host: machine.host.to_string(),
-            image: fs::read_to_string(machine.base)?,
+            image: fs::read_to_string(machine.base.ok_or(Code::NotSupported)?)?,
             memory_mib: machine.memory_mib,
             processors: machine.processors,
             cards: cards.collect(),

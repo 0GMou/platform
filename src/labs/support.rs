@@ -3,13 +3,14 @@
 use serde_json::Value;
 use standard::certification::list;
 
+use super::device::Shell;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
 use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 12] = [
+pub const REASONS: [&str; 13] = [
     "environment",
     "cloud",
     "image",
@@ -20,6 +21,7 @@ pub const REASONS: [&str; 12] = [
     "checks",
     "container",
     "console",
+    "network-start",
     "link",
     "exam",
 ];
@@ -48,8 +50,10 @@ pub fn problems_in(
     let scenario = &resolved["scenarios"][exercise["scenario"].as_str().unwrap_or_default()];
     let lab = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
     let machines = list(&lab["machines"]);
-    let image =
-        |machine: &Value| &resolved["images"][machine["image"].as_str().unwrap_or_default()];
+    let ids = machines
+        .iter()
+        .filter_map(|machine| machine["image"].as_str());
+    let own: Vec<_> = ids.map(|id| &resolved["images"][id]).collect();
     let is_container = provider.kind() == Kind::Container;
     let mut problems = Vec::new();
     let mut add = |reason: &'static str, happens: bool| {
@@ -69,6 +73,7 @@ pub fn problems_in(
     );
     let prepares = |image: &Value| match windows::is_system(image) {
         true => windows::can_prepare(image) && provider.runs_windows(),
+        false if Shell::is_in(image) => provider.has_console(),
         false => images::can_prepare(image) || (is_container && image["os"] == "linux"),
     };
     let lacks_own = |image: &Value| {
@@ -77,11 +82,11 @@ pub fn problems_in(
     };
     add(
         "image",
-        machines.iter().map(image).any(|image| {
+        own.iter().any(|image| {
             !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
         }),
     );
-    add("own-image", machines.iter().map(image).any(lacks_own));
+    add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));
     let can_run = |image: &Value| {
@@ -90,16 +95,32 @@ pub fn problems_in(
             // The one of another computer is known when it is asked.
             && (provider.is_remote() || has_level(image["cpu-level"].as_str()))
     };
-    add("processor", !machines.iter().map(image).all(can_run));
+    add("processor", !own.iter().all(|image| can_run(image)));
     let needs = lab::needs(lab, &resolved["images"], provider);
     add("size", !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
-    add("checks", !objectives.any(checks::is_supported));
+    // Nothing in a device records what the learner does.
+    let is_recorded = |check: &Value| {
+        let image = |machine: &Value| {
+            let id = machine["image"].as_str().unwrap_or_default();
+            &resolved["images"][id]
+        };
+        let mut devices = machines
+            .iter()
+            .filter(|machine| Shell::is_in(image(machine)));
+        check["kind"] != "procedure" || devices.all(|machine| machine["id"] != check["machine"])
+    };
+    let can_check = |objective: &Value| {
+        checks::is_supported(objective) && list(&objective["checks"]).iter().all(is_recorded)
+    };
+    add("checks", !objectives.any(can_check));
     add("container", is_container && needs_computer(lab, exercise));
     add(
         "console",
         !list(&exercise["console"]).is_empty() && !provider.has_console(),
     );
+    let has_empty = machines.iter().any(|machine| machine["empty"] == true);
+    add("network-start", has_empty && !provider.has_network_start());
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;
     let mut networks = list(&lab["networks"]).iter();

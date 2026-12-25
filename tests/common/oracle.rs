@@ -24,6 +24,8 @@ pub const ENVIRONMENT: &str = "oci";
 pub const SAVED: &str = "Off";
 /// Whether what is running goes on where it was.
 pub const KEEPS_MEMORY: bool = false;
+/// Whether what takes long to prepare can be kept.
+pub const KEEPS_LABS: bool = false;
 pub const SHARES_INTERNET: bool = true;
 
 const REGION: &str = "eu-madrid-1";

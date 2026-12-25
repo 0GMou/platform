@@ -27,7 +27,8 @@ pub fn runs_in_others(kind: &str) -> bool {
 }
 
 pub fn is_order(permission: &str) -> bool {
-    ORDERS.contains(&permission)
+    // One for several things can have any of them.
+    ORDERS.contains(&permission) || (permission.starts_with("ssm:") && permission.contains('*'))
 }
 
 /// How what is already there of a kind can have a role.
@@ -40,8 +41,13 @@ pub enum Roles {
     Hidden,
 }
 
+/// As a word of its own: `ControlEvent` has the same letters.
 fn is_name(name: &str) -> bool {
-    name.contains("Role") || name.contains("InstanceProfile")
+    let is_start = ["role", "ROLE"].iter().any(|word| name.starts_with(word));
+    is_start
+        || ["Role", "_role", "nstanceProfile"]
+            .iter()
+            .any(|word| name.contains(word))
 }
 
 /// Whether it cannot exist without a role. The key of a lab cannot give one.
@@ -189,13 +195,14 @@ mod tests {
         for with in [
             json!({ "IamInstanceProfile": "administrator" }),
             json!({ "Data": [{ "TaskRoleArn": "x" }] }),
+            json!({ "roleArn": "x" }),
             json!({ "Target": { "Arn": "arn:aws:iam::1:role/administrator" } }),
         ] {
             assert!(is_in(&with), "{with}");
         }
         for without in [
             json!({ "InstanceId": "i-1", "IamInstanceProfile": "" }),
-            json!({ "Copy": { "Role": null }, "Tags": [] }),
+            json!({ "Copy": { "Role": null }, "Tags": [], "ControlEvent": "x" }),
         ] {
             assert!(!is_in(&without), "{without}");
         }

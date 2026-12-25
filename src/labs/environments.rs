@@ -23,16 +23,29 @@ impl Environments {
     /// Those that the system of this computer can have, and after them those of other computers. Whether
     /// they are ready is known when one of them is needed.
     pub fn of_the_learner(paths: &Paths, connections: &Arc<Connections>) -> Self {
-        Environments(vec![
+        let computers: Vec<Arc<dyn Provider>> = vec![
             #[cfg(windows)]
             Arc::new(super::hyperv::HyperV::default()),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Arc::new(super::kvm::Kvm::new(paths)),
+        ];
+        let others: [Arc<dyn Provider>; 5] = [
             Arc::new(super::container::Containers::new(paths)),
             Arc::new(super::proxmox::Proxmox::new(paths, connections.clone())),
+            Arc::new(super::cml::Cml::new(
+                paths,
+                connections.clone(),
+                computers.clone(),
+            )),
             Arc::new(super::oci::Oracle::new(paths, connections.clone())),
             Arc::new(super::aws::Amazon::new(paths, connections.clone())),
-        ])
+        ];
+        Environments(computers.into_iter().chain(others).collect())
+    }
+
+    /// All of them, to use one for longer than this.
+    pub fn shared(&self) -> impl Iterator<Item = &Arc<dyn Provider>> {
+        self.0.iter()
     }
 
     /// Those that the learner uses.
@@ -50,7 +63,7 @@ impl Environments {
     /// Only those whose machines are whole computers, and go on as they were.
     pub fn computers(&self) -> Self {
         let all = self.0.iter();
-        let computers = all.filter(|one| one.kind() == Kind::Computer && one.keeps_memory());
+        let computers = all.filter(|one| one.kind() == Kind::Computer && one.keeps_work());
         Environments(computers.cloned().collect())
     }
 

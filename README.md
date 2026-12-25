@@ -32,6 +32,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
 | Containers | Windows and Linux | Podman or Docker |
 | Proxmox | Any | A server with Proxmox VE 9 or later. From 9.1 for the exercises with only a console |
+| Cisco Modeling Labs | Any | Yours, version 2.11 or later, or the one that the application installs in Hyper-V or KVM. The free edition is enough. Only for network devices |
 | Oracle Cloud | Any | An account. Only what is free in it is used, with Arm machines |
 | AWS | Any | An account. Amazon charges you for what the labs use |
 
@@ -66,7 +67,7 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - It can only have internet on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
 - With Docker, two labs cannot use the same addresses at once.
 
-**Proxmox**, **Oracle Cloud** and **AWS** are connected in **Servers and cloud**, which says what to do step by step. On Linux the key needs a credential store such as GNOME Keyring or KWallet, and `secret-tool`.
+**Proxmox**, **Cisco Modeling Labs**, **Oracle Cloud** and **AWS** are connected in **Servers and cloud**, which says what to do step by step. On Linux the key needs a credential store such as GNOME Keyring or KWallet, and `secret-tool`.
 
 - **Keys:** they are only in the credential store of the system. They are not in the backups or in the records, and no certification receives them. Those of Proxmox and Oracle Cloud only manage what their script prepares for the labs.
 - **Choice:** this computer is used first, then your server, and the cloud only if nothing else can do the exercise. You can choose another order in the same page.
@@ -74,6 +75,14 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - **Free in Oracle Cloud:** 2 processors, 12 GB of memory, 200 GB of disk and 5 copies of disks, all the labs and everything else in the account together. Before making or turning on anything it asks the cloud how much is taken, and what does not fit is not made. The labs that need more, or a machine in two networks, say why they cannot be there. It does not know what the account used earlier in the month: the free hours are for 2 processors on all the time.
 - **Turning off:** the machines in the cloud are always turned off when the application closes. If this computer stops answering, they turn themselves off after half an hour, and those of Proxmox after four hours.
 - **Deleting:** everything is written down before making it and carries the mark of its lab, and only that is deleted. If there is no connection, it is tried again until it is done, also after closing the application by force. What has the mark but is not of any lab of this computer is shown so that you can delete it.
+
+**Network devices** happen in your Cisco Modeling Labs, because the license of Cisco only lets its images be used there. The application downloads none of them and gives none to anyone. It can install it on this computer from the two files that you download from Cisco: it creates a virtual machine with 8 GB of memory, turns it on when a lab needs it and off afterwards.
+
+- **Consoles:** you enter each device by its console, with a command for your terminal. While the application checks an exercise it uses that console, and gives it back to you afterwards.
+- **Points:** the simulator does not keep the memory of a device. When a lab is saved or goes back to a point, each device starts with the configuration that it had.
+- **Limit:** the free edition turns on 5 devices at once, and yours count.
+
+**Tested with Cisco Modeling Labs Free 2.11**, installed by the application in Hyper-V, with `iol-xe` routers, `ioll2-xe` switches and `alpine` computers. In KVM, in a server of yours or with other devices, it has only been tested against something that behaves like it.
 
 Some exercises happen in your own account of AWS: you make in it what they ask for. The application gives you a key that lasts for an hour and can only manage those kinds of things, and writes down what appears while the lab is open. That is what it deletes at the end. If something appeared while it was not looking, or is not yours, you say so before anything is deleted. If the region already has something that works, or can work, with a role, of a kind that the key can change, the lab is not opened: the key could be used to act with the permissions of that role. For the same reason, do not make something like that on your own while it is open.
 
@@ -153,7 +162,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | --- | --- |
 | `src/engine/` | Values of the variables and grading |
 | `src/exam/` | Attempts of the mock exams and their score |
-| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `oci/`, `aws/`) is a folder that implements `provider.rs` |
+| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `cml/`, `oci/`, `aws/`) is a folder that implements `provider.rs` |
 | `src/aws/`, `src/oci/` | Signed questions to the clouds of Amazon and Oracle |
 | `src/system/` | Clock above the other windows, cut of internet and store of the keys |
 | `guest/` | Program that answers from inside each machine |
@@ -172,6 +181,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both |
 | `cargo test --test containers -- --ignored --nocapture` | Real containers, with Podman or Docker |
 | `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `tests/proxmox-server/start.sh` says. That script makes one in Docker |
+| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Something that behaves like Cisco Modeling Labs, with real routers of FRR. `sudo python3 tests/cml-server/server.py <folder> 9443` starts it, on Linux |
 | `cargo test --test cloud -- --ignored` | Something that behaves like AWS, without machines. `tests/cloud-server/start.sh` starts it, and `MOTO` has its address |
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | The same with real machines of QEMU. They do not prove that Amazon admits what is asked |
 | `cargo test --test oracle -- --ignored` | Something that behaves like Oracle Cloud, without machines. The same script starts it, and `ORACLE` has its address |

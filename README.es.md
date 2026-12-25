@@ -32,6 +32,7 @@ Cada ejercicio usa el entorno que necesita, y cada laboratorio se queda en el su
 | KVM | Linux de 64 bits (x86-64) | QEMU 7.2 o posterior, su firmware UEFI y OpenSSH |
 | Contenedores | Windows y Linux | Podman o Docker |
 | Proxmox | Cualquiera | Un servidor con Proxmox VE 9 o posterior. Desde la 9.1 para los ejercicios con solo una consola |
+| Cisco Modeling Labs | Cualquiera | El tuyo, versión 2.11 o posterior, o el que instala la aplicación en Hyper-V o KVM. Basta con la edición gratuita. Solo para equipos de red |
 | Oracle Cloud | Cualquiera | Una cuenta. Solo se usa lo que tiene gratis, con máquinas Arm |
 | AWS | Cualquiera | Una cuenta. Amazon te cobra lo que usen los laboratorios |
 
@@ -66,7 +67,7 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 - Solo puede tener internet en Linux con Podman, `ip` y `nsenter`, porque con Docker vería tu red.
 - Con Docker, dos laboratorios no pueden usar las mismas direcciones a la vez.
 
-**Proxmox**, **Oracle Cloud** y **AWS** se conectan en **Servidores y nube**, que dice paso a paso qué hacer. En Linux la clave necesita un almacén de credenciales como GNOME Keyring o KWallet, y `secret-tool`.
+**Proxmox**, **Cisco Modeling Labs**, **Oracle Cloud** y **AWS** se conectan en **Servidores y nube**, que dice paso a paso qué hacer. En Linux la clave necesita un almacén de credenciales como GNOME Keyring o KWallet, y `secret-tool`.
 
 - **Claves:** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. Las de Proxmox y Oracle Cloud solo gestionan lo que su script prepara para los laboratorios.
 - **Elección:** primero se usa este equipo, después tu servidor, y la nube solo si nada más puede hacer el ejercicio. En la misma página puedes elegir otro orden.
@@ -74,6 +75,14 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 - **Gratis en Oracle Cloud:** 2 procesadores, 12 GB de memoria, 200 GB de disco y 5 copias de disco, entre todos los laboratorios y todo lo demás que haya en la cuenta. Antes de crear o encender algo pregunta a la nube cuánto está ocupado, y lo que no cabe no se crea. Los laboratorios que necesitan más, o una máquina en dos redes, dicen por qué no pueden hacerse ahí. No sabe lo que la cuenta gastó antes en el mes: las horas gratuitas son para 2 procesadores encendidos todo el tiempo.
 - **Apagado:** las máquinas de la nube se apagan siempre al cerrar la aplicación. Si este equipo deja de responder, se apagan solas a la media hora, y las de Proxmox a las cuatro horas.
 - **Borrado:** todo se apunta antes de crearlo y lleva la marca de su laboratorio, y solo se borra eso. Si no hay conexión, se intenta de nuevo hasta conseguirlo, también después de cerrar la aplicación a la fuerza. Lo que lleva la marca pero no es de ningún laboratorio de este equipo se muestra para que puedas borrarlo.
+
+**Los equipos de red** funcionan en tu Cisco Modeling Labs, porque la licencia de Cisco solo permite usar ahí sus imágenes. La aplicación no descarga ninguna ni se las da a nadie. Puede instalarlo en este equipo a partir de los dos archivos que descargas de Cisco: crea una máquina virtual con 8 GB de memoria, la enciende cuando un laboratorio la necesita y la apaga después.
+
+- **Consolas:** se entra en cada equipo por su consola, con una orden para tu terminal. Mientras la aplicación corrige un ejercicio usa esa consola, y después te la devuelve.
+- **Puntos:** el simulador no guarda la memoria de un equipo. Al guardar un laboratorio o volver a un punto, cada equipo arranca con la configuración que tenía.
+- **Límite:** la edición gratuita enciende 5 equipos a la vez, y los tuyos cuentan.
+
+**Probado con Cisco Modeling Labs Free 2.11**, instalado por la aplicación en Hyper-V, con routers `iol-xe`, conmutadores `ioll2-xe` y ordenadores `alpine`. En KVM, en un servidor tuyo o con otros equipos, solo se ha probado con algo que se comporta como él.
 
 Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada. Si en la región ya hay algo que funciona, o puede funcionar, con un rol y es de un tipo que la clave puede cambiar, el laboratorio no se abre: con ella se podrían usar los permisos de ese rol. Por lo mismo, no crees algo así por tu cuenta mientras está abierto.
 
@@ -153,7 +162,7 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | --- | --- |
 | `src/engine/` | Valores de las variables y corrección |
 | `src/exam/` | Intentos de los simulacros y su nota |
-| `src/labs/` | Laboratorios. Cada entorno (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `oci/`, `aws/`) es una carpeta que implementa `provider.rs` |
+| `src/labs/` | Laboratorios. Cada entorno (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `cml/`, `oci/`, `aws/`) es una carpeta que implementa `provider.rs` |
 | `src/aws/`, `src/oci/` | Peticiones firmadas a las nubes de Amazon y Oracle |
 | `src/system/` | Reloj por encima de las demás ventanas, corte de internet y almacén de las claves |
 | `guest/` | Programa que responde desde dentro de cada máquina |
@@ -172,6 +181,7 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | `cargo test --test real -- --ignored --nocapture` | Máquinas reales, en Hyper-V o en KVM. Son las mismas pruebas en los dos |
 | `cargo test --test containers -- --ignored --nocapture` | Contenedores reales, con Podman o Docker |
 | `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | Un servidor Proxmox VE, con las variables que dice `tests/proxmox-server/start.sh`. Ese script crea uno en Docker |
+| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Algo que se comporta como Cisco Modeling Labs, con routers FRR reales. Lo enciende `sudo python3 tests/cml-server/server.py <carpeta> 9443`, en Linux |
 | `cargo test --test cloud -- --ignored` | Algo que se comporta como AWS, sin máquinas. Lo enciende `tests/cloud-server/start.sh`, y `MOTO` tiene su dirección |
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | Lo mismo con máquinas reales de QEMU. No demuestran que Amazon admita lo que se le pide |
 | `cargo test --test oracle -- --ignored` | Algo que se comporta como Oracle Cloud, sin máquinas. Lo enciende el mismo script, y `ORACLE` tiene su dirección |

@@ -3,7 +3,8 @@
 
 use serde_json::{Value, json};
 
-use super::lab::{Lab, Machine};
+use super::guest::is_device;
+use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso, windows};
 use crate::embedded::BRAND;
@@ -85,7 +86,7 @@ pub struct Keys {
 pub type Files = Vec<(&'static str, String)>;
 
 /// The disc that has them. `more` is what is not text.
-pub fn disc(files: &Files, more: &[(&str, &[u8])]) -> Vec<u8> {
+pub fn disc(files: &[(&str, String)], more: &[(&str, &[u8])]) -> Vec<u8> {
     let files = files.iter();
     let files = files.map(|(name, content)| (*name, content.as_bytes()));
     let files: Vec<_> = files.chain(more.iter().copied()).collect();
@@ -318,10 +319,8 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
 
 fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
     let card = |hardware: &str, addresses: &[&str]| {
-        let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
-        let hardware = pairs.collect::<Vec<_>>().join(":").to_lowercase();
         json!({
-            "match": { "macaddress": hardware },
+            "match": { "macaddress": written_hardware(hardware) },
             "addresses": addresses,
             // Losing the connection for a moment does not take away its address, nor the routes that
             // the learner has added.
@@ -376,8 +375,10 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
 /// Settings with which the terminal of the learner enters each machine.
 pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
     let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
-    let accessible = lab.machines.iter().filter(|machine| {
-        declared(lab, machine)["learner-access"] != false && machine.key.is_some()
+    let accessible = lab.systems().filter(|machine| {
+        declared(lab, machine)["learner-access"] != false
+            && machine.key.is_some()
+            && !is_device(lab, machine)
     });
     let hosts = accessible.map(|machine| {
         format!(

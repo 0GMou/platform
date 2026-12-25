@@ -1042,8 +1042,10 @@ fn what_takes_long_to_prepare_is_done_once() {
     let _turn = with_others();
     let folder = other_folder("kept");
     let lab = "small-network/labs/network.toml";
-    // A Windows Server does not have the switch that gives it.
-    let has_internet = std::env::var_os("WITHOUT_INTERNET").is_none();
+    // A Windows Server does not have the switch that gives it, and what behaves like a cloud does not
+    // take the machines out of its networks.
+    let is_without = std::env::var_os("WITHOUT_INTERNET").is_some();
+    let has_internet = !is_without && computer::ENVIRONMENT != "aws";
     let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
     let changes = [
         (
@@ -1081,7 +1083,7 @@ fn what_takes_long_to_prepare_is_done_once() {
         let view = bench.open_exercise("copy-notice");
         bench.say(&format!("ready in {} s", start.elapsed().as_secs()));
         let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
-        assert_eq!(kept().len(), 1);
+        assert_eq!(kept().len(), usize::from(computer::KEEPS_LABS));
         let web = lab.address("web").unwrap();
         let found = bench.learner_in(&view, 1, "cat /kept/when");
         assert!(!found.is_empty());
@@ -1107,11 +1109,16 @@ fn what_takes_long_to_prepare_is_done_once() {
         bench.delete_labs();
         assert_nothing_left(&bench.folder);
     }
-    assert_eq!(seen[0].0, seen[1].0);
-    assert_eq!([seen[0].1, seen[1].1], [false, true]);
+    // Where it cannot be kept, it is prepared again.
+    assert_eq!(seen[0].0 == seen[1].0, computer::KEEPS_LABS);
+    assert_eq!([seen[0].1, seen[1].1], [false, computer::KEEPS_LABS]);
     assert_ne!(seen[0].2, seen[1].2);
-    let id = kept()[0]["id"].as_str().unwrap().to_string();
-    bench.app.remove_image(&id).unwrap();
+    for image in kept() {
+        bench
+            .app
+            .remove_image(image["id"].as_str().unwrap())
+            .unwrap();
+    }
     assert!(kept().is_empty());
 }
 
@@ -1338,6 +1345,129 @@ fn two_labs_live_together() {
     assert_eq!(computer::networks(), before);
 }
 
+/// A server that gives by the network what an empty machine needs, and how it ends installed.
+const ROLLOUT: [(&str, &str, &str); 4] = [
+    (
+        "small-network/labs/rollout.toml",
+        "",
+        r#"title = "Rollout"
+[[networks]]
+id = "rack"
+cidr = "10.80.0.0/24"
+
+[[machines]]
+id = "server"
+image = "debian"
+cpus = { minimum = 1, ideal = 2 }
+memory-mib = { minimum = 1024, ideal = 1024 }
+disk-gib = 8
+interfaces = [{ network = "rack" }]
+
+[[machines]]
+id = "blank"
+empty = true
+cpus = { minimum = 1, ideal = 2 }
+memory-mib = { minimum = 1024, ideal = 1024 }
+disk-gib = 8
+interfaces = [{ network = "rack", address = "10.80.0.20" }]
+"#,
+    ),
+    (
+        "small-network/scenarios/rollout.toml",
+        "",
+        r#"title = "Rollout"
+lab = "rollout"
+
+[[prepare]]
+script = "scripts/serve.sh"
+timeout-seconds = 300
+"#,
+    ),
+    (
+        "small-network/exercises/install.toml",
+        "",
+        r#"block = "services"
+title = "Install"
+scenario = "rollout"
+statement = "Install `blank`, whose card is `{{machine.blank.mac}}`."
+
+[[objectives]]
+id = "installed"
+title = "It answers"
+checks = [{ kind = "port", machine = "blank", from = "server", port = 22, retry-seconds = 300 }]
+"#,
+    ),
+    (
+        "small-network/scripts/serve.sh",
+        "",
+        include_str!("serve.sh"),
+    ),
+];
+
+/// An empty machine starts by the network, is installed, and then starts from its disk.
+#[test]
+#[ignore = "needs real machines"]
+fn an_empty_machine_is_installed_by_the_network() {
+    let _turn = with_others();
+    let folder = other_folder("empty");
+    let catalog = changed_catalog(&folder, &ROLLOUT);
+    let bench = Bench::open_with(&folder, &catalog, "small-network");
+    bench.delete_labs();
+    if bench.exercise("install")["problems"] == json!(["network-start"]) {
+        return;
+    }
+    let view = bench.open_exercise("install");
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let id = view["lab"]["id"].as_str().unwrap().to_string();
+    let said = || {
+        bench.learner_in(
+            &view,
+            0,
+            "sudo journalctl --no-pager --output cat -u net-server",
+        )
+    };
+    // It could have given up before the server was ready.
+    bench.app.press_power(&id, "blank").unwrap();
+    bench.wait();
+    let start = Instant::now();
+    let mut seen = String::new();
+    while !seen.contains("serves") && start.elapsed() < Duration::from_secs(400) {
+        // Some environments close it when the machine restarts.
+        let mut screen = Screen::open(&bench, &view, 1);
+        while !screen.seen.contains("serves")
+            && start.elapsed() < Duration::from_secs(400)
+            && screen.try_read().is_ok()
+        {}
+        seen += &screen.seen;
+    }
+    bench.say(&format!("{seen}\n{}", said()));
+    let passed = bench.grade("install");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let told = said();
+    assert!(told.contains("PXEClient") && told.contains("disk"));
+
+    // From now on it only needs its disk, also after going back.
+    bench.learner_in(&view, 0, "sudo rm /srv/net/net.efi /srv/net/disk");
+    bench.app.save_point(&id, "Installed").unwrap();
+    bench.wait();
+    for wanted in ["restart", "saved", "on"] {
+        bench.app.change_power(&id, wanted).unwrap();
+        bench.wait();
+    }
+    let passed = bench.grade("install");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let point = bench.labs()[0]["points"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    bench.app.restore_point(&id, &point).unwrap();
+    bench.wait();
+    let passed = bench.grade("install");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
 /// The learner in front of the console of a machine, as the one that the command of the page opens.
 struct Screen<'a> {
     bench: &'a Bench,
@@ -1346,7 +1476,7 @@ struct Screen<'a> {
 }
 
 impl<'a> Screen<'a> {
-    fn open(bench: &'a Bench, view: &Value) -> Self {
+    fn open(bench: &'a Bench, view: &Value, machine: usize) -> Self {
         let paths = &bench.app.paths;
         let connections = Connections::new(paths, Box::new(keys::Own));
         let environments = Environments::of_the_learner(paths, &Arc::new(connections));
@@ -1354,7 +1484,7 @@ impl<'a> Screen<'a> {
         let provider = environments.get(&lab.environment).unwrap();
         let wait = Duration::from_millis(200);
         let folder = lab.folder(paths);
-        let console = console::take(provider, &folder, &lab.machines[0].name, wait);
+        let console = console::take(provider, &folder, &lab.machines[machine].name, wait);
         Screen {
             bench,
             console: console.unwrap(),
@@ -1364,13 +1494,19 @@ impl<'a> Screen<'a> {
 
     /// Reads until there is a silence.
     fn read(&mut self) {
+        if let Err(error) = self.try_read() {
+            panic!("{error}\n{}", self.seen);
+        }
+    }
+
+    fn try_read(&mut self) -> std::io::Result<()> {
         let mut part = [0; 4096];
         loop {
             match self.console.read(&mut part) {
-                Ok(0) => return,
+                Ok(0) => return Ok(()),
                 Ok(size) => self.seen += &String::from_utf8_lossy(&part[..size]),
-                Err(error) if console::is_silence(&error) => return,
-                Err(error) => panic!("{error}\n{}", self.seen),
+                Err(error) if console::is_silence(&error) => return Ok(()),
+                Err(error) => return Err(error),
             }
         }
     }
@@ -1423,7 +1559,7 @@ fn a_start_is_repaired_from_its_console() {
     bench.app.press_power(&id, "server").unwrap();
     bench.wait();
 
-    let mut screen = Screen::open(&bench, &view);
+    let mut screen = Screen::open(&bench, &view, 0);
     screen.wait("automatically in", None);
     screen.press("e");
     // The line of the kernel is the third one from the end. These are the keys of Emacs.
@@ -1446,7 +1582,7 @@ fn a_start_is_repaired_from_its_console() {
     );
 
     let view = bench.open_exercise("repair-mounts");
-    let mut screen = Screen::open(&bench, &view);
+    let mut screen = Screen::open(&bench, &view, 0);
     // The rest of the message is not the same in all the versions.
     screen.wait("Control-D", None);
     let password = bench.app.lab(&id).unwrap().values["keys"]["key"].clone();

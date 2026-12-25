@@ -24,11 +24,12 @@ export async function show({ id }) {
     marks: isWhole && stateOf(lab),
     actions: lab.busy ? working(lab) : lab.complete ? powers(lab) : leftovers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
+    ...(lab.simulator && { text: t("lab.simulator") }),
     notice: !lab.busy && lastProblem(lab),
     content: isWhole && [
       lab.space && inAccount(lab, "wide"),
-      lab.version && lab.machines.map((machine) => whole(machine, lab)),
-      !lab.exam && !lab.space && lab.complete && points(lab, "grows"),
+      (lab.version || lab.simulator) && lab.machines.map((machine) => whole(machine, lab)),
+      !lab.exam && !lab.space && !lab.simulator && lab.complete && points(lab, "grows"),
       lab.machines.length > 1 && networks(lab),
       about(lab),
     ],
@@ -55,7 +56,7 @@ function about(lab) {
 
 // Each network, with the machines that it joins hanging from it.
 function networks(lab) {
-  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id));
+  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id, true));
   const one = (network) =>
     h(
       "div",

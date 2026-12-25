@@ -634,6 +634,7 @@ impl App {
     }
 
     fn go_to_task(&self, lab: &mut Lab, task: &Task, point: &str, work: &Work) -> Result<()> {
+        self.wake_simulator(self.provider_of(lab)?, work)?;
         work.stage("restore");
         self.go_back(lab, point)?;
         lab.current = Some(Current {
@@ -947,7 +948,7 @@ impl App {
         let Ok(provider) = self.provider_of(lab) else {
             return;
         };
-        for machine in &lab.machines {
+        for machine in lab.systems() {
             if seed::declared(lab, machine)["learner-access"] == false {
                 continue;
             }

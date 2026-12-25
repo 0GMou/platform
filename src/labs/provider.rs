@@ -26,6 +26,23 @@ pub enum Kind {
     Container,
 }
 
+/// The keys that a machine needs when it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Space,
+    Enter,
+}
+
+impl Key {
+    /// How QEMU calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::Space => "spc",
+            Key::Enter => "ret",
+        }
+    }
+}
+
 /// The way in to a machine that does not use the networks of its lab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
@@ -203,8 +220,13 @@ pub trait Provider: Send + Sync {
     fn resizes_windows(&self) -> bool {
         true
     }
+    /// Whether the firmware takes as keys what is said by that port, which can open the menu of the start
+    /// of Windows. It waits there forever while it hears something.
+    fn has_nosy_firmware(&self) -> bool {
+        false
+    }
     /// Presses a key of a machine, as the disc of Windows asks to start from it.
-    fn press_key(&self, machine: &str) -> Result<()> {
+    fn press_key(&self, machine: &str, _key: Key) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Whether it can show the screen of a machine.
@@ -237,6 +259,19 @@ pub trait Provider: Send + Sync {
     /// Asks the environment to stop a machine. It says no when that has to be asked to its system.
     fn stop(&self, _machine: &str) -> Result<bool> {
         Ok(false)
+    }
+    /// Whether its machines can start by their networks, with nothing in their disks.
+    fn has_network_start(&self) -> bool {
+        false
+    }
+    /// The command with which the learner sees the screen of a machine, if there is a better way than its
+    /// serial port. An installer does not always write in it.
+    fn screen(&self, _machine: &str) -> Option<String> {
+        None
+    }
+    /// As pressing the power button of a machine that is on. What it does depends on its system.
+    fn press_button(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
     }
     /// As pulling the plug.
     fn cut_power(&self, machine: &str) -> Result<()>;
@@ -311,6 +346,20 @@ pub trait Provider: Send + Sync {
     fn keeps_memory(&self) -> bool {
         true
     }
+    /// Whether an exam can leave a machine and come back to it. Without its memory, it has to be enough
+    /// with what it has kept.
+    fn keeps_work(&self) -> bool {
+        self.keeps_memory()
+    }
+    /// Receives the configuration that a device has now. Without its memory, it is all that a point has
+    /// of it.
+    fn keep_configuration(&self, machine: &str, _configuration: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Gives a device that is off the last configuration that was received from it, as if it was new.
+    fn give_configuration(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// The account in which there can be labs without machines.
     fn account(&self) -> Option<&dyn Account> {
         None
@@ -378,9 +427,10 @@ pub struct NewMachine<'a> {
     /// Name that the machine has for itself.
     pub host: &'a str,
     pub folder: &'a Path,
-    pub base: &'a Path,
+    /// What its disk has. It is empty without it.
+    pub base: Option<&'a Path>,
     /// The disc with which it configures itself, and what it has.
-    pub seed: &'a Path,
+    pub seed: Option<&'a Path>,
     pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
     /// The most that it can have later.
@@ -395,6 +445,9 @@ pub struct NewMachine<'a> {
     pub internet: Option<&'a str>,
     pub nested: bool,
     pub is_windows: bool,
+    /// Whether it starts by its networks while its disk cannot. It has no agent, and any system can be
+    /// installed in it.
+    pub by_network: bool,
 }
 
 /// A machine that only exists while a system is installed. It has no card, so what the certification

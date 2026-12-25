@@ -33,6 +33,7 @@ export const OPERATIONS = [
   "point-add",
   "point-restore",
   "point-remove",
+  "simulator-install",
   "image-choose",
 ];
 
@@ -144,7 +145,8 @@ export function powers(lab) {
   const isInUse = lab.machines.some(isActive);
   return [
     !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
-    isInUse && change("saved", "labs.save"),
+    // What is in a simulator is kept by its devices, so turning it off is enough.
+    isInUse && !lab.simulator && change("saved", "labs.save"),
     isInUse && change("restart", "labs.restart"),
     isInUse && change("off", "labs.stop"),
   ];
@@ -163,7 +165,7 @@ export function machines(lab, side) {
     const { id, power, addresses } = machine;
     const name = t(`power.${power}`);
     const title = power === "moving" ? [id, " ", h("span", { class: "small soft" }, name)] : id;
-    const text = Object.values(addresses).join(" · ");
+    const text = Object.values(addresses).filter(Boolean).join(" · ");
     return line({ image: lamp(POWERS[power], name), title, text, side: side(machine) });
   };
   return lines(lab.machines.map(one), "brief");
@@ -233,8 +235,9 @@ function credentials({ user, password }) {
 const show = (lab, { id }) => attempt(() => post(`labs/${lab.id}/machines/${id}/screen`));
 
 // The address of a machine in a network, or why there is none to say.
-export function address(machine, network) {
-  const known = machine.addresses[network];
+export function address(machine, network, isShort) {
+  // An empty one only has that of its card, which is long.
+  const known = !(isShort && machine.empty) && machine.addresses[network];
   if (known) return h("code", {}, known);
   return h("span", { class: "soft" }, t(network in machine.addresses ? "labs.network.link" : "labs.network.none"));
 }
@@ -256,7 +259,7 @@ export function whole(machine, lab) {
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
-    machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t("labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
+    machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
     !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }

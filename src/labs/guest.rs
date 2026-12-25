@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::text::Placeholder;
 
+use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
-use super::provider::{Found, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, container, windows};
+use super::provider::{Found, Key, Kind, Power, Provider};
+use super::{AGENT_PORT, Work, console, container, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
@@ -20,6 +21,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 pub const START_LIMIT: Duration = Duration::from_secs(300);
 /// The first start of Windows does much more, and that of a new domain too.
 const WINDOWS_START_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// Time in which Windows usually answers after a start. Beyond it, it can be in the menu of its start.
+const START_OF_WINDOWS: Duration = Duration::from_secs(90);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -27,6 +30,10 @@ const PAUSE: Duration = Duration::from_millis(500);
 pub const STEP_LIMIT: u64 = 60;
 /// Longest answer. The program that answers never says so much, but the machine could change it.
 const ANSWER_LIMIT: u64 = 64 * 1024 * 1024;
+/// Time to reach the console of a device that has already started, wherever the learner has left it.
+const ENTER_LIMIT: Duration = Duration::from_secs(60);
+/// What `boot` says of a device, which does not tell one start from another.
+const ON: &str = "on";
 
 pub struct Guest<'a> {
     provider: &'a dyn Provider,
@@ -51,7 +58,45 @@ impl<'a> Guest<'a> {
         }
     }
 
+    /// Whether no program of the application can be in it, so it is only reached by its console.
+    pub fn is_device(&self) -> bool {
+        is_device(self.lab, self.machine)
+    }
+
+    fn image(&self) -> &Value {
+        image(self.lab, self.machine)
+    }
+
+    fn shell(&self) -> Result<Shell> {
+        Shell::of(self.image(), &self.lab.credentials(&self.machine.id))
+    }
+
+    /// Does something in its console, once it admits commands.
+    fn with_console<T>(
+        &self,
+        shell: &Shell,
+        work: impl FnOnce(&mut Console) -> Result<T>,
+    ) -> Result<T> {
+        let name = &self.machine.name;
+        let stream = console::take(self.provider, self.folder, name, device::SILENCE)?;
+        let done = work(&mut Console::new(Box::new(stream), shell));
+        done.map_err(|error| {
+            Error::new(error.code, format!("{}: {}", self.machine.id, error.detail))
+        })
+    }
+
+    /// Writes some commands in the console of a device.
+    fn order(&self, commands: &str, limit: Duration) -> Result<Value> {
+        self.with_console(&self.shell()?, |console| {
+            console.enter(ENTER_LIMIT)?;
+            console.run(commands, limit)
+        })
+    }
+
     pub fn ask(&self, request: &Value, content: &[u8]) -> Result<Value> {
+        if self.is_device() {
+            return Err(Error::new(Code::NotSupported, &self.machine.id));
+        }
         let silent = |detail: &dyn std::fmt::Display| {
             Error::new(Code::NoAnswer, format!("{}: {detail}", self.machine.id))
         };
@@ -79,6 +124,10 @@ impl<'a> Guest<'a> {
 
     /// Identifier of the current start, which changes every time the machine starts.
     pub fn boot(&self) -> Result<String> {
+        if self.is_device() {
+            let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
+            return greeted.map(|()| ON.to_string());
+        }
         let answer = self.ask(&json!({ "do": "hello" }), &[])?;
         Ok(answer["boot"].as_str().unwrap_or_default().to_string())
     }
@@ -122,9 +171,19 @@ impl<'a> Guest<'a> {
             false => limit,
         };
         let start = Instant::now();
+        let limit = match self.is_device() {
+            true => self.shell()?.start,
+            false => limit,
+        };
         let mut looked = start;
+        let mut pressed = start;
+        let can_be_in_menu = self.is_windows() && self.provider.has_nosy_firmware();
         loop {
             work.check()?;
+            if can_be_in_menu && pressed.elapsed() > START_OF_WINDOWS {
+                pressed = Instant::now();
+                let _ = self.provider.press_key(&self.machine.name, Key::Enter);
+            }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
                 let name = self.machine.name.as_str();
@@ -180,6 +239,11 @@ impl<'a> Guest<'a> {
 
     /// Asks it to start again, and returns the identifier of the start that ends.
     pub fn launch_restart(&self) -> Result<String> {
+        if self.is_device() {
+            // The wait turns it on again.
+            self.unplug()?;
+            return Ok(String::new());
+        }
         let boot = self.boot()?;
         // The wait turns on again the one that the environment stops.
         if !self.provider.stop(&self.machine.name)? {
@@ -192,6 +256,9 @@ impl<'a> Guest<'a> {
     }
 
     pub fn launch_stop(&self) -> Result<()> {
+        if self.is_device() {
+            return self.unplug();
+        }
         match self.provider.stop(&self.machine.name)? {
             true => Ok(()),
             false if self.is_windows() => self.tell(json!({ "do": "power", "how": "off" })),
@@ -208,12 +275,35 @@ impl<'a> Guest<'a> {
         self.ask(&request, &[]).map(drop)
     }
 
+    /// Turns off a device, which forgets what the learner has not saved. If it has no way to save it, that
+    /// is not up to the learner, and it goes on with what it had.
+    fn unplug(&self) -> Result<()> {
+        let name = &self.machine.name;
+        if self.provider.keeps_memory() || !self.shell()?.save.is_empty() {
+            return self.provider.cut_power(name);
+        }
+        self.keep_configuration()?;
+        self.provider.cut_power(name)?;
+        self.provider.give_configuration(name)
+    }
+
+    /// The same after the environment has saved it, once what it has is kept.
+    pub fn end_saving(&self) -> Result<()> {
+        match self.shell()?.save.is_empty() {
+            true => self.provider.give_configuration(&self.machine.name),
+            false => Ok(()),
+        }
+    }
+
     fn is_container(&self) -> bool {
         self.provider.kind() == Kind::Container
     }
 
     /// Waits until the first configuration has ended, and prevents it from happening again.
     pub fn settle(&self) -> Result<()> {
+        if self.is_device() {
+            return Ok(());
+        }
         if self.is_container() {
             let declared = super::seed::declared(self.lab, self.machine);
             let is_admin = declared["learner-admin"] != false;
@@ -283,11 +373,17 @@ impl<'a> Guest<'a> {
 
     /// Whether it can record the programs that the learner uses. The machines of old versions cannot.
     pub fn can_record(&self) -> Result<bool> {
+        if self.is_device() {
+            return Ok(false);
+        }
         Ok(self.ask(&json!({ "do": "hello" }), &[])?["records"] == true)
     }
 
     /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
     pub fn record(&self, on: bool) -> Result<()> {
+        if self.is_device() {
+            return Ok(());
+        }
         if !self.can_record()? {
             if !on {
                 return Ok(());
@@ -310,6 +406,9 @@ impl<'a> Guest<'a> {
 
     /// Ends the sessions of the learner and does not let new ones begin.
     pub fn close_access(&self) -> Result<()> {
+        if self.is_device() {
+            return Ok(console::close(self.folder, &self.machine.name)?);
+        }
         self.change_access("closed", super::seed::close_access)
     }
 
@@ -327,10 +426,16 @@ impl<'a> Guest<'a> {
 
     /// Does not let the learner enter until it is ready.
     pub fn hold_access(&self) -> Result<()> {
+        if self.is_device() {
+            return self.close_access();
+        }
         self.change_access("held", super::seed::hold_access)
     }
 
     pub fn give_access(&self) -> Result<()> {
+        if self.is_device() {
+            return Ok(console::open(self.folder, &self.machine.name)?);
+        }
         self.change_access("open", super::seed::give_access)
     }
 
@@ -345,8 +450,8 @@ impl<'a> Guest<'a> {
 
     /// Waits until it has a way to the internet, whether or not this computer has it now.
     pub fn wait_internet(&self) -> Result<()> {
-        if self.is_container() {
-            // It has it from the beginning.
+        if self.is_container() || self.is_device() {
+            // It has it from the beginning, or it is what the exercise asks for.
             return Ok(());
         }
         let command = match self.is_windows() {
@@ -364,6 +469,9 @@ impl<'a> Guest<'a> {
 
     /// Waits until its cards stop losing their connection.
     pub fn wait_links(&self) -> Result<()> {
+        if self.is_device() {
+            return Ok(());
+        }
         if self.is_windows() {
             // It does not notice what happens to them when it starts.
             return Ok(());
@@ -375,6 +483,9 @@ impl<'a> Guest<'a> {
 
     /// Puts its clock right, which stopped while the machine was saved.
     pub fn set_clock(&self) -> Result<()> {
+        if self.is_device() {
+            return Ok(());
+        }
         if self.is_windows() {
             return self.tell(json!({ "do": "clock", "now": crate::paths::now() }));
         }
@@ -403,6 +514,13 @@ impl<'a> Guest<'a> {
 
     /// Writes everything on its disk, so that it does not depend on what is in its memory.
     pub fn sync(&self) -> Result<()> {
+        if self.is_device() {
+            // With its memory, it goes on as it was, saved or not.
+            return match self.provider.keeps_memory() {
+                true => Ok(()),
+                false => self.keep_configuration(),
+            };
+        }
         if self.is_windows() {
             return self.tell(json!({ "do": "sync" }));
         }
@@ -411,6 +529,23 @@ impl<'a> Guest<'a> {
             &[],
         )?;
         self.expect_success("sync", &facts)
+    }
+
+    /// Keeps what a device has now, in it and in the environment.
+    fn keep_configuration(&self) -> Result<()> {
+        let shell = self.shell()?;
+        let facts = self.with_console(&shell, |console| {
+            console.enter(ENTER_LIMIT)?;
+            let saved = console.run(&shell.save.join("\n"), PATIENCE)?;
+            match saved["code"] == 0 {
+                true => console.run(&shell.configuration, PATIENCE),
+                false => Ok(saved),
+            }
+        })?;
+        self.expect_success("save", &facts)?;
+        let configuration = facts["output"].as_str().unwrap_or_default();
+        self.provider
+            .keep_configuration(&self.machine.name, configuration)
     }
 
     fn expect_success(&self, what: &str, facts: &Value) -> Result<()> {
@@ -457,6 +592,12 @@ impl<'a> Guest<'a> {
 
     /// Runs the command or the script of a step or a check, already filled, and returns what happened.
     pub fn run(&self, action: &Value, values: &Values, given: &[Given]) -> Result<Value> {
+        if self.is_device() {
+            let limit = action["timeout-seconds"].as_u64().unwrap_or(STEP_LIMIT);
+            let commands = action["run"].as_str();
+            let commands = commands.ok_or_else(|| Error::new(Code::NotSupported, "script"))?;
+            return self.order(commands, Duration::from_secs(limit));
+        }
         let mut environment = json!({});
         for own in given {
             environment[variable("learner", &own.id)] = json!(own.value.reveal());
@@ -483,10 +624,15 @@ impl<'a> Guest<'a> {
             environment[variable("param", name)] = json!(text);
         }
         for machine in &self.lab.machines {
-            let address = self.lab.lookup(values)(Placeholder::MachineAddress(&machine.id));
-            if let Some(address) = address {
-                let name = format!("{}-address", machine.id);
-                environment[variable("machine", &name)] = json!(address);
+            let lookup = self.lab.lookup(values);
+            for (part, placeholder) in [
+                ("address", Placeholder::MachineAddress(&machine.id)),
+                ("mac", Placeholder::MachineHardware(&machine.id)),
+            ] {
+                if let Some(value) = lookup(placeholder) {
+                    let name = format!("{}-{part}", machine.id);
+                    environment[variable("machine", &name)] = json!(value);
+                }
             }
         }
         request["environment"] = environment;
@@ -496,6 +642,22 @@ impl<'a> Guest<'a> {
     fn material(&self, path: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.folder.join(path))?)
     }
+}
+
+/// The image of a machine, as the certification describes it.
+fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
+    let declared = super::seed::declared(lab, machine);
+    &lab.content["images"][declared["image"].as_str().unwrap_or_default()]
+}
+
+/// Whether a machine is only reached by its console.
+pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
+    Shell::is_in(image(lab, machine))
+}
+
+/// Whether a machine only keeps what its console says of it.
+pub fn is_forgetful(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
+    !provider.keeps_memory() && is_device(lab, machine)
 }
 
 fn variable(scope: &str, name: &str) -> String {

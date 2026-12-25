@@ -58,6 +58,11 @@ impl Connections {
         Ok(key)
     }
 
+    /// Fails if a key could not be kept.
+    pub fn check(&self) -> Result<()> {
+        self.store.check()
+    }
+
     /// Keeps a connection that has already been tried.
     pub fn save(&self, name: &str, settings: Value, key: &Secret) -> Result<()> {
         self.store.check()?;

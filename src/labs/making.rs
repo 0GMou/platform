@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -9,11 +10,11 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::{Guest, START_LIMIT};
+use super::guest::{Guest, START_LIMIT, is_device};
 use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, given, images, keys, room, seed, unattended, windows};
+use super::{Work, cml, given, images, keys, room, seed, unattended, windows};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -85,7 +86,7 @@ impl App {
     }
 
     /// Decides everything about the lab before touching the environment.
-    fn describe_lab(
+    pub(super) fn describe_lab(
         &self,
         content: &Content,
         exercise: &str,
@@ -172,7 +173,7 @@ impl App {
         Ok(lab)
     }
 
-    fn make_lab(
+    pub(super) fn make_lab(
         &self,
         content: &Content,
         lab: &mut Lab,
@@ -180,6 +181,7 @@ impl App {
         limit: Duration,
         work: &Work,
     ) -> Result<()> {
+        self.wake_simulator(provider, work)?;
         let folder = lab.folder(&self.paths);
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
         for name in ["scripts", "files"] {
@@ -224,7 +226,9 @@ impl App {
             provider.create_network(&network.name, range)?;
         }
         let is_computer = provider.kind() == Kind::Computer;
-        let keys = is_computer.then(|| keys::create(&folder)).transpose()?;
+        let has_access = lab.machines.iter().any(|one| !is_device(lab, one));
+        let keys = (is_computer && has_access).then(|| keys::create(&folder));
+        let keys = keys.transpose()?;
         let enters =
             |machine: &Machine| windows::is(lab, machine) && windows::has_access(lab, machine);
         let server = match lab.machines.iter().any(enters) {
@@ -237,8 +241,10 @@ impl App {
             let machine = &lab.machines[index];
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
+            // A device would not read it, and what it has is not for the learner.
             let files = keys
                 .as_ref()
+                .filter(|_| !machine.is_empty && !is_device(lab, machine))
                 .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
                 let server = server.as_deref().filter(|_| windows::is(lab, machine));
@@ -260,7 +266,11 @@ impl App {
             // The disk of its system goes first.
             let disks = match &kept {
                 Some((folder, kept)) => kept.disks(folder, &machine.id),
-                None => bases[declared["image"].as_str().unwrap_or_default()].clone(),
+                None => {
+                    let image = declared["image"].as_str();
+                    let base = image.and_then(|image| bases.get(image));
+                    base.cloned().unwrap_or_default()
+                }
             };
             work.log(&format!(
                 "{} · {} MiB · {} CPU",
@@ -270,19 +280,20 @@ impl App {
                 name: &machine.name,
                 host: &machine.id,
                 folder: &folder,
-                base: &disks[0],
-                seed: &disc,
+                base: disks.first().map(PathBuf::as_path),
+                seed: files.as_ref().map(|_| &*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
-                extra_bases: &disks[1..],
+                extra_bases: disks.get(1..).unwrap_or_default(),
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
                 is_windows: windows::is(lab, machine),
+                by_network: machine.is_empty,
             })?;
             lab.machines[index].key = Some(key);
             lab.save(&self.paths)?;
@@ -293,12 +304,14 @@ impl App {
         work.stage("start");
         self.start_machines(lab, work)?;
         let secrets = lab
-            .machines
-            .iter()
+            .systems()
             .map(|machine| (machine.id.clone(), seed::secret()));
         let mut secrets: BTreeMap<_, _> = secrets.collect();
         for index in 0..lab.machines.len() {
             let machine = &lab.machines[index];
+            if machine.is_empty {
+                continue;
+            }
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
                 if error.code == Code::NoAnswer && guest.first_start().is_some() {
@@ -326,7 +339,7 @@ impl App {
                 guest.show_start()?;
             }
             let expires = guest.expiry()?;
-            if is_computer {
+            if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
@@ -334,7 +347,7 @@ impl App {
         }
         if kept.is_some() {
             self.stop_machines(lab)?;
-            for machine in &mut lab.machines {
+            for machine in lab.machines.iter_mut().filter(|own| !own.is_empty) {
                 machine.secret = secrets.remove(&machine.id);
             }
             lab.save(&self.paths)?;
@@ -435,6 +448,13 @@ impl App {
     pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        if lab.is_simulator() {
+            let settings = self.connections.settings(cml::NAME);
+            if settings.is_some_and(|settings| settings["lab"] == lab.id) {
+                self.connections.remove(cml::NAME)?;
+            }
+        }
+        self.wake_simulator(provider, work)?;
         if let Err(error) = self.release(lab, work) {
             work.log(&error.to_string());
         }
@@ -636,6 +656,7 @@ fn describe_machines(
             cards.push(own);
         }
         let id = machine["id"].as_str().unwrap_or_default();
+        let is_empty = machine["empty"] == true;
         described.push(Machine {
             id: id.to_string(),
             name: name(id),
@@ -657,7 +678,9 @@ fn describe_machines(
                 true => number(&machine["cpus"]["minimum"]),
                 false => number(&machine["cpus"]["ideal"]).min(processors),
             },
-            internet: is_connected(machine).then(hardware),
+            // An empty one has only the networks from which it has to be installed.
+            internet: (!is_empty && is_connected(machine)).then(hardware),
+            is_empty,
             cards,
         });
     }
