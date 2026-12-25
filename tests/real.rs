@@ -89,6 +89,11 @@ impl Bench {
             certification: key(&[&address, certification]),
             start: Instant::now(),
         };
+        // A run that failed can have left one, and nothing can be done meanwhile.
+        if let Some(open) = exam::open(&bench.app.store).unwrap() {
+            exam::forget(&bench.app.store, open.id).unwrap();
+            bench.delete_labs();
+        }
         let _ = bench.app.link(&address);
         bench.app.refresh().unwrap();
         bench.wait();
@@ -195,6 +200,15 @@ impl Bench {
 }
 
 /// What a folder has in this computer, and its files. The other tests can be running.
+/// A test that fails does not leave its machines on, because the others need the memory.
+impl Drop for Bench {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.app.stop_labs();
+        }
+    }
+}
+
 fn assert_nothing_left(folder: &Path) {
     assert_eq!(computer::states(folder), "");
     assert_eq!(files_left(folder), 0);
@@ -586,7 +600,11 @@ fn a_forced_close_leaves_nothing() {
 fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     let mut program = Program::start(folder, exercise);
     program.ask("POST", &program.exercise);
+    let start = Instant::now();
     while files_left(folder) == 0 {
+        let view = program.view();
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        assert!(start.elapsed() < Duration::from_secs(120), "{view}");
         thread::sleep(Duration::from_millis(10));
     }
     thread::sleep(Duration::from_millis(wait));
@@ -1004,10 +1022,6 @@ impl Exam {
         let folder = other_folder(folder);
         let catalog = changed_catalog(&folder, changes);
         let bench = Bench::open_with(&folder, &catalog, certification);
-        if let Some(open) = exam::open(&bench.app.store).unwrap() {
-            bench.app.discard_exam(open.id).unwrap();
-            bench.wait();
-        }
         bench.say("prepare");
         let id = bench.app.open_exam(&bench.certification, name, "es", None);
         let exam = Exam {
