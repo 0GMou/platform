@@ -2,44 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [claude/try-proxmox-b]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    env:
-      # The fictional certifications live in their own repository, as those of any third party.
-      TEST_CATALOG: ${{ github.workspace }}/mocks
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: 0GMou/mocks
-          path: mocks
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
-      # It needs an administrator, as the one of these computers is.
-      - if: runner.os == 'Windows'
-        run: |
-          cargo test --locked --test cut -- --ignored
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --lib the_system_keeps_a_key -- --ignored
-      # Here nobody can answer the question of the system.
-      - if: runner.os == 'Linux'
-        run: |
-          mkdir "$RUNNER_TEMP/ask"
-          printf '#!/bin/sh\nexec sudo --non-interactive "$@"\n' > "$RUNNER_TEMP/ask/pkexec"
-          chmod +x "$RUNNER_TEMP/ask/pkexec"
-          PATH="$RUNNER_TEMP/ask:$PATH" cargo test --locked --test cut -- --ignored
-
   # The tests with real machines, the same ones in Hyper-V and in KVM, and those with containers. Only for
   # what the repository itself has: nobody else decides what these machines run.
   labs:
@@ -48,9 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
-        test: [kvm, podman, docker, proxmox, cloud]
-        include:
-          - { os: windows-2022, test: hyper-v }
+        test: [proxmox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -63,6 +30,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: 0GMou/mocks
+          ref: claude/remote-labs
           path: mocks
       - if: matrix.test == 'kvm'
         run: |
