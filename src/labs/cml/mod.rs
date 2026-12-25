@@ -173,7 +173,7 @@ impl Cml {
         }
     }
 
-    fn server(&self) -> Result<Arc<Server>> {
+    pub fn server(&self) -> Result<Arc<Server>> {
         let settings = self.connections.settings(NAME);
         let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
         let mut known = self
