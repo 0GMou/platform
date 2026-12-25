@@ -197,6 +197,11 @@ class Others:
                 one.id: {"VpcId": one.id, "CidrBlock": one.cidr_block, "Tags": tags(one)}
                 for one in backend.vpcs.values()
             }
+        if kind == "AWS::EC2::Instance":
+            return {
+                "i-plain": {"InstanceId": "i-plain"},
+                "i-role": {"InstanceId": "i-role", "IamInstanceProfile": "administrator"},
+            }
         return {
             one.id: {"SubnetId": one.id, "VpcId": one.vpc_id, "CidrBlock": one.cidr_block, "Tags": tags(one)}
             for one in backend.describe_subnets()

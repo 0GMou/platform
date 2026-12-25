@@ -82,6 +82,7 @@ codes! {
     CostNotAccepted "cost-not-accepted" 409
     UnclearResources "unclear-resources" 409
     MissingResource "missing-resource" 409
+    RolesInAccount "roles-in-account" 409
     NoCloudAccess "no-cloud-access" 409
     NoCloudPermission "no-cloud-permission" 409
     NoEnvironment "no-environment" 409
