@@ -77,7 +77,9 @@ Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que pid
 
 En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en marcha, así que no hay simulacros en ella.
 
-**Todavía sin probar en una cuenta real:** lo que se les pide a AWS y Oracle Cloud solo se ha probado con algo que se comporta como ellas, con máquinas virtuales reales detrás. Hasta entonces, mira en la consola de cada una que no quede nada.
+**Todavía sin probar en un servidor físico:** Proxmox VE solo se ha probado en un servidor creado para las pruebas, dentro de un contenedor. Si algo no funciona en el tuyo, abre una incidencia.
+
+**AWS y Oracle Cloud, todavía sin probar en una cuenta real:** lo que se les pide a AWS y Oracle Cloud solo se ha probado con algo que se comporta como ellas, con máquinas virtuales reales detrás. Hasta entonces, mira en la consola de cada una que no quede nada.
 
 Esta versión no puede hacer ejercicios con máquinas Windows: cada uno dice el motivo.
 
