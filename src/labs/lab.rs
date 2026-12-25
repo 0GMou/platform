@@ -14,7 +14,7 @@ use super::provider::Cost;
 use crate::embedded::BRAND;
 use crate::engine::variables::Values;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, write_whole};
+use crate::paths::{Paths, folder_size, now, write_whole};
 
 const RECORD: &str = "lab.json";
 
@@ -170,6 +170,44 @@ pub fn mark() -> String {
 }
 
 impl Lab {
+    /// The record of a lab of which only what it left in an environment is known, to delete it.
+    pub fn lost(id: &str, environment: &str, names: &[String]) -> Self {
+        let machine = |name: &String| Machine {
+            id: name.clone(),
+            name: name.clone(),
+            key: None,
+            secret: None,
+            learner: String::new(),
+            memory_mib: 0,
+            processors: 0,
+            cards: Vec::new(),
+            internet: None,
+        };
+        Lab {
+            id: id.to_string(),
+            environment: environment.to_string(),
+            certification: String::new(),
+            title: String::new(),
+            version: String::new(),
+            language: String::new(),
+            // Each one can be deleted at the same time as any other.
+            scenario: id.to_string(),
+            content: Value::Null,
+            values: BTreeMap::new(),
+            created: now(),
+            complete: false,
+            machines: names.iter().map(machine).collect(),
+            networks: Vec::new(),
+            done: Vec::new(),
+            current: None,
+            points: Vec::new(),
+            unsettled: None,
+            exam: None,
+            offline: false,
+            cost: None,
+        }
+    }
+
     pub fn folder(&self, paths: &Paths) -> PathBuf {
         paths.labs.join(&self.id)
     }
@@ -301,6 +339,22 @@ pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
     let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
     let found = folders.find(is_own);
     found.ok_or_else(|| Error::new(Code::NotFound, name))
+}
+
+/// What belongs to each lab, by the names of some things.
+pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
+    let mut labs = BTreeMap::<String, Vec<String>>::new();
+    for name in names {
+        let rest = name.strip_prefix(&mark()).unwrap_or_default();
+        // Anyone can give a name to a machine, and this one becomes the name of a folder.
+        if let Some((id, _)) = rest.split_once('-')
+            && !id.is_empty()
+            && id.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            labs.entry(id.to_string()).or_default().push(name);
+        }
+    }
+    labs
 }
 
 /// Every lab with a record, from oldest to newest.

@@ -143,6 +143,7 @@ pub fn policy(services: &BTreeSet<String>) -> Value {
         ]);
         keys["Resource"] = json!(format!("arn:aws:iam::*:role/{}*", mark()));
         all.push(keys);
+        all.push(allow(&["iam:ListRoles"]));
     }
     json!({ "Version": "2012-10-17", "Statement": all })
 }
@@ -678,6 +679,8 @@ const CARD: Kind = kind(
 );
 const VOLUME: Kind = kind("DescribeVolumes", "volumeSet", "volumeId");
 const COPY: Kind = kind("DescribeSnapshots", "snapshotSet", "snapshotId");
+/// Everything that a lab can have, besides its machines.
+const KINDS: [Kind; 8] = [NETWORK, PART, GROUP, DOOR, ADDRESSES, CARD, VOLUME, COPY];
 
 /// Name of what all the machines of a lab share. No identifier of a certification has this character.
 const SPACE: &str = "_space";
@@ -823,6 +826,7 @@ fn first(new: &NewMachine) -> Result<String> {
     let script = FIRST
         .replace("@files@", &Value::Object(files).to_string())
         .replace("@cards@", &Value::Object(cards).to_string())
+        .replace("@agent@", &seed::agent_unit())
         .replace("@access@", &written(new.internet.unwrap_or(seed::ENTRANCE)));
     let mut packed = GzEncoder::new(Vec::new(), Compression::best());
     // The first line makes it run before anything else is done with the machine.
@@ -1225,6 +1229,18 @@ impl Provider for Amazon {
             gone(cloud.machines("DeleteVpc", &[("VpcId", &network)]))?;
         }
         Ok(())
+    }
+
+    fn names(&self, prefix: &str) -> Result<Vec<String>> {
+        let cloud = self.cloud()?;
+        let machines = Self::machines(&cloud, prefix)?.into_iter();
+        let mut names: BTreeSet<_> = machines.map(|machine| machine.name).collect();
+        for kind in KINDS {
+            let found = Self::named(&cloud, &kind, prefix)?.into_iter();
+            names.extend(found.map(|(_, name)| name));
+        }
+        names.extend(space::keys(&cloud, prefix)?);
+        Ok(names.into_iter().collect())
     }
 
     fn rest(&self, prefix: &str) -> Result<()> {

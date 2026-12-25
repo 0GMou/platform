@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use standard::SUPPORTED_STANDARD;
+use standard::certification::list;
 
 use super::{Body, Request, Response};
 use crate::app::App;
@@ -183,6 +184,8 @@ impl Server {
             ("GET", ["connections", name]) => done(app.check_connection(name)?),
             ("PUT", ["connections", name]) => done(app.connect(name, &body()?)?),
             ("DELETE", ["connections", name]) => done(app.disconnect(name)?),
+            ("GET", ["connections", name, "lost"]) => app.lost_labs(name)?,
+            ("DELETE", ["connections", name, "lost", id]) => done(app.delete_lost(name, id)?),
 
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
@@ -192,7 +195,12 @@ impl Server {
             ("POST", ["labs", id, "grade"]) => done(app.grade(id)?),
             ("POST", ["labs", id, "entry"]) => json!(app.enter_space(id)?),
             ("POST", ["labs", id, "resources"]) => {
-                done(app.claim_resources(id, body()?["own"] == true)?)
+                let body = body()?;
+                let names = list(&body["resources"])
+                    .iter()
+                    .map(|one| Ok((text(one, "kind")?.to_string(), text(one, "id")?.to_string())));
+                let names = names.collect::<Result<Vec<_>>>()?;
+                done(app.claim_resources(id, &names, body["own"] == true)?)
             }
             ("POST", ["labs", id, "points"]) => done(app.save_point(id, text(&body()?, "title")?)?),
             ("POST", ["labs", id, "points", point]) => done(app.restore_point(id, point)?),

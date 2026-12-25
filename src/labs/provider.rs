@@ -72,11 +72,13 @@ pub trait Account {
     /// Takes away everything from the key, without deleting it.
     fn seal(&self, prefix: &str) -> Result<()>;
     fn close(&self, prefix: &str) -> Result<()>;
-    /// Everything of some kinds, of whomever it is.
+    /// Everything of some kinds, of whomever it is, except what the application itself has made.
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>>;
     /// One of them by its name, with all that is known about it.
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>>;
     fn remove(&self, resources: &[Resource]) -> Result<()>;
+    /// Name of the key of a lab.
+    fn key(&self, prefix: &str) -> String;
 }
 
 pub trait Provider: Send + Sync {
@@ -180,6 +182,12 @@ pub trait Provider: Send + Sync {
     /// Deletes what a lab has that is neither a machine nor a network. `prefix` begins all its names.
     fn remove_rest(&self, _prefix: &str) -> Result<()> {
         Ok(())
+    }
+    /// The names of everything that begins like this, also of what is neither a machine nor a network.
+    fn names(&self, prefix: &str) -> Result<Vec<String>> {
+        let found = self.list(prefix)?;
+        let machines = found.machines.into_iter().map(|machine| machine.name);
+        Ok(machines.chain(found.networks).collect())
     }
     /// Gives back what is paid for although the machines of a lab are off.
     fn rest(&self, _prefix: &str) -> Result<()> {

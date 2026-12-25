@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
-use super::{Amazon, NAME};
-use crate::aws::{Aws, IDENTITIES, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing};
+use super::{Amazon, KINDS, NAME, NETWORK};
+use crate::aws::{Aws, IDENTITIES, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
 use crate::client::{self, Trust, encode};
 use crate::error::{Code, Error, Result};
+use crate::labs::lab::mark;
 use crate::labs::provider::{Account, Entry, Resource};
 
 const ROLE: &str = "space";
@@ -22,10 +23,64 @@ const PAUSE: Duration = Duration::from_secs(3);
 const DELETE_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// A new key takes a while to be known everywhere.
 const ROLE_LIMIT: Duration = Duration::from_secs(90);
+/// Start of the kinds of things among which are those of the machines of the labs.
+const NETWORKS: &str = "AWS::EC2::";
 const PORTAL: &str = "https://signin.aws.amazon.com/federation";
 
 fn role(prefix: &str) -> String {
     format!("{prefix}{ROLE}")
+}
+
+/// Names of the keys of the labs that begin like this. If the key of the learner cannot see them, it has
+/// not made any.
+pub(super) fn keys(cloud: &Aws, prefix: &str) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let fields = next.iter().map(|next| ("Marker", next.as_str()));
+        let answer = match cloud.ask(IDENTITIES, "ListRoles", &fields.collect::<Vec<_>>()) {
+            Err(error) if error.code == Code::NoCloudPermission => return Ok(found),
+            answer => answer?,
+        };
+        let answer = &answer["ListRolesResult"];
+        let names = list(&answer["Roles"]).iter();
+        let names = names.filter_map(|role| role["RoleName"].as_str());
+        found.extend(
+            names
+                .filter(|name| name.starts_with(prefix) && name.ends_with(ROLE))
+                .map(str::to_string),
+        );
+        next = answer["Marker"].as_str().map(str::to_string);
+        if next.is_none() {
+            return Ok(found);
+        }
+    }
+}
+
+/// What the application has made in the networks of the cloud, with what the cloud adds to each network.
+fn made_here(cloud: &Aws) -> Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    for machine in cloud.all("DescribeInstances", &[], "reservationSet")? {
+        let machines = list(&machine["instancesSet"]).iter();
+        let own = machines.filter(|machine| tag(machine, "Name").starts_with(&mark()));
+        found.extend(own.filter_map(|own| Some(own["instanceId"].as_str()?.to_string())));
+    }
+    for kind in KINDS {
+        let own = Amazon::named(cloud, &kind, &mark())?.into_iter();
+        found.extend(own.map(|(id, _)| id));
+    }
+    for (network, _) in Amazon::named(cloud, &NETWORK, &mark())? {
+        let fields = [("Filter.1.Name", "vpc-id"), ("Filter.1.Value.1", &network)];
+        for (action, items, id) in [
+            ("DescribeSecurityGroups", "securityGroupInfo", "groupId"),
+            ("DescribeRouteTables", "routeTableSet", "routeTableId"),
+            ("DescribeNetworkAcls", "networkAclSet", "networkAclId"),
+        ] {
+            let inside = cloud.all(action, &fields, items)?.into_iter();
+            found.extend(inside.filter_map(|one| Some(one[id].as_str()?.to_string())));
+        }
+    }
+    Ok(found)
 }
 
 /// What has to be done to manage some kinds of things, by what the cloud says about each one.
@@ -216,7 +271,16 @@ impl Account for Amazon {
                 }
             }
         }
+        // What another lab makes meanwhile, perhaps from another computer, is not of the learner.
+        if kinds.iter().any(|kind| kind.starts_with(NETWORKS)) {
+            let made = made_here(&cloud)?;
+            found.retain(|one| !(one.kind.starts_with(NETWORKS) && made.contains(&one.id)));
+        }
         Ok(found)
+    }
+
+    fn key(&self, prefix: &str) -> String {
+        role(prefix)
     }
 
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {

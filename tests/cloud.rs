@@ -81,8 +81,7 @@ impl Bench {
         let root = common::workspace(name);
         let paths = Paths::create(&root).unwrap();
         let secret = Secret::new("secret");
-        let settings =
-            json!({ "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012" });
+        let settings = json!({ "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012" });
         let connections = Connections::new(&paths, Box::new(Pocket::default()));
         connections.save(NAME, settings, &secret).unwrap();
         let key = Key {
@@ -412,6 +411,35 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     let space = look(&app)["lab"]["space"].clone();
     assert_eq!(list(&space["own"]).len(), 2);
 
+    // What another computer makes meanwhile for its own labs is not touched, and it is known that it is
+    // there.
+    let other = "learning-platform-0abc1234-";
+    let foreign = network(&bench.cloud, "10.97.0.0/16");
+    let fields = [
+        ("ResourceId.1", foreign.as_str()),
+        ("Tag.1.Key", "Name"),
+        ("Tag.1.Value", &format!("{other}_space")),
+    ];
+    bench.cloud.machines("CreateTags", &fields).unwrap();
+    let volume = [
+        ("AvailabilityZone", "eu-north-1a"),
+        ("Size", "1"),
+        ("TagSpecification.1.ResourceType", "volume"),
+        ("TagSpecification.1.Tag.1.Key", "Name"),
+        ("TagSpecification.1.Tag.1.Value", &format!("{other}data")),
+    ];
+    bench.cloud.machines("CreateVolume", &volume).unwrap();
+    assert_eq!(grade(&app), 2.0);
+    assert_eq!(list(&look(&app)["lab"]["space"]["own"]).len(), 2);
+    let names = json!([format!("{other}_space"), format!("{other}data")]);
+    let lost = app.lost_labs("cloud:aws").unwrap();
+    assert_eq!(lost, json!([{ "id": "0abc1234", "names": names }]));
+    assert!(app.delete_lost("cloud:aws", &id).is_err());
+    app.delete_lost("cloud:aws", "0abc1234").unwrap();
+    common::wait(&app);
+    assert_eq!(app.lost_labs("cloud:aws").unwrap(), json!([]));
+    assert_eq!(list(&app.labs().unwrap()["labs"]).len(), 1);
+
     // Once closed, what appears is not of the lab.
     app.stop_labs().unwrap();
     let mine = network(&bench.cloud, "10.98.0.0/16");
@@ -430,7 +458,8 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     assert_eq!(left["space"]["unclear"][0]["id"], unclear.as_str());
     // What was known is already deleted, and nobody can make anything else.
     assert_eq!((list(&left["space"]["own"]).len(), roles()), (0, 0));
-    app.claim_resources(&id, true).unwrap();
+    let names = [("AWS::EC2::VPC".to_string(), unclear.clone())];
+    app.claim_resources(&id, &names, true).unwrap();
     app.delete_lab(&id).unwrap();
     common::wait(&app);
     assert_eq!(app.labs().unwrap()["labs"], json!([]));

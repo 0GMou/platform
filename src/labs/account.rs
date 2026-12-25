@@ -24,7 +24,7 @@ const RECORD: &str = "space.json";
 const UNSEEN: i64 = 5 * 60;
 
 /// Kind and identifier.
-type Name = (String, String);
+pub type Name = (String, String);
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct Space {
@@ -60,6 +60,20 @@ impl Space {
             place.insert(name);
         }
         self.seen = now;
+    }
+
+    /// What was there before the lab never becomes its own.
+    fn claim(&mut self, resources: &[Name], are_own: bool) {
+        for name in resources {
+            if self.unclear.remove(name) | self.own.remove(name) {
+                let place = if are_own {
+                    &mut self.own
+                } else {
+                    &mut self.others
+                };
+                place.insert(name.clone());
+            }
+        }
     }
 }
 
@@ -169,6 +183,17 @@ impl App {
         }
     }
 
+    /// Closes the key of a lab of which nothing else is known.
+    pub(super) fn adopt_space(&self, lab: &Lab) -> Result<()> {
+        let space = Space {
+            is_sealed: true,
+            ..Space::default()
+        };
+        fs::create_dir_all(lab.folder(&self.paths))?;
+        let written = serde_json::to_vec_pretty(&space)?;
+        Ok(write_whole(&self.space_file(lab), &written)?)
+    }
+
     pub(super) fn remove_space(&self, lab: &Lab) -> Result<()> {
         if self.space(lab)?.is_none() {
             return Ok(());
@@ -196,17 +221,17 @@ impl App {
         }
     }
 
-    /// The learner says of whom is what appeared while nobody was looking.
-    pub fn claim_resources(self: &Arc<Self>, id: &str, are_own: bool) -> Result<()> {
+    /// The learner says of whom are some things: those that appeared while nobody was looking, or that
+    /// someone else made meanwhile.
+    pub fn claim_resources(
+        self: &Arc<Self>,
+        id: &str,
+        resources: &[Name],
+        are_own: bool,
+    ) -> Result<()> {
         let lab = self.lab(id)?;
         let _turn = self.reserve(&lab.place())?;
-        self.look_at_space(&lab, |space| {
-            let unclear = std::mem::take(&mut space.unclear);
-            match are_own {
-                true => space.own.extend(unclear),
-                false => space.others.extend(unclear),
-            }
-        })?;
+        self.look_at_space(&lab, |space| space.claim(resources, are_own))?;
         self.events.changed("labs");
         Ok(())
     }
@@ -282,6 +307,21 @@ mod tests {
             properties: Value::Null,
         };
         ids.iter().map(one).collect()
+    }
+
+    #[test]
+    fn the_learner_only_moves_what_appeared_in_the_lab() {
+        let mut space = Space {
+            others: resources(&["before"]).iter().map(name).collect(),
+            seen: 1000,
+            ..Space::default()
+        };
+        space.take_in(&resources(&["before", "one", "two"]), 1060);
+        let names: Vec<_> = resources(&["before", "one"]).iter().map(name).collect();
+        space.claim(&names, false);
+        space.claim(&names, true);
+        assert_eq!(ids(&space.own), ["two"]);
+        assert_eq!(ids(&space.others), ["before", "one"]);
     }
 
     fn ids(names: &BTreeSet<Name>) -> Vec<&str> {

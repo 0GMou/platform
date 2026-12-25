@@ -780,6 +780,20 @@ impl Provider for Proxmox {
         Ok(())
     }
 
+    fn names(&self, prefix: &str) -> Result<Vec<String>> {
+        let server = self.server()?;
+        let discs = server.files("iso")?.into_iter();
+        let discs = discs.filter_map(|disc| Some(disc.strip_suffix(".iso")?.to_string()));
+        let discs = discs.filter(|disc| disc.starts_with(prefix));
+        let machines = Self::machines(&server, prefix)?.into_iter();
+        Ok(machines
+            .map(|machine| machine.name)
+            .chain(discs)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect())
+    }
+
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
         Ok(Box::new(Self::line(self.server()?, id, port, wait)?))
     }

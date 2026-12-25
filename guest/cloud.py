@@ -10,6 +10,18 @@ FILES = json.loads("""@files@""")
 # Address of each card in its network, with the one that it has in those files.
 CARDS = json.loads("""@cards@""")
 ACCESS = "@access@"
+AGENT = "@agent@"
+# If anything fails before the program of the application can turn the machine off, it does it itself.
+MINUTES = "30"
+WATCH = {
+    "service": f"[Service]\nType=oneshot\nExecCondition=/bin/sh -c '! systemctl -q is-active {AGENT}'\nExecStart=/usr/bin/systemctl poweroff\n",
+    "timer": f"[Timer]\nOnBootSec={MINUTES}min\nOnUnitActiveSec={MINUTES}min\nOnUnitInactiveSec={MINUTES}min\n\n[Install]\nWantedBy=timers.target\n",
+}
+
+for kind, content in WATCH.items():
+    with open(f"/etc/systemd/system/lab-watch.{kind}", "w") as file:
+        file.write(content)
+subprocess.run(["systemctl", "enable", "--now", "--no-block", "lab-watch.timer"])
 
 
 def ask(path, method="GET", **headers):

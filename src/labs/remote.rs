@@ -85,6 +85,39 @@ impl App {
         Ok(())
     }
 
+    /// What there is in a server or an account of labs of which this computer knows nothing: it lost
+    /// its files, or they are of another computer.
+    pub fn lost_labs(&self, name: &str) -> Result<Value> {
+        let lost = self.find_lost(name)?.into_iter();
+        Ok(lost
+            .map(|(id, names)| json!({ "id": id, "names": names }))
+            .collect())
+    }
+
+    /// Deletes one of them as any other lab, although it takes several tries.
+    pub fn delete_lost(self: &Arc<Self>, name: &str, id: &str) -> Result<()> {
+        let names = self.find_lost(name)?.remove(id);
+        let names = names.ok_or_else(|| Error::new(Code::NotFound, id))?;
+        let lab = Lab::lost(id, name, &names);
+        if let Some(account) = self.environments.get(name)?.account()
+            && names.contains(&account.key(&lab.prefix()))
+        {
+            self.adopt_space(&lab)?;
+        }
+        lab.save(&self.paths)?;
+        self.delete_lab(id)
+    }
+
+    fn find_lost(&self, name: &str) -> Result<BTreeMap<String, Vec<String>>> {
+        self.refuse_unknown(name)?;
+        let mut lost = lab::by_lab(self.environments.get(name)?.names(&lab::mark())?);
+        // Read later, so that one that is being made is not here.
+        for lab in lab::all(&self.paths)? {
+            lost.remove(&lab.id);
+        }
+        Ok(lost)
+    }
+
     fn refuse_unknown(&self, name: &str) -> Result<()> {
         match name {
             proxmox::NAME | aws::NAME => Ok(()),
