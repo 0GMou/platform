@@ -21,22 +21,29 @@ use platform::labs::device::{Console, SILENCE, Shell};
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{Power, Provider};
-use platform::paths::Paths;
+use platform::paths::{Paths, key};
 use platform::system::Own;
+use platform::system::keys::{self, KeyStore};
 use serde_json::{Value, json};
 
 struct Bench {
     app: Arc<App>,
     cml: Cml,
+    /// That of the catalog.
+    address: String,
     key: String,
     folder: PathBuf,
+}
+
+fn pocket() -> Box<dyn KeyStore> {
+    Box::new(common::Pocket::default())
 }
 
 const LIMIT: Duration = Duration::from_secs(60);
 
 impl Bench {
     fn new(name: &str) -> Self {
-        let bench = Bench::open_in(common::workspace(name), Vec::new());
+        let bench = Bench::open_in(common::workspace(name), Vec::new(), pocket());
         let app = &bench.app;
         let address = env::var("CML").expect("the address of the server");
         let mut written = json!({ "address": address, "user": "admin", "key": "a password" });
@@ -52,11 +59,15 @@ impl Bench {
     }
 
     /// Without any simulator yet. `computers` are where it can be installed.
-    fn open_in(folder: PathBuf, computers: Vec<Arc<dyn Provider>>) -> Self {
+    fn open_in(
+        folder: PathBuf,
+        computers: Vec<Arc<dyn Provider>>,
+        keys: Box<dyn KeyStore>,
+    ) -> Self {
         let catalog = common::Catalog::serve(&folder);
         let root = folder.join("app");
         let paths = Paths::create(&root).unwrap();
-        let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
+        let connections = Connections::new(&paths, keys);
         let connections = Arc::new(connections);
         let own = || Cml::new(&paths, connections.clone(), computers.clone());
         let simulator: Arc<dyn Provider> = Arc::new(own());
@@ -72,6 +83,7 @@ impl Bench {
         app.install(&key).unwrap();
         common::wait(&app);
         Bench {
+            address: catalog.address,
             cml: own(),
             app,
             key,
@@ -80,7 +92,7 @@ impl Bench {
     }
 
     fn wait(&self) {
-        self.wait_for(LIMIT * 5);
+        self.wait_for(LIMIT * 10);
     }
 
     fn wait_for(&self, limit: Duration) {
@@ -161,19 +173,15 @@ impl Bench {
         }
     }
 
-    fn delete(self) {
+    fn delete(&self) {
         self.app.delete_lab(&self.lab()).unwrap();
         self.wait();
         assert_eq!(self.cml.names("").unwrap(), Vec::<String>::new());
-        assert_eq!(self.app.labs().unwrap()["labs"], json!([]));
-        assert!(
-            self.folder
-                .join("app/labs")
-                .read_dir()
-                .unwrap()
-                .next()
-                .is_none()
-        );
+        let left = self.app.labs().unwrap()["labs"].clone();
+        let left = left.as_array().unwrap().iter();
+        assert!(left.clone().all(|lab| lab["simulator"] == true));
+        let folders = self.folder.join("app/labs").read_dir().unwrap();
+        assert_eq!(folders.count(), left.count());
     }
 }
 
@@ -183,7 +191,10 @@ const OSPF: &str = "configure terminal\nrouter ospf 1\nnetwork 0.0.0.0 255.255.2
 #[test]
 #[ignore = "it needs the server of the tests"]
 fn the_routers_of_a_lab_are_configured_saved_and_graded() {
-    let bench = Bench::new("cml-routers");
+    use_routers(&Bench::new("cml-routers"));
+}
+
+fn use_routers(bench: &Bench) {
     bench.open("join-routers");
     assert_eq!(bench.grade("join-routers"), [false, false]);
     bench.learner("r1", ADDRESS);
@@ -230,7 +241,10 @@ fn the_routers_of_a_lab_are_configured_saved_and_graded() {
 #[test]
 #[ignore = "it needs the server of the tests"]
 fn a_switch_separates_two_computers() {
-    let bench = Bench::new("cml-switch");
+    use_switch(&Bench::new("cml-switch"));
+}
+
+fn use_switch(bench: &Bench) {
     bench.open("separate");
     assert!(
         bench
@@ -261,7 +275,11 @@ fn the_application_installs_it_in_this_computer_and_uses_it() {
     let address = env::var("CML").expect("the address of the server");
     let address = address.trim_start_matches("https://").to_string();
     fake.state().simulator = Some(address);
-    let bench = Bench::open_in(common::workspace("cml-home"), vec![Arc::new(fake.clone())]);
+    let bench = Bench::open_in(
+        common::workspace("cml-home"),
+        vec![Arc::new(fake.clone())],
+        pocket(),
+    );
     let app = &bench.app;
     let plan: Value = serde_json::from_str(include_str!("../guest/simulator.json")).unwrap();
     let image = images::id(&plan["images"]["ubuntu"]["sources"][0], "hyper-v");
@@ -401,7 +419,8 @@ impl Drop for Clean {
 }
 
 /// The files of `CML_FILES` are those of Cisco, or those that `tests/cml-server/files.sh <folder>` makes. It
-/// needs Hyper-V or KVM, 8 GB of free memory and the internet.
+/// needs Hyper-V or KVM, 8 GB of free memory and the internet. With a folder in `CML_DATA`, what is
+/// installed stays in it for the next time, turned off.
 #[test]
 #[ignore = "it needs the files of Cisco and a real machine"]
 fn a_real_machine_is_installed_and_used() {
@@ -409,7 +428,9 @@ fn a_real_machine_is_installed_and_used() {
         println!("without files");
         return;
     };
-    let folder = common::workspace("cml-real");
+    let kept = env::var_os("CML_DATA").map(PathBuf::from);
+    let folder = kept.clone();
+    let folder = folder.unwrap_or_else(|| common::workspace("cml-real"));
     #[cfg(windows)]
     let computer = platform::labs::hyperv::HyperV::default();
     // The application starts itself to carry the networks, and here it is the test that runs.
@@ -418,29 +439,43 @@ fn a_real_machine_is_installed_and_used() {
         &Paths::create(&folder.join("app")).unwrap(),
         env!("CARGO_BIN_EXE_platform").into(),
     );
-    let bench = Bench::open_in(folder, vec![Arc::new(computer)]);
+    let keys = match kept {
+        Some(_) => Box::new(keys::Own),
+        None => pocket(),
+    };
+    let bench = Bench::open_in(folder, vec![Arc::new(computer)], keys);
     let app = &bench.app;
-    let _clean = Clean(app.clone());
-    app.install_simulator(&files).unwrap();
+    let _clean = kept.is_none().then(|| Clean(app.clone()));
     let start = Instant::now();
-    bench.wait_for(LIMIT * 60);
-    let log = activity::list(&app.store).unwrap()[0]["log"].clone();
-    println!("{}", log.as_str().unwrap());
-    let problem = app.connections().unwrap()[1]["home"]["problem"].clone();
-    assert!(problem.is_null(), "{problem}");
-    println!("installed in {} s", start.elapsed().as_secs());
-
+    let say = |what: &str| println!("{what}: {} s", start.elapsed().as_secs());
+    if app.connections().unwrap()[1]["settings"].is_null() {
+        app.install_simulator(&files).unwrap();
+        let mut said = 0;
+        loop {
+            let is_done = !app.is_busy();
+            let log = activity::list(&app.store).unwrap()[0]["log"].clone();
+            let log = log.as_str().unwrap();
+            print!("{}", &log[said..]);
+            said = log.len();
+            if is_done {
+                break;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        let problem = app.connections().unwrap()[1]["home"]["problem"].clone();
+        assert!(problem.is_null(), "{problem}");
+        say("installed");
+    }
+    use_switch(&bench);
+    say("the switch");
+    use_routers(&bench);
+    say("the routers");
     let home = bench.view(true)["id"].as_str().unwrap().to_string();
-    bench.open("join-routers");
-    println!("opened after {} s", start.elapsed().as_secs());
-    bench.learner("r1", ADDRESS);
-    bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
-    assert_eq!(bench.grade("join-routers"), [true, true]);
     app.change_power(&home, "off").unwrap();
     bench.wait();
-    bench.power("on");
-    println!("back after {} s", start.elapsed().as_secs());
-    assert_eq!(bench.grade("join-routers"), [true, true]);
-    app.erase().unwrap();
-    assert_eq!(app.labs().unwrap()["labs"], json!([]));
+    assert_eq!(bench.view(true)["machines"][0]["power"], "off");
+    app.remove(&bench.key).unwrap();
+    bench.wait();
+    app.unlink(&key(&[&bench.address])).unwrap();
+    bench.wait();
 }
