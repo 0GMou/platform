@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::provider::{Inventory, Kind, Provider};
 use super::support;
+use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
 
@@ -19,20 +20,29 @@ impl Environments {
         Environments(environments)
     }
 
-    /// Those that the system of this computer can have. Whether they are ready is known when one of
-    /// them is needed.
-    pub fn of_this_computer(paths: &Paths) -> Self {
+    /// Those that the system of this computer can have, and after them those of other computers. Whether
+    /// they are ready is known when one of them is needed.
+    pub fn of_the_learner(paths: &Paths, connections: &Arc<Connections>) -> Self {
         Environments(vec![
             #[cfg(windows)]
             Arc::new(super::hyperv::HyperV::default()),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Arc::new(super::kvm::Kvm::new(paths)),
             Arc::new(super::container::Containers::new(paths)),
+            Arc::new(super::proxmox::Proxmox::new(paths, connections.clone())),
         ])
     }
 
+    /// Those that the learner uses.
     pub fn iter(&self) -> impl Iterator<Item = &dyn Provider> {
-        self.0.iter().map(|provider| &**provider)
+        let all = self.0.iter().map(|provider| &**provider);
+        all.filter(|provider| provider.is_set_up())
+    }
+
+    /// Whether two of them take the memory and the disk from the same computer.
+    pub fn share_computer(&self, one: &str, other: &str) -> bool {
+        let is_remote = |name| self.get(name).is_ok_and(Provider::is_remote);
+        one == other || !(is_remote(one) || is_remote(other))
     }
 
     /// Only those whose machines are whole computers.
@@ -43,7 +53,8 @@ impl Environments {
     }
 
     pub fn get(&self, name: &str) -> Result<&dyn Provider> {
-        let found = self.iter().find(|provider| provider.name() == name);
+        let mut all = self.0.iter().map(|provider| &**provider);
+        let found = all.find(|provider| provider.name() == name);
         found.ok_or_else(|| Error::new(Code::NoEnvironment, name))
     }
 
@@ -79,12 +90,18 @@ impl Environments {
         let mut all = Inventory::default();
         let mut problem = None;
         let mut answered = false;
-        for provider in self.iter().filter(|one| names.contains(one.name())) {
+        let providers = self.0.iter();
+        for provider in providers.filter(|one| names.contains(one.name())) {
             match provider.list(prefix) {
                 Ok(found) => {
                     answered = true;
                     all.machines.extend(found.machines);
                     all.networks.extend(found.networks);
+                }
+                // It is normal that another computer cannot be reached.
+                Err(_) if provider.is_remote() => {
+                    answered = true;
+                    all.silent.push(provider.name());
                 }
                 Err(error) => {
                     all.silent.push(provider.name());

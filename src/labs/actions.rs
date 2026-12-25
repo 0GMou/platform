@@ -747,7 +747,13 @@ impl App {
         let saves = self.settings()?["labs-on-close"] == "save";
         // One that fails does not leave the others on.
         let mut labs = lab::all(&self.paths)?;
-        labs.retain(|lab| saves || lab.exam.is_some());
+        labs.retain(|lab| {
+            let is_saved = saves || lab.exam.is_some();
+            if !is_saved {
+                self.hold(lab);
+            }
+            is_saved
+        });
         let saved: Vec<_> = labs.iter().map(|lab| self.save_machines(lab)).collect();
         saved.into_iter().collect()
     }
@@ -774,9 +780,12 @@ impl App {
         let labs = lab::all(&self.paths)?;
         let used = labs.iter().flat_map(|lab| {
             let images = lab.content["images"].as_object().into_iter().flatten();
-            images.filter_map(|(_, image)| images::source_for(image, &lab.environment))
+            images.filter_map(|(_, image)| {
+                let source = images::source_for(image, &lab.environment)?;
+                Some(images::id(source, &lab.environment))
+            })
         });
-        Ok(used.map(images::id).collect())
+        Ok(used.collect())
     }
 
     pub(super) fn provider_of(&self, lab: &Lab) -> Result<&dyn Provider> {
@@ -979,17 +988,23 @@ impl App {
                 .collect();
             // The first environment that can have all of them.
             let mut environments = self.environments.iter().map(|provider| {
-                let sources = images.iter();
-                let sources = sources.map(|image| images::source_for(image, provider.name()));
+                let sources = images.iter().map(|image| {
+                    let source = images::source_for(image, provider.name())?;
+                    Some((source, provider.name()))
+                });
                 sources.collect::<Option<Vec<_>>>()
             });
             environments.find_map(|sources| sources).unwrap_or_default()
         });
-        let sources: BTreeMap<_, _> = sources.map(|source| (images::id(source), source)).collect();
+        let sources = sources.map(|(source, provider)| {
+            let id = images::id(source, provider);
+            (id, (source, provider))
+        });
+        let sources: BTreeMap<_, _> = sources.collect();
         sources
             .into_values()
-            .filter(|source| images::ready(&self.paths, source).is_none())
-            .filter_map(|source| source["size-mib"].as_u64())
+            .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none())
+            .filter_map(|(source, _)| source["size-mib"].as_u64())
             .sum()
     }
 

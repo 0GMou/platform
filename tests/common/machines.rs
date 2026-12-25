@@ -256,7 +256,12 @@ impl Provider for Fake {
         })
     }
 
-    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf> {
+    fn import(
+        &self,
+        disk: &Path,
+        target: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         let target = target.with_extension("base");
         fs::copy(disk, &target)?;
         Ok(target)
@@ -610,7 +615,7 @@ impl Bench {
         super::wait(&self.app);
         let content = self.app.content(certification, "es").unwrap();
         let source = &content.resolved["images"][image]["sources"][0];
-        let name = images::id(source);
+        let name = images::id(source, "hyper-v");
         let images = &self.app.paths.images;
         fs::write(images.join(&name).with_extension("base"), "disk").unwrap();
         fs::write(

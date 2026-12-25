@@ -117,7 +117,13 @@ mod system {
         let program = env!("CARGO_BIN_EXE_platform").into();
         let kvm = Kvm::with_program(&Paths::create(folder).unwrap(), program);
         let environments = Environments::new(vec![Arc::new(kvm)]);
-        App::open_with(folder, environments, Box::new(Own)).unwrap()
+        App::open_with(
+            folder,
+            environments,
+            crate::common::connections(folder),
+            Box::new(Own),
+        )
+        .unwrap()
     }
 
     pub const ENVIRONMENT: &str = "kvm";

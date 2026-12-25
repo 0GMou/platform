@@ -24,6 +24,8 @@ use crate::paths::{hexadecimal, now, random_bytes, write_private};
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;
 const DELETE_LIMIT: Duration = Duration::from_secs(60);
+/// Another computer can be ending what it was asked for before.
+const REMOTE_DELETE_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Values of each group of variables.
 pub type Groups = BTreeMap<String, Values>;
@@ -93,7 +95,7 @@ impl App {
             .values()
             .filter_map(|image| images::source_for(image, provider.name()));
         let download: u64 = sources
-            .map(|source| images::needed_disk(&self.paths, source))
+            .map(|source| images::needed_disk(&self.paths, source, provider.name()))
             .sum();
         let free = provider.capacity(&self.paths.labs)?;
         self.check_memory(provider, least.memory_mib)?;
@@ -101,7 +103,7 @@ impl App {
         room::check(
             Code::NotEnoughDisk,
             least.disk_mib + download,
-            free.disk_mib.saturating_sub(self.promised_disk()?),
+            free.disk_mib.saturating_sub(self.promised_disk(provider)?),
         )?;
 
         let used = |item: &Value| {
@@ -211,7 +213,7 @@ impl App {
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
             if let Some(keys) = &keys {
-                let content = seed::disc(lab, machine, keys, provider.channel_module());
+                let content = seed::disc(lab, machine, keys, provider);
                 write_private(&disc, &content)?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
@@ -307,6 +309,10 @@ impl App {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let start = Instant::now();
+        let limit = match provider.is_remote() {
+            true => REMOTE_DELETE_LIMIT,
+            false => DELETE_LIMIT,
+        };
         let prefix = lab.prefix();
         let remove = || -> Result<()> {
             for machine in &lab.machines {
@@ -340,7 +346,10 @@ impl App {
             match result {
                 Ok(()) if turns == 0 => return Ok(()),
                 Ok(()) => thread::sleep(Duration::from_secs(3)),
-                Err(error) if start.elapsed() > DELETE_LIMIT => return Err(error),
+                // Without a way to it, waiting here is of no use: it is tried again later.
+                Err(error) if start.elapsed() > limit || error.code == Code::Unreachable => {
+                    return Err(error);
+                }
                 // The environment can be using something still.
                 Err(_) => {
                     turns = turns.max(1);

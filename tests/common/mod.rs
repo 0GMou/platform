@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
+use platform::connections::Connections;
 use platform::http::{self, Response};
 use platform::labs::environments::Environments;
-use platform::paths::key;
+use platform::paths::{Paths, key};
 use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
 
@@ -120,12 +121,21 @@ pub fn open_with(folder: &Path, environments: Environments) -> Arc<App> {
 }
 
 pub fn open_on(folder: &Path, environments: Environments, desktop: Box<dyn Desktop>) -> Arc<App> {
-    let app = App::open_with(folder, environments, desktop).unwrap();
+    let app = App::open_with(folder, environments, connections(folder), desktop).unwrap();
     app.store
         .lock()
         .execute("DELETE FROM catalogs WHERE address LIKE 'https:%'", [])
         .unwrap();
     app
+}
+
+/// Without a server or an account.
+pub fn connections(folder: &Path) -> Arc<Connections> {
+    let paths = Paths::create(folder).unwrap();
+    Arc::new(Connections::new(
+        &paths,
+        Box::new(platform::system::keys::Own),
+    ))
 }
 
 pub fn start(name: &str) -> (Arc<App>, Catalog, PathBuf) {

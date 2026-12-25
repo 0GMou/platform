@@ -60,7 +60,12 @@ pub fn problems_in(
                 || images::source_for(image, provider.name()).is_none()
         }),
     );
-    add("processor", !machines.iter().map(image).all(runs_here));
+    // The processor of another computer is known when it is asked.
+    let can_run = |image: &Value| match provider.is_remote() {
+        true => image["architecture"] == "x86-64",
+        false => runs_here(image),
+    };
+    add("processor", !machines.iter().map(image).all(can_run));
     let mut objectives = list(&exercise["objectives"]).iter();
     add("checks", !objectives.any(checks::is_supported));
     add("container", is_container && needs_computer(lab, exercise));

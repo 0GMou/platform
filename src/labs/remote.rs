@@ -1,0 +1,164 @@
+//! What only the labs in other computers need: the way to them, and that nothing stays on in them
+//! when nobody uses it.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::guest::Guest;
+use super::lab::{self, Lab};
+use super::provider::{Power, Provider};
+use super::proxmox;
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+
+/// How often the machines hear from the application. They wait for much longer.
+const RENEWAL: Duration = Duration::from_secs(60);
+/// Time until something is deleted again, each time longer if it cannot be.
+const FIRST_RETRY: Duration = Duration::from_secs(15);
+const LAST_RETRY: Duration = Duration::from_secs(10 * 60);
+const PAUSE: Duration = Duration::from_secs(3);
+
+impl App {
+    /// The servers and accounts that the learner can use, without their keys.
+    pub fn connections(&self) -> Result<Value> {
+        let labs = lab::all(&self.paths)?;
+        let view = |name: &str| {
+            json!({
+                "name": name,
+                "settings": self.connections.settings(name),
+                "labs": labs.iter().filter(|lab| lab.environment == name).count(),
+                "prepare": proxmox::script("prepare"),
+                "remove": proxmox::script("remove"),
+            })
+        };
+        Ok(json!([view(proxmox::NAME)]))
+    }
+
+    /// Whether what is needed to use one of them is still in its place.
+    pub fn check_connection(&self, name: &str) -> Result<()> {
+        self.environments.get(name)?.check()
+    }
+
+    /// Tries what the learner has written, and keeps it if it works.
+    pub fn connect(self: &Arc<Self>, name: &str, written: &Value) -> Result<()> {
+        self.refuse_unknown(name)?;
+        let _turn = self.reserve(&place(name))?;
+        let (settings, key) = proxmox::try_settings(written)?;
+        let same = |old: &Value| old["address"] == settings["address"];
+        let old = self.connections.settings(name);
+        // Nobody would delete what is in the other one.
+        if !old.as_ref().is_none_or(same) {
+            self.refuse_labs(name)?;
+        }
+        self.connections.save(name, settings, &key)?;
+        self.events.changed("labs");
+        Ok(())
+    }
+
+    /// Forgets one of them and its key. What the labs have in it has to be deleted before.
+    pub fn disconnect(self: &Arc<Self>, name: &str) -> Result<()> {
+        self.refuse_unknown(name)?;
+        let _turn = self.reserve(&place(name))?;
+        self.refuse_labs(name)?;
+        self.connections.remove(name)?;
+        self.events.changed("labs");
+        Ok(())
+    }
+
+    fn refuse_unknown(&self, name: &str) -> Result<()> {
+        match name {
+            proxmox::NAME => Ok(()),
+            _ => Err(Error::new(Code::NotFound, name)),
+        }
+    }
+
+    fn refuse_labs(&self, name: &str) -> Result<()> {
+        let labs = lab::all(&self.paths)?;
+        match labs.iter().any(|lab| lab.environment == name) {
+            true => Err(Error::new(Code::LabsExist, name)),
+            false => Ok(()),
+        }
+    }
+
+    pub(super) fn is_remote(&self, lab: &Lab) -> bool {
+        self.provider_of(lab).is_ok_and(Provider::is_remote)
+    }
+
+    /// While the application is open, tells the machines of other computers that there is still
+    /// someone, and goes on deleting what could not be deleted.
+    pub fn watch_remote(self: &Arc<Self>) {
+        let app = self.clone();
+        thread::spawn(move || {
+            let mut renewed = Instant::now();
+            let mut retries: BTreeMap<String, (Instant, Duration)> = BTreeMap::new();
+            while !app.closing.load(Ordering::Relaxed) {
+                thread::sleep(PAUSE);
+                let labs = lab::all(&app.paths).unwrap_or_default();
+                let labs: Vec<_> = labs.iter().filter(|lab| app.is_remote(lab)).collect();
+                if renewed.elapsed() > RENEWAL {
+                    for lab in &labs {
+                        app.call_machines(lab, "hello");
+                    }
+                    renewed = Instant::now();
+                }
+                app.retry_deletions(&labs, &mut retries);
+            }
+        });
+    }
+
+    fn retry_deletions(
+        self: &Arc<Self>,
+        labs: &[&Lab],
+        retries: &mut BTreeMap<String, (Instant, Duration)>,
+    ) {
+        let is_left = |lab: &&&Lab| !lab.complete && !self.is_reserved(&lab.place());
+        let left: Vec<_> = labs.iter().filter(is_left).collect();
+        retries.retain(|id, _| labs.iter().any(|lab| lab.id == *id));
+        for lab in left {
+            let first = || (Instant::now(), FIRST_RETRY);
+            let (last, wait) = retries.entry(lab.id.clone()).or_insert_with(first);
+            if last.elapsed() < *wait {
+                continue;
+            }
+            // While it is being deleted it is not here, so the time counts from the end.
+            (*last, *wait) = (Instant::now(), (*wait * 2).min(LAST_RETRY));
+            let _ = self.delete_lab(&lab.id);
+        }
+    }
+
+    /// Says something to each machine of a lab that is on. One that does not answer can be doing
+    /// something else.
+    fn call_machines(&self, lab: &Lab, what: &str) {
+        let Ok(provider) = self.provider_of(lab) else {
+            return;
+        };
+        let found = provider.list(&lab.prefix()).unwrap_or_default().machines;
+        let folder = lab.folder(&self.paths);
+        for machine in &lab.machines {
+            let is_on = found
+                .iter()
+                .any(|found| found.name == machine.name && found.power == Power::On);
+            if is_on {
+                let guest = Guest::new(provider, lab, machine, &folder);
+                let _ = guest.ask(&json!({ "do": what }), &[]);
+            }
+        }
+    }
+
+    /// Leaves on the machines of a lab, as the learner wants, although nobody is with them.
+    pub(super) fn hold(&self, lab: &Lab) {
+        if self.is_remote(lab) {
+            self.call_machines(lab, "hold");
+        }
+    }
+}
+
+/// Name of its reservation.
+fn place(name: &str) -> String {
+    format!("connection/{name}")
+}

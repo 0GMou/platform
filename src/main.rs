@@ -65,6 +65,9 @@ fn main() -> ExitCode {
     if let Some(code) = serve_machines() {
         return code;
     }
+    if let Some(code) = enter_remote() {
+        return code;
+    }
     let options = match read_options(env::args().skip(1)) {
         Ok(Some(options)) => options,
         Ok(None) => return ExitCode::SUCCESS,
@@ -112,6 +115,27 @@ fn serve_machines() -> Option<ExitCode> {
         _ => return None,
     };
     Some(match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+/// Takes the terminal of the learner to a machine of another computer.
+fn enter_remote() -> Option<ExitCode> {
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let [option, root, environment, machine, port] = &arguments[..] else {
+        return None;
+    };
+    if option != platform::labs::ENTER_OPTION {
+        return None;
+    }
+    let text = |argument: &std::ffi::OsString| argument.to_string_lossy().into_owned();
+    let port = text(port).parse().ok()?;
+    let entered = platform::labs::enter(Path::new(root), &text(environment), &text(machine), port);
+    Some(match entered {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -188,6 +212,7 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     paths::write_private(&address_file, address.as_bytes())?;
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
     show(&address);
+    app.watch_remote();
     app.go_on_with_exam()?;
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();

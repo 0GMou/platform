@@ -4,6 +4,8 @@ pub mod activity;
 pub mod app;
 pub mod backup;
 pub mod catalog;
+pub mod client;
+pub mod connections;
 pub mod embedded;
 pub mod engine;
 pub mod error;

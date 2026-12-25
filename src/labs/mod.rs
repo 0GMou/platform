@@ -17,17 +17,59 @@ pub mod kvm;
 pub mod lab;
 mod making;
 pub mod provider;
+pub mod proxmox;
+mod remote;
 mod room;
 mod seed;
 pub mod support;
 
+use std::path::Path;
+use std::sync::Arc;
+
 use crate::activity::Task;
 use crate::app::App;
-use crate::error::Result;
+use crate::connections::Connections;
+use crate::error::{Code, Error, Result};
+use crate::paths::Paths;
 
 /// Ports of the internal channel in which a machine listens. Only its administrator can use them.
 pub const AGENT_PORT: u32 = 1000;
 pub const ACCESS_PORT: u32 = 1022;
+
+/// Option with which the application takes the terminal of the learner to a machine of another
+/// computer. It is what the settings of SSH call.
+pub const ENTER_OPTION: &str = "--enter-remote";
+
+/// Command that does it. `root` is the folder of the application.
+fn enter_command(
+    program: &Path,
+    root: &Path,
+    environment: &str,
+    machine: &str,
+    port: u32,
+) -> String {
+    let path = |path: &Path| {
+        // SSH changes what goes after each "%", and then a shell reads it. The terminal of Git takes
+        // each "\" out.
+        let path = path.display().to_string().replace('%', "%%");
+        match cfg!(windows) {
+            true => format!("\"{}\"", path.replace('\\', "/")),
+            false => format!("'{}'", path.replace('\'', r"'\''")),
+        }
+    };
+    let (program, root) = (path(program), path(root));
+    format!("{program} {ENTER_OPTION} {root} {environment} {machine} {port}")
+}
+
+/// What that command does.
+pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result<()> {
+    let paths = Paths::create(root)?;
+    let connections = Connections::new(&paths, Box::new(crate::system::keys::Own));
+    match environment {
+        proxmox::NAME => proxmox::Proxmox::new(&paths, Arc::new(connections)).enter(machine, port),
+        _ => Err(Error::new(Code::NoEnvironment, environment)),
+    }
+}
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
 pub const STAGES: [&str; 13] = [

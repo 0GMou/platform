@@ -57,6 +57,15 @@ codes! {
     NoContainers "no-containers" 409
     NoContainerInternet "no-container-internet" 409
     NetworkInUse "network-in-use" 409
+    // Other computers.
+    NoConnection "no-connection" 409
+    NoKeyStore "no-key-store" 409
+    NoKey "no-key" 409
+    Unreachable "unreachable" 502
+    UnknownCertificate "unknown-certificate" 409
+    NoProxmox "no-proxmox" 409
+    NoProxmoxAccess "no-proxmox-access" 409
+    NoProxmoxPermission "no-proxmox-permission" 409
     NoEnvironment "no-environment" 409
     NoAccessTool "no-access-tool" 409
     Hypervisor "hypervisor" 502

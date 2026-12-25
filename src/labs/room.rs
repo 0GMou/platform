@@ -77,7 +77,11 @@ impl App {
     fn free_memory(&self, provider: &dyn Provider) -> Result<i64> {
         let free = provider.capacity(&self.paths.labs)?.memory_mib;
         let mut promised = 0;
-        for name in lab::environments(&lab::all(&self.paths)?) {
+        let labs = lab::all(&self.paths)?;
+        for name in lab::environments(&labs) {
+            if !self.environments.share_computer(name, provider.name()) {
+                continue;
+            }
             // One that does not answer has nothing on that is known.
             let provider = self.environments.get(name);
             let own = provider.and_then(|provider| provider.promised_memory());
@@ -88,8 +92,8 @@ impl App {
     }
 
     /// Space that the labs that exist can still take, because it was promised to them.
-    pub(super) fn promised_disk(&self) -> Result<u64> {
-        let labs = lab::all(&self.paths)?;
+    pub(super) fn promised_disk(&self, provider: &dyn Provider) -> Result<u64> {
+        let labs = self.labs_beside(provider.name())?;
         let left = labs.iter().map(|lab| {
             let used = lab.size(&self.paths) / (1024 * 1024);
             minimum(&lab.content["lab"]).disk_mib.saturating_sub(used)
@@ -97,11 +101,21 @@ impl App {
         Ok(left.sum())
     }
 
+    /// Labs that take what they need from the same computer as an environment.
+    pub(super) fn labs_beside(&self, environment: &str) -> Result<Vec<Lab>> {
+        let mut labs = lab::all(&self.paths)?;
+        labs.retain(|lab| {
+            self.environments
+                .share_computer(&lab.environment, environment)
+        });
+        Ok(labs)
+    }
+
     /// What is free, and who can give up the rest. It fails if both together are not enough.
     fn find_memory(&self, provider: &dyn Provider, needed: u64) -> Result<(i64, Vec<Holder<'_>>)> {
         let free = self.free_memory(provider)?;
         let holders = match needed as i64 > free {
-            true => self.holders(&lab::all(&self.paths)?)?,
+            true => self.holders(&self.labs_beside(provider.name())?)?,
             false => Vec::new(),
         };
         let spare: u64 = holders.iter().map(|holder| holder.spare).sum();

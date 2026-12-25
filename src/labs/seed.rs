@@ -4,10 +4,12 @@
 use serde_json::{Value, json};
 
 use super::lab::{Lab, Machine};
+use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso};
 use crate::embedded::BRAND;
 
 pub const AGENT: &str = include_str!("../../guest/agent.py");
+const LINE: &str = include_str!("../../guest/line.py");
 
 fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
@@ -42,12 +44,12 @@ pub struct Keys {
     pub machine: String,
 }
 
-/// The disc for `cloud-init`. `module` is what the system needs for the internal channel.
-pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys, module: Option<&str>) -> Vec<u8> {
+/// The disc for `cloud-init`.
+pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Vec<u8> {
     let declared = declared(lab, machine);
     let user_data = format!(
         "#cloud-config\n{}",
-        user_data(declared, machine, keys, module)
+        user_data(declared, machine, keys, provider)
     );
     let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
     iso::build(
@@ -55,7 +57,10 @@ pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys, module: Option<&str>) -> 
         &[
             ("user-data", user_data.as_bytes()),
             ("meta-data", meta_data.to_string().as_bytes()),
-            ("network-config", networks(machine).to_string().as_bytes()),
+            (
+                "network-config",
+                networks(machine, provider).to_string().as_bytes(),
+            ),
         ],
     )
 }
@@ -67,8 +72,20 @@ pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     found.unwrap_or(&Value::Null)
 }
 
-fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&str>) -> Value {
+fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Value {
+    let (channel, lease) = (provider.channel(), provider.lease());
     let (name, folder) = (name(), folder());
+    let lease = lease.map(|lease| format!(" {}", lease.as_secs()));
+    let lease = lease.unwrap_or_default();
+    // Where the programs listen when it is another one that carries what they say.
+    let sockets = format!("/run/{name}");
+    let (agent, access) = match channel {
+        Channel::Direct(_) => (AGENT_PORT.to_string(), format!("vsock::{ACCESS_PORT}")),
+        Channel::Line => (
+            format!("{sockets}/{AGENT_PORT}"),
+            format!("{sockets}/{ACCESS_PORT}"),
+        ),
+    };
     let has_access = declared["learner-access"] != false;
     let mut user = json!({
         "name": machine.learner,
@@ -90,7 +107,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
             "0644",
             format!(
                 "[Service]\n\
-                 ExecStart=/usr/bin/python3 {folder}/agent.py {AGENT_PORT}\n\
+                 ExecStart=/usr/bin/python3 {folder}/agent.py {agent}{lease}\n\
                  Restart=always\n\
                  RestartSec=1\n\
                  [Install]\n\
@@ -102,12 +119,36 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
         files.push(file(format!("{folder}/secret"), "0600", secret.clone()));
     }
     let mut commands = Vec::new();
-    if let Some(module) = module {
+    let mut units = vec![agent_unit()];
+    if channel == Channel::Line {
+        let unit = format!("{name}-line.service");
+        files.push(file(format!("{folder}/line.py"), "0644", LINE.into()));
+        files.push(file(
+            format!("/etc/systemd/system/{unit}"),
+            "0644",
+            format!(
+                "[Service]\n\
+                 ExecStart=/usr/bin/python3 {folder}/line.py {sockets}\n\
+                 Restart=always\n\
+                 RestartSec=1\n\
+                 [Install]\n\
+                 WantedBy=multi-user.target\n"
+            ),
+        ));
+        // There is only one line, and the one of QEMU would want it if the image had it.
+        commands.push(vec![
+            "systemctl",
+            "mask",
+            "--now",
+            "qemu-guest-agent.service",
+        ]);
+        units.push(unit);
+    }
+    if let Channel::Direct(Some(module)) = channel {
         let path = format!("/etc/modules-load.d/{name}.conf");
         files.push(file(path, "0644", format!("{module}\n")));
         commands.push(vec!["modprobe", module]);
     }
-    let mut units = vec![agent_unit()];
     if has_access {
         // Apart from the service of the machine, which can be part of an exercise.
         let learner = &machine.learner;
@@ -138,7 +179,8 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
                 "0644",
                 format!(
                     "[Socket]\n\
-                     ListenStream=vsock::{ACCESS_PORT}\n\
+                     ListenStream={access}\n\
+                     SocketMode=0600\n\
                      Accept=yes\n\
                      [Install]\n\
                      WantedBy=sockets.target\n"
@@ -175,7 +217,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&s
     })
 }
 
-fn networks(machine: &Machine) -> Value {
+fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
     let card = |hardware: &str, addresses: &[&str]| {
         let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
         let hardware = pairs.collect::<Vec<_>>().join(":").to_lowercase();
@@ -194,7 +236,20 @@ fn networks(machine: &Machine) -> Value {
         (format!("card{index}"), settings)
     });
     let internet = machine.internet.iter();
-    let internet = internet.map(|hardware| ("internet".to_string(), card(hardware, &[])));
+    let internet = internet.map(|hardware| {
+        let settings = match provider.outside(hardware) {
+            None => card(hardware, &[]),
+            Some(outside) => {
+                let written = |address: [u8; 4]| std::net::Ipv4Addr::from(address).to_string();
+                let address = format!("{}/{}", written(outside.address), outside.size);
+                let mut settings = card(hardware, &[&address]);
+                settings["gateway4"] = json!(written(outside.router));
+                settings["nameservers"] = json!({ "addresses": outside.names.map(written) });
+                settings
+            }
+        };
+        ("internet".to_string(), settings)
+    });
     let cards: serde_json::Map<_, _> = private.chain(internet).collect();
     match cards.is_empty() {
         true => json!({ "config": "disabled" }),

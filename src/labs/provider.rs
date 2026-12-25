@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::disk::Format;
 use crate::error::{Code, Error, Result};
 
 pub trait Stream: Read + Write + Send {}
@@ -21,9 +22,38 @@ pub enum Kind {
     Container,
 }
 
+/// The way in to a machine that does not use the networks of its lab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    /// The one that the computer has with its machines. It can need a part of the system that has to be
+    /// asked for.
+    Direct(Option<&'static str>),
+    /// The one that a server has with the agent of QEMU.
+    Line,
+}
+
+/// How a machine goes to the internet when nobody gives it an address.
+pub struct Outside {
+    pub address: [u8; 4],
+    /// Bits of its network.
+    pub size: u8,
+    pub router: [u8; 4],
+    pub names: [[u8; 4]; 2],
+}
+
 pub trait Provider: Send + Sync {
     /// Its name in the standard.
     fn name(&self) -> &'static str;
+
+    /// Whether its machines are in another computer. They take nothing from this one, and they stay
+    /// there whatever happens here.
+    fn is_remote(&self) -> bool {
+        false
+    }
+    /// Whether the learner uses it. Those of this computer do not need to be asked for.
+    fn is_set_up(&self) -> bool {
+        true
+    }
 
     fn kind(&self) -> Kind {
         Kind::Computer
@@ -39,9 +69,22 @@ pub trait Provider: Send + Sync {
         Ok(0)
     }
 
-    /// Turns a disk into a base that is only read, and returns its size. The target has no extension:
-    /// each environment has its own.
-    fn import(&self, disk: &Path, target: &Path) -> Result<PathBuf>;
+    /// Turns a disk into a base that is only read. The target has no extension: each environment has
+    /// its own. `say` receives how much is done, and of how much, and stops it if it fails.
+    fn import(
+        &self,
+        disk: &Path,
+        target: &Path,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf>;
+    /// The kind of disk that it can import.
+    fn format(&self) -> Format {
+        Format::Vhd
+    }
+    /// Whether a base is still where it was left.
+    fn has(&self, _base: &Path) -> Result<bool> {
+        Ok(true)
+    }
     /// The same with an image that the environment itself downloads and verifies. `say` receives
     /// what it is doing, and stops it if it fails.
     fn pull(
@@ -106,8 +149,17 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// Part of the system of the machines that the internal channel needs, if it has to be asked for.
-    fn channel_module(&self) -> Option<&'static str> {
+    fn channel(&self) -> Channel {
+        Channel::Direct(None)
+    }
+    /// Time that a machine stays on when it does not hear from the application. The one of the learner
+    /// could have lost its power or its connection, and nobody else would turn it off.
+    fn lease(&self) -> Option<Duration> {
+        None
+    }
+    /// Without it, the card that goes to the internet asks for its address. It is received by its
+    /// hardware address.
+    fn outside(&self, _hardware: &str) -> Option<Outside> {
         None
     }
     /// Whether the clock of a machine that goes on where it was is put right by itself.

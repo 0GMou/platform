@@ -9,6 +9,7 @@ repository = "https://github.com/0GMou/platform"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 flate2 = "1.1"
 getrandom = "0.4"
 httparse = "1.10"
@@ -34,6 +35,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",

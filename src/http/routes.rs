@@ -172,6 +172,11 @@ impl Server {
             }
             ("GET", ["exam"]) => app.open_exam_summary()?,
 
+            ("GET", ["connections"]) => app.connections()?,
+            ("GET", ["connections", name]) => done(app.check_connection(name)?),
+            ("PUT", ["connections", name]) => done(app.connect(name, &body()?)?),
+            ("DELETE", ["connections", name]) => done(app.disconnect(name)?),
+
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
             ("POST", ["labs", id, "power"]) => {

@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 use standard::certification::{list, strings};
 
+use super::disk::Format;
 use super::provider::Provider;
-use super::{Work, disk};
+use super::{Work, disk, proxmox};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, remove_folder, unique};
@@ -28,24 +29,35 @@ const DETAILS: &str = "json";
 /// Where an image can be got for an environment.
 pub fn source_for<'a>(image: &'a Value, provider: &str) -> Option<&'a Value> {
     let mut sources = list(&image["sources"]).iter();
+    // The disks are converted here, and only from the formats that can be read.
+    let is_known = |format: &Value| match provider {
+        proxmox::NAME => format == "raw" || format == "qcow2",
+        _ => format != "iso",
+    };
     sources.find(|source| match source["kind"].as_str() {
         Some("disk") => {
-            source["format"] != "iso" && strings(&source["providers"]).any(|name| name == provider)
+            is_known(&source["format"])
+                && strings(&source["providers"]).any(|name| name == provider)
         }
         Some("container") => provider == "container",
         _ => false,
     })
 }
 
-/// What tells an image from the others: its checksum, or the reference that has it.
-fn name(source: &Value) -> String {
+/// What tells an image from the others: its checksum, or the reference that has it. One that is in
+/// another computer is not the same as the one that is in this one.
+pub fn id(source: &Value, provider: &str) -> String {
     let own = source["checksum"].as_str().or(source["reference"].as_str());
-    key(&[own.unwrap_or_default()])
+    let own = own.unwrap_or_default();
+    match provider {
+        proxmox::NAME => key(&[own, provider]),
+        _ => key(&[own]),
+    }
 }
 
 /// The base of an image, when it is ready.
-pub fn ready(paths: &Paths, source: &Value) -> Option<PathBuf> {
-    let name = name(source);
+pub fn ready(paths: &Paths, source: &Value, provider: &str) -> Option<PathBuf> {
+    let name = id(source, provider);
     let mut disks = disks(paths).ok()?;
     disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *name))
 }
@@ -58,8 +70,8 @@ fn disks(paths: &Paths) -> Result<impl Iterator<Item = PathBuf>> {
 }
 
 /// Space in MiB that getting an image needs for a while.
-pub fn needed_disk(paths: &Paths, source: &Value) -> u64 {
-    match ready(paths, source) {
+pub fn needed_disk(paths: &Paths, source: &Value, provider: &str) -> u64 {
+    match ready(paths, source, provider) {
         Some(_) => 0,
         None => source["size-mib"].as_u64().unwrap_or(0) * GROWTH,
     }
@@ -72,8 +84,12 @@ pub fn ensure(
     source: &Value,
     work: &Work,
 ) -> Result<PathBuf> {
-    if let Some(ready) = ready(paths, source) {
-        return Ok(ready);
+    if let Some(ready) = ready(paths, source, provider.name()) {
+        if provider.has(&ready)? {
+            return Ok(ready);
+        }
+        // Someone has deleted it from there, or it is another server.
+        fs::remove_file(ready)?;
     }
     let staging = paths.staging.join(unique());
     fs::create_dir_all(&staging)?;
@@ -108,17 +124,16 @@ fn bring(
         patiently(|| fs::rename(&imported, &ready))?;
         Ok(ready)
     };
+    let own = id(source, provider.name());
     if source["kind"] == "container" {
         let reference = text("reference");
         work.log(reference);
-        return keep(
-            provider.pull(reference, &staging.join(name(source)), &mut |line| {
-                if !line.is_empty() {
-                    work.log(line);
-                }
-                work.check()
-            })?,
-        );
+        return keep(provider.pull(reference, &staging.join(own), &mut |line| {
+            if !line.is_empty() {
+                work.log(line);
+            }
+            work.check()
+        })?);
     }
     work.log(text("url"));
     download(source, &packed, work)?;
@@ -128,14 +143,22 @@ fn bring(
     let packaging = source["packaging"].as_str().unwrap_or("none");
     let check = || work.check();
     let format = text("format");
-    let disk = staging
-        .join("disk")
-        .with_extension(if format == "vhdx" { "vhdx" } else { "vhd" });
+    let wanted = provider.format();
+    let disk = staging.join("disk").with_extension(match (format, wanted) {
+        ("vhdx", _) => "vhdx",
+        (_, Format::Vhd) => "vhd",
+        (_, Format::Qcow2) => "qcow2",
+    });
     match format {
         "raw" => disk::unpack(&packed, packaging, |read| {
-            disk::from_raw(read, &disk, check)
+            disk::from_raw(read, &disk, wanted, check)
         })?,
         "vhd" | "vhdx" => copy_unpacked(&packed, packaging, &disk, work)?,
+        "qcow2" if wanted == Format::Qcow2 => {
+            copy_unpacked(&packed, packaging, &disk, work)?;
+            // It could depend on another file of the server.
+            disk::check_qcow2(&disk)?;
+        }
         "qcow2" => {
             let unpacked = staging.join("disk.qcow2");
             copy_unpacked(&packed, packaging, &unpacked, work)?;
@@ -147,7 +170,11 @@ fn bring(
     fs::remove_file(packed)?;
 
     work.stage("import");
-    keep(provider.import(&disk, &staging.join(name(source)))?)
+    let mut say = |done, total| {
+        work.progress(done, total);
+        work.check()
+    };
+    keep(provider.import(&disk, &staging.join(own), &mut say)?)
 }
 
 fn copy_unpacked(packed: &Path, packaging: &str, target: &Path, work: &Work) -> Result<()> {
@@ -285,11 +312,6 @@ pub fn remove(paths: &Paths, id: &str) -> Result<()> {
     }
 }
 
-/// Name of the image that a source leaves.
-pub fn id(source: &Value) -> String {
-    name(source)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,8 +330,7 @@ mod tests {
             })
         });
         let folder = std::env::temp_dir().join(unique());
-        let app =
-            App::open_with(&folder, Default::default(), Box::new(crate::system::Own)).unwrap();
+        let app = App::open(&folder).unwrap();
         let bring = |checksum: String, size: u64| {
             let source = json!({ "url": url, "checksum": checksum, "size-mib": size });
             let place = "test";

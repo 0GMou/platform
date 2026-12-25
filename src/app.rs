@@ -13,6 +13,7 @@ use standard::certification::strings;
 use crate::activity::{self, Events, Task};
 use crate::catalog::index::{Compatibility, card_texts, compatibility, is_newer};
 use crate::catalog::{self, index::Entry, source};
+use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
@@ -46,6 +47,8 @@ pub struct App {
     /// What is being changed now: a certification, a lab, or everything.
     busy: Mutex<BTreeMap<String, Operation>>,
     pub(crate) environments: Environments,
+    /// How to reach those that are in other computers.
+    pub(crate) connections: Arc<Connections>,
     /// Only one lab at a time decides how much memory it takes.
     pub(crate) room: Mutex<()>,
     /// Only one image is prepared at a time.
@@ -87,14 +90,17 @@ impl Drop for Reservation {
 impl App {
     /// Opens the data and repairs what a previous run could have left halfway.
     pub fn open(root: &Path) -> Result<Arc<Self>> {
-        let environments = Environments::of_this_computer(&Paths::create(root)?);
-        App::open_with(root, environments, Box::new(system::Own))
+        let paths = Paths::create(root)?;
+        let connections = Arc::new(Connections::new(&paths, Box::new(system::keys::Own)));
+        let environments = Environments::of_the_learner(&paths, &connections);
+        App::open_with(root, environments, connections, Box::new(system::Own))
     }
 
     /// The same with the machines in other environments, and another way to use the computer.
     pub fn open_with(
         root: &Path,
         environments: Environments,
+        connections: Arc<Connections>,
         desktop: Box<dyn Desktop>,
     ) -> Result<Arc<Self>> {
         let paths = Paths::create(root)?;
@@ -106,6 +112,7 @@ impl App {
             library: Library::default(),
             busy: Mutex::default(),
             environments,
+            connections,
             room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),

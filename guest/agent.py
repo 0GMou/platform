@@ -1,9 +1,12 @@
 # Answers the application from inside the machine, without using its network. It gives facts and runs
 # what it is told to: the application is the one that decides whether a result is right.
 import errno, grp, hmac, json, os, platform, pwd, re, shutil, signal, socket, stat, struct, subprocess, sys
-import tempfile, threading
+import tempfile, threading, time
 
-PORT = int(sys.argv[1])
+# The port in which it listens, or the file if it is another program that brings what is said.
+PLACE = sys.argv[1]
+# Seconds that a machine of another computer stays on without hearing from the application.
+LEASE = int(sys.argv[2]) if len(sys.argv) > 2 else None
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_LIMIT = 1024 * 1024
 FILE_LIMIT = 8 * 1024 * 1024
@@ -163,6 +166,49 @@ def do_hello(_, __):
         return {"boot": file.read().strip(), "records": True}
 
 
+class Lease:
+    """Turns the machine off when nobody uses it: the computer of the learner could have been turned off
+    without time to do it."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.busy = 0
+        self.is_held = False
+        self.lock = threading.Lock()
+        self.renew()
+        if seconds:
+            threading.Thread(target=self.watch, daemon=True).start()
+
+    def renew(self):
+        # This clock does not count the time in which the machine is stopped or saved.
+        self.end = time.monotonic() + (self.seconds or 0)
+
+    def __enter__(self):
+        with self.lock:
+            self.busy += 1
+            self.is_held = False
+
+    def __exit__(self, *_):
+        with self.lock:
+            self.busy -= 1
+            self.renew()
+
+    def watch(self):
+        while True:
+            time.sleep(min(10, self.seconds))
+            with self.lock:
+                is_over = not (self.busy or self.is_held) and time.monotonic() > self.end
+            if is_over:
+                subprocess.run(["systemctl", "poweroff"])
+                self.renew()
+
+
+def do_hold(_, __):
+    # The learner wants it on whatever happens. It lasts until the application uses it again.
+    LEASE.is_held = True
+    return {}
+
+
 class Record:
     """The programs that people start in their sessions, also with sudo, as the kernel tells them.
 
@@ -315,6 +361,7 @@ def do_procedure(request, _):
 
 
 RECORD = Record()
+LEASE = Lease(LEASE)
 ACTIONS = {name[3:]: action for name, action in list(globals().items()) if name.startswith("do_")}
 
 
@@ -336,20 +383,37 @@ def attend(connection):
         if not hmac.compare_digest(SECRET, str(request.get("secret") or "") if SECRET else ""):
             return
         try:
-            answer = ACTIONS[request["do"]](request, stream.read(request.get("size", 0)))
+            content = stream.read(request.get("size", 0))
+            with LEASE:
+                answer = ACTIONS[request["do"]](request, content)
         except Exception as error:
             answer = {"error": f"{type(error).__name__}: {error}"}
         stream.write(json.dumps(answer).encode() + b"\n")
 
 
-listener = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-listener.bind((socket.VMADDR_CID_ANY, PORT))
-listener.listen(16)
+def listen():
+    if PLACE.isdigit():
+        listener = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((socket.VMADDR_CID_ANY, int(PLACE)))
+    else:
+        os.makedirs(os.path.dirname(PLACE), exist_ok=True)
+        if os.path.exists(PLACE):
+            os.remove(PLACE)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        # Only the administrator of the machine can use it.
+        os.umask(0o177)
+        listener.bind(PLACE)
+        os.umask(0o022)
+    listener.listen(16)
+    return listener
+
+
+listener = listen()
 while True:
-    connection, (peer, _) = listener.accept()
+    connection, peer = listener.accept()
     # Only the computer that runs the machine can give orders, never someone inside it.
-    if peer != socket.VMADDR_CID_HOST:
+    if peer and peer[0] != socket.VMADDR_CID_HOST:
         connection.close()
         continue
     threading.Thread(target=attend, args=(connection,), daemon=True).start()
