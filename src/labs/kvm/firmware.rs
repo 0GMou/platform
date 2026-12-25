@@ -10,7 +10,7 @@ use standard::certification::{list, strings};
 
 const DESCRIPTIONS: &str = "/usr/share/qemu/firmware";
 /// What the machines do not have, or do not need.
-const UNWANTED: [&str; 4] = ["requires-smm", "enrolled-keys", "amd-sev", "intel-tdx"];
+const UNWANTED: [&str; 2] = ["requires-smm", "enrolled-keys"];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct File {
@@ -48,8 +48,7 @@ fn read(description: &Value) -> Option<Firmware> {
         target["architecture"] == "x86_64"
             && strings(&target["machines"]).any(|machine| machine.starts_with("pc-q35"))
     });
-    let is_unwanted = strings(&description["features"])
-        .any(|own| UNWANTED.iter().any(|one| own.starts_with(one)));
+    let is_unwanted = strings(&description["features"]).any(|own| UNWANTED.contains(&own));
     let is_uefi = strings(&description["interface-types"]).any(|kind| kind == "uefi");
     let is_split = mapping["mode"].is_null() || mapping["mode"] == "split";
     if !has_target || is_unwanted || !is_uefi || mapping["device"] != "flash" || !is_split {
@@ -81,7 +80,7 @@ mod tests {
             "interface-types": ["uefi"],
             "mapping": { "device": "flash", "executable": part("code"), "nvram-template": part("vars") },
             "targets": [{ "architecture": "x86_64", "machines": ["pc-i440fx-*", "pc-q35-*"] }],
-            "features": ["acpi-s3", "verbose-dynamic"],
+            "features": ["acpi-s3", "amd-sev", "verbose-dynamic"],
         });
         let found = read(&plain).unwrap();
         assert_eq!(found.code.path, Path::new("/code.fd"));
@@ -92,7 +91,7 @@ mod tests {
             ("/mapping/nvram-template", Value::Null),
             ("/targets/0/architecture", json!("aarch64")),
             ("/features", json!(["secure-boot", "requires-smm"])),
-            ("/features", json!(["amd-sev-es"])),
+            ("/features", json!(["enrolled-keys"])),
         ] {
             let mut other = plain.clone();
             *other.pointer_mut(pointer).unwrap() = value;

@@ -1,7 +1,7 @@
 //! The cut of internet of an exam, in this computer. It needs an administrator and leaves the
 //! computer without internet for a moment, so it only runs when it is asked for:
 //! `cargo test --test cut -- --ignored`.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
 mod common;
 
@@ -14,14 +14,31 @@ use std::time::{Duration, Instant};
 
 use common::{Catalog, workspace};
 use platform::system::Cut;
+#[cfg(windows)]
 use platform::system::cut::{OPTION, with};
+#[cfg(target_os = "linux")]
+use platform::system::nft::{OPTION, with};
 use serde_json::{Value, json};
 
 static TURN: Mutex<()> = Mutex::new(());
 const WAIT: Duration = Duration::from_secs(3);
 
-/// Cuts it as the application does, but without the question of Windows.
-fn cut() -> (Box<dyn Cut>, Child) {
+/// Cuts it as the application does, but without the question of the system. It also returns how to
+/// end the process that does it.
+#[cfg(target_os = "linux")]
+fn cut() -> (Box<dyn Cut>, impl FnOnce()) {
+    let mut command = Command::new("sudo");
+    command.args(["--non-interactive", "nft", OPTION]);
+    let kill = || {
+        let mut kill = Command::new("sudo");
+        let killed = kill.args(["pkill", "-9", "-x", "nft"]).status();
+        assert!(killed.unwrap().success());
+    };
+    (with(command).unwrap(), kill)
+}
+
+#[cfg(windows)]
+fn cut() -> (Box<dyn Cut>, impl FnOnce()) {
     let mut helper = None;
     let cut = with(|port, secret| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_platform"));
@@ -29,7 +46,8 @@ fn cut() -> (Box<dyn Cut>, Child) {
         helper = Some(command.spawn()?);
         Ok(())
     });
-    (cut.unwrap(), helper.unwrap())
+    let mut helper: Child = helper.unwrap();
+    (cut.unwrap(), move || helper.kill().unwrap())
 }
 
 fn reaches(address: &SocketAddr) -> bool {
@@ -65,23 +83,22 @@ fn internet_comes_back_however_the_cut_ends() {
     let mut open = TcpStream::connect(outside).unwrap();
     open.set_read_timeout(Some(WAIT)).unwrap();
 
-    let (first, mut helper) = cut();
+    let (first, kill) = cut();
     assert!(first.is_on());
     assert!(!reaches(&outside));
     assert!(reaches(&inside.1));
     let _ = open.write_all(b"HEAD / HTTP/1.0\r\n\r\n");
     assert!(!open.read(&mut [0]).is_ok_and(|read| read > 0));
 
-    // As when Windows ends it, or the learner does.
-    helper.kill().unwrap();
+    // As when the system ends it, or the learner does.
+    kill();
     wait_until(|| !first.is_on());
     assert!(reaches(&outside));
 
-    let (second, mut helper) = cut();
+    let (second, _) = cut();
     assert!(!reaches(&outside));
     drop(second);
-    assert!(helper.wait().unwrap().success());
-    assert!(reaches(&outside));
+    wait_until(|| reaches(&outside));
 }
 
 /// The whole application, as the learner runs it, with the requests of its page.
@@ -111,7 +128,7 @@ impl Running {
     }
 }
 
-/// The helper starts as Windows starts it. An administrator without the question gets no window.
+/// The helper starts as the system starts it. An administrator who is not asked gets no window.
 #[test]
 #[ignore = "it leaves the computer without internet"]
 fn internet_comes_back_if_the_application_is_killed_in_an_exam() {

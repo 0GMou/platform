@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 pub mod cut;
+#[cfg(target_os = "linux")]
+pub mod nft;
 #[cfg(windows)]
 mod timer;
 
@@ -57,10 +59,22 @@ impl Desktop for Own {
 
     fn show_timer(&self, _: Clock) {}
 
+    #[cfg(target_os = "linux")]
+    fn can_cut(&self) -> bool {
+        nft::is_possible()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn cut_internet(&self) -> Result<Box<dyn Cut>> {
+        nft::ask()
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn can_cut(&self) -> bool {
         false
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn cut_internet(&self) -> Result<Box<dyn Cut>> {
         Err(crate::error::Code::NoCut.into())
     }
