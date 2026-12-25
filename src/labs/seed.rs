@@ -14,6 +14,7 @@ const PIPE: &str = include_str!("../../guest/pipe.py");
 const WAY: &str = include_str!("../../guest/way.sh");
 /// It is sent when it is needed, so that the machines of any version can run it.
 pub const LINKS: &str = include_str!("../../guest/links.py");
+pub const CONSOLE: &str = include_str!("../../guest/console.sh");
 
 /// Address of the card by which a machine is reached, when it does not go to the internet.
 pub const ENTRANCE: &str = "02FFFFFFFFFF";
@@ -52,6 +53,11 @@ pub fn hold_access() -> String {
         "systemctl stop {socket}; systemctl stop '{name}-access@*.service'; \
          (sleep 60; systemctl --quiet is-enabled {socket} && systemctl start {socket}) > /dev/null 2>&1 &"
     )
+}
+
+/// Command that undoes it.
+pub fn open_access() -> String {
+    format!("systemctl enable --now {}-access.socket", name())
 }
 
 pub fn give_access() -> String {
@@ -347,11 +353,15 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
         };
         ("internet".to_string(), settings)
     });
-    let cards: serde_json::Map<_, _> = private.chain(internet).collect();
-    match cards.is_empty() {
-        true => json!({ "config": "disabled" }),
-        false => json!({ "version": 2, "ethernets": cards }),
+    let mut cards: serde_json::Map<_, _> = private.chain(internet).collect();
+    if cards.is_empty() {
+        // Without settings, some systems wait two minutes for a network that does not exist. This card
+        // does not exist either, but nobody waits for it.
+        let mut nobody = card("020000000000", &[]);
+        nobody["dhcp4"] = json!(false);
+        cards.insert("none".into(), nobody);
     }
+    json!({ "version": 2, "ethernets": cards })
 }
 
 /// Settings with which the terminal of the learner enters each machine.

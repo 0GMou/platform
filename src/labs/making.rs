@@ -308,6 +308,9 @@ impl App {
             if machine.internet.is_some() {
                 guest.wait_internet()?;
             }
+            if lab.may_use_console(&machine.id) {
+                guest.show_start()?;
+            }
             let expires = guest.expiry()?;
             if is_computer {
                 provider.eject(&machine.name)?;

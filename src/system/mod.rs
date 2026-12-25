@@ -7,6 +7,7 @@ pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod nft;
 pub mod package;
+pub mod terminal;
 #[cfg(windows)]
 mod timer;
 

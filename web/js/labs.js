@@ -26,6 +26,7 @@ export const OPERATIONS = [
   "lab-save",
   "lab-stop",
   "lab-restart",
+  "machine-restart",
   "lab-delete",
   "lab-forget",
   "point-add",
@@ -178,16 +179,24 @@ export function inAccount(lab, size) {
   );
 }
 
+// Turns off and on one of which there is only its console.
+function pressPower(lab, { id }) {
+  const press = () => attempt(() => post(`labs/${lab.id}/machines/${id}/restart`));
+  return tool("close", t("labs.console.power", { name: id }), press, { disabled: lab.busy });
+}
+
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
   if (lab.space) return inAccount(lab);
   // One that is still being made in the account.
   if (!lab.machines.length) return null;
   const canEnter = lab.machines.some(({ access }) => access);
+  const hasConsole = lab.machines.some((machine) => machine.console);
   const enter = (machine) => {
     const { id, access, power, screen } = machine;
     const disabled = !isOn(machine);
     const terminal = access && tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled });
+    if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
     if (screen) return [tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal];
     if (access) return terminal;
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
@@ -195,6 +204,7 @@ export function toUse(lab, ...more) {
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
     canEnter && h("p", { class: "note thin small soft" }, t(lab.machines.some(({ screen }) => screen) ? "labs.enter.help" : "labs.copy.help")),
+    hasConsole && h("p", { class: "note thin small soft" }, t("labs.console.help")),
     machines(lab, enter),
     passwords(lab),
     controls(lab, ...more),
@@ -238,7 +248,8 @@ export function whole(machine, lab) {
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
-    machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
+    machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t("labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }
 
@@ -272,8 +283,8 @@ async function copy(text, event) {
   }
 }
 
-function command({ access }) {
-  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)));
+function command({ access }, ...more) {
+  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)), more);
 }
 
 export function points(lab, size) {

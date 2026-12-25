@@ -86,7 +86,7 @@ fn main() -> ExitCode {
     if let Some(code) = serve_machines() {
         return code;
     }
-    if let Some(code) = enter_remote() {
+    if let Some(code) = enter_remote().or_else(enter_console) {
         return code;
     }
     let options = match read_options(env::args().skip(1)) {
@@ -166,6 +166,27 @@ fn enter_remote() -> Option<ExitCode> {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+/// Gives the terminal of the learner to the console of a machine.
+fn enter_console() -> Option<ExitCode> {
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let [option, root, environment, machine] = &arguments[..] else {
+        return None;
+    };
+    if option != platform::labs::console::OPTION {
+        return None;
+    }
+    let text = |argument: &std::ffi::OsString| argument.to_string_lossy().into_owned();
+    let entered =
+        platform::labs::console::enter(Path::new(root), &text(environment), &text(machine));
+    Some(match entered {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{}", platform::labs::console::said(&error));
             ExitCode::FAILURE
         }
     })

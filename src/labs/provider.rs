@@ -180,10 +180,6 @@ pub trait Provider: Send + Sync {
     fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
         Err(Error::new(Code::NotSupported, machine.name))
     }
-    /// What a machine that is on writes in its serial port. It ends when it is turned off.
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
-        Err(Error::new(Code::NotSupported, machine))
-    }
     /// Whether its machines can have Windows.
     fn runs_windows(&self) -> bool {
         false
@@ -254,6 +250,15 @@ pub trait Provider: Send + Sync {
     /// Command with which the learner enters, if it is not by that port.
     fn access(&self, _machine: &str) -> Option<String> {
         None
+    }
+    /// Whether its machines have a serial port, where what happens before their system starts is seen.
+    fn has_console(&self) -> bool {
+        false
+    }
+    /// Opens the serial port of a machine that is on, by its name. Only one can have it open at once,
+    /// and reading fails with `TimedOut` or `WouldBlock` when nothing arrives in the time of `wait`.
+    fn console(&self, machine: &str, _wait: Duration) -> Result<Box<dyn Stream>> {
+        Err(Error::new(Code::NotSupported, machine))
     }
 
     fn channel(&self) -> Channel {

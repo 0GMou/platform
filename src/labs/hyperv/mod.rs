@@ -1,10 +1,10 @@
 //! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, and the
 //! conversations with the machines go through its internal channel.
 
+mod pipe;
 mod socket;
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -238,13 +238,6 @@ impl Provider for HyperV {
             .map_err(|error| Error::new(Code::Hypervisor, error))
     }
 
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
-        let port = File::open(format!(r"\\.\pipe\{machine}"));
-        Ok(Box::new(port.map_err(|error| {
-            Error::new(Code::Hypervisor, format!("{machine}: {error}"))
-        })?))
-    }
-
     fn list(&self, prefix: &str) -> Result<Inventory> {
         // Listing fails when something is deleted at the same time. It does not mean that there is
         // nothing.
@@ -325,6 +318,17 @@ impl Provider for HyperV {
             })
             .map_err(|error| Error::new(Code::NoAnswer, error))?;
         Ok(Box::new(stream))
+    }
+
+    fn has_console(&self) -> bool {
+        true
+    }
+
+    fn console(&self, machine: &str, wait: Duration) -> Result<Box<dyn Stream>> {
+        let pipe = pipe::Pipe::open(machine, wait);
+        Ok(Box::new(
+            pipe.map_err(|error| Error::new(Code::NoAnswer, error))?,
+        ))
     }
 
     fn channel(&self) -> Channel {

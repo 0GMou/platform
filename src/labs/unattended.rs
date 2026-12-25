@@ -133,7 +133,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
     let name = machine.name;
     let start = Instant::now();
     let port = loop {
-        match provider.listen(name) {
+        match provider.console(name, LIMIT) {
             Ok(port) => break port,
             Err(error) if start.elapsed() > PATIENCE_TO_LISTEN => return Err(error),
             Err(_) => thread::sleep(Duration::from_millis(200)),
@@ -159,7 +159,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
             // It is being turned off, or it starts again, and then the port is another one.
             Err(RecvTimeoutError::Disconnected) => {
                 thread::sleep(PAUSE / 4);
-                if let Ok(port) = provider.listen(name) {
+                if let Ok(port) = provider.console(name, LIMIT) {
                     lines = read_lines(port);
                 }
             }
@@ -253,7 +253,7 @@ fn packages(line: &str) -> Option<(u64, u64)> {
 }
 
 /// The lines that a machine writes, without anything that is not text.
-fn read_lines(port: Box<dyn Read + Send>) -> Receiver<String> {
+fn read_lines(port: impl Read + Send + 'static) -> Receiver<String> {
     let (sender, lines) = sync_channel(1024);
     thread::spawn(move || {
         let mut port = BufReader::new(port);

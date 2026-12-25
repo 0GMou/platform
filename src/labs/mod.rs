@@ -5,6 +5,7 @@ mod actions;
 pub mod aws;
 mod cloud;
 mod computer;
+pub mod console;
 pub mod container;
 pub mod disk;
 pub mod environments;

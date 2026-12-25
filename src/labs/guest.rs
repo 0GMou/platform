@@ -276,6 +276,18 @@ impl<'a> Guest<'a> {
         self.change_access("closed", super::seed::close_access)
     }
 
+    /// Lets the learner enter again.
+    pub fn open_access(&self) -> Result<()> {
+        self.change_access("open", super::seed::open_access)
+    }
+
+    /// Leaves its start in sight in its serial port.
+    pub fn show_start(&self) -> Result<()> {
+        let request = json!({ "do": "script", "timeout": 120 });
+        let facts = self.ask(&request, super::seed::CONSOLE.as_bytes())?;
+        self.expect_success("console", &facts)
+    }
+
     /// Does not let the learner enter until it is ready.
     pub fn hold_access(&self) -> Result<()> {
         self.change_access("held", super::seed::hold_access)

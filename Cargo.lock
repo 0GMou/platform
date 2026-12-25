@@ -724,6 +724,7 @@ dependencies = [
  "regex",
  "rusqlite",
  "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2",
@@ -1128,7 +1129,7 @@ dependencies = [
 [[package]]
 name = "standard"
 version = "0.3.0"
-source = "git+https://github.com/0GMou/standard?rev=1b8116fc3dcf1b9f3fab6212c83774e9726384a5#1b8116fc3dcf1b9f3fab6212c83774e9726384a5"
+source = "git+https://github.com/0GMou/standard?rev=7057b5220ff35d4492b70dc757fc435accfb97be#7057b5220ff35d4492b70dc757fc435accfb97be"
 dependencies = [
  "jsonschema",
  "pulldown-cmark",

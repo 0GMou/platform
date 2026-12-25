@@ -72,6 +72,8 @@ function New-Machine($disk) {
     # Each system has its own signature.
     $signer = if ($order.windows) { 'MicrosoftWindows' } else { 'MicrosoftUEFICertificateAuthority' }
     Set-VMFirmware -VM $machine -SecureBootTemplate $signer
+    # Its serial port. Only the administrators of Hyper-V can open the other end.
+    Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
     $machine
 }
 
@@ -133,7 +135,6 @@ $orders = @{
         $drive = Add-VMDvdDrive -VM $machine -Path $order.disc -Passthru
         Set-VMFirmware -VM $machine -FirstBootDevice $drive
         Add-VMDvdDrive -VM $machine -Path $order.seed
-        Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
         $disk
     }
     'press-key' = {

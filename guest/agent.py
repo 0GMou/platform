@@ -1,6 +1,6 @@
 # Answers the application from inside the machine, without using its network. It gives facts and runs
 # what it is told to: the application is the one that decides whether a result is right.
-import errno, grp, hmac, json, os, platform, pwd, re, shutil, signal, socket, stat, struct, subprocess, sys
+import ctypes, errno, grp, hmac, json, os, platform, pwd, re, shutil, signal, socket, stat, struct, subprocess, sys
 import tempfile, threading, time
 
 # The port in which it listens, or the file if it is another program that brings what is said.
@@ -11,6 +11,7 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_LIMIT = 1024 * 1024
 FILE_LIMIT = 8 * 1024 * 1024
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+crypting = threading.Lock()
 
 
 def text(content):
@@ -111,14 +112,33 @@ def do_file(request, _):
     return facts
 
 
+def has_password(name, password):
+    """Whether it is the password of a user. Only the library of the system knows all the ways to keep them."""
+    with open("/etc/shadow") as file:
+        kept = next((line.split(":")[1] for line in file if line.split(":")[0] == name), "")
+    if kept[:1] not in ("$", "_"):
+        return False
+    for library in "libcrypt.so.2", "libcrypt.so.1":
+        try:
+            crypt = ctypes.CDLL(library).crypt
+        except OSError:
+            continue
+        crypt.restype = ctypes.c_char_p
+        # It always answers in the same place.
+        with crypting:
+            return crypt(password.encode(), kept.encode()) == kept.encode()
+    raise OSError("there is no libcrypt")
+
+
 def do_user(request, _):
     try:
         user = pwd.getpwnam(request["name"])
     except KeyError:
         return {"exists": False}
     groups = [account(number, grp.getgrgid, "gr_name") for number in os.getgrouplist(user.pw_name, user.pw_gid)]
+    password = request.get("password")
     return {
-        "exists": True, "uid": user.pw_uid, "group": account(user.pw_gid, grp.getgrgid, "gr_name"),
+        "password": bool(password) and has_password(user.pw_name, password), "exists": True, "uid": user.pw_uid, "group": account(user.pw_gid, grp.getgrgid, "gr_name"),
         "groups": groups, "home": user.pw_dir, "shell": user.pw_shell}
 
 
