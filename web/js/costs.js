@@ -3,7 +3,7 @@
 import { post } from "./api.js";
 import { button, facts, h, icon, line, lines, tool } from "./dom.js";
 import { date, money, t } from "./i18n.js";
-import { attempt, confirm, problem, toast } from "./ui.js";
+import { attempt, confirm, problem, quietly, toast } from "./ui.js";
 
 export const nameOf = (environment) => t(`environment.${environment}`);
 
@@ -72,7 +72,7 @@ export function entrance(lab) {
     toast(t("account.copied"));
   };
   const extra = { disabled: lab.busy || !lab.complete };
-  return h("div", { class: "buttons" }, button(t("account.open"), () => attempt(open), "main", extra), button(t("account.copy"), () => attempt(copy), "", extra));
+  return h("div", { class: "buttons" }, button(t("account.open"), () => quietly(open), "main", extra), button(t("account.copy"), () => quietly(copy), "", extra));
 }
 
 const claim = (lab, resources, own) => attempt(() => post(`labs/${lab.id}/resources`, { resources, own }));

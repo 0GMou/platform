@@ -5,7 +5,7 @@ import { state } from "../app.js";
 import { button, card, facts, h, icon, line, lines, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
 import { t } from "../i18n.js";
-import { attempt, confirm, fold, toast } from "../ui.js";
+import { confirm, fold, quietly, toast } from "../ui.js";
 
 export async function show() {
   const all = await get("connections");
@@ -61,7 +61,7 @@ function lost(name, found) {
 
 export function copying(text, content) {
   const copy = () =>
-    attempt(async () => {
+    quietly(async () => {
       await navigator.clipboard.writeText(content);
       toast(t("labs.copied"));
     });
@@ -71,7 +71,7 @@ export function copying(text, content) {
 function preferred(connected) {
   const current = state.settings.environment;
   const options = [["", t("connections.automatic")], ...connected.map(({ name }) => [name, nameOf(name)])];
-  const onchange = (event) => attempt(() => patch("settings", { environment: event.target.value || null }));
+  const onchange = (event) => quietly(() => patch("settings", { environment: event.target.value || null }));
   const select = h("select", { id: "environment", onchange }, options.map(([value, text]) => h("option", { value, selected: value === (current ?? "") }, text)));
   return card(
     { title: t("connections.preferred"), image: "settings", flush: true },
