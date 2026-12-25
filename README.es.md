@@ -8,10 +8,10 @@ Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaci
 
 ## Usar
 
-1. Descarga el programa de la [página de versiones](https://github.com/0GMou/platform/releases) y ábrelo. La aplicación aparece en el navegador y se cierra con su última pestaña.
+1. Todavía no hay descarga: la habrá con la versión 1.0. Hasta entonces, [compila la aplicación](#compilar). Al abrirla aparece en el navegador y se cierra con su última pestaña.
 2. En **Catálogo**, vincula un repositorio de certificaciones e instala una. Después funciona sin internet.
 
-**Si Windows no abre el programa.** Todavía no está firmado, así que al descargarlo aparece el aviso «Windows protegió su PC». Si lo has descargado de la página de versiones de este repositorio, pulsa **Más información** y después **Ejecutar de todas formas**. Para comprobar antes que el archivo es el original, compara el resultado de `Get-FileHash platform-windows-x86-64.zip` en PowerShell con el de `SHA256SUMS`, en la misma página. Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo sin ofrecer esa opción.
+**Si Windows no abre el programa.** Todavía no está firmado. Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo aunque lo hayas compilado tú.
 
 | Sistema | Carpeta de los datos |
 | --- | --- |
@@ -97,11 +97,15 @@ La aplicación no sabe nada de ninguna certificación concreta. Todos los catál
 
 ## Compilar
 
-Requiere una versión estable de [Rust](https://www.rust-lang.org/tools/install).
+Requiere Git, [Rust](https://www.rust-lang.org/tools/install) 1.89 o posterior y un compilador de C. En Windows es el de las Build Tools de Visual Studio, que ofrece el instalador de Rust; en Debian y Ubuntu, `sudo apt install build-essential`.
 
 ```sh
-cargo run
+git clone https://github.com/0GMou/platform
+cd platform
+cargo run --release
 ```
+
+La primera vez tarda unos minutos. El programa queda en `target/release/` y se puede abrir desde ahí. Para desarrollar basta `cargo run`, que compila más rápido.
 
 | Carpeta | Contenido |
 | --- | --- |
