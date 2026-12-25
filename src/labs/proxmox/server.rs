@@ -51,7 +51,8 @@ pub struct Server {
 
 /// Whether something has not even begun because the server was busy with the machine.
 fn is_busy(error: &Error) -> bool {
-    error.detail.contains("can't lock file") && error.detail.contains("got timeout")
+    let is_waiting = |text: &str| error.detail.contains(text);
+    is_waiting("start worker failed") || is_waiting("can't lock file") && is_waiting("got timeout")
 }
 
 /// Whether the server has failed because a machine went away while it looked at all of them.

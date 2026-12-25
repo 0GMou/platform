@@ -309,6 +309,11 @@ impl Proxmox {
         }
         // One that fails does not leave the others halfway.
         let done = machines.iter().zip(done).map(|(machine, done)| {
+            // What an application that was killed asked for could have begun after looking.
+            let is_on = |error: &Error| path == START && error.detail.contains("already running");
+            if done.as_ref().is_err_and(is_on) {
+                return Ok(());
+            }
             done.map_err(|error| Error {
                 detail: format!("{}: {}", machine.name, error.detail),
                 ..error

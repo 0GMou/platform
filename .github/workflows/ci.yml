@@ -112,4 +112,4 @@ jobs:
       - if: failure() && matrix.test == 'cloud'
         run: sudo sh -c 'tail -n 60 "$1"/*.log "$1"/work/logs/*' - "$RUNNER_TEMP/cloud"
       - if: failure() && matrix.test == 'proxmox'
-        run: docker exec proxmox-server journalctl --no-pager --lines 300
+        run: docker exec proxmox-server sh -c 'journalctl --no-pager | grep -v "QemuServer.pm line" | tail -n 3000'

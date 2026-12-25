@@ -974,9 +974,9 @@ fn two_labs_live_together() {
     let inside = "awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo";
     for view in [&first, &second] {
         assert_eq!(view["lab"]["machines"][0]["power"], "on");
-        // The system itself keeps a part.
+        // The system itself keeps a part, which depends on the most that it could have.
         let total: u64 = bench.learner(view, inside).parse().unwrap();
-        assert!(total > MINIMUM - 200, "{total}");
+        assert!(total > MINIMUM - 256, "{total}");
         assert_eq!(
             bench.learner(view, "sudo journalctl -qk | grep -ci 'out of memory'"),
             "0"
