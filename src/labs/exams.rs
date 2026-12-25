@@ -110,13 +110,17 @@ impl App {
     }
 
     /// The most that it could need. Only one of its labs is on at the same time, but all of them
-    /// exist, with two points for each exercise.
+    /// exist, with two points for each starting point.
     fn exam_needs(&self, content: &Content, declared: &Value) -> Value {
         let resolved = &content.resolved;
         let mut scenarios = BTreeMap::new();
         for (_, exercise) in choice::possible_exercises(resolved, declared) {
             let scenario = exercise["scenario"].as_str().unwrap_or_default();
-            *scenarios.entry(scenario).or_insert(0) += 1;
+            let starts = scenarios.entry(scenario).or_insert(0);
+            // Those that share the machines have the same points.
+            if *starts == 0 || declared["shared-machines"] != true {
+                *starts += 1;
+            }
         }
         if scenarios.is_empty() {
             return Value::Null;
@@ -209,6 +213,7 @@ impl App {
                 None => scenarios.push((scenario, vec![id])),
             }
         }
+        let is_shared = attempt.content["shared-machines"] == true;
         let is_limited = !list(&attempt.content["tool-limits"]).is_empty();
         let mut filled = BTreeMap::new();
         let mut values = json!({});
@@ -222,19 +227,24 @@ impl App {
                 attempt: attempt.id,
                 exam: attempt.exam.clone(),
                 tasks: Vec::new(),
+                shared: is_shared,
             };
             let mut lab =
                 self.create_lab(content, exercises[0], known, Some(sitting), false, work)?;
             let clean = self.add_lab_point(&mut lab, None, work)?;
             lab.unsettled = Some(clean.clone());
-            for (index, id) in exercises.into_iter().enumerate() {
+            // Those of a group begin in the same point.
+            let groups = exercises.chunks(if is_shared { exercises.len() } else { 1 });
+            for (index, group) in groups.enumerate() {
                 if index > 0 {
                     work.stage("restore");
                     self.go_back(&mut lab, &clean)?;
                     lab.unsettled = Some(clean.clone());
                     self.turn_on(&lab, work)?;
                 }
-                self.prepare_task(&mut lab, id, attempt, is_limited, work)?;
+                self.prepare_tasks(&mut lab, group, attempt, is_limited, work)?;
+            }
+            for id in exercises {
                 let mut exercise = lab.exercise(id).clone();
                 exercise["introduction"] = lab.content["scenario"]["introduction"].clone();
                 checks::fill(&mut exercise, &lab.lookup(&lab.values_for(Some(id))));
@@ -267,24 +277,29 @@ impl App {
         Ok(())
     }
 
-    fn prepare_task(
+    /// Leaves ready some exercises that begin in the same point.
+    fn prepare_tasks(
         &self,
         lab: &mut Lab,
-        id: &str,
+        group: &[&str],
         attempt: &Attempt,
         is_limited: bool,
         work: &Work,
     ) -> Result<()> {
         work.stage("prepare");
-        work.log(id);
-        for other in order::plan(&lab.content["exercises"], &[], id)?.apply {
+        work.log(&group.join(", "));
+        for other in order::before(&lab.content["exercises"], group)? {
             let exercise = lab.exercise(&other).clone();
             for part in ["prepare", "solve"] {
                 self.run_steps(lab, &exercise[part], Some(&other), work)?;
             }
         }
-        self.run_steps(lab, &lab.exercise(id)["prepare"], Some(id), work)?;
-        let records = is_limited || procedure::is_needed(lab.exercise(id));
+        for id in order::sort(&lab.content["exercises"], group.to_vec())? {
+            self.run_steps(lab, &lab.exercise(&id)["prepare"], Some(&id), work)?;
+        }
+        let group = group.iter();
+        let is_needed = |id: &&str| procedure::is_needed(lab.exercise(id));
+        let records = is_limited || group.clone().any(is_needed);
         self.record_procedure(lab, records)?;
         if attempt.content["internet"] != "allowed" {
             let connected = lab
@@ -297,16 +312,20 @@ impl App {
             }
         }
         lab.current = Some(Current {
-            exercise: id.to_string(),
+            exercise: group
+                .clone()
+                .next()
+                .map_or_else(String::new, |id| id.to_string()),
             attempt: attempt.id,
             start: String::new(),
         });
         let start = self.add_lab_point(lab, None, work)?;
-        lab.sitting()?.tasks.push(Task {
+        let tasks = group.map(|id| Task {
             exercise: id.to_string(),
-            start,
+            start: start.clone(),
             end: None,
         });
+        lab.sitting()?.tasks.extend(tasks);
         lab.save(&self.paths)
     }
 
@@ -487,14 +506,17 @@ impl App {
             let Some(current) = lab.current.clone() else {
                 continue;
             };
-            let end = self.add_lab_point(&mut lab, None, work)?;
             let sitting = lab.sitting()?;
-            let has_next = sitting
-                .tasks
-                .iter()
-                .any(|task| Some(task.exercise.as_str()) == next);
-            for task in &mut sitting.tasks {
-                if task.exercise == current.exercise {
+            let is_shared = sitting.shared;
+            let mut tasks = sitting.tasks.iter();
+            let has_next = tasks.any(|task| Some(task.exercise.as_str()) == next);
+            // The next one goes on in the machines as they are.
+            if has_next && is_shared {
+                continue;
+            }
+            let end = self.add_lab_point(&mut lab, None, work)?;
+            for task in &mut lab.sitting()?.tasks {
+                if is_shared || task.exercise == current.exercise {
                     task.end = Some(end.clone());
                 }
             }
@@ -513,6 +535,10 @@ impl App {
     fn open_task(&self, id: i64, exercise: &str, work: &Work) -> Result<()> {
         self.leave_task(id, Some(exercise), work)?;
         let (mut lab, task) = self.task(id, exercise)?;
+        if let Some(current) = &mut lab.current {
+            current.exercise = task.exercise;
+            return lab.save(&self.paths);
+        }
         self.enter_task(
             &mut lab,
             &task,
@@ -763,19 +789,36 @@ impl App {
             .map(|(position, id)| (id, position))
             .collect();
         for mut lab in self.exam_labs(id)? {
-            for task in lab.sitting()?.tasks.clone() {
+            let is_shared = lab.sitting()?.shared;
+            let restarts = |lab: &Lab, id: &str| reboot || lab.exercise(id)["reboot"] == true;
+            let mut tasks = lab.sitting()?.tasks.clone();
+            if is_shared {
+                // Graded in the same machines, which are restarted once, when it is needed.
+                tasks.sort_by_key(|task| restarts(&lab, &task.exercise));
+            }
+            // The machines that do not answer, and whether they have been restarted.
+            let mut woken: Option<(BTreeMap<String, String>, bool)> = None;
+            for task in tasks {
                 let position = positions[task.exercise.as_str()];
                 // One without an end was never opened.
                 let Some(end) = &task.end else { continue };
                 if attempt.state.results.contains_key(&position) {
                     continue;
                 }
-                self.go_to_task(&mut lab, &task, end, work)?;
-                let silent = self.wake(&lab, work)?;
-                self.close_access(&lab, work);
+                let (mut silent, is_restarted) = match woken.take().filter(|_| is_shared) {
+                    Some(woken) => woken,
+                    None => {
+                        self.go_to_task(&mut lab, &task, end, work)?;
+                        let silent = self.wake(&lab, work)?;
+                        self.close_access(&lab, work);
+                        (silent, false)
+                    }
+                };
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
+                let restarts = restarts(&lab, &task.exercise) && !is_restarted;
                 let (result, points, maximum) =
-                    self.examine(&lab, &task.exercise, reboot, silent, work)?;
+                    self.examine(&lab, &task.exercise, restarts, &mut silent, work)?;
+                woken = Some((silent, is_restarted || restarts));
                 let graded = Graded {
                     result,
                     points,

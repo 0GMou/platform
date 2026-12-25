@@ -65,6 +65,7 @@ function conditions(rules) {
     [t("exam.internet"), t(`exam.internet.${rules.internet}`)],
     [t("exam.feedback"), t(`exam.feedback.${rules.feedback}`)],
     [t("exam.pause"), t(rules.pausable ? "exam.pause.yes" : "exam.pause.no")],
+    yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
     yes("reboot") && [t("exam.reboot"), t("exam.reboot.yes")],
     most != null && [t("exam.restores"), t("exam.restores.most", { count: most })],
   ];
@@ -329,7 +330,7 @@ function restore({ restores, rules, busy }, act) {
   const most = rules["max-restores"];
   const left = most == null ? null : most - restores;
   if (left === 0) return null;
-  const back = () => confirm(t("exam.restore"), t("exam.restore.question"), t("exam.restore"), act("restore"));
+  const back = () => confirm(t("exam.restore"), t(rules["shared-machines"] ? "exam.restore.shared" : "exam.restore.question"), t("exam.restore"), act("restore"));
   return h(
     "div",
     { class: "row grow away" },

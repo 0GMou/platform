@@ -224,6 +224,59 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
 }
 
 #[test]
+fn the_exercises_of_an_exam_can_share_their_machines() {
+    let changes = [
+        (
+            "certifications/single-server/certification.toml",
+            "standard = \"0.2\"",
+            "standard = \"0.3\"",
+        ),
+        (
+            ACCOUNTS,
+            "feedback = \"full\"",
+            "feedback = \"full\"\nshared-machines = true\nreboot = true\npausable = true",
+        ),
+    ];
+    let sitting = sit("exam-shared", "single-server", "accounts", &changes);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let view = sitting.begin();
+    assert_eq!(view["task"], "create-group");
+    assert_eq!(view["rules"]["shared-machines"], true);
+    let [team, number, user, folder] =
+        ["team", "number", "user", "folder"].map(|name| sitting.value(name));
+    let has_team = || {
+        let mut state = bench.fake.state();
+        state.machine("").inside.groups.contains(&team)
+    };
+    // Nothing of what the exam asks for is already done.
+    assert!(!has_team());
+    bench.fake.learner(&format!("groupadd {team}"));
+    // The next one goes on in the same machines, and going back takes all of them back.
+    assert_eq!(sitting.visit(1)["task"], "create-user");
+    assert!(has_team());
+    app.restart_task(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-user");
+    assert!(!has_team());
+
+    bench.fake.learner(&format!("groupadd {team}"));
+    app.pause_exam(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "paused");
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-user");
+    let useradd = format!("useradd -m -u {number} -G {team} {user}");
+    bench.fake.learner(&useradd);
+    // What was done without opening its exercise counts too.
+    let install = format!("install -d -o {user} -g {team} -m 770 {folder}");
+    bench.fake.learner(&install);
+    let result = sitting.finish();
+    for item in result["items"].as_array().unwrap() {
+        assert_eq!(item["points"], item["maximum"], "{item}");
+    }
+    assert_eq!(result["score"].as_f64(), Some(100.0));
+    bench.assert_nothing_left();
+}
+
+#[test]
 fn an_exam_can_be_repeated_with_the_same_values() {
     let sitting = sit("exam-again", "single-server", "accounts", &[]);
     let app = sitting.app();

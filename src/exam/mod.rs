@@ -472,6 +472,7 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
         "internet",
         "reboot",
         "max-restores",
+        "shared-machines",
         "tool-limits",
     ] {
         rules[name] = exam[name].clone();

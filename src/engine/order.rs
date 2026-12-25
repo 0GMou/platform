@@ -32,6 +32,13 @@ pub fn plan(exercises: &Value, done: &[String], target: &str) -> Result<Plan> {
     Ok(Plan { again, apply })
 }
 
+/// What has to be solved before some exercises that are going to be done together, in order.
+pub fn before(exercises: &Value, together: &[&str]) -> Result<Vec<String>> {
+    let needed = together.iter().flat_map(|id| needed(exercises, id));
+    let needed: BTreeSet<&str> = needed.filter(|id| !together.contains(id)).collect();
+    sort(exercises, needed.into_iter().collect())
+}
+
 /// The exercises that have to happen before one, also through others.
 fn needed<'a>(exercises: &'a Value, target: &str) -> BTreeSet<&'a str> {
     let mut needed = BTreeSet::new();
@@ -104,6 +111,14 @@ mod tests {
             planned(&[], "after"),
             applied(false, &["group", "user", "share", "delete"])
         );
+    }
+
+    #[test]
+    fn what_is_done_together_is_not_solved_before() {
+        let before = |ids: &[&str]| before(&exercises(), ids).unwrap();
+        assert_eq!(before(&["share"]), ["group", "user"]);
+        assert_eq!(before(&["share", "user"]), ["group"]);
+        assert_eq!(before(&["group", "user", "share"]), Vec::<String>::new());
     }
 
     #[test]

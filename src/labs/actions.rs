@@ -284,8 +284,9 @@ impl App {
             app.settle_lab(lab)?;
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
+            let restarts = lab.exercise(&current.exercise)["reboot"] == true;
             let (result, points, maximum) =
-                app.examine(lab, &current.exercise, false, BTreeMap::new(), work)?;
+                app.examine(lab, &current.exercise, restarts, &mut BTreeMap::new(), work)?;
 
             let mut attempt = current.attempt;
             if !exercise::is_open(&app.store, attempt, lab) {
@@ -301,27 +302,27 @@ impl App {
     }
 
     /// Grades an exercise by how the machines are now: what each objective gives, the points and the
-    /// most that they could be. `reboot` restarts them first even if the exercise does not ask for it.
-    /// `silent` are the machines that already do not answer, and why.
+    /// most that they could be. `restarts` says whether they are restarted first. `silent` are the
+    /// machines that do not answer, and why.
     pub(super) fn examine(
         &self,
         lab: &Lab,
         id: &str,
-        reboot: bool,
-        mut silent: BTreeMap<String, String>,
+        restarts: bool,
+        silent: &mut BTreeMap<String, String>,
         work: &Work,
     ) -> Result<(Value, f64, f64)> {
         let mut exercise = lab.exercise(id).clone();
         checks::fill(&mut exercise, &lab.lookup(&lab.values_for(Some(id))));
         let unable = match procedure::is_needed(&exercise) {
-            true => self.without_record(lab, &silent)?,
+            true => self.without_record(lab, silent)?,
             false => BTreeSet::new(),
         };
         let usage = self.usage(lab, &exercise["tool-limits"], |id| {
             silent.contains_key(id) || unable.contains(id)
         })?;
         let breaches = json!(procedure::breaches(&exercise["tool-limits"], &usage));
-        if reboot || exercise["reboot"] == true {
+        if restarts {
             silent.extend(self.restart_machines(lab, work)?);
         }
         work.stage("check");

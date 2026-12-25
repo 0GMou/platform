@@ -9,6 +9,7 @@
 - **Format 0.3:** it still reads the certifications written for 0.2.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise. The key of the application needs one more permission, `cloudformation:CreateResource`: the policy that you have to copy is in “Servers and cloud”.
+- **Mock exams on the same machines:** the exercises of a scenario can happen in the same ones, as in the exams with a single environment.
 
 ## 0.9.0
 

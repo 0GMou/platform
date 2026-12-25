@@ -74,10 +74,13 @@ pub struct Sitting {
     /// Identifier of the exam in the certification.
     pub exam: String,
     pub tasks: Vec<Task>,
+    /// Its tasks happen in the same machines, and all of them have the same points.
+    #[serde(default)]
+    pub shared: bool,
 }
 
-/// An exercise of a mock exam. Each one goes on from its own starting point, whatever happens in the
-/// others.
+/// An exercise of a mock exam. Unless they share the machines, each one goes on from its own starting
+/// point, whatever happens in the others.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Task {
     pub exercise: String,

@@ -9,6 +9,7 @@
 - **Formato 0.3:** sigue leyendo las certificaciones escritas para la 0.2.
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio. La clave de la aplicación necesita un permiso más, `cloudformation:CreateResource`: la política que hay que copiar está en «Servidores y nube».
+- **Simulacros en las mismas máquinas:** los ejercicios de un escenario pueden ocurrir en las mismas, como en los exámenes con un solo entorno.
 
 ## 0.9.0
 
