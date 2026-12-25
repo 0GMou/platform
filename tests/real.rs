@@ -395,6 +395,10 @@ fn the_life_of_a_lab() {
         bench.say(&format!("cancel during {}", labs[0]["stage"]));
         bench.app.cancel(labs[0]["place"].as_str().unwrap());
         bench.wait();
+        // On a fast computer, what is cancelled can be the exercise of a lab that is already complete.
+        let left = bench.labs();
+        assert!(left.iter().all(|lab| lab["complete"] == true));
+        bench.delete_labs();
         assert_eq!(files_left(&folder), 0);
     }
     assert_nothing_left(&folder);
