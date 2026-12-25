@@ -5,13 +5,14 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, LazyLock};
-use std::{env, fs};
+use std::time::Duration;
+use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::client::{Fingerprint, Trust};
 use platform::error::Code;
 use platform::labs::environments::Environments;
-use platform::labs::proxmox::server::{Address, Server};
+use platform::labs::proxmox::server::{Address, Server, is_gone};
 use platform::labs::proxmox::{self, Proxmox};
 use platform::paths::Paths;
 use platform::system::Own;
@@ -72,8 +73,13 @@ pub fn open(folder: &Path) -> Arc<App> {
 }
 
 fn machines() -> Vec<Value> {
-    let found = SERVER.ask("GET", "qemu", &[("full", "1")]).unwrap();
-    found.as_array().unwrap().clone()
+    loop {
+        match SERVER.ask("GET", "qemu", &[("full", "1")]) {
+            // Another test was deleting one while the server looked at them.
+            Err(error) if is_gone(&error) => thread::sleep(Duration::from_millis(200)),
+            found => return found.unwrap().as_array().unwrap().clone(),
+        }
+    }
 }
 
 /// The state of each machine of the labs of a folder, one in each line.
