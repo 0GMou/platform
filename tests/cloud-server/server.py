@@ -30,6 +30,8 @@ import urllib.parse
 OWNER, IMAGE = "136693071363", "debian-13-amd64-20261217-2695"
 PLACE = "/dev/xvda"
 METADATA = "169.254.169.254"
+# Whoever enters does it from another network, so the machines need to know how to answer.
+LEARNER = "198.51.100.1"
 MEMORY = {"nano": 512, "micro": 1024, "small": 2048, "medium": 4096, "large": 8192, "xlarge": 16384}
 PORTS = (1000, 1022)
 PATIENCE = 60
@@ -338,6 +340,7 @@ class Cloud:
             run("ip", "netns", "add", name)
             run("ip", "link", "set", "lo", "up", inside=name)
             run("ip", "address", "add", f"{METADATA}/32", "dev", "lo", inside=name)
+            run("ip", "address", "add", f"{LEARNER}/32", "dev", "lo", inside=name)
             facts = self.folder / "facts" / name
             facts.mkdir(parents=True)
             program = launch(sys.executable, self.program, "--metadata", facts, inside=name)
@@ -497,7 +500,7 @@ class Cloud:
 
     def open_door(self, address, port, card):
         inside = "v" + card.subnet.vpc_id[-10:]
-        target = f"ip netns exec {inside} socat STDIO TCP\\:{card.private_ip_address}\\:{port},connect-timeout=5"
+        target = f"ip netns exec {inside} socat STDIO TCP\\:{card.private_ip_address}\\:{port}\\,bind={LEARNER}\\,connect-timeout=5"
         listen = f"TCP-LISTEN:{port},bind={address},fork,reuseaddr"
         return launch("socat", "-T", "3600", listen, f"EXEC:{target}", start_new_session=True,
                       stderr=subprocess.DEVNULL)  # fmt: skip
@@ -567,17 +570,36 @@ def main(image, folder, port="5000"):
             return [f"<DescribeTypeResponse>{result}</DescribeTypeResponse>".encode()]
         return None
 
+    # Regions in which a machine has just been asked to turn on, and nobody has been told no yet.
+    turning_on = set()
+
+    def refuse(start, code, message):
+        start("400 Bad Request", [("Content-Type", "text/xml")])
+        error = f"<Error><Code>{code}</Code><Message>{message}</Message></Error>"
+        return [f"<Response><Errors>{error}</Errors></Response>".encode()]
+
+    def is_too_soon(environment, action):
+        """What the cloud says about a machine that turns on can be old, but it does not admit an address yet."""
+        region = environment.get("HTTP_AUTHORIZATION", "//").split("/")[2]
+        if action == "StartInstances":
+            turning_on.add(region)
+        elif action == "AssociateAddress" and region in turning_on:
+            turning_on.remove(region)
+            return True
+        return False
+
     def answer(environment, start):
         size = int(environment.get("CONTENT_LENGTH") or 0)
         asked = environment["wsgi.input"].read(size)
         environment["wsgi.input"] = io.BytesIO(asked)
         if environment.get("CONTENT_TYPE", "").startswith("application/x-www-form-urlencoded"):
-            problem = model.problem(urllib.parse.parse_qs(asked.decode(), keep_blank_values=True))
+            fields = urllib.parse.parse_qs(asked.decode(), keep_blank_values=True)
+            problem = model.problem(fields)
             if problem:
                 print("WRONG", problem, flush=True)
-                start("400 Bad Request", [("Content-Type", "text/xml")])
-                error = f"<Error><Code>UnknownParameter</Code><Message>{problem}</Message></Error>"
-                return [f"<Response><Errors>{error}</Errors></Response>".encode()]
+                return refuse(start, "UnknownParameter", problem)
+            if is_too_soon(environment, fields["Action"][0]):
+                return refuse(start, "IncorrectInstanceState", "The instance is pending.")
         with cloud.lock:
             content = answer_others(environment, start, asked)
         if content:
