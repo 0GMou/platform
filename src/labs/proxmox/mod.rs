@@ -357,8 +357,12 @@ impl Proxmox {
             let doing = server.ask("GET", "tasks", &[("source", "active")])?;
             let is_own = |task: &&Value| {
                 let number = task["id"].as_str().and_then(|id| id.parse().ok());
+                // Whoever looks at its serial port can stay for as long as they want.
+                let is_seen = task["type"] == "vncproxy";
                 // One that has ended can still be in the list.
-                task["endtime"].is_null() && number.is_some_and(|number| numbers.contains(&number))
+                !is_seen
+                    && task["endtime"].is_null()
+                    && number.is_some_and(|number| numbers.contains(&number))
             };
             let Some(task) = list(&doing).iter().find(is_own) else {
                 return Ok(was_busy);
