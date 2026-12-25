@@ -45,7 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
-        test: [kvm, podman, docker]
+        test: [kvm, podman, docker, proxmox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -69,5 +69,20 @@ jobs:
       # The first one that answers is used.
       - if: matrix.test == 'docker'
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
-      - if: matrix.test != 'kvm'
+      - if: matrix.test == 'podman' || matrix.test == 'docker'
         run: cargo test --locked --test containers -- --ignored --nocapture
+      # The key goes to a store as the one of any desktop.
+      - if: matrix.test == 'proxmox'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools qemu-utils
+          sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
+          tests/proxmox-server/start.sh > server
+          set -a; . ./server; set +a
+          echo "::add-mask::$PROXMOX_KEY"
+          dbus-run-session -- sh -c '
+            printf test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --locked --lib the_system_keeps_a_key -- --ignored &&
+            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1'
+      - if: failure() && matrix.test == 'proxmox'
+        run: docker exec proxmox-server journalctl --no-pager --lines 300

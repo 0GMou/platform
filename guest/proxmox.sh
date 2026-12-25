@@ -3,6 +3,7 @@
 # anything else: neither the other machines, nor their disks, nor their networks.
 (
 set -eu
+umask 022
 action=@action@
 name=@name@
 node=$(hostname)
