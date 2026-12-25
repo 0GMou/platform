@@ -171,11 +171,23 @@ impl App {
         let Some(space) = self.space(lab)? else {
             return Ok(());
         };
-        if space.is_sealed {
+        let was_sealed = space.is_sealed;
+        if was_sealed {
             // What the learner has made meanwhile is not of the lab.
             self.look_at_space(lab, |space| space.is_sealed = false)?;
         }
-        self.account(lab)?.open(&lab.prefix(), &space.kinds)
+        let space = self.space(lab)?.unwrap_or_default();
+        let others: Vec<_> = space.others.iter().chain(&space.unclear).collect();
+        let opened = self
+            .account(lab)?
+            .open(&lab.prefix(), &space.kinds, &others);
+        if let Err(error) = &opened
+            && (was_sealed || error.code == Code::RolesInAccount)
+        {
+            // What the learner makes from here on is not of the lab.
+            let _ = self.seal_space(lab);
+        }
+        opened
     }
 
     /// Nothing else can be made with the key of the lab, and everything that it made is written down.
@@ -385,8 +397,23 @@ fn service(kind: &str) -> Option<String> {
 
 /// With one of these, a lab could give itself permission for anything else.
 pub(super) fn manages_keys(kind: &str) -> bool {
-    let service = service(kind).unwrap_or_default();
-    ["iam", "sts", "organizations", "sso", "rolesanywhere"].contains(&service.as_str())
+    gives_keys(&service(kind).unwrap_or_default())
+}
+
+/// The same, of a service as the permissions call it.
+pub(super) fn gives_keys(service: &str) -> bool {
+    let services = [
+        "iam",
+        "sts",
+        "organizations",
+        "sso",
+        "sso-directory",
+        "identitystore",
+        "rolesanywhere",
+        // What a stack changes is done with the permissions of the stack.
+        "cloudformation",
+    ];
+    services.contains(&service)
 }
 
 fn view((kind, id): &Name) -> Value {
@@ -447,7 +474,14 @@ mod tests {
 
     #[test]
     fn a_lab_does_not_manage_keys() {
-        assert!(manages_keys("AWS::IAM::Role") && manages_keys("AWS::SSO::Assignment"));
+        for kind in [
+            "AWS::IAM::Role",
+            "AWS::SSO::Assignment",
+            "AWS::IdentityStore::GroupMembership",
+            "AWS::CloudFormation::Stack",
+        ] {
+            assert!(manages_keys(kind), "{kind}");
+        }
         assert!(!manages_keys("AWS::S3::Bucket"));
     }
 

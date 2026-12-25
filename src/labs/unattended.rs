@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::lab::Lab;
-use super::provider::{Installer, Power, Provider};
+use super::provider::{Installer, Power, Provider, Stream};
 use super::{Work, computer, iso};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
@@ -101,7 +101,7 @@ pub fn install(
 fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Result<()> {
     let start = Instant::now();
     let port = loop {
-        match provider.listen(name) {
+        match provider.console(name, LIMIT) {
             Ok(port) => break port,
             Err(error) if start.elapsed() > PATIENCE_TO_LISTEN => return Err(error),
             Err(_) => thread::sleep(Duration::from_millis(200)),
@@ -204,7 +204,7 @@ fn packages(line: &str) -> Option<(u64, u64)> {
 }
 
 /// The lines that a machine writes, without anything that is not text.
-fn read_lines(port: Box<dyn Read + Send>) -> Receiver<String> {
+fn read_lines(port: Box<dyn Stream>) -> Receiver<String> {
     let (sender, lines) = sync_channel(1024);
     thread::spawn(move || {
         let mut port = BufReader::new(port);

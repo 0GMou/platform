@@ -9,7 +9,8 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    Bench, Fake, IMAGE, Inside, SERVER, START, Space, bench, bench_with, reopen, reopen_with,
+    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, bench, bench_with, reopen,
+    reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -577,6 +578,72 @@ fn several_machines_are_prepared_restored_and_graded_together() {
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
 }
 
+const AUTOMATE: &str = "certifications/lighthouse/exercises/automate-beacon.toml";
+
+#[test]
+fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
+    let applying =
+        |name: &str, command: &str| bench_with(name, "lighthouse", &[(AUTOMATE, APPLIED, command)]);
+    let by_hand = |bench: &Bench| {
+        let lab = bench.app.lab(&bench.lab()).unwrap();
+        let team = lab.values["tower"]["team"].clone();
+        bench
+            .fake
+            .learner_in("-beacon", &format!("groupadd {team}"));
+        team
+    };
+    let bench = applying("clean", "true");
+    let view = bench.open("automate-beacon");
+    assert_eq!(view["attempt"]["clean"], json!(["beacon"]));
+    let team = by_hand(&bench);
+    let failed = bench.grade("automate-beacon");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    let first = &failed["objectives"][0];
+    assert_eq!(first["result"]["reasons"][0]["property"], "exists");
+    // The advice leads to the lesson.
+    assert!(first["advice"].as_str().unwrap().contains("/lessons/lamp"));
+    // The learner finds it as it was, and turned on.
+    {
+        let mut state = bench.fake.state();
+        let beacon = state.machine("-beacon");
+        assert!(beacon.inside.groups.contains(&team));
+        assert_eq!((beacon.power, beacon.points.len()), (Power::On, 1));
+    }
+
+    let bench = applying("clean-applied", "groupadd {{var.team}}");
+    bench.open("automate-beacon");
+    // It would fail in the machine of the learner, where the group is already there.
+    by_hand(&bench);
+    let graded = bench.grade("automate-beacon");
+    assert_eq!(graded["points"], 1.0, "{graded}");
+
+    let bench = applying("clean-failed", "userdel -r nobody");
+    bench.open("automate-beacon");
+    let failed = bench.grade("automate-beacon");
+    for objective in failed["objectives"].as_array().unwrap() {
+        let reason = &objective["result"]["reasons"][0];
+        assert_eq!(reason["property"], "apply", "{failed}");
+    }
+}
+
+#[test]
+fn the_pages_of_a_machine_are_only_of_whoever_can_enter() {
+    let bench = bench_with("pages", "lighthouse", &[]);
+    let view = bench.open("publish-panel");
+    let port = bench.app.lab(&bench.lab()).unwrap().values["tower"]["panel-port"].clone();
+    let machines = view["lab"]["machines"].as_array().unwrap();
+    assert_eq!(machines[0]["pages"][0]["title"], "El panel");
+    assert_eq!(machines[0]["pages"][0]["port"], json!(port));
+    assert_eq!(machines[1]["pages"], json!([]));
+    let open = |machine: &str, page: &str| bench.app.open_page(&bench.lab(), machine, page);
+    let address = open("control", "panel").unwrap()["address"].clone();
+    // Not the name with which the application is opened, so its cookies stay out.
+    assert!(address.as_str().unwrap().starts_with("http://localhost:"));
+    assert_eq!(open("control", "panel").unwrap()["address"], address);
+    assert_eq!(open("control", "other").unwrap_err().code, Code::NotFound);
+    assert!(open("other", "panel").is_err());
+}
+
 #[test]
 fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
     let more = ("ideal = 1024", "ideal = 4096");
@@ -1059,8 +1126,8 @@ fn what_takes_long_to_prepare_is_done_once() {
     assert!(kept().is_empty());
 }
 
-#[test]
-fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
+/// One whose lab asks for something that only the learner has. `more` goes in the lab.
+fn bench_with_data(name: &str, more: &str) -> Bench {
     let about = "certifications/small-network/certification.toml";
     let lab = "certifications/small-network/labs/network.toml";
     let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
@@ -1072,6 +1139,7 @@ run = "registration-tool"
 [[release]]
 machine = "web"
 run = "registration-tool --remove"
+timeout-seconds = 3600
 "#;
     let datum = r#"
 [[learner-data]]
@@ -1081,19 +1149,24 @@ instructions = "Get **one**."
 pattern = "[A-Z]+-[0-9]+"
 
 [[blocks]]"#;
-    let bench = bench_with(
-        "given",
+    bench_with(
+        name,
         "small-network",
         &[
             (about, "[[blocks]]", datum),
+            (lab, last, &format!("{last}\n{steps}")),
             (
                 lab,
                 "variables =",
-                "learner-data = [\"activation-key\"]\nvariables =",
+                &format!("learner-data = [\"activation-key\"]\n{more}\nvariables ="),
             ),
-            (lab, last, &format!("{last}\n{steps}")),
         ],
-    );
+    )
+}
+
+#[test]
+fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
+    let bench = bench_with_data("given", "");
     let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
     assert_eq!(
         bench.exercise("copy-notice")["problems"],
@@ -1129,6 +1202,8 @@ pattern = "[A-Z]+-[0-9]+"
     bench.assert_nothing_left();
     let given = bench.fake.state().given.clone();
     assert_eq!(given[1..], [command("registration-tool --remove")]);
+    // The certification asks for an hour, and nobody could delete the lab meanwhile.
+    assert!((1..=600).contains(&bench.fake.state().last_limit));
 
     // What a machine repeats does not stay in the record.
     bench.fake.state().fails = Some("registration-tool".into());
@@ -1160,6 +1235,50 @@ pattern = "[A-Z]+-[0-9]+"
     app.install(key).unwrap();
     wait(app);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+#[test]
+fn what_was_prepared_with_the_data_of_the_learner_goes_away_with_it() {
+    let bench = bench_with_data("given-kept", "keep-prepared = true");
+    let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
+    let kept = || {
+        let images = app.labs().unwrap()["images"].clone();
+        let kept = images.as_array().unwrap().iter();
+        kept.filter(|image| image["is-lab"] == true).count()
+    };
+    let open = || {
+        bench.open("copy-notice");
+        app.lab(&bench.lab()).unwrap()
+    };
+    app.give_data(key, id, "KEY-1").unwrap();
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(kept(), 1);
+    app.give_data(key, id, "KEY-2").unwrap();
+    assert_eq!(kept(), 0);
+
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    let lab = open();
+    assert!(lab.kept.is_some());
+    // This one still needs it, but the next ones do not begin from there.
+    app.give_data(key, id, "KEY-3").unwrap();
+    assert_eq!(kept(), 1);
+    app.delete_lab(&lab.id).unwrap();
+    bench.assert_nothing_left();
+    let lab = open();
+    assert!(lab.kept.is_none() && kept() == 1);
+    app.delete_lab(&lab.id).unwrap();
+    bench.assert_nothing_left();
+
+    app.forget_data(key, id).unwrap();
+    assert_eq!(kept(), 0);
+    app.give_data(key, id, "KEY-4").unwrap();
+    app.delete_lab(&open().id).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(kept(), 1);
+    app.remove(key).unwrap();
+    assert_eq!(kept(), 0);
 }
 
 #[test]

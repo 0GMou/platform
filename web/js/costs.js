@@ -3,7 +3,7 @@
 import { post } from "./api.js";
 import { button, facts, h, icon, line, lines, tool } from "./dom.js";
 import { date, money, t } from "./i18n.js";
-import { attempt, confirm, problem, quietly, toast } from "./ui.js";
+import { attempt, confirm, problem, quietly, toast, visit } from "./ui.js";
 
 export const nameOf = (environment) => t(`environment.${environment}`);
 
@@ -56,19 +56,7 @@ export const isPaid = (lab) => Boolean(lab.cost || lab.space?.own.length || lab.
 
 // The key only lasts for a while, so it is asked for each time.
 export function entrance(lab) {
-  const open = async () => {
-    // It has to be opened before waiting for anything, or the browser would not let it.
-    const page = window.open("", "_blank");
-    if (page) page.opener = null;
-    try {
-      const { address } = await post(`labs/${lab.id}/entry`);
-      if (page) page.location = address;
-      else toast(t("account.blocked"));
-    } catch (failure) {
-      page?.close();
-      throw failure;
-    }
-  };
+  const open = () => visit(() => post(`labs/${lab.id}/entry`));
   const copy = async (system) => {
     const { variables } = await post(`labs/${lab.id}/entry`);
     const one = ([name, value]) => (system === "windows" ? `$env:${name}="${value}"` : `export ${name}="${value}"`);
@@ -80,7 +68,7 @@ export function entrance(lab) {
   const systems = [...new Set([own, ...lab.machines.map(({ system }) => system)])].filter((system) => ["windows", "linux"].includes(system));
   const nameIn = (system) => t(systems.length > 1 ? `account.copy.${system}` : "account.copy");
   const extra = { disabled: lab.busy || !lab.complete };
-  return h("div", { class: "buttons" }, button(t("account.open"), () => quietly(open), "main", extra), systems.map((system) => button(nameIn(system), () => quietly(() => copy(system)), "", extra)));
+  return h("div", { class: "buttons" }, button(t("account.open"), open, "main", extra), systems.map((system) => button(nameIn(system), () => quietly(() => copy(system)), "", extra)));
 }
 
 const claim = (lab, resources, own) => attempt(() => post(`labs/${lab.id}/resources`, { resources, own }));

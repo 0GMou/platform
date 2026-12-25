@@ -11,7 +11,7 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::{Guest, START_LIMIT};
-use super::kept::{self, Kept};
+use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
 use super::{Work, given, images, keys, room, seed, unattended};
@@ -98,21 +98,11 @@ impl App {
         let scenario_id = exercise["scenario"].as_str().unwrap_or_default();
         let scenario = &resolved["scenarios"][scenario_id];
         let declared = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
-        let exercises: serde_json::Map<_, _> = resolved["exercises"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, exercise)| exercise["scenario"] == scenario_id)
-            .map(|(id, exercise)| (id.clone(), exercise.clone()))
-            .collect();
-        let images: serde_json::Map<_, _> = list(&declared["machines"])
-            .iter()
-            .filter_map(|machine| machine["image"].as_str())
-            .map(|id| (id.to_string(), resolved["images"][id].clone()))
-            .collect();
+        let known = content_of(resolved, scenario_id);
 
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
-        let kept = kept::id(&content.key, declared, &images, provider, &version)?;
+        let images = known["images"].as_object().cloned().unwrap_or_default();
+        let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(declared);
         let missing = images.values().filter(|_| kept.is_none());
@@ -129,16 +119,6 @@ impl App {
             free.disk_mib.saturating_sub(self.promised_disk(provider)?),
         )?;
 
-        let used = |item: &Value| {
-            strings(&item["variables"])
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        };
-        let groups: BTreeSet<String> = [declared, scenario]
-            .into_iter()
-            .chain(exercises.values())
-            .flat_map(used)
-            .collect();
         let mut values = values.unwrap_or_default();
         if let Some((_, kept)) = &kept {
             values.extend(kept.values.clone());
@@ -154,14 +134,8 @@ impl App {
             version: content.installed.current.version.clone(),
             language: content.language.clone(),
             scenario: scenario_id.to_string(),
-            values: complete_values(&resolved["variables"], groups, values)?,
-            content: json!({
-                "scenario": scenario,
-                "lab": declared,
-                "images": images,
-                "exercises": exercises,
-                "learner-data": given::asked(resolved, declared).collect::<Vec<_>>(),
-            }),
+            values: complete_values(&resolved["variables"], &known, values)?,
+            content: known,
             created: now(),
             complete: false,
             machines: Vec::new(),
@@ -366,11 +340,12 @@ impl App {
             self.set_ground(lab, work)?;
         }
         if kept.is_none() {
-            self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
             let images = lab.content["images"].as_object();
             let images = images.cloned().unwrap_or_default();
             let declared = &lab.content["lab"];
-            let id = kept::id(&content.key, declared, &images, provider, &version)?;
+            // Before the steps: the learner can change meanwhile what they are given.
+            let id = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
+            self.run_steps(lab, &declared["prepare"], None, work)?;
             if let (Some(id), Some(keys)) = (id, &keys) {
                 self.keep_lab(lab, &id, &keys.learner, work)?;
                 work.stage("prepare");
@@ -542,15 +517,36 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
     Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 
-/// Uses the values that are given, and generates those of the other groups.
-fn complete_values(
+/// What a lab keeps of its certification: its scenario, with all that is done in it.
+pub(super) fn content_of(resolved: &Value, id: &str) -> Value {
+    let scenario = &resolved["scenarios"][id];
+    let declared = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
+    let exercises = resolved["exercises"].as_object().into_iter().flatten();
+    let exercises = exercises.filter(|(_, exercise)| exercise["scenario"] == id);
+    let images = list(&declared["machines"]).iter();
+    let images = images.filter_map(|machine| machine["image"].as_str());
+    json!({
+        "scenario": scenario,
+        "lab": declared,
+        "images": images.map(|id| (id, &resolved["images"][id])).collect::<BTreeMap<_, _>>(),
+        "exercises": exercises.collect::<BTreeMap<_, _>>(),
+        "learner-data": given::asked(resolved, declared).collect::<Vec<_>>(),
+    })
+}
+
+/// The values of every variable that a lab uses. Those given stay.
+pub(super) fn complete_values(
     declared: &Value,
-    groups: BTreeSet<String>,
+    content: &Value,
     mut values: Groups,
 ) -> Result<Groups> {
     let mut random = Random::new(i64::from_le_bytes(random_bytes()));
+    let exercises = content["exercises"].as_object().into_iter().flatten();
+    let users = exercises.map(|(_, exercise)| exercise);
+    let users = users.chain([&content["lab"], &content["scenario"]]);
+    let groups: BTreeSet<_> = users.flat_map(|item| strings(&item["variables"])).collect();
     for group in groups {
-        if let Entry::Vacant(place) = values.entry(group) {
+        if let Entry::Vacant(place) = values.entry(group.to_string()) {
             let generated = variables::generate(&[&declared[place.key()]], &mut random)?;
             place.insert(generated);
         }
@@ -655,7 +651,7 @@ fn hardware() -> String {
     format!("02{}", hexadecimal(&random_bytes::<5>())).to_uppercase()
 }
 
-fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+pub(super) fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
     if !from.is_dir() {
         return Ok(());
     }

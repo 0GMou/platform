@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -564,6 +565,14 @@ impl Provider for Containers {
             engine.program(),
             inside::entrance()
         ))
+    }
+
+    fn reach_port(&self, machine: &str, port: u64) -> Option<Command> {
+        let mut command = Command::new(self.engine().ok()?.program());
+        command
+            .args(["exec", "-i", machine, "bash", "-c", inside::JOIN])
+            .arg(port.to_string());
+        Some(command)
     }
 }
 

@@ -5,7 +5,7 @@ import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
-import { attempt, confirm, dialog, problem, quietly, toast } from "./ui.js";
+import { attempt, confirm, dialog, problem, quietly, toast, visit } from "./ui.js";
 
 const POWERS = { on: "good", off: "", saved: "notice", moving: "moving", missing: "bad", silent: "bad" };
 
@@ -21,6 +21,7 @@ export const OPERATIONS = [
   "exam-resume",
   "exam-task",
   "exercise",
+  "exercise-test",
   "grade",
   "lab-start",
   "lab-save",
@@ -185,6 +186,12 @@ function pressPower(lab, { id }) {
   return tool("close", t("labs.console.power", { name: id }), press, { disabled: lab.busy });
 }
 
+// The buttons that open the pages of a machine.
+function pages(lab, machine) {
+  const open = (page) => () => visit(() => post(`labs/${lab.id}/machines/${machine.id}/pages/${page.id}`));
+  return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small", { disabled: !isOn(machine) }));
+}
+
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
   return [lab.machines.length > 0 && inMachines(lab, more), lab.space && inAccount(lab)];
@@ -196,7 +203,7 @@ function inMachines(lab, more) {
   const enter = (machine) => {
     const { id, access, power } = machine;
     if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
-    if (access) return tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled: !isOn(machine) });
+    if (access) return [...pages(lab, machine), tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled: !isOn(machine) })];
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
   };
   return card(
@@ -234,7 +241,7 @@ export function whole(machine, lab) {
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
     machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
-    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine)),
   );
 }
 

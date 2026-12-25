@@ -2,10 +2,11 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
+import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement, ungraded } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -28,13 +29,13 @@ export async function show({ key, exercise: id }) {
     text: item.scenario,
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     actions: item.busy && working(item),
-    notice: cost ? attempt && cost : !item.busy && lastProblem(item),
-    live: ["labs"],
+    notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
+    live: certification.draft ? ["labs", "library"] : ["labs"],
     watch: lab && {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    ...(attempt ? doing(item, key, start) : await before(item, start, certification, cost)),
+    ...(attempt ? doing(item, key, start, certification) : await before(item, start, certification, cost)),
   };
 }
 
@@ -82,6 +83,7 @@ async function before(item, start, certification, cost) {
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
+      trial(certification, item),
       card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
@@ -89,11 +91,11 @@ async function before(item, start, certification, cost) {
   };
 }
 
-function doing(item, key, start) {
+function doing(item, key, start, certification) {
   const { attempt, lab } = item;
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, notes(attempt))),
-    side: [own(item, key, start), toUse(lab)],
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt) })),
+    side: [own(item, key, start), toUse(lab), trial(certification, item)],
   };
 }
 
@@ -125,9 +127,9 @@ function helpOf({ space, machines }) {
   return space ? "exercise.help.account" : "exercise.help";
 }
 
-function notes({ records, reboot, finished }) {
-  const reboots = reboot && !finished;
-  return (records || reboots) && h("div", { class: "note stack last" }, records && recorded(), reboots && h("p", { class: "small soft" }, t("exercise.reboots")));
+function notes(attempt) {
+  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt))].filter(Boolean);
+  return parts.length > 0 && h("div", { class: "note stack last" }, parts);
 }
 
 function hint(attempt, disabled) {

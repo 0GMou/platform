@@ -39,6 +39,12 @@ pub struct Inside {
 impl Inside {
     /// Returns the exit code. Of what is written in a file, only the last line stays.
     pub fn run(&mut self, command: &str) -> i64 {
+        // These are looked at first, because they can also have a redirection.
+        if command.contains("-access") {
+            let opens = ["systemctl start", "systemctl enable"];
+            self.is_closed = !opens.iter().any(|start| command.starts_with(start));
+            return 0;
+        }
         if let Some((start, path)) = command.rsplit_once('>')
             && let Some(text) = start.split('\'').nth(1)
         {
@@ -53,10 +59,6 @@ impl Inside {
         }
         let words: Vec<&str> = command.split_whitespace().collect();
         match words[..] {
-            ["systemctl", "enable", ..] if command.contains("-access") => {
-                self.is_closed = false;
-                0
-            }
             ["systemctl", "enable", "--now", service] => {
                 let name = service.trim_end_matches(".service");
                 i64::from(!self.services.insert(name.into()))
@@ -76,14 +78,6 @@ impl Inside {
             ["install", "-d", "-o", owner, "-g", group, "-m", mode, path] => {
                 let folder = [owner, group, mode].map(str::to_string);
                 self.folders.insert(path.into(), folder);
-                0
-            }
-            ["systemctl", "disable", ..] if command.contains("-access") => {
-                self.is_closed = true;
-                0
-            }
-            ["systemctl", action @ ("stop" | "start"), ..] if command.contains("-access") => {
-                self.is_closed = action == "stop";
                 0
             }
             ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
@@ -243,6 +237,8 @@ pub struct State {
     pub fails: Option<String>,
     /// Each command, with what the learner gave to it.
     pub given: Vec<(String, Value)>,
+    /// Seconds that the last of them had to end.
+    pub last_limit: u64,
     /// What had inside each machine that was kept.
     pub kept: Vec<Inside>,
     /// It is a cloud, which only has what is made in the account of the learner.
@@ -345,7 +341,7 @@ impl Fake {
 }
 
 impl Account for Fake {
-    fn open(&self, _: &str, _: &[String]) -> Result<()> {
+    fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
         self.space(|space| space.is_open = true)
     }
 
@@ -531,12 +527,12 @@ impl Provider for Fake {
         Ok(vec![target.to_path_buf()])
     }
 
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+    fn console(&self, machine: &str, _wait: Duration) -> Result<Box<dyn Stream>> {
         let said = self.state().said.clone();
         match said {
             Some(said) => {
                 self.cut_power(machine)?;
-                Ok(Box::new(Cursor::new(said)))
+                Ok(Box::new(Cursor::new(said.into_bytes())))
             }
             None => Ok(Box::new(io::empty())),
         }
@@ -647,6 +643,8 @@ impl Provider for Fake {
                 let (inside, is_off) = made.points[point].clone();
                 made.inside = inside;
                 made.power = if is_off { Power::Off } else { Power::Saved };
+                // It was answering when the point was made.
+                made.is_mute = false;
             })?;
         }
         Ok(())
@@ -742,6 +740,7 @@ impl Read for Line {
             if command.contains("registration-tool") {
                 let mut state = self.fake.state();
                 state.given.push((command.to_string(), own.clone()));
+                state.last_limit = request["timeout"].as_u64().unwrap_or_default();
                 if state
                     .fails
                     .as_ref()
@@ -835,6 +834,14 @@ pub struct Bench {
 }
 
 pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
+/// Those of the certifications that these tests use.
+pub const IMAGES: [&str; 3] = [
+    IMAGE,
+    "certifications/broken-start/images/debian.toml",
+    "certifications/lighthouse/images/debian.toml",
+];
+/// What `beacon` runs to prepare itself, which these machines cannot do.
+pub const APPLIED: &str = "python3 -c 'import urllib.request as r; print(r.urlopen(\\\"http://{{machine.control.address}}:8000/setup.sh\\\").read().decode())' > /tmp/setup.sh && sh -e /tmp/setup.sh";
 pub const START: &str = "broken-start";
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 
@@ -848,7 +855,7 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    for image in [IMAGE, "certifications/broken-start/images/debian.toml"] {
+    for image in IMAGES {
         catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
     }
     for (file, from, to) in changes {

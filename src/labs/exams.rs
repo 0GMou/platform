@@ -25,6 +25,8 @@ use crate::library::Content;
 use crate::paths::now;
 
 /// How often it is looked at whether the time has ended.
+/// The longest extra time, which doubles it.
+const MOST_EXTRA: i64 = 100;
 const TICK: Duration = Duration::from_millis(250);
 
 impl App {
@@ -38,16 +40,25 @@ impl App {
         let declared = declared.ok_or_else(|| Error::new(Code::NotFound, id))?;
         let exercises = choice::possible_exercises(resolved, declared);
         let sections = list(&declared["sections"]).iter().map(|section| {
-            let sets = list(&section["questions"]).iter();
+            let sets = strings(&section["questions"]);
             let questions: usize = sets
-                .filter_map(|set| set.as_str())
-                .map(|set| list(&resolved["questions"][set]["questions"]).len())
+                .map(|set| {
+                    let all = list(&resolved["questions"][set]["questions"]).len();
+                    let quota = section["quotas"][set].as_u64();
+                    quota.map_or(all, |quota| quota as usize)
+                })
                 .sum();
             let tasks = list(&section["exercises"]).len();
             let items = section["count"]
                 .as_u64()
                 .unwrap_or((questions + tasks) as u64);
-            json!({ "title": section["title"], "items": items })
+            json!({
+                "title": section["title"],
+                "items": items,
+                "minutes": section["duration-minutes"],
+                "minimum": section["minimum"],
+                "break-minutes": section["break-minutes"],
+            })
         });
         let open = exam::open(&self.store)?;
         let is_own = |open: &exam::Open| open.certification == key && open.exam == id;
@@ -384,8 +395,12 @@ impl App {
 
     /// Starts the clock, with the first task ready. `whole_computer` is what the learner accepts if
     /// the exam asks for it.
-    pub fn begin_exam(self: &Arc<Self>, id: i64, whole_computer: bool) -> Result<()> {
+    /// `extra` is how much longer they need all the times to be, as a percentage.
+    pub fn begin_exam(self: &Arc<Self>, id: i64, whole_computer: bool, extra: i64) -> Result<()> {
         let attempt = exam::read(&self.store, id)?;
+        if !(0..=MOST_EXTRA).contains(&extra) {
+            return Err(Error::new(Code::InvalidRequest, extra));
+        }
         if attempt.state.phase != Phase::Ready {
             return Err(Error::new(Code::InvalidRequest, id));
         }
@@ -396,6 +411,7 @@ impl App {
         }
         exam::change(&self.store, id, |attempt| {
             attempt.state.whole_computer = cuts;
+            attempt.state.extra = extra;
             Ok(())
         })?;
         let first = attempt.content["items"][0]["id"]
@@ -468,6 +484,13 @@ impl App {
     /// Goes to another item. If it is an exercise, its lab takes the place of the previous one.
     pub fn visit_exam(self: &Arc<Self>, id: i64, position: usize) -> Result<()> {
         let attempt = exam::read(&self.store, id)?;
+        attempt.check_running()?;
+        if attempt.crosses(position) {
+            return match attempt.next_section() {
+                Some(next) if next == position => self.leave_section(id),
+                _ => Err(Error::new(Code::InvalidRequest, position)),
+            };
+        }
         let task = attempt.content["items"][position]["id"].as_str();
         let task = task.map(str::to_string);
         let current = self.exam_labs(id)?.into_iter().find_map(|lab| lab.current);
@@ -497,6 +520,48 @@ impl App {
             // The learner goes on with a question meanwhile.
             None => app.leave_task(id, None, work),
         })
+    }
+
+    /// Goes to the next section or, before it, to the rest. The learner does not work meanwhile, so
+    /// their lab is left.
+    fn leave_section(self: &Arc<Self>, id: i64) -> Result<()> {
+        self.open_section(id, Attempt::cross)
+    }
+
+    /// Ends the rest and begins the next section.
+    pub fn end_rest(self: &Arc<Self>, id: i64) -> Result<()> {
+        self.open_section(id, Attempt::go_on)
+    }
+
+    fn open_section(
+        self: &Arc<Self>,
+        id: i64,
+        change: impl FnOnce(&mut Attempt) -> Result<()>,
+    ) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        let place = exam_place(&attempt.certification, &attempt.exam);
+        if self.is_reserved(&place) {
+            return Err(Error::new(Code::Busy, place));
+        }
+        let task = exam::change(&self.store, id, |attempt| {
+            change(attempt)?;
+            let is_running = attempt.state.phase == Phase::Running;
+            let task = attempt.content["items"][attempt.state.place]["id"].as_str();
+            Ok(task.filter(|_| is_running).map(str::to_string))
+        })?;
+        self.events.changed("exam");
+        let is_free = self.exam_labs(id)?.iter().all(|lab| lab.current.is_none());
+        if task.is_none() && is_free {
+            return Ok(());
+        }
+        self.operate_exam("exam-task", &attempt, move |app, work| match &task {
+            Some(task) => app.without_clock(id, || app.open_task(id, task, work)),
+            None => app.leave_task(id, None, work),
+        })
+    }
+
+    pub fn mark_exam(&self, id: i64, position: usize, is_marked: bool) -> Result<()> {
+        exam::change(&self.store, id, |attempt| attempt.mark(position, is_marked))
     }
 
     pub fn answer_exam(&self, id: i64, position: usize, answer: &Value) -> Result<()> {
@@ -676,6 +741,7 @@ impl App {
 
     fn save_exam(&self, id: i64) -> Result<()> {
         for lab in self.exam_labs(id)? {
+            self.hold_access(&lab, &self.machines_on(&lab)?)?;
             self.save_machines(&lab)?;
         }
         Ok(())
@@ -696,7 +762,8 @@ impl App {
             let clock = move || {
                 let app = app.upgrade()?;
                 let clock = exam::clock(&app.store, id).ok()??;
-                let runs = clock.phase == Phase::Running && !app.closing.load(Ordering::Relaxed);
+                let is_on = [Phase::Running, Phase::Resting].contains(&clock.phase);
+                let runs = is_on && !app.closing.load(Ordering::Relaxed);
                 runs.then(|| clock.seconds())
             };
             self.desktop.show_timer(title.to_string(), Box::new(clock));
@@ -713,8 +780,21 @@ impl App {
                         }
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Running => {
-                        let _ = app.hand_in(id);
-                        break;
+                        // The time of the section, or that of the whole exam.
+                        let has_more = exam::read(&app.store, id).is_ok_and(|attempt| {
+                            attempt.state.beyond > 0 && attempt.next_section().is_some()
+                        });
+                        if !has_more {
+                            let _ = app.hand_in(id);
+                            break;
+                        }
+                        // If its lab is busy, it is tried again.
+                        let _ = app.leave_section(id);
+                    }
+                    Ok(Some(clock)) if clock.phase == Phase::Resting => {
+                        if clock.seconds() == 0 {
+                            let _ = app.end_rest(id);
+                        }
                     }
                     Ok(_) => break,
                     // Passing. The time does not stop because of it.
@@ -835,7 +915,7 @@ impl App {
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
                 let restarts = restarts(&lab, &task.exercise) && !is_restarted;
                 let (result, points, maximum) =
-                    self.examine(&lab, &task.exercise, restarts, &mut silent, work)?;
+                    self.examine(&mut lab, &task.exercise, restarts, &mut silent, work)?;
                 woken = Some((silent, is_restarted || restarts));
                 let graded = Graded {
                     result,
@@ -862,7 +942,7 @@ impl App {
     }
 
     /// The learner has nothing more to do in the machines.
-    fn close_access(&self, lab: &Lab, work: &Work) {
+    pub(super) fn close_access(&self, lab: &Lab, work: &Work) {
         let folder = lab.folder(&self.paths);
         let Ok(provider) = self.provider_of(lab) else {
             return;
@@ -922,7 +1002,7 @@ impl App {
             return Ok(());
         };
         match exam::read(&self.store, open.id)?.state.phase {
-            Phase::Running => {
+            Phase::Running | Phase::Resting => {
                 self.watch_exam(open.id);
                 Ok(())
             }

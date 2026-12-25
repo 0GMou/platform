@@ -98,7 +98,8 @@ fn is_installer(disk: &Path) -> bool {
 }
 
 /// Its machines have what the large systems need to start.
-const LARGE: [(&str, &str, &str); 4] = [
+const LARGE: [(&str, &str, &str); 5] = [
+    ("lighthouse/labs/tower.toml", LITTLE, MUCH),
     ("single-server/labs/server.toml", LITTLE, MUCH),
     ("small-network/labs/cable.toml", LITTLE, MUCH),
     ("small-network/labs/network.toml", LITTLE, MUCH),
@@ -933,12 +934,16 @@ fn several_machines_stay_together() {
     };
     let goes_on = |what: &str| {
         // What was on its way when it stopped is sent again after a few seconds.
-        let first = counted();
+        // The file is empty for a moment each time that it is written, and it could be frozen then.
+        let mut first = 0;
         let goes_on = (0..20).any(|_| {
+            if first == 0 {
+                first = counted();
+            }
             thread::sleep(Duration::from_secs(1));
-            counted() > first
+            first > 0 && counted() > first
         });
-        assert!(goes_on && first > 0, "{what}");
+        assert!(goes_on, "{what}");
     };
     thread::sleep(Duration::from_secs(1));
     goes_on("before");
@@ -1073,7 +1078,7 @@ fn what_takes_long_to_prepare_is_done_once() {
         let view = bench.open_exercise("copy-notice");
         bench.say(&format!("ready in {} s", start.elapsed().as_secs()));
         let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
-        assert_eq!(kept().len(), 1);
+        assert_eq!(kept().len(), usize::from(computer::KEEPS_LABS));
         let web = lab.address("web").unwrap();
         let found = bench.learner_in(&view, 1, "cat /kept/when");
         assert!(!found.is_empty());
@@ -1099,11 +1104,16 @@ fn what_takes_long_to_prepare_is_done_once() {
         bench.delete_labs();
         assert_nothing_left(&bench.folder);
     }
-    assert_eq!(seen[0].0, seen[1].0);
-    assert_eq!([seen[0].1, seen[1].1], [false, true]);
+    // Where it cannot be kept, it is prepared again.
+    assert_eq!(seen[0].0 == seen[1].0, computer::KEEPS_LABS);
+    assert_eq!([seen[0].1, seen[1].1], [false, computer::KEEPS_LABS]);
     assert_ne!(seen[0].2, seen[1].2);
-    let id = kept()[0]["id"].as_str().unwrap().to_string();
-    bench.app.remove_image(&id).unwrap();
+    for image in kept() {
+        bench
+            .app
+            .remove_image(image["id"].as_str().unwrap())
+            .unwrap();
+    }
     assert!(kept().is_empty());
 }
 
@@ -1582,6 +1592,68 @@ fn a_start_is_repaired_from_its_console() {
     assert_nothing_left(&bench.folder);
 }
 
+/// What the author of a certification has, and what only the machines of another exercise can show.
+#[test]
+#[ignore = "needs real machines"]
+fn what_an_author_writes_is_tried_and_seen() {
+    let _turn = with_others();
+    let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
+    bench.delete_labs();
+    for certification in ["lighthouse", "broken-start"] {
+        let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
+            bench.say(line);
+        });
+        assert!(is_right.unwrap(), "{certification}");
+    }
+
+    let view = bench.open_exercise("automate-beacon");
+    let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+    let value = |name: &str| lab.values["tower"][name].clone();
+    let by_hand = format!("sudo groupadd {}; sudo touch /etc/by-hand", value("team"));
+    bench.learner_in(&view, 1, &by_hand);
+    let failed = bench.grade("automate-beacon");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    let script = format!(
+        "printf 'groupadd {}\\necho {} > /etc/signature\\n' > /srv/setup/setup.sh",
+        value("team"),
+        value("signature")
+    );
+    bench.learner_in(&view, 0, &script);
+    let passed = bench.grade("automate-beacon");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    // Everything is as the learner left it.
+    let view = bench.exercise("automate-beacon");
+    assert_eq!(
+        bench.learner_in(&view, 1, "ls /etc/by-hand /etc/signature"),
+        "/etc/by-hand"
+    );
+
+    let view = bench.open_exercise("publish-panel");
+    let service = format!(
+        "sed 's/8000/{}/; s/setup/panel/' /etc/systemd/system/setup.service | \
+         sudo tee /etc/systemd/system/panel.service > /dev/null && \
+         sudo systemctl enable --now panel",
+        value("panel-port")
+    );
+    bench.learner_in(&view, 0, &service);
+    let passed = bench.grade("publish-panel");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    let page = bench.app.open_page(&lab.id, "control", "panel").unwrap();
+    let address = page["address"].as_str().unwrap();
+    let port = address.trim_matches(|c: char| !c.is_ascii_digit());
+    for _ in 0..3 {
+        let start = Instant::now();
+        let mut browser = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        browser.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+        let mut said = String::new();
+        browser.read_to_string(&mut said).unwrap();
+        bench.say(&format!("{:?} {said}", start.elapsed()));
+        assert!(said.contains(&value("signature")));
+    }
+    bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
 /// An exam that is being done, with real machines.
 struct Exam {
     bench: Bench,
@@ -1622,7 +1694,7 @@ impl Exam {
 
     fn begin(&self) -> Value {
         self.bench.say("begin");
-        self.bench.app.begin_exam(self.id, false).unwrap();
+        self.bench.app.begin_exam(self.id, false, 0).unwrap();
         self.look()
     }
 

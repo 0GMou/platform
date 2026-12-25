@@ -14,7 +14,7 @@ use standard::certification::{list, strings};
 use super::lab::{Lab, Machine};
 use super::making::Groups;
 use super::provider::Provider;
-use super::{Work, images, room, seed};
+use super::{Work, given, images, room, seed};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, unique, write_private};
@@ -33,6 +33,8 @@ pub struct Kept {
     pub values: Groups,
     /// Public key of its learner, which was deleted with it.
     pub learner: String,
+    /// What the learner gave to prepare it, which can be left in the disks. Only its identifiers.
+    data: Vec<String>,
     machines: Vec<Machine>,
     /// Files with the disks of each machine, the one of its system first.
     disks: BTreeMap<String, Vec<String>>,
@@ -74,7 +76,7 @@ pub fn folders(paths: &Paths) -> io::Result<impl Iterator<Item = PathBuf>> {
 
 /// What tells a prepared lab from the others: all that decides how it ends. Nothing if it is not kept.
 /// `version` is the folder of the certification.
-pub fn id(
+fn id(
     certification: &str,
     declared: &Value,
     images: &Map<String, Value>,
@@ -128,6 +130,21 @@ fn add_folder(folder: &Path, sum: &mut Sha256) -> io::Result<()> {
 }
 
 impl App {
+    /// The name of a prepared lab, if it is kept. With another value of what the learner gives, it is
+    /// another one.
+    pub(super) fn id_to_keep(
+        &self,
+        certification: &str,
+        declared: &Value,
+        images: &Map<String, Value>,
+        provider: &dyn Provider,
+        version: &Path,
+    ) -> Result<Option<String>> {
+        let id = id(certification, declared, images, provider, version)?;
+        let turns = given::turns(&self.connections, certification, declared);
+        Ok(id.map(|id| key(&[&id, &turns])))
+    }
+
     /// The lab from which a new one can begin. `given` are the values that it has to have.
     pub(super) fn find_kept(
         &self,
@@ -208,6 +225,9 @@ impl App {
             lab: text(&lab.content["scenario"]["lab"]),
             values: groups.collect(),
             learner: learner.to_string(),
+            data: strings(&declared["learner-data"])
+                .map(str::to_string)
+                .collect(),
             machines: lab.machines.clone(),
             disks,
         };
@@ -229,13 +249,27 @@ impl App {
     /// Deletes what was kept of the same lab before it changed, unless some lab depends on it.
     fn remove_older(&self, id: &str) -> Result<()> {
         let new = Kept::read(&self.paths, id)?;
+        self.remove_kept(|name, old| {
+            let is_same = (&old.certification, &old.lab, &old.environment)
+                == (&new.certification, &new.lab, &new.environment);
+            name != id && is_same
+        })
+    }
+
+    /// Deletes what was prepared with something that the learner gave, or with anything of a
+    /// certification, unless some lab depends on it.
+    pub(super) fn remove_kept_with(&self, certification: &str, datum: Option<&str>) -> Result<()> {
+        self.remove_kept(|_, kept| {
+            let mut data = kept.data.iter();
+            kept.certification == certification
+                && data.any(|id| datum.is_none_or(|datum| datum == id))
+        })
+    }
+
+    fn remove_kept(&self, is_wanted: impl Fn(&str, &Kept) -> bool) -> Result<()> {
         for folder in folders(&self.paths)? {
             let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            let is_older = Kept::read(&self.paths, &name).is_ok_and(|old| {
-                (&old.certification, &old.lab, &old.environment)
-                    == (&new.certification, &new.lab, &new.environment)
-            });
-            if name != id && is_older {
+            if Kept::read(&self.paths, &name).is_ok_and(|kept| is_wanted(&name, &kept)) {
                 match self.remove_image(&name) {
                     Err(error) if error.code != Code::LabsExist => return Err(error),
                     _ => {}

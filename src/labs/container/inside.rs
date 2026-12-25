@@ -65,6 +65,13 @@ elif command -v nc > /dev/null; then
   nc -z -w 3 \"$1\" \"$2\" 2> /dev/null && echo open || echo closed
 else echo 'the image has neither bash nor nc' >&2; exit 1; fi";
 
+/// Joins whoever enters with a port. When one of them ends, the other has nothing to wait for.
+pub const JOIN: &str = "\
+exec 3<> \"/dev/tcp/127.0.0.1/$0\" || exit 1
+{ cat <&3; kill $$; } &
+cat >&3
+kill $!";
+
 fn folder() -> String {
     let name = BRAND["identifier"].as_str().unwrap_or_default();
     format!("/usr/local/lib/{name}")

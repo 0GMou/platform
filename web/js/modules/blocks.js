@@ -43,6 +43,26 @@ export function byBlock(certification, { tally }) {
   return card({ title: t("progress.blocks"), image: "summary" }, rows.map(([title, [done, total]]) => meter(title, t("progress.of", { done, total }), done, total)));
 }
 
+// How each point of the syllabus goes, by block. A block shows its points when there are few of them.
+export function syllabus({ key, blocks: all, syllabus: points }) {
+  if (!points.length) return null;
+  const one = ({ title, number, done, total }) =>
+    total ? meter(pointName({ title, number }), t("progress.of", { done, total }), done, total) : h("p", { class: "row spread small" }, h("span", {}, pointName({ title, number })), h("span", { class: "soft" }, t("syllabus.nothing")));
+  const parts = all
+    .map((block) => [block, points.filter((point) => point.block === block.id)])
+    .filter(([, own]) => own.length)
+    .map(([block, own]) => {
+      const complete = own.filter(({ done, total }) => total && done === total).length;
+      const count = t("progress.of", { done: complete, total: own.length });
+      return fold(`syllabus ${key} ${block.id}`, { open: points.length <= FEW }, [h("strong", {}, block.title), ` · ${count}`], h("div", { class: "stack" }, own.map(one)));
+    });
+  return card({ title: t("syllabus"), image: "points", size: "whole" }, h("p", { class: "small soft" }, t("syllabus.help")), parts);
+}
+
+export const pointName = ({ title, number }) => (number ? `${number} · ${title}` : title);
+
+const FEW = 12;
+
 // More parts than these do not leave room for what is done in all of them.
 const PARTS = 3;
 

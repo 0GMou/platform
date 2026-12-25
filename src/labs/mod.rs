@@ -3,6 +3,7 @@
 mod account;
 mod actions;
 pub mod aws;
+pub mod clean;
 mod cloud;
 mod computer;
 pub mod console;
@@ -25,12 +26,14 @@ pub mod lab;
 mod making;
 pub mod oci;
 pub mod own;
+pub mod pages;
 pub mod provider;
 pub mod proxmox;
 mod remote;
 mod room;
 mod seed;
 pub mod support;
+pub mod trial;
 mod unattended;
 
 use std::path::Path;
@@ -84,7 +87,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 17] = [
+pub const STAGES: [&str; 19] = [
     "verify",
     "download",
     "install",
@@ -94,6 +97,8 @@ pub const STAGES: [&str; 17] = [
     "start",
     "configure",
     "prepare",
+    "solve",
+    "apply",
     "keep",
     "point",
     "restore",

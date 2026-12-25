@@ -108,7 +108,7 @@ function chooser(current) {
 function closeApplication() {
   const { exam } = known;
   // Its time does not stop.
-  const goesOn = exam?.phase === "running" && !exam.pausable;
+  const goesOn = exam?.phase === "resting" || (exam?.phase === "running" && !exam.pausable);
   const text = t(goesOn ? "close.question.exam" : "close.question");
   // The machines are turned off, and what is left goes on being paid.
   const paid = known.labs.some(isPaid) && h("strong", {}, " ", t("close.question.paid"));

@@ -1,6 +1,6 @@
 //! Prepares a set of questions, hides its answers and grades them, for any kind of question.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
@@ -34,13 +34,22 @@ pub fn prepare(set: &Value, values: &Values, random: &mut Random) -> Value {
             }
             "match" => {
                 let pairs = list(&question["pairs"]).iter();
-                let choices: BTreeSet<&str> = pairs
-                    .filter_map(|pair| pair["right"].as_str())
-                    .chain(strings(&question["decoys"]))
-                    .collect();
-                let mut choices: Vec<_> = choices.into_iter().collect();
-                random.shuffle(&mut choices);
-                question["choices"] = json!(choices);
+                let rights = pairs.filter_map(|pair| pair["right"].as_str());
+                question["choices"] = choices(rights.chain(strings(&question["decoys"])), random);
+            }
+            "gaps" => {
+                let gaps = question["gaps"].as_array_mut().into_iter().flatten();
+                for gap in gaps.filter(|gap| gap["decoys"].is_array()) {
+                    let all = strings(&gap["accepted"]).chain(strings(&gap["decoys"]));
+                    gap["choices"] = choices(all, random);
+                }
+            }
+            "number" => {
+                // It can be a variable, which is a text.
+                let written = question["value"].as_str().and_then(number);
+                if let Some(value) = written {
+                    question["value"] = json!(value);
+                }
             }
             _ => {}
         }
@@ -48,11 +57,42 @@ pub fn prepare(set: &Value, values: &Values, random: &mut Random) -> Value {
     set
 }
 
+/// All the different ones, in any order.
+fn choices<'a>(all: impl Iterator<Item = &'a str>, random: &mut Random) -> Value {
+    let different: BTreeSet<&str> = all.collect();
+    let mut choices: Vec<_> = different.into_iter().collect();
+    random.shuffle(&mut choices);
+    json!(choices)
+}
+
+/// A number as the learner writes it, with a point or a comma for its decimals.
+fn number(text: &str) -> Option<f64> {
+    let number = text.trim().replace(',', ".").parse::<f64>().ok();
+    number.filter(|number| number.is_finite())
+}
+
 /// What the learner can see of a question before answering.
 pub fn visible(question: &Value) -> Value {
     let mut visible = json!({ "kind": question["kind"], "text": question["text"] });
-    if let Some(options) = question.get("options") {
-        visible["options"] = options.clone();
+    if question["options"].is_array() {
+        let options = list(&question["options"]).iter();
+        visible["options"] = options
+            .map(|option| json!({ "id": option["id"], "text": option["text"] }))
+            .collect();
+    }
+    if question["gaps"].is_array() {
+        let gaps = list(&question["gaps"]).iter();
+        visible["gaps"] = gaps
+            .map(|gap| json!({ "id": gap["id"], "choices": gap["choices"] }))
+            .collect();
+    }
+    if question["areas"].is_array() {
+        visible["areas"] = question["areas"].clone();
+        visible["image"] = question["image"].clone();
+        visible["several"] = json!(list(&question["answers"]).len() > 1);
+    }
+    if question["unit"].is_string() {
+        visible["unit"] = question["unit"].clone();
     }
     if let Some(choices) = question.get("choices") {
         let lefts = list(&question["pairs"]).iter();
@@ -64,7 +104,7 @@ pub fn visible(question: &Value) -> Value {
     visible
 }
 
-/// The right answer, written as the learner would give it. For `text`, every accepted one.
+/// The right answer, written as the learner would give it. For `text` and each gap, every accepted one.
 pub fn right_answer(question: &Value) -> Value {
     match question["kind"].as_str().unwrap_or_default() {
         "single" => question["answer"].clone(),
@@ -78,6 +118,12 @@ pub fn right_answer(question: &Value) -> Value {
             Value::Object(pairs.collect())
         }
         "text" => question["accepted"].clone(),
+        "number" => question["value"].clone(),
+        "gaps" => {
+            let gaps = list(&question["gaps"]).iter();
+            let gaps = gaps.filter_map(|gap| Some((gap["id"].as_str()?, &gap["accepted"])));
+            json!(gaps.collect::<BTreeMap<_, _>>())
+        }
         _ => question["answers"].clone(),
     }
 }
@@ -85,23 +131,28 @@ pub fn right_answer(question: &Value) -> Value {
 /// Grades an answer from 0 to 1, as the standard says.
 ///
 /// - `single`: the id of an option.
-/// - `multiple` and `order`: a list of ids.
+/// - `multiple`, `order` and `hotspot`: a list of ids.
 /// - `match`: for each pair, the position of its choice.
-/// - `text`: the text.
+/// - `text` and `number`: what is written.
+/// - `gaps`: for each gap, what is written or chosen.
 pub fn grade(question: &Value, answer: &Value) -> Result<f64> {
     let invalid = || Error::new(Code::InvalidRequest, "answer");
     let right = right_answer(question);
-    let known = ids(&question["options"]);
+    let known = match question["kind"] == "hotspot" {
+        true => ids(&question["areas"]),
+        false => ids(&question["options"]),
+    };
     let partial = question["grading"] == "partial";
     let whole = |is_right: bool| if is_right { 1.0 } else { 0.0 };
     match question["kind"].as_str().unwrap_or_default() {
         "single" => {
-            let chosen = answer
-                .as_str()
-                .filter(|id| known.iter().any(|known| known == id));
-            Ok(whole(chosen.ok_or_else(invalid)? == right))
+            let options = list(&question["options"]).iter();
+            let mut chosen = options.filter(|option| option["id"] == *answer);
+            let chosen = chosen.next().ok_or_else(invalid)?;
+            let credit = chosen["credit"].as_f64().unwrap_or(0.0);
+            Ok(if *answer == right { 1.0 } else { credit })
         }
-        "multiple" => {
+        "multiple" | "hotspot" => {
             let chosen = known_ids(answer, &known).ok_or_else(invalid)?;
             let chosen: BTreeSet<&str> = chosen.into_iter().collect();
             let right: BTreeSet<&str> = strings(&right).collect();
@@ -131,18 +182,53 @@ pub fn grade(question: &Value, answer: &Value) -> Result<f64> {
             Ok(fraction(hits.count(), right.len(), partial))
         }
         "text" => {
-            let exact = question["case-sensitive"] == true;
-            let normal = |text: &str| match exact {
-                true => text.trim().to_string(),
-                false => text.trim().to_lowercase(),
-            };
-            let given = normal(answer.as_str().ok_or_else(invalid)?);
+            let given = answer.as_str().ok_or_else(invalid)?;
+            Ok(whole(is_accepted(question, &right, given)))
+        }
+        "gaps" => {
+            let given = answer.as_object().ok_or_else(invalid)?;
+            let right = right.as_object().ok_or_else(invalid)?;
+            let is_known =
+                |(id, text): (&String, &Value)| right.contains_key(id) && text.is_string();
+            if !given.iter().all(is_known) {
+                return Err(invalid());
+            }
+            let hits = right_gaps(question, Some(answer));
+            let hits = hits.values().filter(|is_right| **is_right);
+            Ok(fraction(hits.count(), right.len(), partial))
+        }
+        "number" => {
+            let given = number(answer.as_str().ok_or_else(invalid)?);
+            let right = right.as_f64().ok_or_else(invalid)?;
+            let tolerance = question["tolerance"].as_f64().unwrap_or(0.0);
+            // The decimals of a computer are not exact.
+            let margin = tolerance + 1e-9 * right.abs().max(1.0);
             Ok(whole(
-                strings(&right).any(|accepted| normal(accepted) == given),
+                given.is_some_and(|given| (given - right).abs() <= margin),
             ))
         }
         _ => Err(invalid()),
     }
+}
+
+/// Whether each gap is right.
+pub fn right_gaps(question: &Value, answer: Option<&Value>) -> BTreeMap<String, bool> {
+    let given = |id: &str| answer.and_then(|answer| answer[id].as_str());
+    let gaps = list(&question["gaps"]).iter().filter_map(|gap| {
+        let id = gap["id"].as_str()?;
+        let is_right =
+            given(id).is_some_and(|given| is_accepted(question, &gap["accepted"], given));
+        Some((id.to_string(), is_right))
+    });
+    gaps.collect()
+}
+
+fn is_accepted(question: &Value, accepted: &Value, given: &str) -> bool {
+    let normal = |text: &str| match question["case-sensitive"] == true {
+        true => text.trim().to_string(),
+        false => text.trim().to_lowercase(),
+    };
+    strings(accepted).any(|accepted| normal(accepted) == normal(given))
 }
 
 /// Whether the learner has left the question blank.
@@ -151,7 +237,7 @@ pub fn is_blank(answer: &Value) -> bool {
         Value::Null => true,
         Value::String(text) => text.trim().is_empty(),
         Value::Array(items) => items.is_empty(),
-        Value::Object(entries) => entries.is_empty(),
+        Value::Object(entries) => entries.values().all(is_blank),
         _ => false,
     }
 }
@@ -232,6 +318,23 @@ mod tests {
                 question["accepted"] = json!(["One", "1"]);
                 return prepared(question);
             }
+            "number" => {
+                question["value"] = json!("2.5");
+                question["tolerance"] = json!(0.1);
+                return prepared(question);
+            }
+            "gaps" => {
+                question["gaps"] = json!([
+                    { "id": "a", "accepted": ["add", "allow"] },
+                    { "id": "b", "accepted": ["tcp"], "decoys": ["arp", "icmp"] },
+                ]);
+                return prepared(question);
+            }
+            "hotspot" => {
+                question["answers"] = json!(["a", "b"]);
+                question["areas"] = json!([{ "id": "a" }, { "id": "b" }, { "id": "c" }]);
+                return prepared(question);
+            }
             _ => {}
         }
         question["options"] = options;
@@ -249,7 +352,7 @@ mod tests {
 
     #[test]
     fn the_right_answer_gets_everything() {
-        for kind in ["single", "multiple", "order", "match"] {
+        for kind in ["single", "multiple", "order", "match", "hotspot"] {
             for partial in [false, true] {
                 let question = question(kind, partial);
                 assert_eq!(graded(&question, right_answer(&question)), 1.0, "{kind}");
@@ -284,6 +387,44 @@ mod tests {
     }
 
     #[test]
+    fn a_number_admits_its_margin() {
+        let question = question("number", false);
+        for right in ["2.5", " 2,5 ", "2.4", "2.6", "+2.50"] {
+            assert_eq!(graded(&question, json!(right)), 1.0, "{right}");
+        }
+        for wrong in ["2.39", "2.61", "-2.5", "two", "inf"] {
+            assert_eq!(graded(&question, json!(wrong)), 0.0, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn each_gap_counts() {
+        let whole = question("gaps", false);
+        let partial = question("gaps", true);
+        assert_eq!(whole["gaps"][1]["choices"].as_array().unwrap().len(), 3);
+        assert!(whole["gaps"][0]["choices"].is_null());
+        let right = json!({ "a": " Allow", "b": "tcp" });
+        assert_eq!(graded(&whole, right), 1.0);
+        let half = json!({ "a": "add", "b": "arp" });
+        assert_eq!(graded(&whole, half.clone()), 0.0);
+        assert_eq!(graded(&partial, half), 0.5);
+        assert_eq!(graded(&partial, json!({ "a": "add" })), 0.5);
+        assert!(is_blank(&json!({ "a": " ", "b": "" })));
+    }
+
+    #[test]
+    fn an_option_that_is_not_the_best_can_give_something() {
+        let mut question = question("single", false);
+        for option in question["options"].as_array_mut().unwrap() {
+            if option["id"] == "c" {
+                option["credit"] = json!(0.25);
+            }
+        }
+        let graded = |id: &str| graded(&question, json!(id));
+        assert_eq!([graded("a"), graded("b"), graded("c")], [0.0, 1.0, 0.25]);
+    }
+
+    #[test]
     fn upper_case_matters_only_when_declared() {
         let mut question = question("text", false);
         question["case-sensitive"] = json!(true);
@@ -300,6 +441,9 @@ mod tests {
             ("order", json!(["a", "b"])),
             ("match", json!({ "z": 0 })),
             ("text", json!(1)),
+            ("number", json!(1)),
+            ("gaps", json!({ "z": "add" })),
+            ("hotspot", json!(["z"])),
         ] {
             assert!(grade(&question(kind, true), &answer).is_err(), "{kind}");
         }
@@ -307,12 +451,25 @@ mod tests {
 
     #[test]
     fn what_is_visible_does_not_reveal_the_answer() {
-        for kind in ["single", "multiple", "order", "match", "text"] {
+        let kinds = [
+            "single", "multiple", "order", "match", "text", "number", "gaps", "hotspot",
+        ];
+        for kind in kinds {
             let mut question = question(kind, true);
+            for option in question["options"].as_array_mut().into_iter().flatten() {
+                option["explanation"] = json!("because");
+                option["credit"] = json!(0.5);
+            }
             question["explanation"] = json!("because");
             let visible = visible(&question);
             let keys: Vec<_> = visible.as_object().unwrap().keys().cloned().collect();
-            let known = ["choices", "kind", "options", "pairs", "text"];
+            let known = [
+                "areas", "choices", "gaps", "image", "kind", "options", "pairs", "several", "text",
+            ];
+            let text = visible.to_string();
+            for hidden in ["because", "credit", "accepted", "decoys"] {
+                assert!(!text.contains(hidden), "{text}");
+            }
             assert!(
                 keys.iter().all(|key| known.contains(&key.as_str())),
                 "{keys:?}"

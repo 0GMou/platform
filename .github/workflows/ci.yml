@@ -69,11 +69,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
+          # The system gives it its own permissions a moment later, and would undo the next ones.
+          sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
       - if: matrix.test == 'kvm'
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1
       # These two need the switch that gives internet, which a Windows Server does not have. A computer
-      # with Windows runs them.
+      # with Windows runs them, and the others do without it.
       - if: matrix.test == 'hyper-v'
         env:
           WITHOUT_INTERNET: 1

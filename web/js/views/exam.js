@@ -5,9 +5,10 @@ import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, paper, recorded, repeating, statement as task } from "../exercise.js";
+import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
+import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, statement } from "../questions.js";
 import { attempt as run, confirm, fold, quietly } from "../ui.js";
@@ -27,7 +28,7 @@ export async function show({ key, exam: id }) {
     section,
     trail: [[item.certification, `/certifications/${key}`], [t("module.exam"), section]],
     title: rules.title,
-    text: about(rules),
+    text: summary(rules),
     actions: item.busy && preparing(item),
     live: LIVE,
     notice: !item.busy && lastProblem(item),
@@ -35,7 +36,7 @@ export async function show({ key, exam: id }) {
       card(
         { title: t(rules.instructions ? "exam.instructions" : "exam.parts"), image: "exam", size: "grows" },
         rules.instructions && rich(rules.instructions),
-        facts(item.sections.map(({ title, items }) => [title, t("exam.items", { count: items })])),
+        facts(item.sections.map((part) => [part.title, about(part)])),
         item.records && recorded(),
       ),
       material(rules),
@@ -50,7 +51,19 @@ export async function show({ key, exam: id }) {
   };
 }
 
-const about = (rules) => `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`;
+// What a part has, and what it asks for.
+function about({ items, minutes, minimum, "break-minutes": rest }) {
+  return [
+    t("exam.items", { count: items }),
+    minutes && t("minutes", { count: minutes }),
+    minimum && t("exam.part.minimum", { minimum: number(minimum) }),
+    rest && t("exam.part.break", { time: t("minutes", { count: rest }) }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+const summary = (rules) => `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`;
 
 // Once it begins to open its first exercise, there is nothing to cancel.
 function preparing(item) {
@@ -106,8 +119,10 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
   const whole = toggle({ id: "whole-computer", title: t("exam.cut"), text: t("exam.cut.help") });
   const cuts = () => asks && canCut && whole.control.checked;
+  const extras = [0, 25, 50, 100].map((extra) => h("option", { value: `${extra}` }, extra ? t("exam.extra.more", { extra }) : t("exam.extra.none")));
+  const extra = h("select", { id: "extra-time" }, extras);
   const begin = async () => {
-    await post(`attempts/${open}/start`, { "whole-computer": cuts() });
+    await post(`attempts/${open}/start`, { "whole-computer": cuts(), extra: Number(extra.value) });
     await go(`/attempts/${open}`);
   };
   // Windows may not ask anything, depending on its settings.
@@ -124,6 +139,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
       (canCut
         ? h("div", { class: "lines" }, whole)
         : h("p", { class: "message" }, t("exam.cut.impossible"))),
+    lines([line({ title: h("label", { for: "extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
   ];
@@ -157,7 +173,7 @@ export function of(attempt) {
   const { phase, certification, exam } = attempt;
   if (["preparing", "ready"].includes(phase)) return show({ key: certification, exam });
   const section = `/certifications/${certification}/exam`;
-  const views = { running, paused, grading, done };
+  const views = { running, paused, resting, grading, done };
   // Only with them there is something that takes time, and it is told at the same height as this text.
   const hasLabs = attempt.items?.some(({ kind }) => kind === "exercise");
   return {
@@ -165,7 +181,7 @@ export function of(attempt) {
     section,
     trail: [[t("module.exam"), section]],
     title: attempt.title,
-    text: attempt.finished ? `${date(attempt.handed)} · ${t("version", { version: attempt.version })}` : hasLabs && about(attempt.rules),
+    text: attempt.finished ? `${date(attempt.handed)} · ${t("version", { version: attempt.version })}` : hasLabs && summary(attempt.rules),
     actions: attempt.busy && working(attempt, false),
     live: LIVE,
     ...views[phase](attempt),
@@ -204,20 +220,30 @@ function running(attempt) {
     await post(`attempts/${id}/${path}`, body);
     await draw({ moved: path === "visit" });
   };
-  const visit = (to) => () => run(act("visit", { position: to }));
+  const { section } = attempt;
+  // What is left without answering or to look at again, in what is about to end.
+  const pending = (items) => {
+    const blank = items.filter((other) => other.kind === "question" && !other.answered).length;
+    const marked = items.filter((other) => other.marked).length;
+    return [blank > 0 && t("exam.finish.blank", { count: blank }), marked > 0 && t("exam.finish.marked", { count: marked })];
+  };
+  const ask = (action, question, items, work) => async () => {
+    await save();
+    confirm(action, [question, ...pending(items)].filter(Boolean).join(" "), action, work);
+  };
+  const cross = ask(t("exam.part.end"), t("exam.part.end.question"), attempt.items.filter((other) => !other.apart), act("visit", { position: section.next }));
+  const visit = (to) => (attempt.items[to]?.apart ? cross : () => run(act("visit", { position: to })));
   const free = rules.navigation !== "forward-only";
   const isLast = position === total - 1;
-  const blank = attempt.items.filter((other) => other.kind === "question" && !other.answered).length;
-  const warnings = [t("exam.finish.question"), blank > 0 && t("exam.finish.blank", { count: blank })];
-  const finish = async () => {
-    await save();
-    confirm(t("exam.finish"), warnings.filter(Boolean).join(" "), t("exam.finish"), act("finish"));
-  };
+  const finish = ask(t("exam.finish"), t("exam.finish.question"), attempt.items, act("finish"));
+  const isMarked = attempt.items[position].marked;
+  const endsPart = section.next === position + 1;
   const isTask = item.kind === "exercise";
   const isOpen = isTask && lab && attempt.task === item.id;
   const ways = [
-    free && position > 0 && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
-    !isLast && button(t("question.next"), visit(position + 1), "main", { disabled: busy }),
+    free && attempt.items[position - 1]?.open && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
+    !isLast && button(t(endsPart ? "exam.part.end" : "question.next"), visit(position + 1), "main", { disabled: busy }),
+    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { disabled: attempt.held }),
     isOpen && restore(attempt, act),
   ].filter(Boolean);
   const steps = ways.length > 0 && h("div", { class: "row last" }, ways);
@@ -232,10 +258,10 @@ function running(attempt) {
     content: (attempt.held ? waiting : isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       card(
-        { title: t("exam.time"), image: "exam", side: rules.pausable && button(t("exam.pause.now"), () => run(act("pause")), "small", { disabled: busy }) },
+        { title: t(section.timed ? "exam.time.part" : "exam.time"), image: "exam", side: rules.pausable && button(t("exam.pause.now"), () => run(act("pause")), "small", { disabled: busy }) },
         clock(attempt),
         internet(attempt),
-        places(attempt, free && !busy, visit),
+        places(attempt, !busy, visit),
         button(t("exam.finish"), finish, isLast ? "main" : ""),
       ),
       isOpen && toUse(lab),
@@ -258,20 +284,22 @@ function internet({ id, cut, rules }) {
   return h("div", { class: "message notice stack tight" }, t("exam.cut.lost"), h("div", {}, button(t("exam.cut.again"), again, "small")));
 }
 
-function places({ items, position, total }, canGo, visit) {
+function places({ items, position, total, rules }, canGo, visit) {
+  const forward = rules.navigation === "forward-only";
   const seen = items.filter((item) => item.visited).length;
   const one = (item, index) => {
     const name = item.title ?? t("question.position", { position: index + 1, total });
-    const state = item.kind === "question" && item.answered ? t("exam.answered") : item.visited ? t("exam.visited") : t("exam.not-visited");
+    const known = item.kind === "question" && item.answered ? t("exam.answered") : item.visited ? t("exam.visited") : t("exam.not-visited");
+    const state = [known, item.marked && t("exam.marked")].filter(Boolean).join(". ");
     return h(
       "button",
       {
         type: "button",
-        class: item.answered ? "good" : item.visited ? "notice" : "",
+        class: `${item.answered ? "good" : item.visited ? "notice" : ""} ${item.marked ? "marked" : ""}`,
         title: name,
         "aria-label": `${name}. ${state}`,
         "aria-current": index === position ? "step" : null,
-        disabled: !canGo,
+        disabled: !canGo || !item.open || (forward && index !== position),
         onclick: visit(index),
       },
       `${index + 1}`,
@@ -281,7 +309,7 @@ function places({ items, position, total }, canGo, visit) {
   return h("div", { class: "stack" }, bar(seen, total, label), h("nav", { class: "dots", "aria-label": t("exam.parts") }, items.map(one)));
 }
 
-const isBlank = (value) => value === null || value === "" || (typeof value === "object" && !Object.keys(value).length);
+const isBlank = (value) => value === null || value === "" || (typeof value === "object" && Object.values(value).every(isBlank));
 
 function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
@@ -318,10 +346,10 @@ function waiting({ item }, steps) {
 }
 
 function inExercise({ item, position, total }, steps) {
-  const end = [item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps].filter(Boolean);
+  const end = [...treated(item), steps].filter(Boolean);
   return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
-    objectives(item, end.length > 0 && h("div", { class: "note stack last" }, end)),
+    objectives(item, { more: end.length > 0 && h("div", { class: "note stack last" }, end) }),
   );
 }
 
@@ -358,6 +386,25 @@ function paused(attempt) {
   };
 }
 
+// Between two parts. The next one begins by itself when the rest ends.
+function resting(attempt) {
+  const { id, rested, next, busy } = attempt;
+  const goOn = () =>
+    run(async () => {
+      await post(`attempts/${id}/go-on`);
+      await draw({ moved: true });
+    });
+  return {
+    notice: !busy && lastProblem(attempt),
+    content: card(
+      { title: t("exam.resting"), image: "exam" },
+      clock({ deadline: rested }),
+      h("p", { class: "soft" }, t("exam.resting.help", { next })),
+      button(t("exam.resting.go-on"), goOn, "main", { disabled: busy }),
+    ),
+  };
+}
+
 function grading(attempt) {
   const again = () =>
     run(async () => {
@@ -379,14 +426,17 @@ function done(attempt) {
       await post(address(attempt), { attempt: attempt.id });
       await go(`/${address(attempt)}`);
     });
-  const { items = [], blocks = [] } = result;
-  const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts(conditions(rules), "twice"));
+  const { items = [], blocks = [], sections = [], syllabus = [] } = result;
+  const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
+  const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1), minimum: percent(minimum, 1) }), share, 1);
+  const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
   const corrections = [...works(attempt), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
+  const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
   return {
     notice: result.breaches.length > 0 && breaches(result.breaches),
-    content: isLong ? h("div", { class: "stack long" }, corrections) : [corrections, byParts, asked],
+    content: isLong ? h("div", { class: "stack long" }, corrections) : [corrections, byMinimum, byParts, byPoints, asked],
     side: [
       card(
         { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
@@ -394,7 +444,7 @@ function done(attempt) {
         h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       ),
       repeating(t("exam.repeat.help"), again),
-      isLong && byParts,
+      isLong && [byMinimum, byParts, byPoints],
     ],
   };
 }

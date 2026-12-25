@@ -666,14 +666,6 @@ impl Provider for Kvm {
         Ok(disk)
     }
 
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
-        let (folder, machine) = self.find(machine)?;
-        let stream = open_socket(&folder, &machine.file(SERIAL));
-        Ok(Box::new(
-            stream.map_err(|error| failed(&machine.name, error))?,
-        ))
-    }
-
     fn can_keep(&self) -> bool {
         true
     }

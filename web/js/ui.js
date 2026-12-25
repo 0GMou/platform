@@ -114,3 +114,20 @@ export function origin(item, items) {
 export function empty(image, text, ...actions) {
   return h("div", { class: "card empty long" }, icon(image), h("p", {}, text), actions);
 }
+
+// Opens in another tab the address that a request gives.
+export function visit(ask) {
+  return quietly(async () => {
+    // It has to be opened before waiting for anything, or the browser would not let it.
+    const page = window.open("", "_blank");
+    if (page) page.opener = null;
+    try {
+      const { address } = await ask();
+      if (page) page.location = address;
+      else toast(t("ui.blocked"));
+    } catch (failure) {
+      page?.close();
+      throw failure;
+    }
+  });
+}

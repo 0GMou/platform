@@ -1,0 +1,184 @@
+//! What the author of a certification has while writing it in a folder of the computer.
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, bench, reopen};
+use common::{Catalog, wait, workspace};
+use platform::error::Code;
+use platform::paths::key;
+use serde_json::{Value, json};
+
+const EXERCISES: &str = "certifications/single-server/exercises";
+
+/// A certification of a folder, and not of the web.
+fn draft(name: &str, id: &str) -> Bench {
+    let folder = workspace(name);
+    let catalog = Catalog::serve(&folder);
+    for image in IMAGES {
+        catalog.change(image, "https://cloud.debian.org", "https://127.0.0.1:1");
+    }
+    let (fake, desk) = (Fake::default(), Desk::default());
+    let app = reopen(&folder, &fake, &desk);
+    let address = catalog.folder.to_str().unwrap();
+    app.link(address).unwrap();
+    let key = key(&[address, id]);
+    app.install(&key).unwrap();
+    let bench = Bench {
+        fake,
+        desk,
+        app,
+        catalog,
+        folder,
+        key,
+    };
+    bench.place_image();
+    bench
+}
+
+fn follow(bench: &Bench) {
+    let catalogs = platform::catalog::list(&bench.app.store).unwrap();
+    let folder = PathBuf::from(&catalogs[0].address);
+    bench.app.follow(&catalogs[0], &folder).unwrap();
+}
+
+fn attempt(bench: &Bench, id: &str) -> Value {
+    let started = bench.app.try_exercise(&bench.key, id, "es", false);
+    started.unwrap();
+    let view = bench.exercise(id);
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    view["trial"].clone()
+}
+
+#[test]
+fn an_exercise_is_tried_before_and_after_its_solution() {
+    let bench = draft("trial", "single-server");
+    let trial = attempt(&bench, "create-user");
+    assert_eq!(trial["state"], "passed", "{trial}");
+    let objectives = trial["objectives"].as_array().unwrap();
+    assert_eq!(objectives[0]["before"], false);
+    assert_eq!(objectives[0]["result"]["achieved"], true);
+    // Only a person uses programs.
+    assert_eq!(objectives[2]["supported"], false);
+    // Nothing of it counts as done.
+    let view = bench.exercise("create-user");
+    assert!(view["attempt"].is_null());
+    assert_eq!(view["lab"]["done"], json!(["Crear un grupo"]));
+    assert_eq!(bench.state("create-user"), "new");
+    assert!(bench.fake.state().machine("").inside.users.is_empty());
+
+    let file = format!("{EXERCISES}/create-user.toml");
+    let right = "run = \"useradd -m -u {{var.number}}";
+    bench
+        .catalog
+        .change(&file, right, "run = \"useradd -m -u 1");
+    follow(&bench);
+    let lab = bench.lab();
+    assert!(bench.exercise("create-user")["trial"].is_null());
+    let trial = attempt(&bench, "create-user");
+    assert_eq!(trial["state"], "failed");
+    let result = &trial["objectives"][0]["result"];
+    assert_eq!(result["reasons"][0]["property"], "uid", "{result}");
+    // The machines are the same, because nothing that they already had has changed.
+    assert_eq!(bench.lab(), lab);
+
+    bench
+        .catalog
+        .change(SERVER, "minimum = 512", "minimum = 600");
+    follow(&bench);
+    attempt(&bench, "create-user");
+    assert_ne!(bench.lab(), lab);
+}
+
+#[test]
+fn one_about_the_start_is_tried_too() {
+    let bench = draft("trial-start", START);
+    for id in ["recover-root", "repair-mounts"] {
+        let trial = attempt(&bench, id);
+        assert_eq!(trial["state"], "passed", "{trial}");
+        assert!(!bench.fake.state().machine("").inside.is_closed);
+    }
+}
+
+#[test]
+fn what_is_saved_is_seen_at_once() {
+    let bench = draft("follow", "single-server");
+    let title = || bench.app.certification(&bench.key, "es").unwrap()["title"].clone();
+    let problems =
+        || bench.app.certification(&bench.key, "es").unwrap()["draft"]["problems"].clone();
+    let file = "certifications/single-server/certification.toml";
+    let old = title();
+    let line = format!("title = {old}");
+    bench.catalog.change(file, &line, "title = \"Another\"");
+    follow(&bench);
+    assert_eq!(title(), "Another");
+    // The same version, so there is nothing to go back to.
+    let installed = platform::install::read(&bench.app.paths, &bench.key).unwrap();
+    assert!(installed.previous.is_none());
+
+    // With an error, the last one that was right stays.
+    bench
+        .catalog
+        .change(file, "title = \"Another\"", "titel = \"Wrong\"");
+    follow(&bench);
+    assert_eq!(title(), "Another");
+    let found = problems();
+    assert_eq!(found[0]["is-error"], true, "{found}");
+    assert_eq!(found[0]["file"], file);
+    bench.catalog.change(file, "titel = \"Wrong\"", &line);
+    follow(&bench);
+    assert_eq!(title(), old);
+    let found = problems();
+    let errors = found.as_array().unwrap().iter();
+    assert_eq!(errors.filter(|one| one["is-error"] == true).count(), 0);
+    // The warnings of other certifications are told in theirs.
+    let mut files = found.as_array().unwrap().iter().map(|one| &one["file"]);
+    let own = "certifications/single-server/";
+    assert!(
+        files.all(|file| file.as_str().unwrap().starts_with(own)),
+        "{found}"
+    );
+}
+
+#[test]
+fn all_the_exercises_of_a_folder_are_tried() {
+    let bench = draft("try-all", "single-server");
+    let run = |wanted: &str| {
+        let mut said = Vec::new();
+        let folder = &bench.catalog.folder;
+        let result = bench
+            .app
+            .try_all(folder, Some(wanted), |line| said.push(line.to_string()));
+        (result, said)
+    };
+    let (result, said) = run("single-server/create-user");
+    assert!(result.unwrap(), "{said:?}");
+    assert_eq!(
+        said,
+        ["passed    single-server/create-user", "1 tried, 0 failed"]
+    );
+    bench.assert_nothing_left();
+    let (result, _) = run("single-server/none");
+    assert_eq!(result.unwrap_err().code, Code::NotFound);
+
+    let file = format!("{EXERCISES}/create-group.toml");
+    let right = "run = \"groupadd {{var.team}}\"";
+    bench.catalog.change(&file, right, "run = \"true\"");
+    let (result, said) = run("single-server/create-group");
+    assert!(!result.unwrap());
+    assert_eq!(said[0], "failed    single-server/create-group");
+    assert!(said[1].starts_with("     not achieved by its solution"));
+}
+
+#[test]
+fn only_those_of_a_folder_are_tried() {
+    let bench = bench("trial-web");
+    let tried = bench
+        .app
+        .try_exercise(&bench.key, "create-user", "es", false);
+    assert_eq!(tried.unwrap_err().code, Code::InvalidRequest);
+    wait(&bench.app);
+    let view = bench.app.certification(&bench.key, "es").unwrap();
+    assert!(view["draft"].is_null());
+}

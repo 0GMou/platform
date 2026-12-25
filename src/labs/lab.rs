@@ -257,6 +257,10 @@ impl Lab {
         }
     }
 
+    pub fn read(folder: &Path) -> Result<Self> {
+        Ok(serde_json::from_slice(&fs::read(folder.join(RECORD))?)?)
+    }
+
     /// Name of the cloud in whose account part of it happens, or all of it.
     pub fn cloud(&self) -> Option<String> {
         cloud(&self.content["lab"])
@@ -271,10 +275,6 @@ impl Lab {
     /// Whether something of it is in an environment, or in the account of that name.
     pub fn is_in(&self, name: &str) -> bool {
         self.environment == name || self.cloud().is_some_and(|cloud| cloud == name)
-    }
-
-    pub fn read(folder: &Path) -> Result<Self> {
-        Ok(serde_json::from_slice(&fs::read(folder.join(RECORD))?)?)
     }
 
     pub fn folder(&self, paths: &Paths) -> PathBuf {

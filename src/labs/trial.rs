@@ -1,0 +1,195 @@
+//! Tries the exercises for whoever writes them: nobody should find one already done, and what solves it
+//! has to achieve everything.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use standard::certification::list;
+
+use super::Work;
+use super::lab::{Lab, place};
+use super::making::{complete_values, content_of, copy_folder};
+use crate::app::App;
+use crate::author::is_own;
+use crate::error::{Code, Error, Result};
+use crate::library::Content;
+use crate::paths::now;
+use crate::{exam, exercise, install};
+
+impl App {
+    /// Prepares an exercise, solves it as it says and grades it before and after. The machines end as
+    /// they were before it.
+    pub fn try_exercise(
+        self: &Arc<Self>,
+        key: &str,
+        id: &str,
+        language: &str,
+        accepts_cost: bool,
+    ) -> Result<()> {
+        exam::refuse_open(&self.store, Some(key))?;
+        let content = self.content(key, language)?;
+        if !is_own(&content.installed) {
+            return Err(Error::new(Code::InvalidRequest, key));
+        }
+        let declared = &content.resolved["exercises"][id];
+        let scenario = declared["scenario"].as_str();
+        let scenario = scenario.ok_or_else(|| Error::new(Code::NotFound, id))?;
+        let (id, scenario) = (id.to_string(), scenario.to_string());
+        let subject = declared["title"].as_str().unwrap_or(&id).to_string();
+        self.operate("exercise-test", place(key, &scenario), subject, {
+            move |app, work| {
+                app.prepare_exercise(&content, &scenario, &id, None, accepts_cost, work)?;
+                let lab = app.lab_of(&content.key, &scenario)?;
+                let mut lab = lab.ok_or_else(|| Error::new(Code::NotFound, &id))?;
+                let result = app.solve(&mut lab, &id, work);
+                app.leave_exercise(&mut lab, &id)?;
+                let mut result = result?;
+                result["version"] = json!(content.installed.current);
+                let mut trials = app.trials.lock().unwrap();
+                trials.insert(format!("{}/{id}", content.key), result);
+                Ok(())
+            }
+        })
+    }
+
+    /// What the last trial of an exercise gave, if it is still the same one.
+    pub fn trial(&self, content: &Content, id: &str) -> Value {
+        let trials = self.trials.lock().unwrap();
+        let result = trials.get(&format!("{}/{id}", content.key));
+        let current = json!(content.installed.current);
+        let result = result.filter(|result| result["version"] == current);
+        result.cloned().unwrap_or_default()
+    }
+
+    /// Grades the current exercise before and after what solves it.
+    fn solve(&self, lab: &mut Lab, id: &str, work: &Work) -> Result<Value> {
+        let current = lab.current.clone().ok_or(Code::NotFound)?;
+        let _held = self.hold_consoles(lab)?;
+        let (before, ..) = self.look(lab, id, work)?;
+        let exercise = lab.exercise(id).clone();
+        let has_solution = !list(&exercise["solve"]).is_empty();
+        let mut after = Value::Null;
+        if has_solution {
+            if !list(&exercise["console"]).is_empty() {
+                // It cannot be solved from inside once it does not start.
+                self.go_back(lab, &current.start)?;
+                self.turn_on(lab, work)?;
+                self.run_steps(lab, &exercise["prepare"], Some(id), work)?;
+                lab.current = Some(current);
+                lab.save(&self.paths)?;
+            }
+            work.stage("solve");
+            self.run_steps(lab, &exercise["solve"], Some(id), work)?;
+            after = self.look(lab, id, work)?.0;
+        }
+        Ok(judge(&exercise, &before, &after, &lab.certification))
+    }
+
+    /// Gives a lab what its author has changed since it was made. Returns false if it is no longer of use,
+    /// because something that its machines already have is another.
+    pub(super) fn renew(&self, lab: &mut Lab, content: &Content) -> Result<bool> {
+        if !is_own(&content.installed) {
+            return Ok(true);
+        }
+        let known = content_of(&content.resolved, &lab.scenario);
+        let folder = lab.folder(&self.paths);
+        let version = install::folder(&self.paths, &content.key, &content.installed.current);
+        let is_same = |path: String| known.pointer(&path) == lab.content.pointer(&path);
+        let machines = ["/scenario", "/lab", "/images"].map(str::to_string);
+        let done = lab.done.iter().map(|id| format!("/exercises/{id}"));
+        if !machines.into_iter().chain(done).all(is_same)
+            || !["scripts", "files"]
+                .iter()
+                .all(|name| holds(&folder.join(name), &version.join(name)))
+        {
+            return Ok(false);
+        }
+        for name in ["scripts", "files"] {
+            copy_folder(&version.join(name), &folder.join(name))?;
+        }
+        let variables = &content.resolved["variables"];
+        lab.values = complete_values(variables, &known, lab.values.clone())?;
+        lab.content = known;
+        lab.language = content.language.clone();
+        lab.version = content.installed.current.version.clone();
+        lab.save(&self.paths)?;
+        Ok(true)
+    }
+}
+
+/// Whether all the files of a folder are the same in another one, which can have more.
+fn holds(old: &Path, new: &Path) -> bool {
+    let entries = fs::read_dir(old).into_iter().flatten().flatten();
+    entries.into_iter().all(|entry| {
+        let (path, other) = (entry.path(), new.join(entry.file_name()));
+        match path.is_dir() {
+            true => holds(&path, &other),
+            false => fs::read(path).ok() == fs::read(other).ok(),
+        }
+    })
+}
+
+/// What the two gradings say of an exercise: `passed`, `failed`, or `unsolved` if it does not say how to
+/// solve it.
+fn judge(exercise: &Value, before: &Value, after: &Value, certification: &str) -> Value {
+    let mut objectives = exercise::objectives_view(exercise, after, certification);
+    let (mut fails, mut starts_done) = (false, true);
+    let declared = list(&exercise["objectives"]);
+    for (position, objective) in objectives.as_array_mut().into_iter().flatten().enumerate() {
+        // What the learner uses is only known of the learner.
+        let checks = list(&declared[position]["checks"]);
+        if checks.iter().any(|check| check["kind"] == "procedure") {
+            objective["supported"] = json!(false);
+            objective["result"] = Value::Null;
+            continue;
+        }
+        let was = &before["objectives"][position]["achieved"];
+        objective["before"] = was.clone();
+        starts_done &= was != false;
+        fails |= objective["result"]["achieved"] == false;
+    }
+    let state = match after {
+        _ if fails || starts_done => "failed",
+        Value::Null => "unsolved",
+        _ => "passed",
+    };
+    json!({
+        "tested": now(),
+        "state": state,
+        "starts-done": starts_done,
+        "objectives": objectives,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exercise_starts_undone_and_ends_done() {
+        let exercise = json!({ "objectives": [
+            { "title": "A", "checks": [{ "kind": "group" }] },
+            { "title": "B", "checks": [{ "kind": "file" }] },
+            { "title": "C", "checks": [{ "kind": "procedure" }] },
+        ] });
+        let graded = |results: [bool; 3]| {
+            let results = results.map(|achieved| json!({ "achieved": achieved, "reasons": [] }));
+            json!({ "objectives": results })
+        };
+        let state = |before, after: Option<[bool; 3]>| {
+            let after = after.map_or(Value::Null, graded);
+            judge(&exercise, &graded(before), &after, "")["state"].clone()
+        };
+        // Something that was already right can have to go on so.
+        assert_eq!(
+            state([true, false, false], Some([true, true, false])),
+            "passed"
+        );
+        assert_eq!(state([false; 3], Some([true, false, true])), "failed");
+        assert_eq!(state([true, true, false], Some([true; 3])), "failed");
+        assert_eq!(state([false; 3], None), "unsolved");
+        assert_eq!(state([true; 3], None), "failed");
+    }
+}

@@ -4,7 +4,6 @@
 
 ## Sin publicar
 
-- **Oracle Cloud:** los ejercicios con máquinas, en tu cuenta, en procesadores Arm y solo con lo que tiene gratis. Lo que no cabe no se crea. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
 - **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
 - **Sistemas desde su ISO:** si la certificación dice cómo, basta con la ISO de instalación de un sistema de la familia de Red Hat. La aplicación lo instala sola una vez, sin red, y usa ese disco en todos los laboratorios. En Hyper-V y KVM.
 - **Laboratorios que tardan en prepararse:** si la certificación lo pide, se preparan una vez y los siguientes empiezan desde ahí, como un clúster ya montado. Lo guardado se ve y se borra en «Imágenes». En Hyper-V y KVM.
@@ -16,11 +15,19 @@
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio.
 - **Simulacros en las mismas máquinas:** los ejercicios de un escenario pueden ocurrir en las mismas, como en los exámenes con un solo entorno.
+- **Simulacros por partes:** cada una puede tener su tiempo, un descanso después, una nota mínima y sus propias preguntas de cada tema.
+- **Preguntas:** respuestas con un número y su margen, huecos para completar, zonas de una imagen, opciones que valen una parte y casos con varias preguntas juntas.
+- **Lecciones:** vídeos y sonidos con subtítulos, avisos, archivos para descargar y enlaces a cualquier otra parte.
+- **Temario oficial:** cómo llevas cada punto, y cómo te ha ido en él en un simulacro. Al fallar un objetivo, qué repasar.
+- **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste.
+- **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
+- **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`.
 
 ## 0.9.0
 
 Revisión de seguridad, instaladores y kit de autor completo.
 
+- **Oracle Cloud:** los ejercicios con máquinas, en tu cuenta, en procesadores Arm y solo con lo que tiene gratis. Lo que no cabe no se crea. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
 - **Instalador de Windows:** cierra la versión anterior guardando sus laboratorios, prepara Hyper-V si quieres y avisa antes de desinstalar si quedan laboratorios.
 - **Instalador de Linux:** para tu usuario, sin ser administrador.
 - **Microsoft Store:** el mismo programa en su paquete. Ninguno de los tres se ha publicado todavía.

@@ -21,6 +21,8 @@ pub const START_LIMIT: Duration = Duration::from_secs(300);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
+/// Seconds that something has to end, if the certification does not say it.
+pub const STEP_LIMIT: u64 = 60;
 /// Longest answer. The program that answers never says so much, but the machine could change it.
 const ANSWER_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -393,7 +395,7 @@ impl<'a> Guest<'a> {
         let mut request = json!({
             "do": "run",
             "command": action["run"],
-            "timeout": action["timeout-seconds"].as_u64().unwrap_or(60),
+            "timeout": action["timeout-seconds"].as_u64().unwrap_or(STEP_LIMIT),
         });
         if action["as-learner"] == true {
             request["user"] = json!(self.machine.learner);
