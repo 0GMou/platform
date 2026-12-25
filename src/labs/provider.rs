@@ -36,6 +36,17 @@ pub enum Channel {
     Entrance,
 }
 
+/// A card of a machine with Windows that only the application reaches, where its system does not have
+/// what the internal channel needs.
+pub struct Way {
+    /// As twelve hexadecimal digits.
+    pub hardware: &'static str,
+    /// The only address from which the machine is talked to.
+    pub from: String,
+    /// What is added to each port of the channel, because the machine already uses some of them inside.
+    pub shift: u32,
+}
+
 /// How a machine goes to the internet when nobody gives it an address.
 pub struct Outside {
     pub address: [u8; 4],
@@ -183,6 +194,15 @@ pub trait Provider: Send + Sync {
     /// Whether its machines can have Windows.
     fn runs_windows(&self) -> bool {
         false
+    }
+    /// How they are talked to, if it is not by the channel.
+    fn way(&self) -> Option<Way> {
+        None
+    }
+    /// Whether the memory of one with Windows can change while it is on. Otherwise it is always the one
+    /// with which it started first.
+    fn resizes_windows(&self) -> bool {
+        true
     }
     /// Presses a key of a machine, as the disc of Windows asks to start from it.
     fn press_key(&self, machine: &str) -> Result<()> {

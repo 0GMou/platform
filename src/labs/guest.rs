@@ -217,7 +217,7 @@ impl<'a> Guest<'a> {
         if self.is_windows() {
             // It has started with the hour of this computer as if it were in another place.
             self.set_clock()?;
-            let settings = windows::settings(self.lab, self.machine).to_string();
+            let settings = windows::settings(self.lab, self.machine, self.provider).to_string();
             let request =
                 json!({ "do": "script", "timeout": 900, "environment": { "SETTINGS": settings } });
             let facts = self.ask(&request, windows::SETTLE.as_bytes())?;

@@ -36,6 +36,8 @@ class Agent : ServiceBase
     static Facts settings;
     static string boot;
     static Access access;
+    // How the application gets here where there is no internal channel: by a card that only leads to it.
+    static Facts way;
 
     static void Main()
     {
@@ -46,6 +48,12 @@ class Agent : ServiceBase
     {
         settings = Json().Deserialize<Facts>(File.ReadAllText(Path.Combine(Folder, "agent.json")));
         boot = Boot();
+        object found;
+        if (settings.TryGetValue("way", out found) && found != null)
+        {
+            way = (Facts)found;
+            Begin(KeepOpen);
+        }
         access = new Access(Number(settings, "access-port"), Folder);
         Listen(Number(settings, "agent-port"), Attend);
     }
@@ -125,17 +133,48 @@ class Agent : ServiceBase
 
     static void Listen(int port, Action<Socket> attend)
     {
-        var listener = new Socket((AddressFamily)34, SocketType.Stream, (ProtocolType)1);
-        listener.Bind(new Place(Parent, port));
+        var from = way == null ? null : IPAddress.Parse(Text(way, "from"));
+        var listener = way == null
+            ? new Socket((AddressFamily)34, SocketType.Stream, (ProtocolType)1)
+            : new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        if (way == null) listener.Bind(new Place(Parent, port));
+        else listener.Bind(new IPEndPoint(IPAddress.Any, port + Number(way, "shift")));
         listener.Listen(16);
         Begin(() =>
         {
             while (true)
             {
                 var connection = listener.Accept();
-                Begin(() => { using (connection) attend(connection); });
+                Begin(() =>
+                {
+                    using (connection)
+                    {
+                        if (from != null && !((IPEndPoint)connection.RemoteEndPoint).Address.Equals(from)) return;
+                        attend(connection);
+                    }
+                });
             }
         });
+    }
+
+    // The firewall lets the application in. What the learner does with its rules can take this one away.
+    static void KeepOpen()
+    {
+        const string rules = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
+        var name = settings["name"] + "-agent";
+        var rule = "advfirewall firewall add rule name=" + name + " dir=in action=allow protocol=tcp remoteip=" + Text(way, "from")
+            + " program=\"" + Process.GetCurrentProcess().MainModule.FileName + "\"";
+        while (true)
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(rules))
+            {
+                var exists = key != null && key.GetValueNames().Any(one => ("" + key.GetValue(one)).Contains("|Name=" + name + "|"));
+                if (!exists)
+                    using (var command = Process.Start(new ProcessStartInfo("netsh.exe", rule) { UseShellExecute = false, CreateNoWindow = true }))
+                        command.WaitForExit();
+            }
+            Thread.Sleep(5000);
+        }
     }
 
     static void Begin(Action work)

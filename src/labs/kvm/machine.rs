@@ -13,8 +13,12 @@ use crate::paths::write_whole;
 
 const RECORD: &str = "machine";
 
-/// The socket of its serial port.
+/// The socket of its serial port, and that of its screen.
 pub const SERIAL: &str = "serial";
+pub const SCREEN: &str = "screen";
+
+/// Most disks and discs of each controller for Windows.
+const PLACES: usize = 6;
 
 /// Name of the memory that is kept when a machine is saved, among its points.
 pub const SAVED: &str = "saved";
@@ -25,6 +29,18 @@ pub const OUTSIDE: Outside = Outside {
     router: [172, 29, 0, 2],
     names: [172, 29, 0, 3],
 };
+
+/// The network of the card with which the application talks with a machine with Windows. It leads
+/// nowhere else.
+pub const WAY: Outside = Outside {
+    network: "172.28.0.0/24",
+    router: [172, 28, 0, 2],
+    names: [172, 28, 0, 3],
+};
+/// The address that the machine receives in it, and that of its card.
+const WAY_MACHINE: [u8; 4] = [172, 28, 0, 15];
+pub const WAY_CARD: &str = "525400AC1C0F";
+pub const WAY_SHIFT: u32 = 100;
 
 pub struct Outside {
     pub network: &'static str,
@@ -66,6 +82,19 @@ pub struct Machine {
     /// had it.
     #[serde(default)]
     pub serial: bool,
+    /// Its system is Windows, which does not know the devices that only exist in virtual machines.
+    #[serde(default)]
+    pub windows: bool,
+    /// Ports of this computer that lead to those of the machine, since it was turned on.
+    #[serde(default)]
+    pub ways: Vec<Port>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Port {
+    /// In the internal channel.
+    pub inside: u32,
+    pub outside: u16,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -96,6 +125,10 @@ pub fn all(folder: &Path) -> Vec<Machine> {
 /// Name of the socket of a network, in the folder of the lab.
 pub fn network_socket(network: &str) -> String {
     format!("net-{network}")
+}
+
+pub fn written(address: [u8; 4]) -> String {
+    std::net::Ipv4Addr::from(address).to_string()
 }
 
 /// Colons between each two digits.
@@ -158,7 +191,15 @@ impl Machine {
             format!("{},accel=kvm,pflash0=firmware,pflash1=settings", self.model),
         );
         let nested = if self.nested { "" } else { ",vmx=off,svm=off" };
-        add("cpu", format!("host{nested}"));
+        // Windows expects them from any hypervisor, and is much slower without them.
+        let helps = match self.windows {
+            true => {
+                ",hv-relaxed=on,hv-vapic=on,hv-spinlocks=0x1fff,hv-vpindex=on,hv-runtime=on,\
+                 hv-synic=on,hv-time=on,hv-stimer=on"
+            }
+            false => "",
+        };
+        add("cpu", format!("host{nested}{helps}"));
         add("smp", self.processors.to_string());
         add("m", self.memory_limit_mib.to_string());
         add("rtc", "base=utc".into());
@@ -169,7 +210,20 @@ impl Machine {
             "blockdev",
             block("firmware", &firmware.format, text(&firmware.path), true),
         );
-        add("device", "virtio-scsi-pci,id=scsi".into());
+        // The discs go in the last places, which do not change with the disks.
+        let discs = self.extra_disks + 1;
+        match self.windows {
+            true => {
+                for number in 0..(discs + 2).div_ceil(PLACES) {
+                    add("device", format!("ich9-ahci,id=sata{number}"));
+                }
+            }
+            false => add("device", "virtio-scsi-pci,id=scsi".into()),
+        }
+        let place = |kind: &str, number: usize, other: usize| match self.windows {
+            true => format!("ide-{kind},bus=sata{}.{}", number / PLACES, number % PLACES),
+            false => format!("scsi-{kind},bus=scsi.0,scsi-id={other}"),
+        };
         for (index, (name, file)) in self.disks().into_iter().enumerate() {
             add(
                 "blockdev",
@@ -177,12 +231,12 @@ impl Machine {
             );
             if name != "settings" {
                 let first = if index == 0 { ",bootindex=1" } else { "" };
-                let device = format!("scsi-hd,drive={name},bus=scsi.0,scsi-id={index}{first}");
-                add("device", device);
+                let place = place("hd", index, index);
+                add("device", format!("{place},drive={name}{first}"));
             }
         }
         // The drive is always there, so that the machine does not change when the disc is taken out.
-        let mut drive = "scsi-cd,id=drive,bus=scsi.0,scsi-id=100".to_string();
+        let mut drive = format!("{},id=drive", place("cd", discs, 100));
         if let Some(disc) = &self.disc {
             add("blockdev", block("disc", "raw", text(disc), true));
             drive.push_str(",drive=disc");
@@ -191,8 +245,8 @@ impl Machine {
         if let Some(installer) = &self.installer {
             // It starts from it because its disk has nothing yet.
             add("blockdev", block("installer", "raw", text(installer), true));
-            let drive = "scsi-cd,bus=scsi.0,scsi-id=101,drive=installer,bootindex=2";
-            add("device", drive.into());
+            let place = place("cd", discs + 1, 101);
+            add("device", format!("{place},drive=installer,bootindex=2"));
         }
         let wire = |name: &str, socket: String| {
             json!({
@@ -203,12 +257,16 @@ impl Machine {
             })
             .to_string()
         };
+        let kind = if self.windows {
+            "e1000e"
+        } else {
+            "virtio-net-pci"
+        };
         for (index, card) in self.cards.iter().enumerate() {
             let name = format!("card{index}");
             add("netdev", wire(&name, network_socket(&card.network)));
             let hardware = hardware(&card.hardware);
-            let device =
-                format!("virtio-net-pci,id=nic{index},netdev={name},mac={hardware},romfile=");
+            let device = format!("{kind},id=nic{index},netdev={name},mac={hardware},romfile=");
             add("device", device);
         }
         if let Some(address) = &self.internet {
@@ -216,10 +274,8 @@ impl Machine {
             // whether it can.
             add("netdev", wire("internet", self.file("in")));
             let hardware = hardware(address);
-            let device =
-                format!("virtio-net-pci,id=outside,netdev=internet,mac={hardware},romfile=");
+            let device = format!("{kind},id=outside,netdev=internet,mac={hardware},romfile=");
             add("device", device);
-            let written = |address: [u8; 4]| std::net::Ipv4Addr::from(address).to_string();
             add("netdev", wire("allowed", self.file("out")));
             add(
                 "netdev",
@@ -237,15 +293,44 @@ impl Machine {
                 );
             }
         }
-        add(
-            "device",
-            format!("vhost-vsock-pci,guest-cid={}", self.number),
-        );
-        add(
-            "device",
-            "virtio-balloon-pci,id=balloon,free-page-reporting=on".into(),
-        );
-        add("device", "virtio-rng-pci".into());
+        if self.windows {
+            // Its system does not start without a screen.
+            add("device", "VGA".into());
+            add("vnc", format!("unix:{}", self.file(SCREEN)));
+            // A mouse that is where the learner has theirs.
+            add("device", "qemu-xhci".into());
+            add("device", "usb-tablet".into());
+        } else {
+            add(
+                "device",
+                format!("vhost-vsock-pci,guest-cid={}", self.number),
+            );
+            add(
+                "device",
+                "virtio-balloon-pci,id=balloon,free-page-reporting=on".into(),
+            );
+            add("device", "virtio-rng-pci".into());
+        }
+        if !self.ways.is_empty() {
+            let ways = self.ways.iter().map(|Port { inside, outside }| {
+                let (machine, inside) = (written(WAY_MACHINE), inside + WAY_SHIFT);
+                format!(",hostfwd=tcp:127.0.0.1:{outside}-{machine}:{inside}")
+            });
+            add(
+                "netdev",
+                format!(
+                    "user,id=way,restrict=on,ipv6=off,net={},host={},dns={},dhcpstart={}{}",
+                    WAY.network,
+                    written(WAY.router),
+                    written(WAY.names),
+                    written(WAY_MACHINE),
+                    ways.collect::<String>()
+                ),
+            );
+            let hardware = hardware(WAY_CARD);
+            let device = format!("{kind},id=application,netdev=way,mac={hardware},romfile=");
+            add("device", device);
+        }
         add(
             "chardev",
             format!(
@@ -343,6 +428,8 @@ mod tests {
             stale: Vec::new(),
             frozen: false,
             serial: true,
+            windows: false,
+            ways: Vec::new(),
         }
     }
 
@@ -362,6 +449,31 @@ mod tests {
             with.iter()
                 .any(|device| device.contains("mac=02:aa:bb:cc:dd:ee"))
         );
+    }
+
+    #[test]
+    fn windows_only_has_what_it_knows() {
+        let mut machine = machine();
+        machine.windows = true;
+        machine.extra_disks = 5;
+        machine.ways = vec![Port {
+            inside: 1000,
+            outside: 40000,
+        }];
+        machine.installer = Some("/windows.iso".into());
+        let arguments = machine.arguments(Path::new("/labs/a"));
+        assert!(!arguments.iter().any(|argument| argument.contains("virtio")));
+        let has = |text: &str| arguments.iter().any(|argument| argument.contains(text));
+        assert!(has("hostfwd=tcp:127.0.0.1:40000-172.28.0.15:1100"));
+        // Each one in its place, with the discs after the disks.
+        for place in [
+            "ide-hd,bus=sata0.0,drive=disk,bootindex=1",
+            "ide-hd,bus=sata0.5,drive=extra5",
+            "ide-cd,bus=sata1.0,id=drive,drive=disc",
+            "ide-cd,bus=sata1.1,drive=installer,bootindex=2",
+        ] {
+            assert!(has(place), "{place}: {arguments:?}");
+        }
     }
 
     #[test]

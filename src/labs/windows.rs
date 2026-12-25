@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
 use super::lab::{Lab, Machine};
-use super::provider::Provider;
+use super::provider::{Provider, Way};
 use super::seed::{Files, Keys, declared, name};
 use super::{ACCESS_PORT, AGENT_PORT, Work};
 use crate::catalog::source;
@@ -128,6 +128,7 @@ fn administrators(language: &str) -> &'static str {
 pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Files {
     let language = language(image(lab, machine));
     let keyboard = crate::system::keyboard();
+    let way = provider.way();
     let answers = [
         ("@name@", name()),
         ("@host@", &machine.id),
@@ -139,6 +140,7 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
             "@password@",
             machine.password.as_deref().unwrap_or_default(),
         ),
+        ("@way@", &way.as_ref().map(card).unwrap_or_default()),
     ];
     let answers = answers
         .iter()
@@ -150,11 +152,8 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         "secret": machine.secret,
         "agent-port": AGENT_PORT,
         "access-port": ACCESS_PORT,
+        "way": way.map(|way| json!({ "from": way.from, "shift": way.shift })),
     });
-    debug_assert!(matches!(
-        provider.channel(),
-        super::provider::Channel::Direct(_)
-    ));
     let mut files = vec![
         // Which one it looks for depends on the version.
         (ANSWERS, answers.clone()),
@@ -200,19 +199,29 @@ fn server_settings(learner: &str) -> String {
     )
 }
 
+/// The address of the card of the application, as Windows writes it.
+fn card(way: &Way) -> String {
+    let pairs = way.hardware.as_bytes().chunks(2);
+    let pairs: Vec<_> = pairs.map(String::from_utf8_lossy).collect();
+    pairs.join("-")
+}
+
 /// What the machine is told when it already answers.
-pub fn settings(lab: &Lab, machine: &Machine) -> Value {
+pub fn settings(lab: &Lab, machine: &Machine, provider: &dyn Provider) -> Value {
     let cards = machine.cards.iter().map(
         |card| json!({ "name": card.network, "hardware": card.hardware, "address": card.address }),
     );
-    let internet = machine
-        .internet
-        .iter()
-        .map(|hardware| json!({ "name": "internet", "hardware": hardware, "address": "" }));
+    // These receive their address.
+    let way = provider.way().map(|way| ("application", way.hardware));
+    let internet = machine.internet.as_deref();
+    let others = internet.map(|hardware| ("internet", hardware)).into_iter();
+    let others = others.chain(way);
+    let others =
+        others.map(|(name, hardware)| json!({ "name": name, "hardware": hardware, "address": "" }));
     json!({
         "learner": machine.learner,
         "admin": declared(lab, machine)["learner-admin"] != false,
-        "cards": cards.chain(internet).collect::<Vec<_>>(),
+        "cards": cards.chain(others).collect::<Vec<_>>(),
     })
 }
 
