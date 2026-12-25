@@ -65,6 +65,10 @@ impl Inside {
                 self.is_closed = true;
                 0
             }
+            ["systemctl", action @ ("stop" | "start"), ..] if command.contains("-access") => {
+                self.is_closed = action == "stop";
+                0
+            }
             ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
             _ => 0,
         }

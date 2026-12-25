@@ -7,7 +7,7 @@ import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from 
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, quietly, toast } from "./ui.js";
 
-const POWERS = { on: "good", off: "", saved: "notice", moving: "", missing: "bad", silent: "bad" };
+const POWERS = { on: "good", off: "", saved: "notice", moving: "moving", missing: "bad", silent: "bad" };
 
 const MIB = 1024 * 1024;
 
@@ -87,6 +87,8 @@ export function signature(labs) {
 }
 
 const isOn = (machine) => machine.power === "on";
+// What is changing is almost always about to be on, and its buttons are already there, waiting.
+const isActive = (machine) => isOn(machine) || machine.power === "moving";
 const isOpen = (machine) => isOn(machine) && machine.access;
 
 // Memory that its machines have now, in bytes.
@@ -134,12 +136,12 @@ export function powers(lab) {
   if (lab.exam && !lab.current) return [];
   const disabled = lab.busy;
   const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
-  const someOn = lab.machines.some(isOn);
+  const isInUse = lab.machines.some(isActive);
   return [
-    !lab.machines.every(isOn) && !(disabled && someOn) && change("on", "labs.start", "main"),
-    someOn && change("saved", "labs.save"),
-    someOn && change("restart", "labs.restart"),
-    someOn && change("off", "labs.stop"),
+    !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
+    isInUse && change("saved", "labs.save"),
+    isInUse && change("restart", "labs.restart"),
+    isInUse && change("off", "labs.stop"),
   ];
 }
 
@@ -149,12 +151,15 @@ export function controls(lab, ...more) {
   return all.length > 0 && h("div", { class: "note last buttons" }, all);
 }
 
-// The machines in a list, with what `side` gives of each one.
+// The machines in a list, with what `side` gives of each one. While one changes it says so next to its
+// name, where it takes no room from anything.
 export function machines(lab, side) {
   const one = (machine) => {
     const { id, power, addresses } = machine;
+    const name = t(`power.${power}`);
+    const title = power === "moving" ? [id, " ", h("span", { class: "small soft" }, name)] : id;
     const text = Object.values(addresses).join(" · ");
-    return line({ image: lamp(POWERS[power], t(`power.${power}`)), title: id, text, side: side(machine) });
+    return line({ image: lamp(POWERS[power], name), title, text, side: side(machine) });
   };
   return lines(lab.machines.map(one), "brief");
 }
@@ -177,8 +182,9 @@ export function toUse(lab, ...more) {
   if (!lab.machines.length) return null;
   const canEnter = lab.machines.some(({ access }) => access);
   const enter = (machine) => {
-    if (isOpen(machine)) return tool("copy", t("labs.copy", { name: machine.id }), (event) => copy(machine.access, event));
-    return canEnter && !machine.access && h("span", { class: "small soft" }, t("labs.closed"));
+    const { id, access, power } = machine;
+    if (access) return tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled: !isOn(machine) });
+    return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
   };
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
@@ -196,7 +202,7 @@ export function whole(machine, { networks, machines }) {
     machine.internet && t("labs.internet"),
   ];
   const addresses = networks.map(({ id }) => [t("labs.network", { name: id }), machine.addresses[id] ? h("code", {}, machine.addresses[id]) : h("span", { class: "soft" }, t("labs.network.none"))]);
-  const state = tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined);
+  const state = tag(t(`power.${machine.power}`), POWERS[machine.power]);
   // Every machine has the same lines, so that nothing is moved when they are turned on or off.
   const way = machine.access ? "labs.access" : "labs.access.none";
   const enter = isOpen(machine) ? command(machine) : h("p", { class: "command closed small soft" }, t(machine.access ? "labs.access.off" : "labs.closed"));

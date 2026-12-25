@@ -377,6 +377,8 @@ option { background: var(--plate); }
 .lamp.good { background: var(--ink); border-color: var(--ink); color: var(--plate); }
 .lamp.bad { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .lamp.notice { border-color: var(--ink); border-style: dashed; color: var(--ink); }
+.lamp.moving { border-color: transparent; color: var(--ink); }
+.lamp.moving > .icon { width: 18px; height: 18px; stroke-width: 2; }
 
 .message { padding: 12px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
 .message.good { border-color: var(--soft); }

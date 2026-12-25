@@ -23,6 +23,7 @@ Laboratorios en Linux, y contenedores.
 - **Contenedores:** con Podman o Docker, en Windows y en Linux, para los ejercicios que no necesitan una máquina completa. Los que sí la necesitan lo dicen antes de empezar.
 - **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
 - **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
+- **Reloj de los simulacros:** se detiene mientras la aplicación prepara las máquinas al cambiar de tarea o al volver a su inicio.
 
 Correcciones en Hyper-V:
 

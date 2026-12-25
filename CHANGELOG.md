@@ -23,6 +23,7 @@ Labs on Linux, and containers.
 - **Containers:** with Podman or Docker, on Windows and on Linux, for the exercises that do not need a whole machine. Those that do say so before starting.
 - **Several environments at once:** each exercise goes to the first one that can do it, and its lab stays there. If one stops answering, the labs of the others go on working.
 - **Mock exams on Linux:** internet can also be cut in the whole computer. The clock is still only in the page.
+- **Clock of the mock exams:** it stops while the application gets the machines ready, when going to another task or back to its start.
 
 Fixed in Hyper-V:
 

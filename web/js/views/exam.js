@@ -214,14 +214,12 @@ function running(attempt) {
   };
   const isTask = item.kind === "exercise";
   const isOpen = isTask && lab && attempt.task === item.id;
-  const steps = h(
-    "div",
-    { class: "row last" },
+  const ways = [
     free && position > 0 && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
     !isLast && button(t("question.next"), visit(position + 1), "main", { disabled: busy }),
-    isLast && button(t("exam.finish"), finish, "main"),
     isOpen && restore(attempt, act),
-  );
+  ].filter(Boolean);
+  const steps = ways.length > 0 && h("div", { class: "row last" }, ways);
   // Its lab could not be opened.
   const isLost = isTask && !busy && attempt.task !== item.id;
   return {
@@ -230,14 +228,14 @@ function running(attempt) {
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
     notice: [!busy && lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
-    content: (isTask ? inExercise : inQuestion)(attempt, steps),
+    content: (attempt.held ? waiting : isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       card(
         { title: t("exam.time"), image: "exam", side: rules.pausable && button(t("exam.pause.now"), () => run(act("pause")), "small", { disabled: busy }) },
-        clock(attempt.deadline),
+        clock(attempt),
         internet(attempt),
         places(attempt, free && !busy, visit),
-        !isLast && button(t("exam.finish"), finish),
+        button(t("exam.finish"), finish, isLast ? "main" : ""),
       ),
       isOpen && toUse(lab),
       material(rules),
@@ -313,10 +311,16 @@ function inQuestion(attempt, steps) {
   );
 }
 
+// The clock is stopped, so there is nothing to read yet.
+function waiting({ item }, steps) {
+  return card({ title: item.title, image: "theory", side: item.section, size: "wide" }, h("p", { class: "soft" }, t("exam.waiting")), steps);
+}
+
 function inExercise({ item, position, total }, steps) {
+  const end = [item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps].filter(Boolean);
   return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
-    objectives(item, h("div", { class: "note stack last" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
+    objectives(item, end.length > 0 && h("div", { class: "note stack last" }, end)),
   );
 }
 
@@ -444,7 +448,7 @@ function works({ id, result }) {
       toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
     );
     return card(
-      { title: work.title, image: "theory", side: work.until && (isOpen ? clock(work.until) : tag(t("exam.work.over"))), size: "wide" },
+      { title: work.title, image: "theory", side: work.until && (isOpen ? clock({ deadline: work.until }) : tag(t("exam.work.over"))), size: "wide" },
       rich(work.instructions),
       points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)],
     );

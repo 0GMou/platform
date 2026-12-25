@@ -92,7 +92,7 @@ export function icon(name) {
 }
 
 // Drawing of each state, so that it is not only told by its color.
-const LAMPS = { good: "check", bad: "cross", notice: "notice" };
+const LAMPS = { good: "check", bad: "cross", notice: "notice", moving: "running" };
 
 export function tag(text, tone = "", image = LAMPS[tone]) {
   return h("span", { class: `tag ${tone}` }, image && icon(image), text);

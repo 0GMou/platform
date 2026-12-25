@@ -182,7 +182,19 @@ impl<'a> Guest<'a> {
 
     /// Ends the sessions of the learner and does not let new ones begin.
     pub fn close_access(&self) -> Result<()> {
-        let command = super::seed::close_access();
+        self.change_access(super::seed::close_access())
+    }
+
+    /// Does not let the learner enter until it is ready.
+    pub fn hold_access(&self) -> Result<()> {
+        self.change_access(super::seed::hold_access())
+    }
+
+    pub fn give_access(&self) -> Result<()> {
+        self.change_access(super::seed::give_access())
+    }
+
+    fn change_access(&self, command: String) -> Result<()> {
         let request = json!({ "do": "run", "command": command, "timeout": 60 });
         self.expect_success("access", &self.ask(&request, &[])?)
     }

@@ -14,7 +14,7 @@ use super::guest::Guest;
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, images, support};
+use super::{Work, images, seed, support};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -190,8 +190,7 @@ impl App {
             let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
             let fits = declared.is_null() || fits.is_empty();
             if !found.complete || !same || !fits || again()? {
-                work.stage("delete");
-                self.close_lab(found)?;
+                self.close_lab(found, work)?;
                 lab = None;
             }
         }
@@ -531,9 +530,19 @@ impl App {
         };
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        // In an exam nobody works before it is ready, because the clock is stopped. If the learner has
+        // broken what it needs, that is not a failure.
+        let is_held = |machine: &Machine| {
+            lab.exam.is_some()
+                && started.contains(&machine.name)
+                && seed::declared(lab, machine)["learner-access"] != false
+        };
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
             guest.wait(work, None)?;
+            if is_held(machine) {
+                let _ = guest.hold_access();
+            }
             if !provider.keeps_clock() && started.contains(&machine.name) {
                 // What it does with the time also depends on what the learner has done with it.
                 let _ = guest.set_clock();
@@ -545,6 +554,9 @@ impl App {
                 // The learner may have changed its network. That is not a failure.
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
+        }
+        for machine in lab.machines.iter().filter(|machine| is_held(machine)) {
+            let _ = Guest::new(provider, lab, machine, &folder).give_access();
         }
         Ok(())
     }
@@ -804,10 +816,7 @@ impl App {
         {
             return Err(Error::new(Code::ExamOpen, id));
         }
-        self.operate_lab("lab-delete", id, |app, lab, work| {
-            work.stage("delete");
-            app.close_lab(lab)
-        })
+        self.operate_lab("lab-delete", id, |app, lab, work| app.close_lab(lab, work))
     }
 
     /// Forgets a lab without deleting what is left of it in a server that is no longer there. The
@@ -826,8 +835,8 @@ impl App {
         })
     }
 
-    pub(super) fn close_lab(&self, lab: &Lab) -> Result<()> {
-        self.destroy_lab(lab)?;
+    pub(super) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
+        self.destroy_lab(lab, work)?;
         match &lab.current {
             Some(current) if lab.exam.is_none() => exercise::leave(&self.store, current.attempt),
             _ => Ok(()),
