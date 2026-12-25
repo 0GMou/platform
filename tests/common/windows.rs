@@ -1,6 +1,6 @@
 //! The labs with Windows, with the installers that whoever tries it has downloaded, because nobody else can
 //! give them: `TEST_WINDOWS` is the folder where they are. The first time, each one takes a while to be
-//! installed: `cargo test --test real windows -- --ignored --nocapture --test-threads=1`.
+//! installed: `cargo test --test real windows:: -- --ignored --nocapture --test-threads=1`.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
