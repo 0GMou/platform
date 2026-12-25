@@ -83,7 +83,11 @@ En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en
 
 **AWS y Oracle Cloud, todavía sin probar en una cuenta real:** lo que se les pide a AWS y Oracle Cloud solo se ha probado con algo que se comporta como ellas, con máquinas virtuales reales detrás. Hasta entonces, mira en la consola de cada una que no quede nada.
 
-Esta versión no puede hacer ejercicios con máquinas Windows: cada uno dice el motivo.
+**Windows.** Los ejercicios con Windows piden la ISO que diga la certificación, que se elige en «Imágenes», y funcionan en Hyper-V y KVM. La primera vez, la aplicación la instala sola en unos minutos.
+
+- **Entrar:** por el escritorio o por un terminal. En KVM, el escritorio necesita el visor de TigerVNC (`vncviewer`).
+- **Evaluación:** el laboratorio dice hasta cuándo funciona. La de Windows 11 tiene que activarse por internet desde el primer día o se apaga cada hora. La aplicación no activa nada.
+- **KVM:** la aplicación habla con Windows por una tarjeta de red propia, `application`. Si la quitas o cierras el cortafuegos por completo, deja de responder.
 
 ### Simulacros
 
