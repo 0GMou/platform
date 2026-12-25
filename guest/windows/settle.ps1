@@ -4,6 +4,8 @@ $settings = ConvertFrom-Json $env:SETTINGS
 $state = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State'
 while ((Get-ItemProperty $state).ImageState -ne 'IMAGE_STATE_COMPLETE' -or (Get-ItemProperty 'HKLM:\SYSTEM\Setup').OOBEInProgress) { Start-Sleep 1 }
 while (-not (Get-LocalUser $settings.learner -ErrorAction SilentlyContinue)) { Start-Sleep 1 }
+# The welcome of a client goes on after that. With internet it would update the machine and restart it.
+while ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE').LaunchUserOOBE) { Start-Sleep 1 }
 # They have the password of the machine.
 Remove-Item "$env:windir\Panther\unattend.xml", "$env:windir\Panther\unattend-original.xml" -Force -ErrorAction SilentlyContinue
 
@@ -20,14 +22,16 @@ $unknown = 'HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVer
 [Microsoft.Win32.Registry]::SetValue($unknown, 'Category', 1)
 # Nor does it ask what each one is.
 [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff') | Out-Null
-# They were off so that the first start did not look for updates.
-Get-NetAdapter | Where-Object Status -eq 'Disabled' | Enable-NetAdapter
+# They were off so that the first start did not look for updates. After a restart they are not present, instead
+# of disabled.
+Get-NetAdapter | Where-Object AdminStatus -eq 'Down' | Enable-NetAdapter
 foreach ($card in $settings.cards) {
     # They can take a while to appear.
-    while (-not ($found = Get-NetAdapter | Where-Object { $_.MacAddress.Replace('-', '') -eq $card.hardware })) { Start-Sleep 1 }
+    while (-not ($found = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.MacAddress.Replace('-', '') -eq $card.hardware })) { Start-Sleep 1 }
     if ($found.Name -ne $card.name) { $found | Rename-NetAdapter -NewName $card.name }
     if ($card.address) {
         $address, $size = $card.address.Split('/')
+        # By its number: what was found still has the name of before.
         $way = if ($card.router) { @{ DefaultGateway = $card.router } } else { @{} }
         New-NetIPAddress -InterfaceIndex $found.ifIndex -IPAddress $address -PrefixLength $size @way | Out-Null
         if ($card.names) { Set-DnsClientServerAddress -InterfaceIndex $found.ifIndex -ServerAddresses $card.names }
@@ -40,7 +44,7 @@ powercfg.exe /change standby-timeout-ac 0
 $updates = 'HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
 [Microsoft.Win32.Registry]::SetValue($updates, 'NoAutoUpdate', 1)
 
-# The disk of the machine can be larger than that of the image.
+# The disk of the machine can be larger than that of the image. Less than this is not added.
 $size = Get-PartitionSupportedSize -DriveLetter C
-if ((Get-Partition -DriveLetter C).Size -lt $size.SizeMax) { Resize-Partition -DriveLetter C -Size $size.SizeMax }
+if ($size.SizeMax - (Get-Partition -DriveLetter C).Size -ge 1MB) { Resize-Partition -DriveLetter C -Size $size.SizeMax }
 exit 0

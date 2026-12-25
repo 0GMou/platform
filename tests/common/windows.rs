@@ -54,6 +54,12 @@ fn tell_license(bench: &Bench, view: &Value, machine: usize) {
     );
 }
 
+/// Each machine is in its network with the address that its file gives it.
+fn assert_address(bench: &Bench, view: &Value, machine: usize, address: &str) {
+    let ask = "(Get-NetIPAddress -InterfaceAlias office -AddressFamily IPv4).IPAddress";
+    assert_eq!(bench.learner_in(view, machine, ask), address);
+}
+
 #[test]
 #[ignore = "needs real machines"]
 fn windows_server_from_beginning_to_end() {
@@ -69,6 +75,7 @@ fn windows_server_from_beginning_to_end() {
         "hostname; whoami; [Environment]::OSVersion.VersionString",
     );
     assert!(whoami.to_lowercase().starts_with("server"), "{whoami}");
+    assert_address(&bench, &view, 0, "192.168.77.10");
     tell_license(&bench, &view, 0);
     bench.learner(
         &view,
@@ -117,6 +124,10 @@ fn windows_client_from_beginning_to_end() {
     let folder = empty_folder("windows");
     let bench = open(&folder, &["client"]);
     let view = bench.open_exercise("stop-printing");
+    assert_address(&bench, &view, 0, "192.168.78.10");
+    // Whoever opens its screen finds where to enter, and not the welcome.
+    let welcome = "(Get-Process WWAHost -ErrorAction SilentlyContinue).Count";
+    assert_eq!(bench.learner(&view, welcome), "0");
     assert_eq!(bench.grade("stop-printing")["points"], 0.0);
     tell_license(&bench, &view, 0);
     bench.learner(
@@ -137,6 +148,8 @@ fn windows_domain_from_beginning_to_end() {
     let view = bench.open_exercise("create-account");
     let id = view["lab"]["id"].as_str().unwrap().to_string();
     let user = bench.app.lab(&id).unwrap().values["people"]["user"].clone();
+    assert_address(&bench, &view, 0, "192.168.79.10");
+    assert_address(&bench, &view, 1, "192.168.79.20");
     let domain = "(Get-CimInstance Win32_ComputerSystem).Domain";
     assert_eq!(bench.learner_in(&view, 1, domain), "vela.example");
     assert_eq!(bench.grade("create-account")["points"], 0.0);

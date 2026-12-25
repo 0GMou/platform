@@ -972,7 +972,7 @@ fn an_installation_cut_with_the_application_begins_again() {
     lab["complete"] = json!(false);
     fs::write(&record, lab.to_string()).unwrap();
     let machine = platform::labs::provider::Installer {
-        name: &format!("{}{id}-_installer", platform::labs::lab::mark()),
+        name: &format!("{}{id}--installer", platform::labs::lab::mark()),
         folder: &bench.app.paths.labs.join(&id),
         disc: &record,
         seed: &record,

@@ -49,9 +49,10 @@ const PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_LINE: u64 = 1000;
 const MOST_LINES: usize = 2000;
 
-/// Name of the machine in which a lab installs its systems. No machine of a certification can have it.
+/// Name of the machine in which a lab installs its systems. No machine of a certification can have it,
+/// because none begins with a dash.
 pub fn name(lab: &Lab) -> String {
-    format!("{}_installer", lab.prefix())
+    format!("{}-installer", lab.prefix())
 }
 
 fn answers(certification: &str) -> String {
