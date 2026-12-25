@@ -7,6 +7,5 @@ mod battery;
 mod common;
 #[path = "common/computer.rs"]
 mod computer;
-#[cfg(windows)]
 #[path = "common/windows.rs"]
 mod windows;
