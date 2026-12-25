@@ -25,7 +25,8 @@ foreach ($name in 'Windows Trial Home', 'Windows Trial Pro (Desktop Experience)'
     dism.exe /Quiet /Capture-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name"
     if ($LASTEXITCODE) { dism.exe /Quiet /Append-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name" }
 }
-$command = Get-Content "$guest\install.cmd" -Raw
+# As the application writes it.
+$command = (Get-Content "$guest\install.cmd") -join "`r`n"
 # Only the choice: neither the disk nor the end.
 $command = $command -replace '(?m)^diskpart.*', '' -replace '(?m)^dism .*/Index:.*(\r?\n)', "echo [%found%]`$1exit /b`$1"
 $command = $command.Replace('S:\said.txt', "$disc\said.txt").Replace('X:\', "$disc\").Replace('wpeutil shutdown', 'exit /b')
