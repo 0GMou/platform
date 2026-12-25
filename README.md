@@ -4,7 +4,7 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, and grades the result automatically.
 
-**Status:** early development (0.6). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines and mock exams, in Spanish and English.
+**Status:** early development (0.7). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers and mock exams, in Spanish and English.
 
 ## Use
 
@@ -20,29 +20,51 @@ A local, single-user platform for hands-on learning. It reads certifications (co
 
 ### Labs
 
-For now they need Windows with Hyper-V, which the Home edition does not have. It is prepared once, in PowerShell **as administrator**:
+Each exercise uses the environment that it needs, and each lab stays in its own:
+
+| Environment | System | Requirements |
+| --- | --- | --- |
+| Hyper-V | Windows, except the Home edition | Those below |
+| KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
+| Containers | Windows and Linux | Podman or Docker |
+
+**Hyper-V.** It is prepared once, in PowerShell **as administrator**:
 
 1. Turn Hyper-V on: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
 2. Let your user use it: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
 3. Restart the computer.
+
+**KVM.** It is prepared once, and virtualization must be turned on in the BIOS:
+
+1. Install QEMU. On Debian and Ubuntu: `sudo apt install qemu-system-x86 qemu-utils ovmf openssh-client`
+2. Let your user use it: `sudo usermod -aG kvm $USER`
+3. Load the channel with the machines now and in each start: `echo vhost_vsock | sudo tee /etc/modules-load.d/vhost_vsock.conf && sudo modprobe vhost_vsock`
+4. Log out and in again.
 
 The application itself does not need to be administrator. When you start an exercise it downloads the system image (only once), creates the machines and the networks of the lab and gives you the command to enter from your own terminal. When you check the exercise it looks at how the machines have ended up, without using their network. Deleting a lab deletes its machines, its disks and its networks, and nothing else. If the application closes, its machines are saved and stop using memory; this can be changed in **Settings**.
 
 Several labs can be on at the same time:
 
 - **Memory:** each machine gets up to the ideal amount that its certification declares, and never less than the minimum. If another lab needs it, they give up what they do not use. If it still does not fit, it does not start: the application says how much is missing and lets you choose which one to save. In **Settings** you choose how much is always left free for the computer.
-- **Network:** each lab has its own networks, apart from the others. If the certification asks for internet, its machines go out through the `Default Switch` network of Hyper-V, without seeing other labs, this computer or your network. The application does not create or change any NAT network.
+- **Network:** each lab has its own networks, apart from the others. If the certification asks for internet, its machines go out without seeing other labs, this computer or your network. In Hyper-V they do it through its `Default Switch` network, and in KVM through the application itself. No NAT network and no firewall is created or changed.
 
 Some exercises also check which programs you use. Only then, and telling you before, the machines write down those that you run, with everything that you write after their name. That record does not leave the lab and is deleted with it.
 
-This version cannot do exercises with Windows machines, containers or the cloud: each one says why.
+A **container** starts in a moment and takes very little, but it is not a whole machine:
+
+- It has no system services, no disks of its own and no record of the programs that you use. An exercise that needs them asks for a machine.
+- When it is saved or goes back to a point it keeps its files, but not what was running. That is why it is not used in the mock exams.
+- It can only have internet on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
+- With Docker, two labs cannot use the same addresses at once.
+
+This version cannot do exercises with Windows machines or the cloud: each one says why.
 
 ### Mock exams
 
 All the machines are created and every task is prepared first; the clock begins later, when you say so. Each exercise has its own starting point, so a mistake in one does not affect the others, and you can go back to a previous one as you left it. When you hand it in, or when the time ends, the machines are frozen, you can no longer enter and it is graded. The result only shows what the certification says, which can be nothing, as in the real exam.
 
 - **Time:** on Windows, if the exam asks for it, it is shown in a small window above the others. Unless it can be paused, the clock goes on even if you close the application.
-- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, you can accept it or not. A separate process does it, which needs the permission of an administrator and can do nothing else. Windows undoes the cut as soon as that process ends, also if the application is killed.
+- **Internet:** if the exam asks for it, the machines have no internet. If it asks to cut it in the whole computer, you can accept it or not. A separate process does it, which needs the permission of an administrator and can do nothing else. The system undoes the cut as soon as that process ends, also if the application is killed. On Linux that process is `nft`, and `pkexec` asks for the permission; if either is missing, only the machines are cut off.
 
 `platform --help` lists the options, such as using another folder.
 
@@ -85,7 +107,7 @@ cargo run
 | --- | --- |
 | `src/engine/` | Values of the variables and grading |
 | `src/exam/` | Attempts of the mock exams and their score |
-| `src/labs/` | Labs. Each environment, such as `hyperv/`, is a folder that implements `provider.rs` |
+| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`) is a folder that implements `provider.rs` |
 | `src/system/` | Clock above the other windows, and cut of internet |
 | `guest/` | Program that answers from inside each machine |
 | `src/catalog/` | Linked catalogs |
@@ -95,7 +117,13 @@ cargo run
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
 
-`cargo test` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. `cargo test --test hyperv -- --ignored --nocapture` uses real ones in Hyper-V. `cargo test --test cut -- --ignored`, as administrator on Windows, leaves the computer without internet for a moment.
+`cargo test` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. These others only run when they are asked for:
+
+| Test | What it uses |
+| --- | --- |
+| `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both |
+| `cargo test --test containers -- --ignored --nocapture` | Real containers, with Podman or Docker |
+| `cargo test --test cut -- --ignored` | Leaves the computer without internet for a moment. It needs an administrator on Windows, and `sudo` without a password on Linux |
 
 ## Contributing and security
 

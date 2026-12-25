@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md)
 
+## 0.7.0
+
+Laboratorios en Linux, y contenedores.
+
+- **KVM:** los mismos ejercicios y simulacros que en Hyper-V, con el mismo resultado. Usa QEMU directamente, sin ser administrador y sin instalar ningún servicio.
+- **Contenedores:** con Podman o Docker, en Windows y en Linux, para los ejercicios que no necesitan una máquina completa. Los que sí la necesitan lo dicen antes de empezar.
+- **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
+- **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
+
+Los laboratorios de la 0.6 siguen funcionando.
+
 ## 0.6.0
 
 Simulacros de examen completos, de principio a fin.

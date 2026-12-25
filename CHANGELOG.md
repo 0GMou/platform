@@ -2,6 +2,17 @@
 
 [Español](CHANGELOG.es.md)
 
+## 0.7.0
+
+Labs on Linux, and containers.
+
+- **KVM:** the same exercises and mock exams as in Hyper-V, with the same result. It uses QEMU directly, without being administrator and without installing any service.
+- **Containers:** with Podman or Docker, on Windows and on Linux, for the exercises that do not need a whole machine. Those that do say so before starting.
+- **Several environments at once:** each exercise goes to the first one that can do it, and its lab stays there. If one stops answering, the labs of the others go on working.
+- **Mock exams on Linux:** internet can also be cut in the whole computer. The clock is still only in the page.
+
+The labs of 0.6 still work.
+
 ## 0.6.0
 
 Complete mock exams, from beginning to end.
