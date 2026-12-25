@@ -61,6 +61,13 @@ if [ "$action" = remove ]; then
     exit
 fi
 
+# The labs run what a certification says as an administrator, with the identity that Oracle gives to every
+# machine. It is of no use unless the account has given permissions to groups of machines.
+groups=$(ask oci iam dynamic-group list --compartment-id "$account" --all --query "join(', ', data[].name)")
+if [ -n "$groups" ]; then
+    echo "Warning: this account has dynamic groups ($groups). If one of them includes every machine, those of the labs have its permissions too." >&2
+fi
+
 make() { "$@" --description "$about" --name "$name" --query data.id --raw-output; }
 [ -n "$place" ] || place=$(make oci iam compartment create --compartment-id "$account")
 [ -n "$group" ] || group=$(make oci iam group create --compartment-id "$account")

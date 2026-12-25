@@ -193,6 +193,7 @@ PLACES = {
     "instances": ("Instance", "TERMINAT"), "vnicAttachments": ("VnicAttachment", "DETACH"),
     "volumeAttachments": ("VolumeAttachment", "DETACH"), "bootVolumeAttachments": ("BootVolumeAttachment", "DETACH"),
     "compartments": ("Compartment", "DELET"), "users": ("User", "DELET"), "groups": ("Group", "DELET"),
+    "dynamicGroups": ("DynamicGroup", "DELET"),
     "policies": ("Policy", "DELET"), "userGroupMemberships": ("UserGroupMembership", "DELET"), "quotas": ("Quota", "DELET"),
 }  # fmt: skip
 
@@ -694,6 +695,9 @@ class Oracle:
         user = self.alive("User", own)
         user.facts["capabilities"] = body
         return user.facts
+
+    def post_dynamicGroups(self, _, __, body):
+        return self.named("DynamicGroup", body)
 
     def post_groups(self, _, __, body):
         return self.named("Group", body)
