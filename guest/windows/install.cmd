@@ -19,8 +19,8 @@ del %said%
 wpeutil reboot
 goto wait
 :look
-if "%~2"=="Index " set index=%~3
-if "%~2"=="Name " if not defined found if "%~3"==" %~1" set found=%index: =%
+if "%~2"=="Index " set "index=%~3"
+if "%~2"=="Name " if not defined found if "%~3"==" %~1" set "found=%index: =%"
 exit /b
 :other
 find "Name :" X:\editions.txt >>%said%
