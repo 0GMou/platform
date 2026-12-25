@@ -21,10 +21,8 @@ foreach ($file in Get-ChildItem $guest -Filter *.xml) { Expect "$($file.Name) is
 $sources = New-Item 'C:\sources' -ItemType Directory -Force
 $content = New-Item "$env:TEMP\content" -ItemType Directory -Force
 Set-Content "$content\a.txt" 'a'
-foreach ($name in 'Windows Trial Home', 'Windows Trial Pro (Desktop Experience)') {
-    dism.exe /Quiet /Capture-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name"
-    if ($LASTEXITCODE) { dism.exe /Quiet /Append-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name" }
-}
+dism.exe /Quiet /Capture-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" '/Name:Windows Trial Home'
+dism.exe /Quiet /Append-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" '/Name:Windows Trial Pro (Desktop Experience)'
 # As the application writes it.
 $command = (Get-Content "$guest\install.cmd") -join "`r`n"
 # Only the choice: neither the disk nor the end.
