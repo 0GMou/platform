@@ -221,6 +221,11 @@ impl Server {
                 done(app.choose_image(key, image, text(&body()?, "path")?)?)
             }
             ("DELETE", ["own-images", key, image]) => done(app.leave_image(key, image)?),
+            ("GET", ["learner-data"]) => app.learner_data(language)?,
+            ("PUT", ["learner-data", key, id]) => {
+                done(app.give_data(key, id, text(&body()?, "value")?)?)
+            }
+            ("DELETE", ["learner-data", key, id]) => done(app.forget_data(key, id)?),
             ("POST", ["files"]) => own::browse(body()?["folder"].as_str())?,
             ("POST", ["cancel"]) => {
                 app.cancel(text(&body()?, "place")?);

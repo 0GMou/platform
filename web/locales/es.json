@@ -702,5 +702,17 @@
   "own.downloaded": "Se descarga al usarla",
   "stage.keep": "Guardando el laboratorio ya preparado, para que los siguientes tarden mucho menos",
   "systems.lab": "Laboratorio ya preparado",
-  "systems.lab.question": "Se borrará «{name}», ya preparado. La próxima vez que haga falta, se preparará otra vez."
+  "systems.lab.question": "Se borrará «{name}», ya preparado. La próxima vez que haga falta, se preparará otra vez.",
+  "stage.release": "Devolviendo lo que el laboratorio tiene fuera de este equipo",
+  "unsupported.learner-data": "Necesita un dato que solo tienes tú, como la clave de una suscripción.",
+  "error.invalid-data": "El dato no tiene la forma que espera la certificación.",
+  "error.no-data": "Falta un dato que tienes que dar tú. Está en «Servidores y nube».",
+  "error.not-released": "El laboratorio se ha borrado, pero no se pudo devolver lo que tenía fuera, como un registro en tu cuenta. Quítalo tú en la página del fabricante. El motivo está en la actividad.",
+  "data.write": "Dar el dato",
+  "data.change": "Cambiar",
+  "data.forget": "Olvidar",
+  "data.forget.question": "«{name}» se borrará de este equipo. Los ejercicios que lo necesitan volverán a pedirlo.",
+  "data.given": "Guardado",
+  "data.none": "Falta",
+  "data.kept": "Se guarda en el almacén de claves del sistema y solo lo reciben los laboratorios de esta certificación. No des nada que no tenga que ver con ella."
 }

@@ -17,7 +17,7 @@ use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
-use crate::labs::{lab, own};
+use crate::labs::{given, lab, own};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{Paths, now};
 use crate::store::Store;
@@ -222,7 +222,10 @@ impl App {
         work: impl FnOnce(&Task) -> Result<()>,
     ) -> Result<()> {
         let task = Task::start(&self.store, &self.events, kind, subject)?;
-        let result = work(&task);
+        let result = work(&task).map_err(|error| Error {
+            detail: task.cover(&error.detail),
+            ..error
+        });
         task.finish(&result);
         self.events.changed("library");
         result
@@ -406,6 +409,7 @@ impl App {
         let mut content = self.declared_content(key, language)?;
         let folder = install::folder(&self.paths, key, &content.installed.current);
         own::put_in(&self.store, key, &folder, &mut content.resolved)?;
+        given::mark(&self.connections, key, &mut content.resolved);
         Ok(content)
     }
 
@@ -512,6 +516,7 @@ impl App {
         let record = library::record(&self.store, key)?;
         self.record("remove", &record.title, |_| {
             install::remove(&self.paths, key)?;
+            self.forget_all_data(key)?;
             library::take_out(&self.store, key)
         })
     }

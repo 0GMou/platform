@@ -13,7 +13,7 @@ use super::guest::{Guest, START_LIMIT};
 use super::kept::{self, Kept};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, images, keys, room, seed, unattended};
+use super::{Work, given, images, keys, room, seed, unattended};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -159,6 +159,7 @@ impl App {
                 "lab": declared,
                 "images": images,
                 "exercises": exercises,
+                "learner-data": given::asked(resolved, declared).collect::<Vec<_>>(),
             }),
             created: now(),
             complete: false,
@@ -173,6 +174,7 @@ impl App {
             bare: false,
             cost: None,
             kept: None,
+            holds: false,
             id,
         };
         let prefix = lab.prefix();
@@ -348,6 +350,8 @@ impl App {
             }
         }
         work.stage("prepare");
+        lab.holds = !list(&lab.content["lab"]["release"]).is_empty();
+        lab.save(&self.paths)?;
         if kept.is_none() {
             self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
             let images = lab.content["images"].as_object();
@@ -396,6 +400,10 @@ impl App {
     ) -> Result<()> {
         let folder = lab.folder(&self.paths);
         let values = lab.values_for(exercise);
+        let given = match list(steps) {
+            [] => return Ok(()),
+            _ => self.given(lab, work)?,
+        };
         for step in list(steps) {
             work.check()?;
             if step["resource"].is_string() {
@@ -403,7 +411,8 @@ impl App {
                 continue;
             }
             let machine = lab.machine(&step["machine"])?;
-            Guest::new(self.provider_of(lab)?, lab, machine, &folder).step(step, &values)?;
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            guest.step(step, &values, &given)?;
         }
         Ok(())
     }
@@ -412,6 +421,9 @@ impl App {
     pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        if let Err(error) = self.release(lab, work) {
+            work.log(&error.to_string());
+        }
         let start = Instant::now();
         let (limit, pause) = match provider.is_remote() {
             true => REMOTE_DELETE_LIMIT,
@@ -444,6 +456,7 @@ impl App {
         // If this is also interrupted, the next start ends it.
         let mut halfway = lab.clone();
         halfway.complete = false;
+        halfway.holds = false;
         halfway.save(&self.paths)?;
         // Said when it is certain, even if the application is closed by force now.
         work.stage("delete");

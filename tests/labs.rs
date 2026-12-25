@@ -1007,3 +1007,106 @@ fn what_takes_long_to_prepare_is_done_once() {
         .unwrap();
     assert!(kept().is_empty());
 }
+
+#[test]
+fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
+    let about = "certifications/small-network/certification.toml";
+    let lab = "certifications/small-network/labs/network.toml";
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let steps = r#"
+[[prepare]]
+machine = "web"
+run = "registration-tool"
+
+[[release]]
+machine = "web"
+run = "registration-tool --remove"
+"#;
+    let datum = r#"
+[[learner-data]]
+id = "activation-key"
+title = "Activation key"
+instructions = "Get **one**."
+pattern = "[A-Z]+-[0-9]+"
+
+[[blocks]]"#;
+    let bench = bench_with(
+        "given",
+        "small-network",
+        &[
+            (about, "[[blocks]]", datum),
+            (
+                lab,
+                "variables =",
+                "learner-data = [\"activation-key\"]\nvariables =",
+            ),
+            (lab, last, &format!("{last}\n{steps}")),
+        ],
+    );
+    let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
+    assert_eq!(
+        bench.exercise("copy-notice")["problems"],
+        json!(["learner-data"])
+    );
+    let view = &app.learner_data("es").unwrap()[0];
+    assert!(view["given"] == false && view["secret"] == true);
+    assert_eq!(view["instructions"], "<p>Get <strong>one</strong>.</p>\n");
+    for wrong in [
+        "",
+        "key-1",
+        "KEY-1 and more",
+        &format!("K-{}", "1".repeat(2000)),
+    ] {
+        let error = app.give_data(key, id, wrong).unwrap_err();
+        assert!(error.code == Code::InvalidData && error.detail == id);
+    }
+    app.give_data(key, id, " KEY-1234 ").unwrap();
+    assert_eq!(app.learner_data("es").unwrap()[0]["given"], true);
+
+    bench.open("copy-notice");
+    let command = |text: &str| (text.to_string(), json!("KEY-1234"));
+    assert_eq!(bench.fake.state().given, [command("registration-tool")]);
+    let error = app.forget_data(key, id).unwrap_err();
+    assert_eq!(error.code, Code::LabsExist);
+    let lab = bench.lab();
+    let record = bench.folder.join("app/labs").join(&lab).join("lab.json");
+    assert!(!fs::read_to_string(record).unwrap().contains("KEY-1234"));
+    // It is on again only to give back what it had.
+    app.change_power(&lab, "saved").unwrap();
+    wait(app);
+    app.delete_lab(&lab).unwrap();
+    bench.assert_nothing_left();
+    let given = bench.fake.state().given.clone();
+    assert_eq!(given[1..], [command("registration-tool --remove")]);
+
+    // What a machine repeats does not stay in the record.
+    bench.fake.state().fails = Some("registration-tool".into());
+    bench.ask("copy-notice", None);
+    let problem = bench.exercise("copy-notice")["problem"].clone();
+    assert_eq!(problem["error"], "step-failed");
+    let log = activity::list(&app.store).unwrap()[0]["log"].to_string();
+    for text in [&problem.to_string(), &log] {
+        assert!(text.contains("•••") && !text.contains("KEY-1234"), "{text}");
+    }
+    bench.assert_nothing_left();
+    assert_eq!(bench.fake.state().given.len(), 4);
+
+    // The lab is deleted although it cannot be done.
+    bench.fake.state().fails = Some("--remove".into());
+    bench.open("copy-notice");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    let problem = bench.exercise("copy-notice")["problem"].clone();
+    assert_eq!(problem["error"], "not-released");
+
+    app.forget_data(key, id).unwrap();
+    assert_eq!(
+        bench.exercise("copy-notice")["problems"],
+        json!(["learner-data"])
+    );
+    app.give_data(key, id, "KEY-1").unwrap();
+    app.remove(key).unwrap();
+    app.install(key).unwrap();
+    wait(app);
+    assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}

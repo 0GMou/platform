@@ -5,15 +5,16 @@ use standard::certification::list;
 
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
-use super::{images, lab};
+use super::{given, images, lab};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 10] = [
+pub const REASONS: [&str; 11] = [
     "environment",
     "cloud",
     "image",
     "own-image",
+    "learner-data",
     "processor",
     "size",
     "checks",
@@ -78,6 +79,8 @@ pub fn problems_in(
         }),
     );
     add("own-image", machines.iter().map(image).any(lacks_own));
+    let mut asked = given::asked(resolved, lab);
+    add("learner-data", asked.any(|datum| datum["given"] != true));
     let can_run = |image: &Value| {
         let source = images::source_for(image, provider).unwrap_or(&Value::Null);
         images::architecture(image, source) == provider.architecture()

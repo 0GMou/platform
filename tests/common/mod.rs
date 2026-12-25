@@ -139,10 +139,7 @@ pub fn open_on(folder: &Path, environments: Environments, desktop: Box<dyn Deskt
 /// Without a server or an account.
 pub fn connections(folder: &Path) -> Arc<Connections> {
     let paths = Paths::create(folder).unwrap();
-    Arc::new(Connections::new(
-        &paths,
-        Box::new(platform::system::keys::Own),
-    ))
+    Arc::new(Connections::new(&paths, Box::new(Pocket::default())))
 }
 
 pub fn start(name: &str) -> (Arc<App>, Catalog, PathBuf) {

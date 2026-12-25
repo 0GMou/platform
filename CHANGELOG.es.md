@@ -8,6 +8,7 @@
 - **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
 - **Sistemas desde su ISO:** si la certificación dice cómo, basta con la ISO de instalación de un sistema de la familia de Red Hat. La aplicación lo instala sola una vez, sin red, y usa ese disco en todos los laboratorios. En Hyper-V y KVM.
 - **Laboratorios que tardan en prepararse:** si la certificación lo pide, se preparan una vez y los siguientes empiezan desde ahí, como un clúster ya montado. Lo guardado se ve y se borra en «Imágenes». En Hyper-V y KVM.
+- **Datos que solo tienes tú:** una certificación puede pedirte, por ejemplo, la clave de una suscripción. Se guarda en el almacén de claves del sistema, solo la reciben sus laboratorios y no aparece en los registros. Al borrar un laboratorio se devuelve lo que ocupaba en tu cuenta.
 - **Formato 0.3:** sigue leyendo las certificaciones escritas para la 0.2.
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio.

@@ -8,6 +8,7 @@
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Systems from their ISO:** if the certification says how, the installation ISO of a system of the Red Hat family is enough. The application installs it by itself once, without a network, and uses that disk in every lab. In Hyper-V and KVM.
 - **Labs that take long to prepare:** if the certification asks for it, they are prepared once and the next ones begin from there, as with a cluster that is already set up. What is kept can be seen and deleted in “Images”. In Hyper-V and KVM.
+- **What only you have:** a certification can ask you for the key of a subscription, for example. It is kept in the key store of the system, only its labs receive it, and it does not appear in the records. Deleting a lab gives back what it had in your account.
 - **Format 0.3:** it still reads the certifications written for 0.2.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise.

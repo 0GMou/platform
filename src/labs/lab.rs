@@ -68,6 +68,9 @@ pub struct Lab {
     /// The one that was kept from which its machines come.
     #[serde(default)]
     pub kept: Option<String>,
+    /// Something outside its machines depends on them, and has to be given back before deleting them.
+    #[serde(default)]
+    pub holds: bool,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
@@ -231,6 +234,7 @@ impl Lab {
             bare: false,
             cost: None,
             kept: None,
+            holds: false,
         }
     }
 

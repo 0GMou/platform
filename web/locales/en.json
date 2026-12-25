@@ -702,5 +702,17 @@
   "own.downloaded": "Downloaded when needed",
   "stage.keep": "Keeping the lab now that it is prepared, so that the next ones take much less",
   "systems.lab": "Lab already prepared",
-  "systems.lab.question": "“{name}” will be deleted, now that it is prepared. The next time that it is needed, it will be prepared again."
+  "systems.lab.question": "“{name}” will be deleted, now that it is prepared. The next time that it is needed, it will be prepared again.",
+  "stage.release": "Giving back what the lab has outside this computer",
+  "unsupported.learner-data": "It needs something that only you have, such as the key of a subscription.",
+  "error.invalid-data": "What you have written does not have the form that the certification expects.",
+  "error.no-data": "Something that you have to provide is missing. It is in “Servers and cloud”.",
+  "error.not-released": "The lab has been deleted, but what it had outside could not be given back, such as a registration in your account. Remove it yourself in the page of the manufacturer. The reason is in the activity.",
+  "data.write": "Provide it",
+  "data.change": "Change",
+  "data.forget": "Forget",
+  "data.forget.question": "“{name}” will be deleted from this computer. The exercises that need it will ask for it again.",
+  "data.given": "Kept",
+  "data.none": "Missing",
+  "data.kept": "It is kept in the key store of the system, and only the labs of this certification receive it. Do not provide anything that has nothing to do with it."
 }

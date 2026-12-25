@@ -190,7 +190,10 @@ impl App {
             let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
             let fits = declared.is_null() || fits.is_empty();
             if !found.complete || !same || !fits || again()? {
-                self.close_lab(found, work)?;
+                match self.close_lab(found, work) {
+                    Err(error) if error.code == Code::NotReleased => work.log(&error.to_string()),
+                    result => result?,
+                }
                 lab = None;
             }
         }
@@ -460,7 +463,7 @@ impl App {
             let reasons = loop {
                 work.check()?;
                 let facts = match check["kind"].as_str() {
-                    Some("command" | "script") => guest.run(check, &values),
+                    Some("command" | "script") => guest.run(check, &values, &[]),
                     _ => guest.ask(&question, &[]),
                 };
                 let reasons = match facts {
@@ -907,11 +910,15 @@ impl App {
     }
 
     pub(super) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
-        self.destroy_lab(lab, work)?;
-        match &lab.current {
-            Some(current) if lab.exam.is_none() => exercise::leave(&self.store, current.attempt),
-            _ => Ok(()),
+        let released = self.release(lab, work);
+        let mut lab = lab.clone();
+        lab.holds = false;
+        self.destroy_lab(&lab, work)?;
+        if let Some(current) = lab.current.filter(|_| lab.exam.is_none()) {
+            exercise::leave(&self.store, current.attempt)?;
         }
+        // Everything is deleted, but the learner has to know it.
+        released.map_err(|error| Error::new(Code::NotReleased, error))
     }
 
     /// Deletes what a previous run left halfway.

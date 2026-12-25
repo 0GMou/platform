@@ -204,6 +204,10 @@ pub struct State {
     pub said: Option<String>,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
+    /// The commands with this fail, and repeat what the learner gave to them.
+    pub fails: Option<String>,
+    /// Each command, with what the learner gave to it.
+    pub given: Vec<(String, Value)>,
     /// What had inside each machine that was kept.
     pub kept: Vec<Inside>,
 }
@@ -557,6 +561,22 @@ impl Read for Line {
                 ));
                 drop(state);
                 return self.read(target);
+            }
+            let own = &request["environment"]["LEARNER_ACTIVATION_KEY"];
+            if command.contains("registration-tool") {
+                let mut state = self.fake.state();
+                state.given.push((command.to_string(), own.clone()));
+                if state
+                    .fails
+                    .as_ref()
+                    .is_some_and(|text| command.contains(text))
+                {
+                    let answer =
+                        json!({ "code": 1, "output": format!("wrong: {own}"), "errors": "" });
+                    drop(state);
+                    self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
+                    return self.read(target);
+                }
             }
             let (used, is_old) = {
                 let state = self.fake.state();

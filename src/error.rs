@@ -94,6 +94,9 @@ codes! {
     NotEnoughProcessors "not-enough-processors" 409
     NotEnoughDisk "not-enough-disk" 409
     StepFailed "step-failed" 409
+    InvalidData "invalid-data" 400
+    NoData "no-data" 409
+    NotReleased "not-released" 409
     OtherVersion "other-version" 409
     LabsExist "labs-exist" 409
     // Mock exams.

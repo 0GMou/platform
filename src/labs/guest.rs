@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::text::Placeholder;
 
+use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Found, Kind, Power, Provider};
 use super::{AGENT_PORT, Work, container};
@@ -144,7 +145,11 @@ impl<'a> Guest<'a> {
         let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
         let request = json!({ "do": "run", "command": command, "timeout": 30 });
         match self.ask(&request, &[]) {
-            Ok(facts) => work.log(facts["output"].as_str().unwrap_or_default()),
+            Ok(facts) => {
+                // What a step was given can be there.
+                let _ = work.app.given(self.lab, work);
+                work.log(facts["output"].as_str().unwrap_or_default());
+            }
             Err(error) => work.log(&error.to_string()),
         }
     }
@@ -344,7 +349,7 @@ impl<'a> Guest<'a> {
     }
 
     /// Runs a step of the certification. `step` still has its variables.
-    pub fn step(&self, step: &Value, values: &Values) -> Result<()> {
+    pub fn step(&self, step: &Value, values: &Values, given: &[Given]) -> Result<()> {
         let mut filled = step.clone();
         fill_with(&mut filled, &self.lab.lookup(values));
         let text = |name: &str| filled[name].as_str().unwrap_or_default();
@@ -360,7 +365,7 @@ impl<'a> Guest<'a> {
             let request = json!({ "do": "write", "path": filled["to"], "mode": filled["mode"], "owner": filled["owner"] });
             return self.ask(&request, &content).map(drop);
         }
-        let facts = self.run(&filled, values)?;
+        let facts = self.run(&filled, values, given)?;
         let what = if filled["run"].is_null() {
             "script"
         } else {
@@ -370,7 +375,11 @@ impl<'a> Guest<'a> {
     }
 
     /// Runs the command or the script of a step or a check, already filled, and returns what happened.
-    pub fn run(&self, action: &Value, values: &Values) -> Result<Value> {
+    pub fn run(&self, action: &Value, values: &Values, given: &[Given]) -> Result<Value> {
+        let mut environment = json!({});
+        for own in given {
+            environment[variable("learner", &own.id)] = json!(own.value.reveal());
+        }
         let mut request = json!({
             "do": "run",
             "command": action["run"],
@@ -380,10 +389,10 @@ impl<'a> Guest<'a> {
             request["user"] = json!(self.machine.learner);
         }
         let Some(script) = action["script"].as_str() else {
+            request["environment"] = environment;
             return self.ask(&request, &[]);
         };
         request["do"] = json!("script");
-        let mut environment = json!({});
         for (name, value) in values {
             environment[variable("var", name)] = json!(value);
         }
