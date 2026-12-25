@@ -4,7 +4,6 @@
 
 ## Unreleased
 
-- **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Systems from their ISO:** if the certification says how, the installation ISO of a system of the Red Hat family is enough. The application installs it by itself once, without a network, and uses that disk in every lab. In Hyper-V and KVM.
 - **Labs that take long to prepare:** if the certification asks for it, they are prepared once and the next ones begin from there, as with a cluster that is already set up. What is kept can be seen and deleted in “Images”. In Hyper-V and KVM.
@@ -19,6 +18,7 @@
 
 Security review, installers and a complete author kit.
 
+- **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
 - **Installer of Windows:** it closes the previous version saving its labs, prepares Hyper-V if you want, and warns before uninstalling if there are labs left.
 - **Installer of Linux:** for your user, without being administrator.
 - **Microsoft Store:** the same program in its package. None of the three has been published yet.

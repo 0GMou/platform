@@ -542,6 +542,24 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
 }
 
 #[test]
+fn no_machine_stays_open_while_another_one_is_waited_for() {
+    let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
+    let sitting = sit("exam-open", "small-network", "network", &[tasks]);
+    let fake = &sitting.bench.fake;
+    let is_closed = || fake.state().machine("-web").inside.is_closed;
+    sitting.begin();
+    fake.state().machine("-client").is_mute = true;
+    sitting.app().visit_exam(sitting.id, 1).unwrap();
+    wait_until(is_closed);
+    // It was already frozen like that, so it is not open either when it goes on.
+    let points = fake.state().machine("-web").points.clone();
+    assert!(points.values().all(|point| point.is_closed));
+    fake.state().machine("-client").is_mute = false;
+    sitting.running();
+    assert!(!is_closed());
+}
+
+#[test]
 fn an_exam_survives_a_sudden_end_of_the_application() {
     let sitting = sit("exam-recovery", "single-server", "accounts", &[]);
     sitting.begin();

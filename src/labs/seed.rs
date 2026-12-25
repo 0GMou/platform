@@ -53,7 +53,7 @@ pub fn hold_access() -> String {
     let name = name();
     let socket = format!("{name}-access.socket");
     format!(
-        "systemctl stop {socket} '{name}-access@*.service'; \
+        "systemctl stop {socket}; systemctl stop '{name}-access@*.service'; \
          (sleep 60; systemctl --quiet is-enabled {socket} && systemctl start {socket}) > /dev/null 2>&1 &"
     )
 }
@@ -373,6 +373,7 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
              \x20 IdentitiesOnly yes\n\
              \x20 UserKnownHostsFile \"{known}\"\n\
              \x20 StrictHostKeyChecking yes\n\
+             \x20 ConnectTimeout 60\n\
              \x20 ServerAliveInterval 15\n\
              \x20 LogLevel ERROR\n\
              \x20 ProxyCommand {proxy}\n",

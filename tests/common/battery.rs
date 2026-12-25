@@ -929,12 +929,16 @@ fn several_machines_stay_together() {
     };
     let goes_on = |what: &str| {
         // What was on its way when it stopped is sent again after a few seconds.
-        let first = counted();
+        // The file is empty for a moment each time that it is written, and it could be frozen then.
+        let mut first = 0;
         let goes_on = (0..20).any(|_| {
+            if first == 0 {
+                first = counted();
+            }
             thread::sleep(Duration::from_secs(1));
-            counted() > first
+            first > 0 && counted() > first
         });
-        assert!(goes_on && first > 0, "{what}");
+        assert!(goes_on, "{what}");
     };
     thread::sleep(Duration::from_secs(1));
     goes_on("before");
