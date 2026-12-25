@@ -274,7 +274,15 @@ fn whatever_is_halfway_is_deleted_too() {
         .unwrap();
     bench.make("server", &[("front", "192.168.7.10/24")], true);
     let name = bench.name("server");
+    // Until it is written down how to reach it, it is not on, and it is turned on again.
+    let address = bench.folder.join(format!("{name}.address"));
+    fs::create_dir(&address).unwrap();
+    amazon.start(&[&name], true).unwrap_err();
+    assert_eq!(bench.power("server"), Power::Moving);
+    fs::remove_dir(&address).unwrap();
     amazon.start(&[&name], true).unwrap();
+    assert_eq!(bench.power("server"), Power::On);
+    assert_eq!(bench.everything()["DescribeAddresses"], 1);
     let fields = [("Filter.1.Name", "tag:Name"), ("Filter.1.Value.1", &*name)];
     let found = bench.cloud.machines("DescribeInstances", &fields).unwrap();
     let id = found["reservationSet"][0]["instancesSet"][0]["instanceId"].clone();

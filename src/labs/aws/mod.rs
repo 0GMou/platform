@@ -449,23 +449,22 @@ impl Amazon {
     fn give_address(&self, cloud: &Aws, machine: &Machine) -> Result<()> {
         let entrance = machine.entrance.as_deref();
         let entrance = entrance.ok_or_else(|| Error::new(Code::Cloud, &machine.name))?;
-        let address = match &machine.address {
-            Some(address) => address.clone(),
-            None => {
-                let given = Self::take_address(cloud, &machine.name)?;
-                let fields = [
-                    ("AllocationId", &*given.0),
-                    ("NetworkInterfaceId", entrance),
-                ];
-                cloud.machines("AssociateAddress", &fields)?;
-                given.1
-            }
-        };
         let folder = self.folder_of(&machine.name)?;
-        Ok(fs::write(
-            folder.join(format!("{}.{ADDRESS}", machine.name)),
-            address,
-        )?)
+        let write = |address: &str| {
+            let file = folder.join(format!("{}.{ADDRESS}", machine.name));
+            crate::paths::write_whole(&file, address.as_bytes())
+        };
+        if let Some(address) = &machine.address {
+            return Ok(write(address)?);
+        }
+        let (given, address) = Self::take_address(cloud, &machine.name)?;
+        // A machine that already has it is not given one again, so nothing else would write it down.
+        write(&address)?;
+        let fields = [
+            ("AllocationId", given.as_str()),
+            ("NetworkInterfaceId", entrance),
+        ];
+        cloud.machines("AssociateAddress", &fields).map(drop)
     }
 
     /// An address for a machine. One that was asked for and never used is not paid twice.
@@ -1250,11 +1249,9 @@ impl Provider for Amazon {
 
     fn rest(&self, prefix: &str) -> Result<()> {
         let cloud = self.cloud()?;
-        let machines = Self::machines(&cloud, prefix)?;
-        let is_off = |name: &str| {
-            let mut own = machines.iter().filter(|machine| machine.name == name);
-            own.any(|machine| machine.state == "stopped")
-        };
+        // It is looked at for each one, because they can be turned on in the meantime.
+        let is_off =
+            |name: &str| Self::find(&cloud, name).is_ok_and(|machine| machine.state == "stopped");
         Self::release_addresses(&cloud, prefix, is_off)
     }
 
