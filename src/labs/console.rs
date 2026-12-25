@@ -261,6 +261,7 @@ impl Visit {
         let mut written = VecDeque::new();
         let mut sent = Instant::now();
         let mut is_silent = true;
+        let mut menu = Menu::default();
         loop {
             loop {
                 match terminal.keys.try_recv() {
@@ -273,7 +274,7 @@ impl Visit {
             if !written.is_empty() && (is_silent || sent.elapsed() > KEY_LIMIT) {
                 let key: Vec<u8> = written.drain(..first_key(&written)).collect();
                 if stream
-                    .write_all(&key)
+                    .write_all(menu.key(&key))
                     .and_then(|()| stream.flush())
                     .is_err()
                 {
@@ -283,7 +284,10 @@ impl Visit {
             }
             match stream.read(&mut chunk) {
                 Ok(0) => return Ok(true),
-                Ok(size) => terminal.show(&chunk[..size])?,
+                Ok(size) => {
+                    menu.hear(&chunk[..size]);
+                    terminal.show(&chunk[..size])?;
+                }
                 Err(error) if is_silence(&error) => is_silent = true,
                 Err(_) => return Ok(true),
             }
@@ -300,12 +304,66 @@ impl Visit {
 /// Size of the first key of what has been written. Those that are not a character are several bytes that
 /// begin with Escape, and have to arrive together.
 fn first_key(written: &VecDeque<u8>) -> usize {
-    const ESCAPE: u8 = 0x1b;
-    if written.front() != Some(&ESCAPE) {
-        return written.len().min(1);
+    let is_end = |byte: &u8| (0x40..=0x7e).contains(byte);
+    match (written.front(), written.get(1)) {
+        (Some(0x1b), Some(b'[')) => {
+            let end = written.iter().skip(2).position(is_end);
+            end.map_or(written.len(), |end| end + 3)
+        }
+        (Some(0x1b), Some(b'O')) => written.len().min(3),
+        _ => written.len().min(1),
     }
-    let rest = written.iter().skip(1);
-    1 + rest.take(7).take_while(|byte| **byte != ESCAPE).count()
+}
+
+/// Whether the machine is in the menu of its start. It can receive its keys through the firmware, which
+/// does not know some of them and would leave the menu.
+#[derive(Default)]
+struct Menu {
+    is_open: bool,
+    /// End of what it has said, because a text can arrive in two parts.
+    last: Vec<u8>,
+}
+
+impl Menu {
+    fn hear(&mut self, said: &[u8]) {
+        const LONGEST: usize = 16;
+        self.last.extend(said);
+        let find = |text: &str| {
+            let mut windows = self.last.windows(text.len());
+            windows.rposition(|part| part == text.as_bytes())
+        };
+        let menu = find("GRUB version").max(find("GRUB  version"));
+        let system = find("Linux version");
+        if menu != system {
+            self.is_open = menu > system;
+        }
+        let kept = self.last.len().saturating_sub(LONGEST);
+        self.last.drain(..kept);
+    }
+
+    /// The key as it is understood there. The menu also has keys with Ctrl for the ones that are missing,
+    /// and nothing is sent for those that it does not have.
+    fn key<'a>(&self, key: &'a [u8]) -> &'a [u8] {
+        if !self.is_open {
+            return key;
+        }
+        match key {
+            // What the terminals send to delete the character before.
+            b"\x7f" => b"\x08",
+            [_] => key,
+            b"\x1b[A" | b"\x1bOA" => b"\x1b[A",
+            b"\x1b[B" | b"\x1bOB" => b"\x1b[B",
+            b"\x1b[C" | b"\x1bOC" => b"\x1b[C",
+            b"\x1b[D" | b"\x1bOD" => b"\x1b[D",
+            b"\x1b[H" | b"\x1bOH" | b"\x1b[1~" | b"\x1b[7~" => b"\x01",
+            b"\x1b[F" | b"\x1bOF" | b"\x1b[4~" | b"\x1b[8~" => b"\x05",
+            // Delete, F2 and F10.
+            b"\x1b[3~" => b"\x04",
+            b"\x1bOQ" | b"\x1b[12~" => b"\x03",
+            b"\x1b[21~" => b"\x18",
+            _ => b"",
+        }
+    }
 }
 
 /// Whether nothing has arrived yet, and it can be read again.
@@ -355,6 +413,29 @@ mod tests {
             keys.push(written.drain(..first_key(&written)).collect::<Vec<_>>());
         }
         assert_eq!(keys, [&b"a"[..], b"\x1b[A", b"\x1b[21~", b"\x1b"]);
+    }
+
+    #[test]
+    fn the_menu_understands_the_keys_that_its_firmware_does_not() {
+        let mut menu = Menu::default();
+        assert_eq!(menu.key(b"\x1b[F"), b"\x1b[F");
+        menu.hear(b"\x1b[2J  GNU GRUB  ver");
+        menu.hear(b"sion 2.12\r\n");
+        for (key, understood) in [
+            (&b"e"[..], &b"e"[..]),
+            (b"\x1b", b"\x1b"),
+            (b"\x7f", b"\x08"),
+            (b"\x1bOB", b"\x1b[B"),
+            (b"\x1b[F", b"\x05"),
+            (b"\x1b[1~", b"\x01"),
+            (b"\x1b[21~", b"\x18"),
+            (b"\x1b[6~", b""),
+        ] {
+            assert_eq!(menu.key(key), understood);
+        }
+        menu.hear(b"Loading Linux 6.12\r\n[    0.000000] Linux version 6.12");
+        menu.hear(b" (gcc)\r\n");
+        assert_eq!(menu.key(b"\x1b[F"), b"\x1b[F");
     }
 
     #[test]
