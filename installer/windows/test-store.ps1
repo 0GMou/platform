@@ -47,7 +47,8 @@ Assert (Test-Path $program) 'it can be called by its name'
 
 $run = Start-Process $program '--no-browser' -PassThru
 $address = Wait-For { Get-Content "$data\address" -ErrorAction Ignore } 'it opens, and its data can be seen from outside'
-Assert (-not (Test-Path "$env:LOCALAPPDATA\$($brand.identifier)")) 'nothing is among the data of the applications'
+$hidden = "$env:LOCALAPPDATA\Packages\$family\LocalCache\Local\$($brand.identifier)"
+Assert (-not (Test-Path $hidden)) 'Windows has not hidden its data from other programs'
 
 $base = $address.Split('/?')[0]
 $null = Invoke-WebRequest $address -SessionVariable session
