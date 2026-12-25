@@ -242,7 +242,7 @@ impl Machine {
             "sandbox",
             "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny".into(),
         );
-        for option in ["-nodefaults", "-no-user-config", "-daemonize", "-S"] {
+        for option in ["-nodefaults", "-no-user-config", "-S"] {
             arguments.push(option.into());
         }
         arguments

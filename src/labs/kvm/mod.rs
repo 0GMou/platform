@@ -13,7 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use std::{env, io, thread};
@@ -155,7 +155,7 @@ impl Kvm {
         // What it says goes to a file, because the process that stays would keep a pipe open.
         let said = folder.join(machine.file("log"));
         let log = File::create(&said)?;
-        let status = Command::new(EMULATOR)
+        let mut process = Command::new(EMULATOR)
             .args(machine.arguments(folder))
             .current_dir(folder)
             .stdin(Stdio::null())
@@ -163,17 +163,29 @@ impl Kvm {
             .stderr(log)
             // Closing the terminal from which the application was opened does not end it.
             .process_group(0)
-            .status()
+            .spawn()
             .map_err(|error| failed(EMULATOR, error))?;
-        if !status.success() {
-            let said = fs::read_to_string(&said).unwrap_or_default();
-            let error = failed(&machine.name, said.trim());
-            return Err(match said.contains("Cannot allocate memory") {
-                true => Error::new(Code::NotEnoughMemory, error.detail),
-                false => error,
-            });
-        }
-        Self::control(folder, machine)
+        let start = Instant::now();
+        let control = loop {
+            match Self::control(folder, machine) {
+                Ok(control) => break Ok(control),
+                Err(error) if start.elapsed() > PATIENCE => {
+                    let _ = process.kill();
+                    break Err(error);
+                }
+                Err(_) => thread::sleep(PAUSE),
+            }
+            if let Some(status) = process.try_wait()? {
+                let said = fs::read_to_string(&said).unwrap_or_default();
+                let error = failed(&machine.name, format!("{status}\n{}", said.trim()));
+                return Err(match said.contains("Cannot allocate memory") {
+                    true => Error::new(Code::NotEnoughMemory, error.detail),
+                    false => error,
+                });
+            }
+        };
+        reap(process);
+        control
     }
 
     /// The same, in the moment in which it has to go on.
@@ -245,8 +257,7 @@ impl Kvm {
                 return Err(failed(what, status));
             }
         };
-        // Someone has to know that it ends, or it would stay as a process that does nothing.
-        thread::spawn(move || process.wait());
+        reap(process);
         Ok(stream)
     }
 
@@ -364,6 +375,11 @@ impl Kvm {
         }
         Ok(())
     }
+}
+
+/// Someone has to know that a process ends, or it would stay as one that does nothing.
+fn reap(mut process: Child) {
+    thread::spawn(move || process.wait());
 }
 
 fn kill(process: i32) {
