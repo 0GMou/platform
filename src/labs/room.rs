@@ -164,6 +164,22 @@ impl App {
         Ok(holders)
     }
 
+    /// Turns on a machine that is not of any lab, with the memory that it needs.
+    pub(super) fn start_alone(
+        &self,
+        provider: &dyn Provider,
+        machine: &str,
+        memory_mib: u64,
+        work: &Work,
+    ) -> Result<()> {
+        let _turn = self
+            .room
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        self.make_room(provider, memory_mib, work)?;
+        provider.start(&[machine], false)
+    }
+
     /// Gets some memory, from the machines that have too much if needed. Returns what is left.
     fn make_room(&self, provider: &dyn Provider, needed: u64, work: &Work) -> Result<u64> {
         let (free, holders) = self.find_memory(provider, needed)?;

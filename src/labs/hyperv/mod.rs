@@ -16,7 +16,7 @@ use std::{env, thread};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::provider::{Capacity, Channel, Inventory, NewMachine, Provider, Stream};
+use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
@@ -189,11 +189,35 @@ impl Provider for HyperV {
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
                 "extra_disks_gib": machine.extra_disks_gib,
+                "extra_bases": machine.extra_bases,
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
             }),
         )
+    }
+
+    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+        self.read(
+            "create-installer",
+            json!({
+                "name": machine.name,
+                "folder": machine.folder,
+                "disc": machine.disc,
+                "seed": machine.seed,
+                "memory_mib": machine.memory_mib,
+                "processors": machine.processors,
+                "disk_gib": machine.disk_gib,
+            }),
+        )
+    }
+
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        self.read("keep", json!({ "name": machine, "target": target }))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

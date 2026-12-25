@@ -162,6 +162,7 @@ impl Bench {
             processors: size.0,
             disk_gib: 8,
             extra_disks_gib: extra.to_vec(),
+            extra_bases: &[],
             cards: vec![NewCard {
                 network: &network,
                 hardware: "020102030405",

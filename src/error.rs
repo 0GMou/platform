@@ -50,6 +50,8 @@ codes! {
     InvalidImage "invalid-image" 409
     InstallerImage "installer-image" 409
     PackedImage "packed-image" 409
+    IgnoredAnswers "ignored-answers" 409
+    FailedInstallation "failed-installation" 409
     NotADisk "not-a-disk" 409
     NotAdmitted "not-admitted" 409
     ChangedImage "changed-image" 409
@@ -92,6 +94,9 @@ codes! {
     NotEnoughProcessors "not-enough-processors" 409
     NotEnoughDisk "not-enough-disk" 409
     StepFailed "step-failed" 409
+    InvalidData "invalid-data" 400
+    NoData "no-data" 409
+    NotReleased "not-released" 409
     OtherVersion "other-version" 409
     LabsExist "labs-exist" 409
     // Mock exams.

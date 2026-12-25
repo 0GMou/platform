@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::text::Placeholder;
 
+use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Found, Kind, Power, Provider};
 use super::{AGENT_PORT, Work, container};
@@ -144,7 +145,11 @@ impl<'a> Guest<'a> {
         let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
         let request = json!({ "do": "run", "command": command, "timeout": 30 });
         match self.ask(&request, &[]) {
-            Ok(facts) => work.log(facts["output"].as_str().unwrap_or_default()),
+            Ok(facts) => {
+                // What a step was given can be there.
+                let _ = work.app.given(self.lab, work);
+                work.log(facts["output"].as_str().unwrap_or_default());
+            }
             Err(error) => work.log(&error.to_string()),
         }
     }
@@ -196,6 +201,36 @@ impl<'a> Guest<'a> {
             &[],
         )?;
         self.expect_success("cloud-init", &facts)
+    }
+
+    /// Gives what is only its own to a machine that comes from one that was kept: its cards, its keys and
+    /// what its program asks for. It has it from its next start. `keys` are those of the learner, the old
+    /// one and the new one.
+    pub fn renew(&self, old: &Machine, keys: (&str, &str), host: &str, secret: &str) -> Result<()> {
+        let hardware = |machine: &Machine| {
+            let cards = machine.cards.iter().map(|card| &card.hardware);
+            let cards = cards.chain(&machine.internet).cloned();
+            cards.collect::<Vec<_>>()
+        };
+        let cards = hardware(old).into_iter().zip(hardware(self.machine));
+        let changes = json!({
+            "cards": cards.collect::<Vec<_>>(),
+            "keys": keys,
+            "folders": ["/etc", super::seed::folder(), format!("~{}/.ssh", self.machine.learner)],
+        });
+        let request = json!({
+            "do": "script",
+            "timeout": 60,
+            "environment": { "CHANGES": changes.to_string() },
+        });
+        let facts = self.ask(&request, super::seed::RENEW.as_bytes())?;
+        self.expect_success("renew", &facts)?;
+        for (name, content) in [("host_key", host), ("secret", secret)] {
+            let path = format!("{}/{name}", super::seed::folder());
+            let request = json!({ "do": "write", "path": path, "mode": "600" });
+            self.ask(&request, content.as_bytes())?;
+        }
+        Ok(())
     }
 
     /// Whether it can record the programs that the learner uses. The machines of old versions cannot.
@@ -325,25 +360,23 @@ impl<'a> Guest<'a> {
         Err(Error::new(Code::StepFailed, detail.trim()))
     }
 
-    /// Runs a step of the certification. `step` still has its variables.
-    pub fn step(&self, step: &Value, values: &Values) -> Result<()> {
-        let mut filled = step.clone();
-        fill_with(&mut filled, &self.lab.lookup(values));
-        let text = |name: &str| filled[name].as_str().unwrap_or_default();
-        if !filled["file"].is_null() {
+    /// Runs a step of the certification, already filled.
+    pub fn step(&self, step: &Value, values: &Values, given: &[Given]) -> Result<()> {
+        let text = |name: &str| step[name].as_str().unwrap_or_default();
+        if !step["file"].is_null() {
             let mut content = self.material(text("file"))?;
-            if filled["substitute"] == true {
+            if step["substitute"] == true {
                 let mut written = String::from_utf8(content)
                     .map(Value::String)
                     .map_err(|error| Error::new(Code::StepFailed, error))?;
                 fill_with(&mut written, &self.lab.lookup(values));
                 content = written.as_str().unwrap_or_default().into();
             }
-            let request = json!({ "do": "write", "path": filled["to"], "mode": filled["mode"], "owner": filled["owner"] });
+            let request = json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": step["owner"] });
             return self.ask(&request, &content).map(drop);
         }
-        let facts = self.run(&filled, values)?;
-        let what = if filled["run"].is_null() {
+        let facts = self.run(step, values, given)?;
+        let what = if step["run"].is_null() {
             "script"
         } else {
             "run"
@@ -352,7 +385,11 @@ impl<'a> Guest<'a> {
     }
 
     /// Runs the command or the script of a step or a check, already filled, and returns what happened.
-    pub fn run(&self, action: &Value, values: &Values) -> Result<Value> {
+    pub fn run(&self, action: &Value, values: &Values, given: &[Given]) -> Result<Value> {
+        let mut environment = json!({});
+        for own in given {
+            environment[variable("learner", &own.id)] = json!(own.value.reveal());
+        }
         let mut request = json!({
             "do": "run",
             "command": action["run"],
@@ -362,10 +399,10 @@ impl<'a> Guest<'a> {
             request["user"] = json!(self.machine.learner);
         }
         let Some(script) = action["script"].as_str() else {
+            request["environment"] = environment;
             return self.ask(&request, &[]);
         };
         request["do"] = json!("script");
-        let mut environment = json!({});
         for (name, value) in values {
             environment[variable("var", name)] = json!(value);
         }

@@ -52,6 +52,9 @@ pub struct Machine {
     pub internet: Option<String>,
     /// Disc with which it configures itself.
     pub disc: Option<PathBuf>,
+    /// Disc from which its system is installed.
+    #[serde(default)]
+    pub installer: Option<PathBuf>,
     pub points: Vec<Point>,
     /// Moment in which it has to go on. Without it, a machine without a process is off.
     pub resume: Option<String>,
@@ -185,6 +188,12 @@ impl Machine {
             drive.push_str(",drive=disc");
         }
         add("device", drive);
+        if let Some(installer) = &self.installer {
+            // It starts from it because its disk has nothing yet. The firmware does not look further than 31.
+            add("blockdev", block("installer", "raw", text(installer), true));
+            let drive = "scsi-cd,bus=scsi.0,scsi-id=30,drive=installer,bootindex=2";
+            add("device", drive.into());
+        }
         let wire = |name: &str, socket: String| {
             json!({
                 "type": "stream",
@@ -327,6 +336,7 @@ mod tests {
                 hardware: "02AABBCCDDEE".into(),
             }],
             internet: None,
+            installer: None,
             disc: Some("/a, strange \"folder\"/web.iso".into()),
             points: Vec::new(),
             resume: None,

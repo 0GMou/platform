@@ -94,7 +94,7 @@ impl App {
         match self.run_steps(lab, &exercise["apply"], Some(id), work) {
             // It is something of the learner, so it is a result.
             Err(error) if [Code::StepFailed, Code::NoAnswer].contains(&error.code) => {
-                Ok(Some(reason("apply", &error.detail)))
+                Ok(Some(reason("apply", &work.task.cover(&error.detail))))
             }
             result => result.map(|()| None),
         }

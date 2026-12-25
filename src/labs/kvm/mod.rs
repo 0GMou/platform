@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::computer;
-use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
+use super::provider::{Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
@@ -406,6 +406,45 @@ impl Kvm {
     }
 }
 
+fn newest_model() -> Result<String> {
+    let models = run(EMULATOR, &["-machine", "help"])?;
+    let model = model(&models).ok_or_else(|| failed(EMULATOR, "no pc-q35"))?;
+    Ok(model.to_string())
+}
+
+/// Number of a machine in the internal channel. The first ones are reserved, and the last half too in
+/// some systems.
+fn new_number() -> u32 {
+    (u32::from_le_bytes(random_bytes()) >> 1).max(1024)
+}
+
+fn create_disk(path: &str, size_gib: u64) -> Result<()> {
+    let size = format!("{size_gib}G");
+    run(DISK_TOOL, &["create", "-q", "-f", "qcow2", path, &size]).map(drop)
+}
+
+/// A disk that only has what changes from another one. Without a size, it has the same.
+fn create_disk_over(base: &Path, path: &str, size: &[&str]) -> Result<()> {
+    let base = text(base)?;
+    let arguments = [
+        "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, path,
+    ];
+    run(DISK_TOOL, &[&arguments, size].concat()).map(drop)
+}
+
+fn protect(disk: &Path) -> Result<()> {
+    let mut permissions = fs::metadata(disk)?.permissions();
+    permissions.set_readonly(true);
+    Ok(fs::set_permissions(disk, permissions)?)
+}
+
+/// What the firmware of a machine remembers, which begins as its template.
+fn write_settings(template: &firmware::File, path: &str) -> Result<()> {
+    let (from, format) = (text(&template.path)?, &template.format);
+    let arguments = ["convert", "-f", format, "-O", "qcow2", from, path];
+    run(DISK_TOOL, &arguments).map(drop)
+}
+
 /// Someone has to know that a process ends, or it would stay as one that does nothing.
 fn reap(mut process: Child) {
     thread::spawn(move || process.wait());
@@ -510,22 +549,20 @@ impl Provider for Kvm {
         _: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("qcow2");
-        let is_new = disk.extension().is_some_and(|kind| kind == "vhdx");
-        let source = match is_new {
-            true => json!({ "driver": "vhdx", "file": { "driver": "file", "filename": disk } }),
+        let file = json!({ "driver": "file", "filename": disk });
+        let source = match disk.extension().and_then(|kind| kind.to_str()) {
+            Some(kind @ ("vhdx" | "qcow2")) => json!({ "driver": kind, "file": file }),
             // Without this, it would deduce the size from the geometry of an old disk.
-            false => json!({
+            _ => json!({
                 "driver": "vpc",
                 "force_size_calc": "current_size",
-                "file": { "driver": "file", "filename": disk },
+                "file": file,
             }),
         };
         let source = format!("json:{source}");
         let arguments = ["convert", "-O", "qcow2", &source, text(&target)?];
         run(DISK_TOOL, &arguments).map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
-        let mut permissions = fs::metadata(&target)?.permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&target, permissions)?;
+        protect(&target)?;
         Ok(target)
     }
 
@@ -543,14 +580,12 @@ impl Provider for Kvm {
     }
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
-        let models = run(EMULATOR, &["-machine", "help"])?;
-        let model = model(&models).ok_or_else(|| failed(EMULATOR, "no pc-q35"))?;
+        let model = newest_model()?;
         let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
         let machine = Machine {
             name: new.name.to_string(),
-            // The first ones are reserved, and the last half too in some systems.
-            number: (u32::from_le_bytes(random_bytes()) >> 1).max(1024),
-            model: model.to_string(),
+            number: new_number(),
+            model,
             firmware: firmware.code,
             memory_mib: new.memory_mib,
             memory_limit_mib: new.memory_limit_mib,
@@ -567,6 +602,7 @@ impl Provider for Kvm {
                 .collect(),
             internet: new.internet.map(str::to_string),
             disc: Some(new.seed.to_path_buf()),
+            installer: None,
             points: Vec::new(),
             resume: None,
             stale: Vec::new(),
@@ -580,27 +616,72 @@ impl Provider for Kvm {
             let path = text(&path)?;
             let extra = name
                 .strip_prefix("extra")
-                .and_then(|number| number.parse::<usize>().ok())
-                .and_then(|number| new.extra_disks_gib.get(number.checked_sub(1)?));
+                .and_then(|number| number.parse::<usize>().ok()?.checked_sub(1));
             if name == "settings" {
-                let template = text(&firmware.settings.path)?;
-                let format = &firmware.settings.format;
-                let arguments = ["convert", "-f", format, "-O", "qcow2", template, path];
-                run(DISK_TOOL, &arguments)?;
-            } else if let Some(size) = extra {
-                let size = format!("{size}G");
-                run(DISK_TOOL, &["create", "-q", "-f", "qcow2", path, &size])?;
+                write_settings(&firmware.settings, path)?;
+            } else if let Some(number) = extra {
+                match new.extra_bases.get(number) {
+                    Some(base) => create_disk_over(base, path, &[])?,
+                    None => create_disk(path, new.extra_disks_gib[number])?,
+                }
             } else {
                 let size = (new.disk_gib * 1024 * 1024 * 1024).max(base_size);
-                let base = text(new.base)?;
-                let size = size.to_string();
-                let arguments = [
-                    "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, path, &size,
-                ];
-                run(DISK_TOOL, &arguments)?;
+                create_disk_over(new.base, path, &[&size.to_string()])?;
             }
         }
         Ok(machine.number.to_string())
+    }
+
+    fn create_installer(&self, new: &Installer) -> Result<PathBuf> {
+        let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
+        let machine = Machine {
+            name: new.name.to_string(),
+            number: new_number(),
+            model: newest_model()?,
+            firmware: firmware.code,
+            memory_mib: new.memory_mib,
+            memory_limit_mib: new.memory_mib,
+            processors: new.processors,
+            nested: false,
+            extra_disks: 0,
+            cards: Vec::new(),
+            internet: None,
+            disc: Some(new.seed.to_path_buf()),
+            installer: Some(new.disc.to_path_buf()),
+            points: Vec::new(),
+            resume: None,
+            stale: Vec::new(),
+            frozen: false,
+            serial: true,
+        };
+        machine.save(new.folder)?;
+        let disk = new.folder.join(machine.file("disk.qcow2"));
+        create_disk(text(&disk)?, new.disk_gib)?;
+        let settings = new.folder.join(machine.file("settings.qcow2"));
+        write_settings(&firmware.settings, text(&settings)?)?;
+        Ok(disk)
+    }
+
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        let (folder, machine) = self.find(machine)?;
+        let disks = machine.disks().into_iter();
+        let disks = disks.filter(|(name, _)| name != "settings");
+        let disks = disks.map(|(name, file)| {
+            let copy = target.with_extension(format!("{name}.qcow2"));
+            let disk = folder.join(file);
+            let arguments = ["convert", "-f", "qcow2", "-O", "qcow2"];
+            run(
+                DISK_TOOL,
+                &[&arguments[..], &[text(&disk)?, text(&copy)?]].concat(),
+            )?;
+            protect(&copy)?;
+            Ok(copy)
+        });
+        disks.collect()
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

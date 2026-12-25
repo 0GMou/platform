@@ -103,7 +103,7 @@ export function memoryOf(lab) {
 
 // Text and tone of how all of it is.
 function conditionOf({ machines: all, space }) {
-  if (space) return space.unclear.length ? [t("account.state.unclear"), "notice"] : [t("account.state", { count: space.own.length }), space.own.length ? "good" : ""];
+  if (space && (space.unclear.length || !all.length)) return space.unclear.length ? [t("account.state.unclear"), "notice"] : [t("account.state", { count: space.own.length }), space.own.length ? "good" : ""];
   if (!all.length) return [t("labs.power.missing"), "bad"];
   const [{ power }] = all;
   if (all.every((machine) => machine.power === power)) return [t(`labs.power.${power}`), POWERS[power]];
@@ -174,7 +174,7 @@ export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(ma
 // The account, for the labs that happen in it.
 export function inAccount(lab, size) {
   return card(
-    { title: t("account.title", { name: nameOf(lab.environment) }), image: "connections", flush: true, size },
+    { title: t("account.title", { name: nameOf(lab.account ?? lab.environment) }), image: "connections", flush: true, size },
     h("div", { class: "note stack tight" }, h("p", { class: "small soft" }, t("account.help")), entrance(lab)),
     resources(lab),
   );
@@ -194,9 +194,10 @@ function pages(lab, machine) {
 
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
-  if (lab.space) return inAccount(lab);
-  // One that is still being made in the account.
-  if (!lab.machines.length) return null;
+  return [lab.machines.length > 0 && inMachines(lab, more), lab.space && inAccount(lab)];
+}
+
+function inMachines(lab, more) {
   const canEnter = lab.machines.some(({ access }) => access);
   const hasConsole = lab.machines.some((machine) => machine.console);
   const enter = (machine) => {
@@ -321,13 +322,13 @@ function askPoint(lab) {
 }
 
 export function askDelete(lab) {
-  const question = lab.space ? deleted(lab) : t("labs.delete.question", { name: titleOf(lab) });
-  confirm(t("labs.delete"), question, t("labs.delete"), () => remove(`labs/${lab.id}`), "danger");
+  const machines = t("labs.delete.question", { name: titleOf(lab) });
+  confirm(t("labs.delete"), lab.space ? deleted(lab, machines) : machines, t("labs.delete"), () => remove(`labs/${lab.id}`), "danger");
 }
 
 // What can be done with one that could not be deleted. It is also tried again without asking.
 export function leftovers(lab) {
   if (lab.complete || lab.busy) return [];
-  const forget = () => confirm(t("labs.forget"), t("labs.forget.question", { name: nameOf(lab.environment) }), t("labs.forget"), () => post(`labs/${lab.id}/forget`), "danger");
-  return [button(t("labs.delete-again"), () => attempt(() => remove(`labs/${lab.id}`)), "main"), lab.remote && !lab.exam && button(t("labs.forget"), forget, "danger")];
+  const forget = () => confirm(t("labs.forget"), t("labs.forget.question", { name: nameOf(lab.account ?? lab.environment) }), t("labs.forget"), () => post(`labs/${lab.id}/forget`), "danger");
+  return [button(t("labs.delete-again"), () => attempt(() => remove(`labs/${lab.id}`)), "main"), lab.elsewhere && !lab.exam && button(t("labs.forget"), forget, "danger")];
 }

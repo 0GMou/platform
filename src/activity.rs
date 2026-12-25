@@ -69,6 +69,8 @@ pub struct Task {
     id: i64,
     store: Arc<Store>,
     events: Arc<Events>,
+    /// What never appears in the record.
+    hidden: Mutex<Vec<String>>,
 }
 
 impl Task {
@@ -95,11 +97,30 @@ impl Task {
             id,
             store: store.clone(),
             events: events.clone(),
+            hidden: Mutex::default(),
         })
+    }
+
+    /// From here on, a text does not appear in the record nor in what fails.
+    pub fn hide(&self, text: &str) {
+        let mut hidden = self.hidden.lock().unwrap();
+        if !hidden.iter().any(|known| known == text) {
+            hidden.push(text.to_string());
+            // One that has another inside goes first.
+            hidden.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        }
+    }
+
+    pub fn cover(&self, text: &str) -> String {
+        let hidden = self.hidden.lock().unwrap();
+        let covered = hidden.iter();
+        covered.fold(text.to_string(), |text, own| text.replace(own, "•••"))
     }
 
     /// Adds a line of technical detail.
     pub fn log(&self, line: &str) {
+        // Before cutting it, or part of what is hidden could be left at the end.
+        let line = self.cover(line);
         let end = line.char_indices().nth(LINE_LIMIT);
         let line = &line[..end.map_or(line.len(), |(end, _)| end)];
         // Losing a line of the record is no reason to stop the operation.

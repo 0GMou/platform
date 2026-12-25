@@ -56,7 +56,8 @@ fn mocks() -> PathBuf {
     repository.parent().unwrap().join("mocks")
 }
 
-/// The catalog of the tests with some texts changed, in the folder of a test.
+/// The catalog of the tests with some texts changed, in the folder of a test, and with what the disk of
+/// the learner needs.
 fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
     let catalog = folder.join("catalog");
     let _ = fs::remove_dir_all(&catalog);
@@ -65,20 +66,35 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
         &catalog.join("certifications"),
     );
     fs::copy(mocks().join("catalog.toml"), catalog.join("catalog.toml")).unwrap();
-    for (file, from, to) in changes {
+    let own: &[&[_]] = match own_disk() {
+        Some(disk) if is_installer(&disk) => &[&LARGE, &INSTALLED],
+        Some(_) => &[&LARGE],
+        None => &[],
+    };
+    for (file, from, to) in own.iter().copied().flatten().chain(changes) {
         let file = catalog.join("certifications").join(file);
-        let content = fs::read_to_string(&file).unwrap();
-        assert!(content.contains(from), "{from}");
-        fs::write(file, content.replace(from, to)).unwrap();
+        // Without anything to change, it goes at the end.
+        let content = match from.is_empty() {
+            true => fs::read_to_string(&file).unwrap_or_default() + to,
+            false => fs::read_to_string(&file).unwrap().replace(from, to),
+        };
+        assert!(content.contains(to), "{from}");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
     }
     let index = standard::catalog::read(&catalog).index;
     fs::write(catalog.join(INDEX), index.expect("a valid catalog")).unwrap();
     catalog
 }
 
-/// A disk of the learner, to do the same tests with another system.
+/// A disk of the learner, or the installer of a system of the Red Hat family, to do the same tests with
+/// another system.
 fn own_disk() -> Option<PathBuf> {
     env::var_os("TEST_DISK").map(PathBuf::from)
+}
+
+fn is_installer(disk: &Path) -> bool {
+    disk.extension().is_some_and(|kind| kind == "iso")
 }
 
 /// Its machines have what the large systems need to start.
@@ -93,6 +109,29 @@ const LARGE: [(&str, &str, &str); 5] = [
         MUCH,
     ),
 ];
+/// How the system of that installer is installed.
+const INSTALLED: [(&str, &str, &str); 5] = [
+    (
+        "single-server/certification.toml",
+        "standard = \"0.2\"",
+        "standard = \"0.3\"",
+    ),
+    ("single-server/images/debian.toml", "", SOURCE),
+    ("single-server/files/system.ks", "", ANSWERS),
+    ("small-network/images/debian.toml", "", SOURCE),
+    ("small-network/files/system.ks", "", ANSWERS),
+];
+const SOURCE: &str = r#"
+[[sources]]
+kind = "learner"
+id = "installer"
+providers = ["hyper-v", "kvm"]
+url = "https://example.com/"
+format = "iso"
+instructions = "Download it."
+installation = { kickstart = "files/system.ks" }
+"#;
+const ANSWERS: &str = include_str!("system.ks");
 const LITTLE: &str = "minimum = 512, ideal = 1024";
 const MUCH: &str = "minimum = 2048, ideal = 2048";
 
@@ -105,7 +144,7 @@ impl Bench {
         let larger;
         let catalog = match own_disk() {
             Some(_) if *catalog == mocks() => {
-                larger = changed_catalog(folder, &LARGE);
+                larger = changed_catalog(folder, &[]);
                 &larger
             }
             _ => catalog,
@@ -167,6 +206,10 @@ impl Bench {
 
     fn exercise(&self, id: &str) -> Value {
         let view = self.app.exercise(&self.certification, id, "es").unwrap();
+        if !view["problem"].is_null() {
+            let done = platform::activity::list(&self.app.store).unwrap();
+            println!("{}", done[0]["log"].as_str().unwrap_or_default());
+        }
         assert!(view["problem"].is_null(), "{}", view["problem"]);
         view
     }
@@ -986,6 +1029,145 @@ fn the_exercises_of_several_machines_are_linked() {
     assert_eq!(view["lab"]["done"].as_array().unwrap().len(), 2);
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
+}
+
+/// A lab that takes long to prepare begins the second time from how it was left the first one, with its
+/// disks, and it is a new one for everything else.
+#[test]
+#[ignore = "needs real machines"]
+fn what_takes_long_to_prepare_is_done_once() {
+    let _turn = with_others();
+    let folder = other_folder("kept");
+    let lab = "small-network/labs/network.toml";
+    // A Windows Server does not have the switch that gives it.
+    let has_internet = std::env::var_os("WITHOUT_INTERNET").is_none();
+    let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
+    let changes = [
+        (
+            lab,
+            "title = \"Two networks\"",
+            "title = \"Two networks\"\nkeep-prepared = true",
+        ),
+        (lab, "cidr = \"{{var.front}}\"", &front),
+        (
+            lab,
+            "id = \"web\"",
+            "id = \"web\"\nextra-disks = [{ size-gib = 1 }]",
+        ),
+        (lab, "", PREPARED),
+    ];
+    let catalog = changed_catalog(&folder, &changes);
+    let bench = Bench::open_with(&folder, &catalog, "small-network");
+    bench.delete_labs();
+    let kept = || {
+        let images = bench.app.labs().unwrap()["images"].clone();
+        let mut kept = images.as_array().unwrap().clone();
+        kept.retain(|image| image["is-lab"] == true);
+        kept
+    };
+    // From another run.
+    for image in kept() {
+        bench
+            .app
+            .remove_image(image["id"].as_str().unwrap())
+            .unwrap();
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let view = bench.open_exercise("copy-notice");
+        bench.say(&format!("ready in {} s", start.elapsed().as_secs()));
+        let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+        assert_eq!(kept().len(), 1);
+        let web = lab.address("web").unwrap();
+        let found = bench.learner_in(&view, 1, "cat /kept/when");
+        assert!(!found.is_empty());
+        // For the other machine, it is still the one that it knew.
+        let same = format!(
+            "ssh-keyscan -t ed25519 {web} 2>/dev/null | sudo diff - /root/known_hosts && echo same"
+        );
+        assert_eq!(bench.learner_in(&view, 0, &same), "same");
+        let state = "sudo systemctl is-system-running; cat /etc/machine-id; ip -br address";
+        bench.learner_in(&view, 1, state);
+        let outside = "curl --silent --head --max-time 20 https://github.com | head -1";
+        if has_internet {
+            assert!(bench.learner_in(&view, 1, outside).contains("200"));
+        }
+        let copy = format!(
+            "sudo mkdir -p /srv/web && {} | sudo tee /srv/web/notice.txt",
+            read_notice(&lab)
+        );
+        bench.learner_in(&view, 1, &copy);
+        let passed = bench.grade("copy-notice");
+        assert_eq!(passed["points"], passed["maximum"], "{passed}");
+        seen.push((found, lab.kept.is_some(), lab.values["notice"].clone()));
+        bench.delete_labs();
+        assert_nothing_left(&bench.folder);
+    }
+    assert_eq!(seen[0].0, seen[1].0);
+    assert_eq!([seen[0].1, seen[1].1], [false, true]);
+    assert_ne!(seen[0].2, seen[1].2);
+    let id = kept()[0]["id"].as_str().unwrap().to_string();
+    bench.app.remove_image(&id).unwrap();
+    assert!(kept().is_empty());
+}
+
+/// It uses another disk, and one machine knows the other.
+const PREPARED: &str = r#"
+[[prepare]]
+machine = "web"
+run = """
+set -e
+disk=$(lsblk --noheadings --nodeps --paths --bytes --output NAME,SIZE | awk '$2 == 1073741824 { print $1 }')
+mkfs.ext4 -q -L kept "$disk"
+mkdir /kept
+echo 'LABEL=kept /kept ext4 defaults 0 2' >> /etc/fstab
+mount /kept
+date +%s%N > /kept/when
+"""
+
+[[prepare]]
+machine = "client"
+run = """
+set -e
+ssh-keyscan -t ed25519 {{machine.web.address}} > /root/known_hosts
+test -s /root/known_hosts
+"""
+"#;
+
+/// What the certification answers to an installer has a mistake. Nobody waits for a machine that waits
+/// for someone. Only with the installer of a system.
+#[test]
+#[ignore = "needs real machines"]
+fn an_installation_with_a_mistake_ends() {
+    let Some(disc) = own_disk().filter(|disk| is_installer(disk)) else {
+        return;
+    };
+    let _turn = with_others();
+    for (name, right, wrong) in [
+        ("order", "rootpw --lock", "rootpw --lock --nothing"),
+        ("package", "@^minimal-environment", "no-such-package"),
+    ] {
+        let name = format!("{}-wrong-{name}", computer::ENVIRONMENT);
+        let folder = folder().with_file_name(name);
+        let answers = ("single-server/files/system.ks", right, wrong);
+        let catalog = changed_catalog(&folder, &[answers]);
+        let bench = Bench::open_with(&folder, &catalog, "single-server");
+        let id = "create-user";
+        let opened = bench
+            .app
+            .open_exercise(&bench.certification, id, "es", None, true);
+        opened.unwrap();
+        bench.wait();
+        let view = bench.app.exercise(&bench.certification, id, "es").unwrap();
+        bench.say(&view["problem"].to_string());
+        assert_eq!(view["problem"]["error"], "failed-installation");
+        assert!(bench.labs().is_empty());
+        assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+        assert!(bench.start.elapsed() < Duration::from_secs(20 * 60));
+        assert_nothing_left(&folder);
+    }
+    assert!(disc.is_file());
 }
 
 /// Two machines joined by a link: nobody gives them an address, and they reach each other when the

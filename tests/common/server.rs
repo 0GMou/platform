@@ -60,7 +60,7 @@ static SERVER: LazyLock<Server> = LazyLock::new(|| {
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
-    let connections = super::common::connections(folder);
+    let connections = super::common::shared_connections(folder);
     let paths = Paths::create(folder).unwrap();
     let proxmox = Proxmox::with_program(&paths, connections.clone(), program);
     let environments = Environments::new(vec![Arc::new(proxmox)]);

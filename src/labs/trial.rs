@@ -110,7 +110,7 @@ impl App {
             copy_folder(&version.join(name), &folder.join(name))?;
         }
         let variables = &content.resolved["variables"];
-        lab.values = complete_values(variables, &known, Some(lab.values.clone()))?;
+        lab.values = complete_values(variables, &known, lab.values.clone())?;
         lab.content = known;
         lab.language = content.language.clone();
         lab.version = content.installed.current.version.clone();

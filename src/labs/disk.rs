@@ -114,12 +114,13 @@ pub fn from_qcow2(
 
 /// What a file has inside, whatever its name says.
 pub struct Recognised {
+    /// It is `iso` in an installer, which is not a disk yet.
     pub format: &'static str,
     /// Bytes of the disk, which are more than those of the file when it grows.
     pub size: u64,
 }
 
-/// Fails if a file is not a whole disk that a machine can start.
+/// Fails if a file is neither a whole disk that a machine can start nor an installer.
 pub fn recognise(path: &Path) -> Result<Recognised> {
     /// Where the discs say what they are.
     const DISC: usize = 32769;
@@ -143,13 +144,13 @@ pub fn recognise(path: &Path) -> Result<Recognised> {
         b"\x28\xb5\x2f\xfd",
         b"BZh",
     ];
-    if start.ends_with(b"CD001") {
-        return Err(Error::new(Code::InstallerImage, path.display()));
-    }
     if packed.iter().any(|mark| start.starts_with(mark)) {
         return Err(Error::new(Code::PackedImage, path.display()));
     }
-    let (format, size) = if start.starts_with(b"QFI\xfb") {
+    let (format, size) = if start.ends_with(b"CD001") {
+        // It can also be started from a disk, so it has the mark of the disks too.
+        ("iso", length)
+    } else if start.starts_with(b"QFI\xfb") {
         ("qcow2", Qcow2::open(path)?.size)
     } else if start.starts_with(b"vhdxfile") {
         ("vhdx", check_vhd(path, true)?)
@@ -752,9 +753,8 @@ mod tests {
         assert_eq!(recognise(&raw), Err(Code::NotADisk));
         raw[510..512].copy_from_slice(&[0x55, 0xaa]);
         assert_eq!(recognise(&raw), Ok(("raw", 3 * MIB)));
-        // An installer can also be started from a disk, so it has the same mark.
         raw[32769..32774].copy_from_slice(b"CD001");
-        assert_eq!(recognise(&raw), Err(Code::InstallerImage));
+        assert_eq!(recognise(&raw), Ok(("iso", 3 * MIB)));
         assert_eq!(recognise(&vhdx(0, [0; 16], 0)), Ok(("vhdx", 3 * MIB)));
         assert_eq!(recognise(b"\xfd7zXZ\0 and more"), Err(Code::PackedImage));
         assert_eq!(recognise(b""), Err(Code::NotADisk));
