@@ -30,6 +30,8 @@ import urllib.parse
 OWNER, IMAGE = "136693071363", "debian-13-amd64-20261217-2695"
 PLACE = "/dev/xvda"
 METADATA = "169.254.169.254"
+# Whoever enters does it from another network, so the machines need to know how to answer.
+LEARNER = "198.51.100.1"
 MEMORY = {"nano": 512, "micro": 1024, "small": 2048, "medium": 4096, "large": 8192, "xlarge": 16384}
 PORTS = (1000, 1022)
 PATIENCE = 60
@@ -338,6 +340,7 @@ class Cloud:
             run("ip", "netns", "add", name)
             run("ip", "link", "set", "lo", "up", inside=name)
             run("ip", "address", "add", f"{METADATA}/32", "dev", "lo", inside=name)
+            run("ip", "address", "add", f"{LEARNER}/32", "dev", "lo", inside=name)
             facts = self.folder / "facts" / name
             facts.mkdir(parents=True)
             program = launch(sys.executable, self.program, "--metadata", facts, inside=name)
@@ -497,7 +500,7 @@ class Cloud:
 
     def open_door(self, address, port, card):
         inside = "v" + card.subnet.vpc_id[-10:]
-        target = f"ip netns exec {inside} socat STDIO TCP\\:{card.private_ip_address}\\:{port},connect-timeout=5"
+        target = f"ip netns exec {inside} socat STDIO TCP\\:{card.private_ip_address}\\:{port},bind={LEARNER},connect-timeout=5"
         listen = f"TCP-LISTEN:{port},bind={address},fork,reuseaddr"
         return launch("socat", "-T", "3600", listen, f"EXEC:{target}", start_new_session=True,
                       stderr=subprocess.DEVNULL)  # fmt: skip
