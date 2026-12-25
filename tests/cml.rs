@@ -449,13 +449,15 @@ fn a_real_machine_is_installed_and_used() {
     let start = Instant::now();
     let say = |what: &str| println!("{what}: {} s", start.elapsed().as_secs());
     if app.connections().unwrap()[1]["settings"].is_null() {
+        let before = activity::list(&app.store).unwrap().len();
         app.install_simulator(&files).unwrap();
         let mut said = 0;
         loop {
             let is_done = !app.is_busy();
             let all = activity::list(&app.store).unwrap();
             let install = |one: &&Value| one["kind"] == "simulator-install";
-            let log = all.iter().find(install);
+            let new = &all[..all.len() - before];
+            let log = new.iter().find(install);
             let log = log.map_or("", |one| one["log"].as_str().unwrap());
             // The log only keeps its end when it is long.
             print!("{}", log.get(said..).unwrap_or(log));
