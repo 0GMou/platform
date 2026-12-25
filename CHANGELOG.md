@@ -2,6 +2,10 @@
 
 [Español](CHANGELOG.es.md)
 
+## Unreleased
+
+- **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
+
 ## 0.8.0
 
 Labs on other computers: a server of Proxmox VE, or an account of AWS.

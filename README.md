@@ -28,6 +28,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
 | Containers | Windows and Linux | Podman or Docker |
 | Proxmox | Any | A server with Proxmox VE 9 or later |
+| Oracle Cloud | Any | An account. Only what is free in it is used, with Arm machines |
 | AWS | Any | An account. Amazon charges you for what the labs use |
 
 **Hyper-V.** It is prepared once, in PowerShell **as administrator**:
@@ -59,11 +60,12 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 - It can only have internet on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
 - With Docker, two labs cannot use the same addresses at once.
 
-**Proxmox** and **AWS** are connected in **Servers and cloud**, which says what to do step by step. On Linux the key needs a credential store such as GNOME Keyring or KWallet, and `secret-tool`.
+**Proxmox**, **Oracle Cloud** and **AWS** are connected in **Servers and cloud**, which says what to do step by step. On Linux the key needs a credential store such as GNOME Keyring or KWallet, and `secret-tool`.
 
-- **Keys:** they are only in the credential store of the system. They are not in the backups or in the records, and no certification receives them. The one of Proxmox only sees what its script prepares for the labs.
+- **Keys:** they are only in the credential store of the system. They are not in the backups or in the records, and no certification receives them. Those of Proxmox and Oracle Cloud only manage what their script prepares for the labs.
 - **Choice:** this computer is used first, then your server, and the cloud only if nothing else can do the exercise. You can choose another order in the same page.
 - **Cost:** before making anything that is paid you see what it costs in your region, on and off, and nothing is made until you accept. There is no limit of expense. What goes on being paid is always in sight in the top bar.
+- **Free in Oracle Cloud:** 2 processors, 12 GB of memory, 200 GB of disk and 5 copies of disks, all the labs and everything else in the account together. Before making or turning on anything it asks the cloud how much is taken, and what does not fit is not made. The labs that need more, or a machine in two networks, say why they cannot be there. It does not know what the account used earlier in the month: the free hours are for 2 processors on all the time.
 - **Turning off:** the machines in the cloud are always turned off when the application closes. If this computer stops answering, they turn themselves off after half an hour, and those of Proxmox after four hours.
 - **Deleting:** everything is written down before making it and carries the mark of its lab, and only that is deleted. If there is no connection, it is tried again until it is done, also after closing the application by force. What has the mark but is not of any lab of this computer is shown so that you can delete it.
 
@@ -73,7 +75,7 @@ In the cloud, a machine that is saved keeps its files but not what was running, 
 
 **Not tested in a physical server yet:** Proxmox VE has only been tested in a server made for the tests, inside a container. If something does not work in yours, open an issue.
 
-**AWS, not tested in a real account yet:** what is asked to AWS has only been tested against something that behaves like it, with real virtual machines behind it. Until it is, look in the console of AWS that nothing is left.
+**AWS and Oracle Cloud, not tested in a real account yet:** what is asked to AWS and Oracle Cloud has only been tested against something that behaves like them, with real virtual machines behind it. Until it is, look in the console of each one that nothing is left.
 
 This version cannot do exercises with Windows machines: each one says why.
 
@@ -129,8 +131,8 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | --- | --- |
 | `src/engine/` | Values of the variables and grading |
 | `src/exam/` | Attempts of the mock exams and their score |
-| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `aws/`) is a folder that implements `provider.rs` |
-| `src/aws/` | Signed questions to the cloud of Amazon |
+| `src/labs/` | Labs. Each environment (`hyperv/`, `kvm/`, `container/`, `proxmox/`, `oci/`, `aws/`) is a folder that implements `provider.rs` |
+| `src/aws/`, `src/oci/` | Signed questions to the clouds of Amazon and Oracle |
 | `src/system/` | Clock above the other windows, cut of internet and store of the keys |
 | `guest/` | Program that answers from inside each machine |
 | `src/catalog/` | Linked catalogs |
@@ -149,6 +151,8 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `tests/proxmox-server/start.sh` says. That script makes one in Docker |
 | `cargo test --test cloud -- --ignored` | Something that behaves like AWS, without machines. `tests/cloud-server/start.sh` starts it, and `MOTO` has its address |
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | The same with real machines of QEMU. They do not prove that Amazon admits what is asked |
+| `cargo test --test oracle -- --ignored` | Something that behaves like Oracle Cloud, without machines. The same script starts it, and `ORACLE` has its address |
+| `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | The same with real machines of QEMU, which emulates the Arm processor and is slow. `tests/cloud-server/oracle.py` says how to start it |
 | `cargo test --test cut -- --ignored` | Leaves the computer without internet for a moment. It needs an administrator on Windows, and `sudo` without a password on Linux |
 
 ## Contributing and security

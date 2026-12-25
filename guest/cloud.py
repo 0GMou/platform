@@ -5,16 +5,16 @@
 import base64, ipaddress, json, os, subprocess, time, urllib.request
 
 SEED = "/var/lib/cloud/seed/nocloud"
-CLOUD = "http://169.254.169.254/latest/"
+CLOUD = "http://169.254.169.254/"
 FILES = json.loads("""@files@""")
 # Address of each card in its network, with the one that it has in those files.
-CARDS = json.loads("""@cards@""")
+CARDS = json.loads("""@addresses@""")
 ACCESS = "@access@"
 AGENT = "@agent@"
 # If anything fails before the program of the application can turn the machine off, it does it itself.
 MINUTES = "30"
-# Seconds during which it asks the cloud again.
-PATIENCE = 120
+# Seconds during which it asks the cloud again, which can take a while to give it all its cards.
+PATIENCE = 900
 WATCH = {
     "service": f"[Service]\nType=oneshot\nExecCondition=/bin/sh -c '! systemctl -q is-active {AGENT}'\nExecStart=/usr/bin/systemctl poweroff\n",
     "timer": f"[Timer]\nOnBootSec={MINUTES}min\nOnUnitActiveSec={MINUTES}min\nOnUnitInactiveSec={MINUTES}min\n\n[Install]\nWantedBy=timers.target\n",
@@ -33,20 +33,18 @@ def ask(path, method="GET", **headers):
     return opener.open(request, timeout=10).read().decode()
 
 
+@cards@
+
+
 def look():
     """What the cloud has given to this machine, in the place of what was written for it."""
-    token = ask("api/token", "PUT", **{"X-aws-ec2-metadata-token-ttl-seconds": "300"})
-    key = {"X-aws-ec2-metadata-token": token}
     changes = {}
-    for mac in ask("meta-data/network/interfaces/macs/", **key).split():
-        mac = mac.strip("/")
-        own = f"meta-data/network/interfaces/macs/{mac}/"
-        address = ask(own + "local-ipv4s", **key).split()[0]
+    for mac, address, network in cards():
         if address in CARDS:
             changes[CARDS[address]] = mac
             continue
         # The one that is not in the certification is the way in.
-        network = ipaddress.ip_network(ask(own + "subnet-ipv4-cidr-block", **key))
+        network = ipaddress.ip_network(network)
         changes[ACCESS] = mac
         changes["192.0.2.1/32"] = f"{address}/{network.prefixlen}"
         changes["192.0.2.1"] = address
@@ -75,7 +73,8 @@ for name, content in FILES.items():
         content = content.replace(before, after)
     with open(os.open(os.path.join(SEED, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
         file.write(content)
-with open("/etc/cloud/cloud.cfg.d/99-lab.cfg", "w") as file:
+# The last one is the one that counts, and some images have others.
+with open("/etc/cloud/cloud.cfg.d/zz-lab.cfg", "w") as file:
     file.write("datasource_list: [NoCloud]\n")
 # What it has written for the cloud would be in the way.
 subprocess.run(["cloud-init", "clean", "--logs"])
