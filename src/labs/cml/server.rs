@@ -1,7 +1,7 @@
 //! The interface of a server of Cisco Modeling Labs: how to ask it for something.
 
-use std::io;
-use std::sync::{Mutex, MutexGuard};
+use std::io::{self, Write};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -17,6 +17,9 @@ use crate::system::keys::Secret;
 
 /// Longest silence to something that is answered at once.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// The first version whose consoles wait to be told who opens them.
+const ASKS_WHO: [u32; 2] = [2, 11];
 
 /// How a server is reached.
 #[derive(Clone)]
@@ -49,6 +52,7 @@ pub struct Server {
     agent: Agent,
     /// What it gives for the password, which is only good for a while.
     pass: Mutex<Option<String>>,
+    version: OnceLock<[u32; 2]>,
 }
 
 /// Reads the address of a server, which can be copied from the browser with the rest of the page.
@@ -71,6 +75,12 @@ pub fn parse_address(written: &str) -> Result<String> {
     }
 }
 
+/// The two first numbers of a version as `2.11.0+build.4`.
+fn parse_version(written: &str) -> [u32; 2] {
+    let mut numbers = written.split('.').map(|part| part.parse().unwrap_or(0));
+    [(); 2].map(|()| numbers.next().unwrap_or(0))
+}
+
 fn unreachable(error: impl std::fmt::Display) -> Error {
     Error::new(Code::Unreachable, error)
 }
@@ -86,6 +96,7 @@ impl Server {
             address,
             secret,
             pass: Mutex::default(),
+            version: OnceLock::new(),
         };
         server.check()?;
         server.renew()?;
@@ -105,7 +116,10 @@ impl Server {
     pub fn check(&self) -> Result<()> {
         let facts = self.send("GET", "system_information", None, None)?.1;
         match (facts["version"].as_str(), facts["ready"].as_bool()) {
-            (Some(_), Some(true)) => Ok(()),
+            (Some(version), Some(true)) => {
+                self.version.get_or_init(|| parse_version(version));
+                Ok(())
+            }
             (Some(_), _) => Err(unreachable("it is still starting")),
             _ => Err(Error::new(Code::NoCml, self.address.url())),
         }
@@ -198,7 +212,16 @@ impl Server {
             Way::Inside(door, shown) => behind::connect(door, *shown, wait),
         };
         let host = self.address.url().trim_start_matches("https://");
-        let opened = stream.and_then(|stream| Socket::open(stream, host, &path));
+        let opened = stream.and_then(|stream| {
+            let mut socket = Socket::open(stream, host, &path)?;
+            if self.version.get().is_some_and(|own| *own >= ASKS_WHO) {
+                // The key of the console has just been asked for, so the pass is still good.
+                let who = json!({ "token": *self.pass() });
+                socket.write_all(who.to_string().as_bytes())?;
+                socket.flush()?;
+            }
+            Ok(socket)
+        });
         opened.map_err(|error| Error::new(Code::NoAnswer, error))
     }
 }
@@ -225,6 +248,12 @@ fn problem(path: &str, status: u16, said: &Value) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_is_compared_by_its_numbers() {
+        assert_eq!(parse_version("2.11.0+build.4"), [2, 11]);
+        assert!(parse_version("2.9.1") < ASKS_WHO && parse_version("3") > ASKS_WHO);
+    }
 
     #[test]
     fn an_address_is_understood_as_it_is_copied() {

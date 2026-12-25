@@ -752,6 +752,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(accept.encode()).digest()).decode())
         self.end_headers()
+        # Who opens it goes in the first message.
+        try:
+            who = json.loads(self.read_message() or b"{}")
+        except (OSError, ValueError, struct.error):
+            who = {}
+        if who.get("token") != TOKEN % self.server_state.passes:
+            self.connection.sendall(b"\x88\x02\x0b\xb8")
+            self.close_connection = True
+            return
         said = queue.Queue()
         console.listeners.append(said)
         threading.Thread(target=self.send_all, args=(said,), daemon=True).start()

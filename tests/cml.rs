@@ -92,7 +92,8 @@ impl Bench {
     }
 
     fn wait(&self) {
-        self.wait_for(LIMIT * 10);
+        // More than what a device can take, so that the application says why it does not answer.
+        self.wait_for(LIMIT * 15);
     }
 
     fn wait_for(&self, limit: Duration) {
@@ -470,6 +471,13 @@ fn a_real_machine_is_installed_and_used() {
         let problem = app.connections().unwrap()[1]["home"]["problem"].clone();
         assert!(problem.is_null(), "{problem}");
         say("installed");
+    }
+    // What another time left halfway.
+    for lab in app.labs().unwrap()["labs"].as_array().unwrap() {
+        if lab["simulator"] == false {
+            app.delete_lab(lab["id"].as_str().unwrap()).unwrap();
+            bench.wait();
+        }
     }
     use_after_rest(&bench);
     bench.delete();
