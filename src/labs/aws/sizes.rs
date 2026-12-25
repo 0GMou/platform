@@ -1,5 +1,6 @@
 //! Sizes of the machines that are used, from the cheapest one. They are of the family that costs least
-//! without being used all the time.
+//! without being used all the time. The smallest one is not here: an account in the free plan of Amazon
+//! only admits some sizes, and that one is not among them.
 
 use crate::error::{Code, Error, Result};
 use crate::labs::provider::Needs;
@@ -21,8 +22,7 @@ const fn size(name: &'static str, memory_mib: u64, processors: u64, cards: u64) 
     }
 }
 
-pub const ALL: [Size; 7] = [
-    size("t3.nano", 512, 2, 2),
+pub const ALL: [Size; 6] = [
     size("t3.micro", 1024, 2, 2),
     size("t3.small", 2048, 2, 3),
     size("t3.medium", 4096, 2, 3),
@@ -61,7 +61,7 @@ mod tests {
         let name = |memory, processors, cards| {
             Size::that_fits(memory, processors, cards).map(|size| size.name)
         };
-        assert_eq!(name(512, 1, 2).unwrap(), "t3.nano");
+        assert_eq!(name(512, 1, 2).unwrap(), "t3.micro");
         assert_eq!(name(512, 1, 3).unwrap(), "t3.small");
         assert_eq!(name(1025, 2, 2).unwrap(), "t3.small");
         assert_eq!(name(512, 4, 2).unwrap(), "t3.xlarge");
