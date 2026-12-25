@@ -269,7 +269,7 @@ impl App {
                 host: &machine.id,
                 folder: &folder,
                 base: disks.first().map(PathBuf::as_path),
-                seed: (!machine.is_empty).then_some(&*disc),
+                seed: files.as_ref().map(|_| &*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
@@ -321,7 +321,7 @@ impl App {
             if lab.may_use_console(&machine.id) {
                 guest.show_start()?;
             }
-            if is_computer {
+            if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
