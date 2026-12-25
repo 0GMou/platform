@@ -3,7 +3,7 @@
 import { get } from "../api.js";
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
-import { aboutOf, inside, lastProblem, powers, signature, stateOf, working } from "../labs.js";
+import { aboutOf, controls, inside, lastProblem, signature, stateOf, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show() {
@@ -14,21 +14,22 @@ export async function show() {
     live: ["labs"],
     watch: { value: signature(labs), read: async () => signature((await get("labs")).labs) },
     content: labs.length
-      ? h("ul", { class: "even shared" }, labs.map((lab) => h("li", { class: "card" }, unit(lab))))
+      ? h("ul", { class: "tiles mixed" }, labs.map((lab) => h("li", { class: "card" }, unit(lab))))
       : empty("labs", t("labs.empty"), h("a", { class: "button main", href: "/certifications" }, t("menu.library"))),
   };
 }
 
 function unit(lab) {
-  const head = [
+  return [
     h(
       "div",
       { class: "row" },
       h("span", { class: "sign" }, icon("labs")),
-      h("div", { class: "grow" }, h("h3", {}, h("a", { class: "whole", href: `/labs/${lab.id}` }, lab.title)), h("p", { class: "small soft" }, aboutOf(lab))),
+      h("h3", { class: "grow" }, h("a", { class: "whole", href: `/labs/${lab.id}` }, lab.title)),
       stateOf(lab),
     ),
+    h("p", { class: "small soft" }, aboutOf(lab)),
     lab.busy ? working(lab) : lastProblem(lab),
+    lab.complete && [inside(lab), controls(lab)],
   ];
-  return [h("div", { class: "stack" }, head), lab.complete && [inside(lab), powers(lab)]];
 }

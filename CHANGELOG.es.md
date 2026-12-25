@@ -18,7 +18,7 @@ Simulacros de examen completos, de principio a fin.
 La interfaz está más ordenada:
 
 - **Menú:** siempre a la vista, sin plegarse. Desde él se cambia de una certificación a otra.
-- **Pantallas:** el título está en la barra de arriba, y todas siguen la misma rejilla: tres columnas iguales, el mismo espacio entre cajas y las que están juntas empiezan y acaban a la vez. El inicio y el resumen de cada certificación muestran lo siguiente que hacer, con su botón.
+- **Pantallas:** el título está en la barra de arriba, y todas siguen la misma rejilla: tres columnas iguales, el mismo espacio entre cajas y las que están juntas empiezan a la misma altura. Cada caja mide lo que pide su contenido. El inicio y el resumen de cada certificación muestran lo siguiente que hacer, con su botón.
 - **Aspecto:** esquinas más redondeadas, interruptores de encendido y apagado, y ninguna barra de desplazamiento a la vista. Lo que continúa se difumina en el borde.
 
 Corregido:

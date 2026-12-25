@@ -7,7 +7,7 @@ import { clock, time } from "../clock.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, recorded, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
-import { lastProblem, machines, powers, signature, working } from "../labs.js";
+import { controls, lastProblem, machines, signature, working } from "../labs.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, statement } from "../questions.js";
 import { attempt as run, confirm, fold } from "../ui.js";
@@ -310,7 +310,7 @@ function inside({ lab, restores, rules, busy }, act) {
   return card(
     { title: t("lab.machines"), image: "labs" },
     machines(lab),
-    powers(lab),
+    controls(lab),
     left !== 0 && button(t("exam.restore"), back, "", { disabled: busy }),
     left !== null && h("p", { class: "small soft" }, t("exam.restores.left", { count: left })),
   );
@@ -326,11 +326,15 @@ function paused(attempt) {
   return {
     content: [
       busy ? working(attempt, false) : lastProblem(attempt),
-      card(
-        { title: t("exam.paused"), image: "exam" },
-        h("span", { class: "clock" }, time(left)),
-        h("p", { class: "soft" }, t("exam.paused.help")),
-        h("div", { class: "row" }, button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }), button(t("exam.finish"), finish, "", { disabled: busy })),
+      h(
+        "div",
+        { class: "tiles mixed" },
+        card(
+          { title: t("exam.paused"), image: "exam" },
+          h("span", { class: "clock" }, time(left)),
+          h("p", { class: "soft" }, t("exam.paused.help")),
+          h("div", { class: "row" }, button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }), button(t("exam.finish"), finish, "", { disabled: busy })),
+        ),
       ),
     ],
   };
@@ -343,10 +347,14 @@ function grading(attempt) {
       await draw();
     });
   return {
-    content: card(
-      { title: t("exam.handed"), image: "exam" },
-      h("p", {}, t("exam.grading")),
-      attempt.busy ? working(attempt, false) : [lastProblem(attempt), h("div", {}, button(t("exam.grade-again"), again, "main"))],
+    content: h(
+      "div",
+      { class: "tiles mixed" },
+      card(
+        { title: t("exam.handed"), image: "exam" },
+        h("p", {}, t("exam.grading")),
+        attempt.busy ? working(attempt, false) : [lastProblem(attempt), h("div", {}, button(t("exam.grade-again"), again, "main"))],
+      ),
     ),
   };
 }

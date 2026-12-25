@@ -11,12 +11,7 @@ export async function show() {
   return {
     title: t("menu.settings"),
     live: ["library", "settings"],
-    content: h(
-      "div",
-      { class: "stack" },
-      h("div", { class: "even shared" }, general(), labs(), updates(), about()),
-      backups(copies),
-    ),
+    content: h("div", { class: "tiles mixed" }, general(), labs(), updates(), backups(copies), about()),
   };
 }
 
@@ -100,12 +95,10 @@ function backups(copies) {
   );
   return card(
     { title: t("settings.backup"), image: "systems" },
-    h(
-      "div",
-      { class: "row spread" },
-      h("p", { class: "soft aside" }, t("backup.help")),
-      h("div", { class: "row" }, button(t("backup.export"), save), button(t("backup.import"), () => input.click()), input),
-    ),
+    h("p", { class: "small soft" }, t("backup.help")),
+    button(t("backup.export"), save),
+    button(t("backup.import"), () => input.click()),
+    input,
     copies.length > 0 && fold("backups", {}, t("backup.automatic", { count: copies.length }), lines(rows)),
   );
 }

@@ -121,17 +121,22 @@ export function current(lab) {
 
 export function powers(lab) {
   // That of an exam only works during its time.
-  if (lab.exam && !lab.current) return null;
+  if (lab.exam && !lab.current) return [];
   const disabled = lab.busy;
   const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
   const someOn = lab.machines.some(isOn);
-  const all = [
+  return [
     !lab.machines.every(isOn) && change("on", "labs.start", "main"),
     someOn && change("saved", "labs.save"),
     someOn && change("restart", "labs.restart"),
     someOn && change("off", "labs.stop"),
   ];
-  return h("div", { class: "room last" }, h("div", { class: "buttons" }, all));
+}
+
+// The same, at the end of a card.
+export function controls(lab) {
+  const all = powers(lab);
+  return all.length > 0 && h("div", { class: "buttons" }, all);
 }
 
 // The machines, only with how they are.
@@ -143,11 +148,17 @@ export function inside(lab) {
 
 // The machines, their addresses and how to enter.
 export function machines(lab) {
+  return [howToEnter(lab), h("ul", { class: "machines" }, eachMachine(lab).map((content) => h("li", {}, content)))];
+}
+
+export function howToEnter(lab) {
+  return lab.machines.some(isOpen) && h("p", { class: "small soft" }, t("labs.access"));
+}
+
+// What there is to say of each machine.
+export function eachMachine(lab) {
   const canEnter = lab.machines.some(isOpen);
-  return [
-    canEnter && h("p", { class: "small soft" }, t("labs.access")),
-    h("ul", { class: "machines" }, lab.machines.map((machine) => h("li", {}, one(machine, lab.networks, canEnter)))),
-  ];
+  return lab.machines.map((machine) => one(machine, lab.networks, canEnter));
 }
 
 // When some can be entered, the others say why they cannot in the same place.
@@ -161,12 +172,13 @@ function one(machine, networks, canEnter) {
   return [
     h(
       "div",
-      { class: "stack tight who" },
+      { class: "stack tight" },
       h("div", { class: "row spread" }, h("strong", {}, machine.id), tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined)),
       h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     ),
-    addresses.some(Boolean) && facts(addresses),
+    // Before the networks, which are not the same in all, so that it is in the same place.
     isOpen(machine) ? command(machine) : canEnter && !machine.access && h("p", { class: "command closed small soft" }, t("labs.closed")),
+    addresses.some(Boolean) && facts(addresses),
   ];
 }
 

@@ -44,14 +44,12 @@ function summary(item, modules, steps) {
     actions: item.update && !item.busy && button(t("update.to", { version: item.update }), update, "main"),
     content: [
       hero(item, steps, h("p", {}, item.description)),
+      more.length > 0 && card({ title: t("next.title"), image: "next", flush: true }, lines(more.map(stepLine))),
+    ],
+    side: blocks.length > 0 && [
+      card({ title: t("progress.blocks"), image: "progress" }, blocks.map(progressOf)),
       // With only one, it would say the same as all of it.
-      figures.length > 1 && h("div", { class: "even" }, figures),
-      h(
-        "div",
-        { class: "even" },
-        more.length > 0 && card({ title: t("next.title"), image: "next", flush: true }, lines(more.map(stepLine))),
-        blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress" }, blocks.map(progressOf)),
-      ),
+      figures.length > 1 && figures,
     ],
   };
 }

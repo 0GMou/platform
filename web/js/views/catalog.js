@@ -27,7 +27,7 @@ function one(catalog) {
       t("catalog.unlink"),
       () => remove(`catalogs/${catalog.key}`),
     );
-  const cards = catalog.certifications.map((item) => h("li", { class: "card beside-picture" }, card(item, catalog)));
+  const cards = catalog.certifications.map((item) => h("li", { class: "card pictured" }, card(item, catalog)));
   const about = [catalog.title && catalog.address, catalog.refreshed && t("catalog.refreshed", { date: date(catalog.refreshed) })];
   return section(
     catalog.title ?? catalog.address,
@@ -39,7 +39,7 @@ function one(catalog) {
       h("p", { class: "small soft address" }, about.filter(Boolean).join(" · ")),
     ),
     catalog.problem && h("p", { class: "message notice" }, t(`error.${catalog.problem}`)),
-    cards.length ? h("ul", { class: "even" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
+    cards.length ? h("ul", { class: "tiles" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
   );
 }
 
