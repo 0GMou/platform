@@ -1,11 +1,11 @@
 //! Connections with a machine by the internal channel of Hyper-V, which the standard library does not
 //! have. Once open, one works as any other connection.
 
-use std::io;
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::os::windows::io::{FromRawSocket, RawSocket};
 use std::sync::Once;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Networking::WinSock::{
     AF_HYPERV, INVALID_SOCKET, SOCK_STREAM, SOCKADDR, WSA_FLAG_NO_HANDLE_INHERIT,
@@ -23,6 +23,48 @@ struct Address {
     reserved: u16,
     machine: GUID,
     service: GUID,
+}
+
+/// The clock of a silence is not exact, and it can end a little earlier.
+const MARGIN: Duration = Duration::from_millis(50);
+
+/// Something open whose silences are seen as those of any other connection: in this channel, the system
+/// says that they have broken it, although it goes on.
+pub struct Line<S> {
+    stream: S,
+    wait: Duration,
+}
+
+impl Line<TcpStream> {
+    /// Each reading gives up after `wait`.
+    pub fn new(stream: TcpStream, wait: Duration) -> io::Result<Self> {
+        stream.set_read_timeout(Some(wait))?;
+        stream.set_write_timeout(Some(wait))?;
+        Ok(Line { stream, wait })
+    }
+}
+
+impl<S: Read> Read for Line<S> {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        let start = Instant::now();
+        self.stream.read(target).map_err(|error| {
+            let has_waited = start.elapsed() + MARGIN >= self.wait;
+            match error.kind() {
+                ErrorKind::ConnectionAborted if has_waited => ErrorKind::TimedOut.into(),
+                _ => error,
+            }
+        })
+    }
+}
+
+impl<S: Write> Write for Line<S> {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.stream.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// Services of Linux machines: the port is the first part of a fixed identifier.
@@ -68,6 +110,34 @@ pub fn connect(machine: &str, port: u32, wait: Duration) -> io::Result<TcpStream
         match connect_socket(socket, address, size) {
             0 => Ok(stream),
             _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It breaks after a while.
+    struct Broken(Duration);
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(self.0);
+            Err(ErrorKind::ConnectionAborted.into())
+        }
+    }
+
+    #[test]
+    fn a_silence_is_not_a_cut() {
+        let wait = Duration::from_millis(300);
+        for (after, kind) in [
+            (wait, ErrorKind::TimedOut),
+            (Duration::ZERO, ErrorKind::ConnectionAborted),
+        ] {
+            let stream = Broken(after);
+            let error = Line { stream, wait }.read(&mut [0]).unwrap_err();
+            assert_eq!(error.kind(), kind);
         }
     }
 }
