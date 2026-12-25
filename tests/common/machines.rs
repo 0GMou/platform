@@ -10,8 +10,11 @@ use std::time::Duration;
 
 use platform::app::App;
 use platform::error::{Code, Error, Result};
+use platform::labs::environments::Environments;
 use platform::labs::images;
-use platform::labs::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
+use platform::labs::provider::{
+    Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream,
+};
 use platform::system::{Clock, Cut, Desktop};
 use serde_json::{Value, json};
 
@@ -148,6 +151,10 @@ pub struct State {
     /// The machines start, but nothing answers inside.
     pub silent: bool,
     pub without_internet: bool,
+    /// They are containers, and not whole computers.
+    pub is_container: bool,
+    /// The program that makes them does not answer.
+    pub is_missing: bool,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
     /// What each machine uses of its own.
@@ -221,11 +228,24 @@ impl Fake {
 
 impl Provider for Fake {
     fn name(&self) -> &'static str {
-        "hyper-v"
+        match self.state().is_container {
+            true => "container",
+            false => "hyper-v",
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self.state().is_container {
+            true => Kind::Container,
+            false => Kind::Computer,
+        }
     }
 
     fn check(&self) -> Result<()> {
-        Ok(())
+        match self.state().is_missing {
+            true => Err(Error::new(Code::NoContainers, "")),
+            false => Ok(()),
+        }
     }
 
     fn capacity(&self, _: &Path) -> Result<Capacity> {
@@ -249,16 +269,16 @@ impl Provider for Fake {
         }
     }
 
-    fn create_network(&self, name: &str) -> Result<()> {
+    fn create_network(&self, name: &str, _: &str) -> Result<()> {
         self.state().networks.insert(name.into());
         Ok(())
     }
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
-        assert!(machine.base.is_file() && machine.seed.is_file());
         let mut state = self.state();
-        for (network, _) in &machine.cards {
-            assert!(state.networks.contains(*network));
+        assert!(machine.base.is_file() && (state.is_container || machine.seed.is_file()));
+        for card in &machine.cards {
+            assert!(state.networks.contains(card.network));
         }
         let id = format!("id of {}", machine.name);
         let made = Made {
@@ -278,6 +298,7 @@ impl Provider for Fake {
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
+        self.check()?;
         let state = self.state();
         let machines = state.machines.iter();
         let found = machines
@@ -296,6 +317,7 @@ impl Provider for Fake {
                 .filter(|name| name.starts_with(prefix))
                 .cloned()
                 .collect(),
+            silent: Vec::new(),
         })
     }
 
@@ -400,6 +422,10 @@ impl Provider for Fake {
 
     fn proxy(&self, machine: &str, port: u32) -> String {
         format!("connect {machine} {port}")
+    }
+
+    fn access(&self, _: &str) -> Option<String> {
+        self.state().is_container.then(|| "enter it".to_string())
     }
 }
 
@@ -560,11 +586,16 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
 }
 
 pub fn reopen(folder: &Path, fake: &Fake, desk: &Desk) -> Arc<App> {
-    let app = super::open_on(
-        &folder.join("app"),
-        Some(Arc::new(fake.clone())),
-        Box::new(desk.clone()),
-    );
+    reopen_with(
+        folder,
+        Environments::new(vec![Arc::new(fake.clone())]),
+        desk,
+    )
+}
+
+pub fn reopen_with(folder: &Path, environments: Environments, desk: &Desk) -> Arc<App> {
+    let desk = Box::new(desk.clone());
+    let app = super::open_on(&folder.join("app"), environments, desk);
     super::wait(&app);
     app
 }
@@ -572,8 +603,13 @@ pub fn reopen(folder: &Path, fake: &Fake, desk: &Desk) -> Arc<App> {
 impl Bench {
     /// Leaves the image as if it had been downloaded before.
     pub fn place_image(&self) {
-        let content = self.app.content(&self.key, "es").unwrap();
-        let source = &content.resolved["images"]["debian"]["sources"][0];
+        self.place_image_of(&self.key, "debian");
+    }
+
+    pub fn place_image_of(&self, certification: &str, image: &str) {
+        super::wait(&self.app);
+        let content = self.app.content(certification, "es").unwrap();
+        let source = &content.resolved["images"][image]["sources"][0];
         let name = images::id(source);
         let images = &self.app.paths.images;
         fs::write(images.join(&name).with_extension("base"), "disk").unwrap();

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use crate::error::{Code, Error, Result};
+use crate::labs::environments::Environments;
 use crate::labs::support;
 use crate::library::{Content, in_block, sorted, version_state};
 use crate::markdown::{has_title, render};
@@ -91,7 +92,7 @@ fn state(passed: Option<&Option<i64>>, current: i64) -> State {
 
 /// A certification by blocks, with the state of each item. It has nothing about the modules that
 /// the certification does not use.
-pub fn overview(store: &Store, content: &Content, environment: Option<&str>) -> Result<Value> {
+pub fn overview(store: &Store, content: &Content, environments: &Environments) -> Result<Value> {
     let (key, resolved) = (&content.key, &content.resolved);
     let read = lessons_read(store, key)?;
     let passed = questions_passed(store, key)?;
@@ -146,7 +147,7 @@ pub fn overview(store: &Store, content: &Content, environment: Option<&str>) -> 
                         "title": exercise["title"],
                         "minutes": exercise["minutes"],
                         "state": state.name(),
-                        "problems": support::problems(resolved, exercise, environment),
+                        "problems": support::problems(resolved, exercise, environments),
                     })
                 })
                 .collect();

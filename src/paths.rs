@@ -48,6 +48,12 @@ impl Paths {
         ] {
             fs::create_dir_all(folder)?;
         }
+        // The keys of the machines are there, and the way in to them.
+        #[cfg(unix)]
+        fs::set_permissions(
+            &paths.labs,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )?;
         Ok(paths)
     }
 }
@@ -68,6 +74,15 @@ pub fn default_root() -> Option<PathBuf> {
             .or_else(|| home().map(|home| home.join(".local/share")))
     };
     base.map(|base| base.join(name))
+}
+
+/// Writes a file that only its user can read.
+pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut options = fs::File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    io::Write::write_all(&mut options.open(path)?, content)
 }
 
 /// Writes a file so that a power cut leaves either the old content or the new one.

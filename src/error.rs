@@ -51,6 +51,13 @@ codes! {
     NoHypervisor "no-hypervisor" 409
     NoPermission "no-permission" 409
     NoInternet "no-internet" 409
+    NoKvm "no-kvm" 409
+    NoKvmPermission "no-kvm-permission" 409
+    NoKvmInternet "no-kvm-internet" 409
+    NoContainers "no-containers" 409
+    NoContainerInternet "no-container-internet" 409
+    NetworkInUse "network-in-use" 409
+    NoEnvironment "no-environment" 409
     NoAccessTool "no-access-tool" 409
     Hypervisor "hypervisor" 502
     NoAnswer "no-answer" 502

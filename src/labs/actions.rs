@@ -1,7 +1,7 @@
 //! What the learner can do with the labs. Everything long happens in the background, one thing at a
 //! time in each lab.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -13,7 +13,7 @@ use standard::certification::list;
 use super::guest::Guest;
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
-use super::provider::{Found, Inventory, Power};
+use super::provider::{Found, Inventory, Power, Provider};
 use super::{Work, images, support};
 use crate::app::App;
 use crate::engine::procedure::Usage;
@@ -170,7 +170,11 @@ impl App {
             }
             let again =
                 || order::plan(&found.content["exercises"], &found.done, id).map(|plan| plan.again);
-            if !found.complete || !same || again()? {
+            // Not all the environments can do the same exercises.
+            let declared = &content.resolved["exercises"][id];
+            let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
+            let fits = declared.is_null() || fits.is_empty();
+            if !found.complete || !same || !fits || again()? {
                 work.stage("delete");
                 self.close_lab(found)?;
                 lab = None;
@@ -335,7 +339,7 @@ impl App {
         let folder = lab.folder(&self.paths);
         let answers = |machine: &&Machine| !silent.contains_key(&machine.id);
         for machine in lab.machines.iter().filter(answers) {
-            let guest = Guest::new(self.provider()?, lab, machine, &folder);
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
             let facts = guest.ask(&json!({ "do": "procedure", "programs": programs }), &[])?;
             for used in list(&facts["used"]) {
                 let program = used["program"].as_str().unwrap_or_default().to_string();
@@ -350,7 +354,7 @@ impl App {
     pub(super) fn record_procedure(&self, lab: &Lab, on: bool) -> Result<()> {
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
-            Guest::new(self.provider()?, lab, machine, &folder).record(on)?;
+            Guest::new(self.provider_of(lab)?, lab, machine, &folder).record(on)?;
         }
         Ok(())
     }
@@ -375,7 +379,7 @@ impl App {
                 question["address"] = json!(machine.address_from(from));
                 machine = from;
             }
-            let guest = Guest::new(self.provider()?, lab, machine, &folder);
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
             let limit = Duration::from_secs(check["retry-seconds"].as_u64().unwrap_or(0));
             let start = Instant::now();
             let reasons = loop {
@@ -452,7 +456,7 @@ impl App {
     }
 
     fn found(&self, lab: &Lab) -> Result<Vec<Found>> {
-        Ok(self.provider()?.list(&lab.prefix())?.machines)
+        Ok(self.provider_of(lab)?.list(&lab.prefix())?.machines)
     }
 
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
@@ -470,10 +474,15 @@ impl App {
                 return Err(error);
             }
         };
-        let provider = self.provider()?;
+        let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
-            Guest::new(provider, lab, machine, &folder).wait(work, None)?;
+            let guest = Guest::new(provider, lab, machine, &folder);
+            guest.wait(work, None)?;
+            if !provider.keeps_clock() && started.contains(&machine.name) {
+                // What it does with the time also depends on what the learner has done with it.
+                let _ = guest.set_clock();
+            }
         }
         for machine in &lab.machines {
             if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
@@ -487,7 +496,7 @@ impl App {
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
     fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
         work.stage("restart");
-        let provider = self.provider()?;
+        let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let guests = lab.machines.iter();
         let guests = guests.map(|machine| (machine, Guest::new(provider, lab, machine, &folder)));
@@ -522,10 +531,10 @@ impl App {
             self.turn_on(lab, work)?;
         }
         work.stage("stop");
-        let provider = self.provider()?;
+        let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
-            let _ = Guest::new(provider, lab, machine, &folder).launch("systemctl poweroff");
+            let _ = Guest::new(provider, lab, machine, &folder).launch_stop();
         }
         let start = Instant::now();
         loop {
@@ -558,7 +567,7 @@ impl App {
             .collect();
         match on.is_empty() {
             true => Ok(()),
-            false => self.provider()?.save(&on),
+            false => self.provider_of(lab)?.save(&on),
         }
     }
 
@@ -591,7 +600,7 @@ impl App {
                 continue;
             }
             // One that does not answer can also be saved as it is.
-            if let Err(error) = Guest::new(self.provider()?, lab, machine, &folder).sync() {
+            if let Err(error) = Guest::new(self.provider_of(lab)?, lab, machine, &folder).sync() {
                 work.log(&error.to_string());
             }
         }
@@ -605,7 +614,7 @@ impl App {
             current: lab.current.clone(),
         });
         lab.save(&self.paths)?;
-        if let Err(error) = self.provider()?.add_point(&lab.names(), &id) {
+        if let Err(error) = self.provider_of(lab)?.add_point(&lab.names(), &id) {
             self.tidy_points(lab)?;
             return Err(error);
         }
@@ -663,7 +672,7 @@ impl App {
         let point = point.ok_or_else(|| Error::new(Code::NotFound, id))?;
         lab.unsettled = Some(point.id);
         lab.save(&self.paths)?;
-        self.provider()?.restore_point(&lab.names(), id)?;
+        self.provider_of(lab)?.restore_point(&lab.names(), id)?;
         lab.done = point.done;
         lab.current = point.current;
         lab.unsettled = None;
@@ -685,7 +694,7 @@ impl App {
         let mut tidy = lab.clone();
         for point in tidy.drop_points() {
             for machine in &lab.machines {
-                self.provider()?.remove_point(&machine.name, &point)?;
+                self.provider_of(lab)?.remove_point(&machine.name, &point)?;
             }
         }
         *lab = tidy;
@@ -751,21 +760,31 @@ impl App {
         if self.images_in_use()?.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }
+        let (base, environment) = images::origin(&self.paths, id)?;
+        if let Ok(provider) = self.environments.get(&environment) {
+            provider.forget(&base)?;
+        }
         images::remove(&self.paths, id)?;
         self.events.changed("labs");
         Ok(())
     }
 
     fn images_in_use(&self) -> Result<Vec<String>> {
-        let Some(provider) = &self.provider else {
-            return Ok(Vec::new());
-        };
         let labs = lab::all(&self.paths)?;
-        let images = labs
-            .iter()
-            .flat_map(|lab| lab.content["images"].as_object().into_iter().flatten());
-        let sources = images.filter_map(|(_, image)| images::source_for(image, provider.name()));
-        Ok(sources.map(images::id).collect())
+        let used = labs.iter().flat_map(|lab| {
+            let images = lab.content["images"].as_object().into_iter().flatten();
+            images.filter_map(|(_, image)| images::source_for(image, &lab.environment))
+        });
+        Ok(used.map(images::id).collect())
+    }
+
+    pub(super) fn provider_of(&self, lab: &Lab) -> Result<&dyn Provider> {
+        self.environments.get(&lab.environment)
+    }
+
+    /// Everything that some labs have in their environments.
+    pub(super) fn inventory(&self, labs: &[Lab]) -> Result<Inventory> {
+        self.environments.list(&lab::environments(labs), &mark())
     }
 
     // Views.
@@ -774,7 +793,7 @@ impl App {
     pub fn labs(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
         let found = match labs.iter().any(|lab| self.shows_machines(lab)) {
-            true => self.provider()?.list(&mark())?,
+            true => self.inventory(&labs)?,
             false => Inventory::default(),
         };
         let used = self.images_in_use()?;
@@ -796,15 +815,21 @@ impl App {
         let find = |name: &str| found.machines.iter().find(|machine| machine.name == name);
         let place = lab.place();
         let folder = lab.folder(&self.paths);
+        let provider = self.provider_of(lab).ok();
+        let is_silent = found.silent.iter().any(|name| *name == lab.environment);
+        let absent = if is_silent { "silent" } else { "missing" };
         let machines = lab.machines.iter().map(|machine| {
             let found = find(&machine.name);
             let is_over = lab.exam.is_some() && lab.current.is_none();
             let hidden =
                 is_over || super::seed::declared(lab, machine)["learner-access"] == false;
-            let command = format!("ssh -F \"{}\" {}", folder.join("ssh").display(), machine.id);
+            let own = provider.and_then(|provider| provider.access(&machine.name));
+            let command = own.unwrap_or_else(|| {
+                format!("ssh -F \"{}\" {}", folder.join("ssh").display(), machine.id)
+            });
             json!({
                 "id": machine.id,
-                "power": found.map_or("missing", |found| found.power.name()),
+                "power": found.map_or(absent, |found| found.power.name()),
                 "memory-mib": found.map_or(machine.memory_mib, |found| found.memory_mib),
                 "processors": machine.processors,
                 "user": machine.learner,
@@ -866,9 +891,7 @@ impl App {
         }
         let scenario = declared["scenario"].as_str().unwrap_or_default();
         let lab = self.lab_of(key, scenario)?;
-        let provider = self.provider.as_deref();
-        let problems =
-            support::problems(resolved, declared, provider.map(|provider| provider.name()));
+        let problems = support::problems(resolved, declared, &self.environments);
         let siblings = lab
             .as_ref()
             .map_or(&resolved["exercises"], |lab| &lab.content["exercises"]);
@@ -904,9 +927,9 @@ impl App {
         let place = place(key, scenario);
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
-        let inventory = match provider {
-            Some(provider) if shows_machines || has_problem => provider.list(&mark())?,
-            _ => Inventory::default(),
+        let inventory = match shows_machines || has_problem {
+            true => self.inventory(&lab::all(&self.paths)?)?,
+            false => Inventory::default(),
         };
         let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
         let mut view = self.operation(&place, &inventory);
@@ -948,14 +971,22 @@ impl App {
         resolved: &Value,
         labs: impl Iterator<Item = &'a Value>,
     ) -> u64 {
-        let Some(provider) = &self.provider else {
-            return 0;
-        };
-        let machines = labs.flat_map(|lab| list(&lab["machines"]));
-        let images: BTreeSet<_> = machines.filter_map(|one| one["image"].as_str()).collect();
-        let images = images.into_iter().map(|id| &resolved["images"][id]);
-        images
-            .filter_map(|image| images::source_for(image, provider.name()))
+        let sources = labs.flat_map(|lab| {
+            let machines = list(&lab["machines"]).iter();
+            let images: Vec<_> = machines
+                .filter_map(|machine| resolved["images"].get(machine["image"].as_str()?))
+                .collect();
+            // The first environment that can have all of them.
+            let mut environments = self.environments.iter().map(|provider| {
+                let sources = images.iter();
+                let sources = sources.map(|image| images::source_for(image, provider.name()));
+                sources.collect::<Option<Vec<_>>>()
+            });
+            environments.find_map(|sources| sources).unwrap_or_default()
+        });
+        let sources: BTreeMap<_, _> = sources.map(|source| (images::id(source), source)).collect();
+        sources
+            .into_values()
             .filter(|source| images::ready(&self.paths, source).is_none())
             .filter_map(|source| source["size-mib"].as_u64())
             .sum()

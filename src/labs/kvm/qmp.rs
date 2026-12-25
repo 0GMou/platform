@@ -1,0 +1,97 @@
+//! Orders to a machine that is on, by the control channel of QEMU: one JSON per line.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+use std::{io, thread};
+
+use serde_json::{Value, json};
+
+use crate::error::{Code, Error, Result};
+
+const PATIENCE: Duration = Duration::from_secs(120);
+/// Keeping or bringing back the memory of a machine reads or writes it whole.
+const PATIENCE_WITH_MEMORY: Duration = Duration::from_secs(900);
+const PAUSE: Duration = Duration::from_millis(20);
+
+pub struct Control {
+    stream: BufReader<UnixStream>,
+}
+
+impl Control {
+    pub fn new(stream: UnixStream) -> Result<Self> {
+        // Another conversation with the same machine can be going on, and it is one at a time.
+        stream.set_read_timeout(Some(PATIENCE_WITH_MEMORY))?;
+        stream.set_write_timeout(Some(PATIENCE))?;
+        let mut control = Control {
+            stream: BufReader::new(stream),
+        };
+        control.read()?;
+        control.stream.get_ref().set_read_timeout(Some(PATIENCE))?;
+        control.ask("qmp_capabilities", json!({}))?;
+        Ok(control)
+    }
+
+    fn read(&mut self) -> Result<Value> {
+        let mut line = String::new();
+        let read = self.stream.read_line(&mut line);
+        match read.and_then(|size| match size {
+            0 => Err(io::ErrorKind::UnexpectedEof.into()),
+            _ => Ok(serde_json::from_str(&line)?),
+        }) {
+            Ok(value) => Ok(value),
+            Err(error) => Err(Error::new(Code::Hypervisor, format!("QEMU: {error}"))),
+        }
+    }
+
+    pub fn ask(&mut self, order: &str, arguments: Value) -> Result<Value> {
+        let line = json!({ "execute": order, "arguments": arguments });
+        let sent = self
+            .stream
+            .get_mut()
+            .write_all(format!("{line}\n").as_bytes());
+        sent.map_err(|error| Error::new(Code::Hypervisor, format!("{order}: {error}")))?;
+        loop {
+            // What happens meanwhile also arrives here, and is not an answer.
+            let mut answer = self.read()?;
+            if let Some(error) = answer["error"]["desc"].as_str() {
+                return Err(Error::new(Code::Hypervisor, format!("{order}: {error}")));
+            }
+            if answer.get("return").is_some() {
+                return Ok(answer["return"].take());
+            }
+        }
+    }
+
+    /// Runs something long and waits until it ends.
+    pub fn work(&mut self, order: &str, mut arguments: Value) -> Result<()> {
+        let id = format!("job-{}", crate::paths::unique());
+        arguments["job-id"] = json!(id);
+        self.ask(order, arguments)?;
+        let start = Instant::now();
+        loop {
+            let jobs = self.ask("query-jobs", json!({}))?;
+            let own = jobs.as_array().into_iter().flatten();
+            let own = own.into_iter().find(|job| job["id"] == *id);
+            let Some(job) = own else {
+                return Err(Error::new(Code::Hypervisor, format!("{order}: lost")));
+            };
+            if job["status"] == "concluded" {
+                self.ask("job-dismiss", json!({ "id": id }))?;
+                return match job["error"].as_str() {
+                    Some(error) => Err(Error::new(Code::Hypervisor, format!("{order}: {error}"))),
+                    None => Ok(()),
+                };
+            }
+            if start.elapsed() > PATIENCE_WITH_MEMORY {
+                return Err(Error::new(Code::Hypervisor, format!("{order}: no answer")));
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
+    /// Ends the machine at once. It does not always have time to answer.
+    pub fn quit(mut self) {
+        let _ = self.ask("quit", json!({}));
+    }
+}

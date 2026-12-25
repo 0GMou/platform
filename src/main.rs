@@ -58,6 +58,10 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if let Some(code) = serve_machines() {
+        return code;
+    }
     let options = match read_options(env::args().skip(1)) {
         Ok(Some(options)) => options,
         Ok(None) => return ExitCode::SUCCESS,
@@ -85,6 +89,30 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What this program does for the machines when it is another one that starts it.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn serve_machines() -> Option<ExitCode> {
+    use platform::labs::kvm;
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let served = match &arguments[..] {
+        [option, folder] if option == kvm::network::OPTION => {
+            kvm::network::serve(Path::new(folder))
+        }
+        [option, machine, port] if option == kvm::ENTER_OPTION => {
+            let number = |text: &std::ffi::OsString| text.to_str()?.parse().ok();
+            kvm::enter(number(machine)?, number(port)?)
+        }
+        _ => return None,
+    };
+    Some(match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    })
 }
 
 fn read_options(
@@ -149,7 +177,8 @@ fn run(root: &Path, options: &Options) -> Result<()> {
         heartbeat: HEARTBEAT,
     };
     let address = server.entry();
-    write_private(&address_file, &address)?;
+    // The address gives access to the application.
+    paths::write_private(&address_file, address.as_bytes())?;
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
     show(&address);
     app.go_on_with_exam()?;
@@ -223,17 +252,6 @@ fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> 
     // Time for the last answers to arrive.
     thread::sleep(Duration::from_millis(300));
     guard
-}
-
-/// The address gives access to the application, so only its user can read it.
-fn write_private(file: &Path, address: &str) -> Result<()> {
-    let mut options = File::options();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(file)?;
-    std::io::Write::write_all(&mut file, address.as_bytes())?;
-    Ok(())
 }
 
 /// Opens an address or a file with the program that the system has for it.

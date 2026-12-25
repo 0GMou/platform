@@ -1,7 +1,10 @@
 //! Labs: the machines in which the exercises happen, from their creation until nothing is left.
 
 mod actions;
+mod computer;
+pub mod container;
 pub mod disk;
+pub mod environments;
 mod exams;
 pub mod guest;
 #[cfg(windows)]
@@ -9,6 +12,8 @@ pub mod hyperv;
 pub mod images;
 pub mod iso;
 mod keys;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod kvm;
 pub mod lab;
 mod making;
 pub mod provider;
@@ -16,12 +21,9 @@ mod room;
 mod seed;
 pub mod support;
 
-use std::sync::Arc;
-
 use crate::activity::Task;
 use crate::app::App;
 use crate::error::Result;
-use provider::Provider;
 
 /// Ports of the internal channel in which a machine listens. Only its administrator can use them.
 pub const AGENT_PORT: u32 = 1000;
@@ -43,14 +45,6 @@ pub const STAGES: [&str; 13] = [
     "stop",
     "delete",
 ];
-
-/// The environment of this computer, if there is one.
-pub fn default_provider() -> Option<Arc<dyn Provider>> {
-    #[cfg(windows)]
-    return Some(Arc::new(hyperv::HyperV::default()));
-    #[cfg(not(windows))]
-    None
-}
 
 /// An operation with a lab while it runs.
 pub struct Work<'a> {

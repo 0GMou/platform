@@ -11,7 +11,7 @@ use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::http::{self, Response};
-use platform::labs::provider::Provider;
+use platform::labs::environments::Environments;
 use platform::paths::key;
 use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
@@ -112,19 +112,15 @@ pub fn workspace(name: &str) -> PathBuf {
 
 /// Opens the application without the catalogs of the brand, which are on the internet.
 pub fn open(folder: &Path) -> Arc<App> {
-    open_with(folder, None)
+    open_with(folder, Environments::default())
 }
 
-pub fn open_with(folder: &Path, provider: Option<Arc<dyn Provider>>) -> Arc<App> {
-    open_on(folder, provider, Box::new(Own))
+pub fn open_with(folder: &Path, environments: Environments) -> Arc<App> {
+    open_on(folder, environments, Box::new(Own))
 }
 
-pub fn open_on(
-    folder: &Path,
-    provider: Option<Arc<dyn Provider>>,
-    desktop: Box<dyn Desktop>,
-) -> Arc<App> {
-    let app = App::open_with(folder, provider, desktop).unwrap();
+pub fn open_on(folder: &Path, environments: Environments, desktop: Box<dyn Desktop>) -> Arc<App> {
+    let app = App::open_with(folder, environments, desktop).unwrap();
     app.store
         .lock()
         .execute("DELETE FROM catalogs WHERE address LIKE 'https:%'", [])

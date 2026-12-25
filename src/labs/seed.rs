@@ -42,10 +42,13 @@ pub struct Keys {
     pub machine: String,
 }
 
-/// The disc for `cloud-init`.
-pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys) -> Vec<u8> {
+/// The disc for `cloud-init`. `module` is what the system needs for the internal channel.
+pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys, module: Option<&str>) -> Vec<u8> {
     let declared = declared(lab, machine);
-    let user_data = format!("#cloud-config\n{}", user_data(declared, machine, keys));
+    let user_data = format!(
+        "#cloud-config\n{}",
+        user_data(declared, machine, keys, module)
+    );
     let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
     iso::build(
         "cidata",
@@ -64,7 +67,7 @@ pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     found.unwrap_or(&Value::Null)
 }
 
-fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
+fn user_data(declared: &Value, machine: &Machine, keys: &Keys, module: Option<&str>) -> Value {
     let (name, folder) = (name(), folder());
     let has_access = declared["learner-access"] != false;
     let mut user = json!({
@@ -81,11 +84,6 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
     }
     let file = |path: String, permissions: &str, content: String| json!({ "path": path, "permissions": permissions, "content": content });
     let mut files = vec![
-        file(
-            format!("/etc/modules-load.d/{name}.conf"),
-            "0644",
-            "hv_sock\n".into(),
-        ),
         file(agent_path(), "0644", AGENT.into()),
         file(
             format!("/etc/systemd/system/{}", agent_unit()),
@@ -100,6 +98,15 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
             ),
         ),
     ];
+    if let Some(secret) = &machine.secret {
+        files.push(file(format!("{folder}/secret"), "0600", secret.clone()));
+    }
+    let mut commands = Vec::new();
+    if let Some(module) = module {
+        let path = format!("/etc/modules-load.d/{name}.conf");
+        files.push(file(path, "0644", format!("{module}\n")));
+        commands.push(vec!["modprobe", module]);
+    }
     let mut units = vec![agent_unit()];
     if has_access {
         // Apart from the service of the machine, which can be part of an exercise.
@@ -156,17 +163,15 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys) -> Value {
         .into_iter()
         .chain(units.iter().map(String::as_str))
         .collect();
+    commands.push(vec!["systemctl", "daemon-reload"]);
+    commands.push(enable);
     json!({
         "users": [user],
         "ssh_pwauth": false,
         "manage_etc_hosts": "localhost",
         "package_update": false,
         "write_files": files,
-        "runcmd": [
-            ["modprobe", "hv_sock"],
-            ["systemctl", "daemon-reload"],
-            enable,
-        ],
+        "runcmd": commands,
     })
 }
 

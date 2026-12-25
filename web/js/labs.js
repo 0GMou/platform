@@ -5,7 +5,7 @@ import { bar, button, card, facts, h, icon, line, lines, tag, tool } from "./dom
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, toast } from "./ui.js";
 
-const POWERS = { on: "good", off: "", saved: "notice", moving: "", missing: "bad" };
+const POWERS = { on: "good", off: "", saved: "notice", moving: "", missing: "bad", silent: "bad" };
 
 const MIB = 1024 * 1024;
 

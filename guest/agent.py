@@ -1,9 +1,10 @@
 # Answers the application from inside the machine, without using its network. It gives facts and runs
 # what it is told to: the application is the one that decides whether a result is right.
-import errno, grp, json, os, platform, pwd, re, shutil, signal, socket, stat, struct, subprocess, sys
+import errno, grp, hmac, json, os, platform, pwd, re, shutil, signal, socket, stat, struct, subprocess, sys
 import tempfile, threading
 
 PORT = int(sys.argv[1])
+FOLDER = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_LIMIT = 1024 * 1024
 FILE_LIMIT = 8 * 1024 * 1024
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -168,7 +169,7 @@ class Record:
     What the system or the application starts is not there, because it belongs to no session. The list
     is in the disk of the machine, so it goes back with it and is deleted with it."""
 
-    PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procedure")
+    PATH = os.path.join(FOLDER, "procedure")
     LIMIT = 100_000
     # The audit of the kernel and its messages, from linux/audit.h.
     AUDIT = 9
@@ -317,9 +318,23 @@ RECORD = Record()
 ACTIONS = {name[3:]: action for name, action in list(globals().items()) if name.startswith("do_")}
 
 
+def secret():
+    """What only the application knows. In Linux, any user of the computer can use the internal channel."""
+    try:
+        with open(os.path.join(FOLDER, "secret")) as file:
+            return file.read()
+    except FileNotFoundError:
+        return ""
+
+
+SECRET = secret()
+
+
 def attend(connection):
     with connection, connection.makefile("rwb") as stream:
         request = json.loads(stream.readline())
+        if not hmac.compare_digest(SECRET, str(request.get("secret") or "") if SECRET else ""):
+            return
         try:
             answer = ACTIONS[request["do"]](request, stream.read(request.get("size", 0)))
         except Exception as error:

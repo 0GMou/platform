@@ -1,7 +1,7 @@
 //! The record of each lab. Everything a lab takes from the computer is written here before it is
 //! made, so whatever happens later there is a list of what to delete.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -17,10 +17,18 @@ use crate::paths::{Paths, folder_size, write_whole};
 
 const RECORD: &str = "lab.json";
 
+/// The only one that there was before the labs said which one was theirs.
+fn first_environment() -> String {
+    "hyper-v".into()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Lab {
     pub id: String,
+    /// Name of the environment in which it is.
+    #[serde(default = "first_environment")]
+    pub environment: String,
     /// Key, title and version of the certification from which it was made.
     pub certification: String,
     pub title: String,
@@ -80,6 +88,9 @@ pub struct Machine {
     pub name: String,
     /// Identifier in the environment, known when it exists.
     pub key: Option<String>,
+    /// What its program asks for before obeying. Those made before 0.7 have none.
+    #[serde(default)]
+    pub secret: Option<String>,
     pub learner: String,
     pub memory_mib: u64,
     pub processors: u64,
@@ -281,6 +292,11 @@ pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
     let mut labs: Vec<Lab> = labs.collect();
     labs.sort_by_key(|lab| lab.created);
     Ok(labs)
+}
+
+/// Names of the environments in which some labs are.
+pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
+    labs.iter().map(|lab| lab.environment.as_str()).collect()
 }
 
 /// Folders without a record. It is written first and deleted last, so they only have files.

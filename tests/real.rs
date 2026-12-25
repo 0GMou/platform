@@ -1,12 +1,14 @@
-//! The labs in this computer, with real machines. It needs Hyper-V, so it only runs when it
-//! is asked for: `cargo test --test hyperv -- --ignored --nocapture`.
-#![cfg(windows)]
+//! The labs in this computer, with real machines: in Hyper-V on Windows, and in KVM on Linux. They are
+//! the same tests, because an exercise has to give the same result in both. They only run when they
+//! are asked for: `cargo test --test real -- --ignored --nocapture`.
+#![cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 
 mod common;
+#[path = "common/computer.rs"]
+mod computer;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
@@ -41,7 +43,11 @@ struct Bench {
 
 /// Where the images stay from one run to the next. Each test works in a folder next to it.
 fn folder() -> PathBuf {
-    let own = || Path::new(env!("CARGO_MANIFEST_DIR")).join("target/hyperv");
+    let own = || {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(computer::ENVIRONMENT)
+    };
     env::var_os("TEST_FOLDER").map_or_else(own, PathBuf::from)
 }
 
@@ -148,7 +154,7 @@ impl Bench {
         let machine = &exercise["lab"]["machines"][machine];
         let access = machine["access"].as_str().unwrap();
         let settings = access.split('"').nth(1).unwrap();
-        let output = Command::new(r"C:\Windows\System32\OpenSSH\ssh.exe")
+        let output = Command::new(computer::SSH)
             .args(["-F", settings, machine["id"].as_str().unwrap(), command])
             .output()
             .unwrap();
@@ -162,19 +168,7 @@ impl Bench {
     fn enter_from_every_terminal(&self, exercise: &Value) {
         let access = exercise["lab"]["machines"][0]["access"].as_str().unwrap();
         let command = format!("{access} hostname");
-        let bash = r"C:\Program Files\Git\bin\bash.exe";
-        let terminals = [("powershell", "-Command"), ("cmd", "/c"), (bash, "-lc")];
-        for (terminal, option) in terminals {
-            if terminal == bash && !Path::new(bash).exists() {
-                self.say("Git is not installed");
-                continue;
-            }
-            let mut program = Command::new(terminal);
-            match terminal {
-                // It does not read its arguments as the others.
-                "cmd" => program.raw_arg(format!("{option} \"{command}\"")),
-                _ => program.args([option, &command]),
-            };
+        for (terminal, mut program) in computer::in_every_terminal(&command) {
             let output = program.output().unwrap();
             let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
             self.say(&format!("{terminal}: {text}"));
@@ -200,17 +194,9 @@ impl Bench {
     }
 }
 
-fn powershell(script: &str) -> String {
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-Command", script])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-/// What a folder has in Hyper-V, and its files. The other tests can be running.
+/// What a folder has in this computer, and its files. The other tests can be running.
 fn assert_nothing_left(folder: &Path) {
-    assert_eq!(in_hyperv(folder), "");
+    assert_eq!(computer::states(folder), "");
     assert_eq!(files_left(folder), 0);
     assert_eq!(without_record(), Vec::<String>::new());
 }
@@ -226,11 +212,11 @@ fn without_record() -> Vec<String> {
     };
     // Some can appear or go away meanwhile.
     let mut known = records();
-    let found = powershell("(Get-VM).Name; (Get-VMSwitch).Name");
+    let found = computer::names();
     known.extend(records());
-    let ours = found.lines().filter_map(|name| {
+    let ours = found.iter().filter_map(|name| {
         let id = name.strip_prefix("learning-platform-")?.split('-').next()?;
-        (!known.iter().any(|known| known == id)).then(|| name.to_string())
+        (!known.iter().any(|known| known == id)).then(|| name.clone())
     });
     ours.collect()
 }
@@ -241,7 +227,7 @@ fn files_left(folder: &Path) -> usize {
 }
 
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn an_exercise_from_beginning_to_end() {
     let _turn = with_others();
     let bench = Bench::open(&other_folder("exercise"));
@@ -285,7 +271,7 @@ fn lab_team(bench: &Bench, view: &Value) -> String {
 }
 
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn the_life_of_a_lab() {
     let _turn = with_others();
     let folder = other_folder("life");
@@ -393,9 +379,7 @@ fn the_life_of_a_lab() {
         "learning-platform-{}-server",
         view["lab"]["id"].as_str().unwrap()
     );
-    powershell(&format!(
-        "Stop-VM {name} -TurnOff -Force; Remove-VM {name} -Force"
-    ));
+    computer::remove_machine(&folder, &name);
     let view = bench.exercise("create-user");
     assert_eq!(view["lab"]["machines"][0]["power"], "missing");
     bench.delete_labs();
@@ -425,7 +409,10 @@ fn other_folder(name: &str) -> PathBuf {
         bench.open_exercise("create-user");
         bench.delete_labs();
     }
-    let other = folder().parent().unwrap().join(format!("hyperv-{name}"));
+    let other = folder()
+        .parent()
+        .unwrap()
+        .join(format!("{}-{name}", computer::ENVIRONMENT));
     fs::create_dir_all(other.join("images")).unwrap();
     for image in fs::read_dir(folder().join("images")).unwrap().flatten() {
         let target = other.join("images").join(image.file_name());
@@ -434,14 +421,6 @@ fn other_folder(name: &str) -> PathBuf {
         }
     }
     other
-}
-
-/// The machines of a folder and how they are.
-fn in_hyperv(folder: &Path) -> String {
-    powershell(&format!(
-        "Get-VM | Where-Object Path -like '{}\\*' | ForEach-Object {{ \"$($_.State)\" }}",
-        folder.display()
-    ))
 }
 
 /// The application as a program, to close it by force.
@@ -546,11 +525,7 @@ impl Program {
         if alone {
             self.process.kill().unwrap();
         } else {
-            let id = self.process.id().to_string();
-            let mut kill = Command::new("taskkill");
-            let kill = kill.args(["/F", "/T", "/PID", &id]);
-            // Some of them end by themselves meanwhile, and it says so.
-            kill.output().unwrap();
+            computer::kill_all(&self.process);
         }
         self.process.wait().unwrap();
     }
@@ -579,17 +554,22 @@ impl Drop for Program {
 /// Closed by force at any moment, nothing is left halfway: neither when its guard sees it, nor when
 /// the guard also dies and it is opened again.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn a_forced_close_leaves_nothing() {
     let _turn = with_others();
-    let lines = 8;
+    // Half of them have three machines.
+    let lines = if computer::free_memory_mib() > 16 * 1024 {
+        8
+    } else {
+        4
+    };
     thread::scope(|scope| {
         for line in 0..lines {
             scope.spawn(move || {
                 let folder = other_folder(&format!("close-{line}"));
                 let (bench, exercise) = target(&folder, line % 4 < 2);
                 drop(bench);
-                for round in 0..4 {
+                for round in 0..32 / lines {
                     let wait = 300 + 450 * (lines * round + line);
                     close_by_force(&folder, &exercise, wait, line % 2 == 0);
                 }
@@ -627,14 +607,17 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     }
     let by_guard = start.elapsed().as_secs_f64();
     if guarded {
-        let states = in_hyperv(folder);
-        assert!(states.lines().all(|state| state == "Saved"), "{states}");
+        let states = computer::states(folder);
+        assert!(
+            states.lines().all(|state| state == computer::SAVED),
+            "{states}"
+        );
     }
     let program = Program::start(folder, exercise);
     program.wait();
     let labs = program.ask("GET", "labs")["labs"].clone();
     let labs = labs.as_array().unwrap();
-    let states = in_hyperv(folder);
+    let states = computer::states(folder);
     println!(
         "{wait:6} ms, guard: {guarded:5}, during {stage}: {} labs [{states}] in {by_guard:.1} + {:.1} s",
         labs.len(),
@@ -652,7 +635,7 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
             assert_eq!(states.lines().count(), machines.len());
             program.ask("DELETE", &format!("labs/{}", lab["id"].as_str().unwrap()));
             program.wait();
-            assert_eq!(in_hyperv(folder), "");
+            assert_eq!(computer::states(folder), "");
             assert_eq!(files_left(folder), 0);
         }
     }
@@ -661,7 +644,7 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
 
 /// Closed by force while something happens to a lab that is complete, it can be used afterwards.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn a_complete_lab_survives_a_forced_close() {
     let _turn = with_others();
     let operations = ["again", "point", "stop", "delete", "restore"];
@@ -710,7 +693,7 @@ fn a_complete_lab_survives_a_forced_close() {
                     if name == "delete" {
                         assert_eq!(view["lab"], Value::Null);
                         assert_eq!(files_left(&folder), 0);
-                        assert_eq!(in_hyperv(&folder), "");
+                        assert_eq!(computer::states(&folder), "");
                     } else {
                         // It can be graded as it is, unless it was between two attempts.
                         let id = view["lab"]["id"].as_str().unwrap();
@@ -755,7 +738,7 @@ fn read_notice(lab: &Lab) -> String {
 
 /// The machines of a lab stay together when they are frozen, when they go back and when they are saved.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn several_machines_stay_together() {
     let _turn = with_others();
     let (bench, view) = several_machines("several");
@@ -824,7 +807,7 @@ fn several_machines_stay_together() {
 
 /// Each exercise goes on where the previous one ended, also after restarting all the machines.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn the_exercises_of_several_machines_are_linked() {
     let _turn = with_others();
     let (bench, view) = several_machines("linked");
@@ -872,7 +855,7 @@ fn the_exercises_of_several_machines_are_linked() {
 /// Two labs on at the same time: the memory is shared without passing any minimum, and with internet
 /// they do not see each other, nor this computer, nor its network.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn two_labs_live_together() {
     let _turn = alone();
     const LAB: &str = "single-server/labs/server.toml";
@@ -893,12 +876,10 @@ fn two_labs_live_together() {
     let catalog = changed_catalog(&folder, &changes);
     let bench = Bench::open_with(&folder, &catalog, "single-server");
     bench.delete_labs();
-    let others = "(Get-NetNat | Sort-Object Name | ForEach-Object { $_.Name + $_.InternalIPInterfaceAddressPrefix }) -join ','; (Get-VMSwitch).Count";
-    let (others, before) = (|| powershell(others), powershell(others));
+    let before = computer::networks();
     // As if the computer only had this much for the labs.
     let budget = 4096 + 200;
-    let free = "[long]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)";
-    let free: u64 = powershell(free).parse().unwrap();
+    let free = computer::free_memory_mib();
     assert!(free > budget + 2048, "this test needs more free memory");
     let reserve = json!({ "memory-reserve-mib": free - budget });
     bench.app.change_settings(&reserve).unwrap();
@@ -928,20 +909,24 @@ fn two_labs_live_together() {
     // Internet, and nothing else.
     let card = "ip -4 -o address show | awk '$4 !~ /^(127|10[.]30)[.]/ { print $4 }' | cut -d/ -f1";
     let addresses = [&first, &second].map(|view| bench.learner(view, card));
-    assert!(addresses.iter().all(|address| !address.is_empty()) && addresses[0] != addresses[1]);
+    assert!(addresses.iter().all(|address| !address.is_empty()));
+    assert_eq!(addresses[0] != addresses[1], computer::SHARES_INTERNET);
     let tries = |address: &str, port: u16| {
         format!("timeout 3 bash -c '</dev/tcp/{address}/{port}' 2>/dev/null && echo yes || echo no")
     };
-    let router = "Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty NextHop";
-    let router = powershell(router);
+    let hidden = computer::hidden();
     for (view, other) in [(&first, &addresses[1]), (&second, &addresses[0])] {
         assert_eq!(bench.learner(view, &tries("deb.debian.org", 443)), "yes");
-        assert_eq!(bench.learner(view, &tries(other, 22)), "no");
-        let ping = format!("ping -c 2 -W 2 {other} > /dev/null && echo yes || echo no");
-        assert_eq!(bench.learner(view, &ping), "no");
+        if computer::SHARES_INTERNET {
+            assert_eq!(bench.learner(view, &tries(other, 22)), "no");
+            let ping = format!("ping -c 2 -W 2 {other} > /dev/null && echo yes || echo no");
+            assert_eq!(bench.learner(view, &ping), "no");
+        }
         let gateway = bench.learner(view, "ip route show default | awk '{ print $3 }'");
         assert_eq!(bench.learner(view, &tries(&gateway, 445)), "no");
-        assert_eq!(bench.learner(view, &tries(&router, 80)), "no");
+        for (address, port) in &hidden {
+            assert_eq!(bench.learner(view, &tries(address, *port)), "no");
+        }
         // The own addresses are the same in both, and each one only finds itself.
         let host = bench.learner(view, "ip neigh show | grep -c '10[.]30' ");
         assert_eq!(host, "0");
@@ -960,7 +945,9 @@ fn two_labs_live_together() {
         tries("deb.debian.org", 443)
     );
     assert_eq!(bench.learner(&first, &wait), "yes");
-    assert_eq!(bench.learner(&first, &tries(&addresses[1], 22)), "no");
+    if computer::SHARES_INTERNET {
+        assert_eq!(bench.learner(&first, &tries(&addresses[1], 22)), "no");
+    }
     assert_eq!(bench.grade("create-user")["points"], 0.0);
     assert_eq!(bench.grade("mount-disk")["points"], 0.0);
 
@@ -990,7 +977,7 @@ fn two_labs_live_together() {
 
     bench.delete_labs();
     assert_nothing_left(&folder);
-    assert_eq!(others(), before);
+    assert_eq!(computer::networks(), before);
 }
 
 /// An exam that is being done, with real machines.
@@ -1066,7 +1053,7 @@ impl Exam {
 /// Each exercise has its own machine as it was left, without internet, and the programs that the
 /// learner used are known.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn an_exam_from_beginning_to_end() {
     let _turn = with_others();
     let internet = (
@@ -1105,7 +1092,7 @@ fn an_exam_from_beginning_to_end() {
 
 /// Several machines are kept together when handing it in, and restarted to grade them.
 #[test]
-#[ignore = "needs Hyper-V"]
+#[ignore = "needs real machines"]
 fn an_exam_of_several_machines_is_graded_after_a_restart() {
     let _turn = with_others();
     let tasks = (

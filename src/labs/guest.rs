@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use standard::text::Placeholder;
 
 use super::lab::{Lab, Machine};
-use super::provider::{Found, Power, Provider};
-use super::{AGENT_PORT, Work};
+use super::provider::{Found, Kind, Power, Provider};
+use super::{AGENT_PORT, Work, container};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
@@ -50,6 +50,7 @@ impl<'a> Guest<'a> {
         };
         let mut request = request.clone();
         request["size"] = json!(content.len());
+        request["secret"] = json!(self.machine.secret);
         let limit = Duration::from_secs(request["timeout"].as_u64().unwrap_or(0));
         let key = self.machine.key.as_deref().unwrap_or_default();
         let mut stream = self.provider.connect(key, AGENT_PORT, limit + PATIENCE)?;
@@ -116,12 +117,33 @@ impl<'a> Guest<'a> {
     /// Asks it to start again, and returns the identifier of the start that ends.
     pub fn launch_restart(&self) -> Result<String> {
         let boot = self.boot()?;
-        self.launch("systemctl reboot")?;
+        // The wait turns on again the one that the environment stops.
+        if !self.provider.stop(&self.machine.name)? {
+            self.launch("systemctl reboot")?;
+        }
         Ok(boot)
+    }
+
+    pub fn launch_stop(&self) -> Result<()> {
+        match self.provider.stop(&self.machine.name)? {
+            true => Ok(()),
+            false => self.launch("systemctl poweroff"),
+        }
+    }
+
+    fn is_container(&self) -> bool {
+        self.provider.kind() == Kind::Container
     }
 
     /// Waits until the first configuration has ended, and prevents it from happening again.
     pub fn settle(&self) -> Result<()> {
+        if self.is_container() {
+            let declared = super::seed::declared(self.lab, self.machine);
+            let is_admin = declared["learner-admin"] != false;
+            let command = container::welcome(&self.machine.learner, is_admin);
+            let request = json!({ "do": "run", "command": command, "timeout": 60 });
+            return self.expect_success("learner", &self.ask(&request, &[])?);
+        }
         let command = "cloud-init status --wait --long; code=$?; \
                        touch /etc/cloud/cloud-init.disabled; sync; [ $code -ne 1 ]";
         let facts = self.ask(
@@ -164,6 +186,10 @@ impl<'a> Guest<'a> {
 
     /// Waits until it has a way to the internet, whether or not this computer has it now.
     pub fn wait_internet(&self) -> Result<()> {
+        if self.is_container() {
+            // It has it from the beginning.
+            return Ok(());
+        }
         let command = "until ip route show default | grep -q .; do sleep 0.5; done";
         let facts = self.ask(
             &json!({ "do": "run", "command": command, "timeout": 60 }),
@@ -172,9 +198,19 @@ impl<'a> Guest<'a> {
         self.expect_success("internet", &facts)
     }
 
+    /// Puts its clock right, which stopped while the machine was saved.
+    pub fn set_clock(&self) -> Result<()> {
+        let command = format!("date -u -s @{}", crate::paths::now());
+        let request = json!({ "do": "run", "command": command, "timeout": 10 });
+        self.expect_success("date", &self.ask(&request, &[])?)
+    }
+
     /// Memory in MiB that it could do without now.
     pub fn unused_memory(&self) -> Result<u64> {
-        let command = "awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo";
+        let command = match self.is_container() {
+            true => container::UNUSED_MEMORY,
+            false => "awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo",
+        };
         let facts = self.ask(
             &json!({ "do": "run", "command": command, "timeout": 5 }),
             &[],

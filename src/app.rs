@@ -15,8 +15,8 @@ use crate::catalog::index::{Compatibility, card_texts, compatibility, is_newer};
 use crate::catalog::{self, index::Entry, source};
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
-use crate::labs::provider::Provider;
-use crate::labs::{self, lab};
+use crate::labs::environments::Environments;
+use crate::labs::lab;
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{Paths, now};
 use crate::store::Store;
@@ -46,7 +46,7 @@ pub struct App {
     library: Library,
     /// What is being changed now: a certification, a lab, or everything.
     busy: Mutex<BTreeMap<String, Operation>>,
-    pub(crate) provider: Option<Arc<dyn Provider>>,
+    pub(crate) environments: Environments,
     /// Only one lab at a time decides how much memory it takes.
     pub(crate) room: Mutex<()>,
     /// Only one image is prepared at a time.
@@ -88,13 +88,14 @@ impl Drop for Reservation {
 impl App {
     /// Opens the data and repairs what a previous run could have left halfway.
     pub fn open(root: &Path) -> Result<Arc<Self>> {
-        App::open_with(root, labs::default_provider(), Box::new(system::Own))
+        let environments = Environments::of_this_computer(&Paths::create(root)?);
+        App::open_with(root, environments, Box::new(system::Own))
     }
 
-    /// The same with the machines in another environment, and another way to use the computer.
+    /// The same with the machines in other environments, and another way to use the computer.
     pub fn open_with(
         root: &Path,
-        provider: Option<Arc<dyn Provider>>,
+        environments: Environments,
         desktop: Box<dyn Desktop>,
     ) -> Result<Arc<Self>> {
         let paths = Paths::create(root)?;
@@ -105,7 +106,7 @@ impl App {
             events: Arc::default(),
             library: Library::default(),
             busy: Mutex::default(),
-            provider,
+            environments,
             room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),
@@ -132,16 +133,6 @@ impl App {
 
     pub fn is_busy(&self) -> bool {
         !self.busy.lock().unwrap().is_empty()
-    }
-
-    pub(crate) fn provider(&self) -> Result<&dyn Provider> {
-        let provider = self.provider.as_deref();
-        provider.ok_or_else(|| Code::NoHypervisor.into())
-    }
-
-    /// Name of the environment of the labs in the standard.
-    fn environment(&self) -> Option<&'static str> {
-        self.provider.as_ref().map(|provider| provider.name())
     }
 
     pub(crate) fn is_reserved(&self, what: &str) -> bool {
@@ -427,7 +418,7 @@ impl App {
                 }));
             }
         };
-        let overview = progress::overview(&self.store, &content, self.environment())?;
+        let overview = progress::overview(&self.store, &content, &self.environments)?;
         let mut summary = json!({});
         for name in [
             "key",
@@ -456,7 +447,7 @@ impl App {
 
     pub fn certification(&self, key: &str, language: &str) -> Result<Value> {
         let content = self.content(key, language)?;
-        let mut overview = progress::overview(&self.store, &content, self.environment())?;
+        let mut overview = progress::overview(&self.store, &content, &self.environments)?;
         let available = catalog::find(&self.store, &self.paths, key).ok();
         let newer = available
             .filter(|(_, entry)| is_newer(&entry.version, &content.installed.current.version));

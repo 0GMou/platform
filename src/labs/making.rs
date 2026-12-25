@@ -11,15 +11,15 @@ use standard::network;
 
 use super::guest::Guest;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum};
-use super::provider::{NewMachine, Provider};
-use super::{Work, images, keys, room, seed, support};
+use super::provider::{Kind, NewCard, NewMachine, Provider};
+use super::{Work, images, keys, room, seed};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::install;
 use crate::library::Content;
-use crate::paths::{hexadecimal, now, random_bytes};
+use crate::paths::{hexadecimal, now, random_bytes, write_private};
 
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;
@@ -38,8 +38,15 @@ impl App {
         exam: Option<Sitting>,
         work: &Work,
     ) -> Result<Lab> {
-        let provider = self.provider()?;
-        provider.check()?;
+        let declared = &content.resolved["exercises"][exercise];
+        // An exam leaves its exercises and comes back to them, and a container would forget what was
+        // running in it.
+        let computers = self.environments.computers();
+        let environments = match exam {
+            Some(_) => &computers,
+            None => &self.environments,
+        };
+        let provider = environments.choose(&content.resolved, declared)?;
         let mut lab = self.describe_lab(content, exercise, values, provider)?;
         lab.exam = exam;
         lab.save(&self.paths)?;
@@ -65,10 +72,6 @@ impl App {
     ) -> Result<Lab> {
         let resolved = &content.resolved;
         let exercise = &resolved["exercises"][exercise];
-        let problems = support::problems(resolved, exercise, Some(provider.name()));
-        if !problems.is_empty() {
-            return Err(Error::new(Code::NotSupported, problems.join(", ")));
-        }
         let scenario_id = exercise["scenario"].as_str().unwrap_or_default();
         let scenario = &resolved["scenarios"][scenario_id];
         let declared = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
@@ -93,7 +96,7 @@ impl App {
             .map(|source| images::needed_disk(&self.paths, source))
             .sum();
         let free = provider.capacity(&self.paths.labs)?;
-        self.check_memory(least.memory_mib)?;
+        self.check_memory(provider, least.memory_mib)?;
         room::check(Code::NotEnoughProcessors, least.processors, free.processors)?;
         room::check(
             Code::NotEnoughDisk,
@@ -113,6 +116,7 @@ impl App {
             .collect();
         let id = hexadecimal(&random_bytes::<4>());
         let mut lab = Lab {
+            environment: provider.name().to_string(),
             certification: content.key.clone(),
             title: resolved["certification"]["title"]
                 .as_str()
@@ -192,23 +196,31 @@ impl App {
 
         work.check()?;
         work.stage("create");
-        for network in &lab.networks {
+        let mut declared = lab.content["lab"]["networks"].clone();
+        fill_with(&mut declared, &lab.lookup(&lab.values_for(None)));
+        for (network, declared) in lab.networks.iter().zip(list(&declared)) {
             work.log(&network.name);
-            provider.create_network(&network.name)?;
+            let range = declared["cidr"].as_str().unwrap_or_default();
+            provider.create_network(&network.name, range)?;
         }
-        let keys = keys::create(&folder)?;
+        let is_computer = provider.kind() == Kind::Computer;
+        let keys = is_computer.then(|| keys::create(&folder)).transpose()?;
         for index in 0..lab.machines.len() {
             work.check()?;
             let machine = &lab.machines[index];
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
-            fs::write(&disc, seed::disc(lab, machine, &keys))?;
+            if let Some(keys) = &keys {
+                let content = seed::disc(lab, machine, keys, provider.channel_module());
+                write_private(&disc, &content)?;
+            }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
             let cards = machine.cards.iter().filter_map(|card| {
-                Some((
-                    networks(&card.network)?.name.as_str(),
-                    card.hardware.as_str(),
-                ))
+                Some(NewCard {
+                    network: &networks(&card.network)?.name,
+                    hardware: &card.hardware,
+                    address: card.host(),
+                })
             });
             let extra = list(&declared["extra-disks"]).iter();
             work.log(&format!(
@@ -217,10 +229,12 @@ impl App {
             ));
             let key = provider.create_machine(&NewMachine {
                 name: &machine.name,
+                host: &machine.id,
                 folder: &folder,
                 base: &bases[declared["image"].as_str().unwrap_or_default()],
                 seed: &disc,
                 memory_mib: machine.memory_mib,
+                memory_limit_mib: room::limits(declared).1,
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
@@ -243,8 +257,10 @@ impl App {
             if machine.internet.is_some() {
                 guest.wait_internet()?;
             }
-            provider.eject(&machine.name)?;
-            fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
+            if is_computer {
+                provider.eject(&machine.name)?;
+                fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
+            }
         }
         work.stage("prepare");
         for part in ["lab", "scenario"] {
@@ -256,7 +272,10 @@ impl App {
 
     /// Writes the settings with which the learner enters.
     pub(super) fn write_access(&self, lab: &Lab) -> Result<()> {
-        let provider = self.provider()?;
+        let provider = self.provider_of(lab)?;
+        if provider.kind() == Kind::Container {
+            return Ok(());
+        }
         let folder = lab.folder(&self.paths);
         let access = seed::access(lab, &folder, |machine| {
             let key = machine.key.as_deref().unwrap_or_default();
@@ -278,14 +297,14 @@ impl App {
         for step in list(steps) {
             work.check()?;
             let machine = lab.machine(&step["machine"])?;
-            Guest::new(self.provider()?, lab, machine, &folder).step(step, &values)?;
+            Guest::new(self.provider_of(lab)?, lab, machine, &folder).step(step, &values)?;
         }
         Ok(())
     }
 
     /// Deletes everything that the record of a lab says, and at the end the record.
     pub(super) fn destroy_lab(&self, lab: &Lab) -> Result<()> {
-        let provider = self.provider()?;
+        let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let start = Instant::now();
         let prefix = lab.prefix();
@@ -404,6 +423,7 @@ fn describe_machines(
             id: id.to_string(),
             name: name(id),
             key: None,
+            secret: Some(hexadecimal(&random_bytes::<16>())),
             learner: machine["learner-user"]
                 .as_str()
                 .unwrap_or("student")

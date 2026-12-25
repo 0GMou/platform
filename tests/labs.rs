@@ -1,17 +1,19 @@
 //! The labs with machines that only exist in memory, so that they can be tested on any computer.
-//! `hyperv.rs` does it with real ones.
+//! `real.rs` does it with real ones.
 
 mod common;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, thread};
 
-use common::machines::{Bench, Fake, Inside, SERVER, bench, bench_with, reopen};
+use common::machines::{Bench, Fake, Inside, SERVER, bench, bench_with, reopen, reopen_with};
 use common::wait;
 use platform::activity;
 use platform::error::Code;
-use platform::labs::provider::Power;
+use platform::labs::environments::Environments;
+use platform::labs::provider::{Power, Provider};
 use serde_json::{Value, json};
 
 #[test]
@@ -230,7 +232,7 @@ fn what_this_version_cannot_do_is_known_before() {
     let exercises = blocks.flat_map(|block| block["exercises"].as_array().unwrap());
     let mut problems = exercises.flat_map(|exercise| exercise["problems"].as_array().unwrap());
     assert!(problems.any(|problem| problem == "image"));
-    let alone = common::open_with(&bench.folder.join("app"), None);
+    let alone = common::open_with(&bench.folder.join("app"), Default::default());
     let view = alone.exercise(&bench.key, "create-user", "es").unwrap();
     assert_eq!(view["problems"], json!(["environment"]));
     let refused = alone.open_exercise(&bench.key, "create-user", "es", None);
@@ -242,7 +244,78 @@ fn what_this_version_cannot_do_is_known_before() {
             view["problem"]["error"].as_str().unwrap().to_string()
         },
     );
-    assert_eq!(code, "no-hypervisor");
+    assert_eq!(code, "not-supported");
+}
+
+/// Each lab goes to the first environment that can have it, and stays there.
+#[test]
+fn several_environments_share_the_work() {
+    let mut bench = bench("environments");
+    let key = bench.catalog.key("other-environments");
+    bench.app.install(&key).unwrap();
+    bench.place_image_of(&key, "debian-container");
+    let containers = Fake::default();
+    containers.state().is_container = true;
+    let open = |bench: &mut Bench| {
+        let environments: Vec<Arc<dyn Provider>> =
+            vec![Arc::new(bench.fake.clone()), Arc::new(containers.clone())];
+        bench.app = reopen_with(&bench.folder, Environments::new(environments), &bench.desk);
+    };
+    open(&mut bench);
+    let problems = |bench: &Bench, key: &str, exercise: &str| {
+        bench.app.exercise(key, exercise, "es").unwrap()["problems"].clone()
+    };
+    assert_eq!(problems(&bench, &bench.key, "create-user"), json!([]));
+    assert_eq!(problems(&bench, &key, "write-note"), json!([]));
+
+    // A computer of its own is preferred, and what only exists as a container goes to the other one.
+    let view = bench.open("create-user");
+    let first = view["lab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(bench.fake.names().len(), 2);
+    assert_eq!(containers.names(), Vec::<String>::new());
+    bench
+        .app
+        .open_exercise(&key, "write-note", "es", None)
+        .unwrap();
+    wait(&bench.app);
+    let view = bench.app.exercise(&key, "write-note", "es").unwrap();
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    assert_eq!(containers.names().len(), 1);
+    let machine = &view["lab"]["machines"][0];
+    assert_eq!(machine["access"], "enter it");
+    let second = view["lab"]["id"].as_str().unwrap().to_string();
+    containers.learner("echo 'Lumen' > /srv/note");
+    bench.app.grade(&second).unwrap();
+    wait(&bench.app);
+    let view = bench.app.exercise(&key, "write-note", "es").unwrap();
+    assert_eq!(view["attempt"]["points"], view["attempt"]["maximum"]);
+
+    // One that is not ready does not disturb the others.
+    open(&mut bench);
+    containers.state().is_missing = true;
+    let lab = bench.app.lab(&first).unwrap();
+    assert_eq!(lab.environment, "hyper-v");
+    assert_eq!(bench.app.lab(&second).unwrap().environment, "container");
+    bench.app.change_power(&first, "off").unwrap();
+    wait(&bench.app);
+    let view = bench.exercise("create-user");
+    assert_eq!(view["lab"]["machines"][0]["power"], "off");
+    let labs = bench.labs();
+    let silent = labs.iter().find(|lab| lab["id"] == *second).unwrap();
+    assert_eq!(silent["machines"][0]["power"], "silent");
+    containers.state().is_missing = false;
+    for lab in [&first, &second] {
+        bench.app.delete_lab(lab).unwrap();
+        wait(&bench.app);
+    }
+    assert_eq!(containers.names(), Vec::<String>::new());
+    bench.assert_nothing_left();
+
+    // A container has no services nor record, and an exam needs that everything stays as it was.
+    let only = Environments::new(vec![Arc::new(containers.clone())]);
+    bench.app = reopen_with(&bench.folder, only, &bench.desk);
+    assert_eq!(problems(&bench, &key, "write-note"), json!([]));
+    assert_ne!(problems(&bench, &bench.key, "create-user"), json!([]));
 }
 
 #[test]

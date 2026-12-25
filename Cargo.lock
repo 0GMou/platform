@@ -716,6 +716,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "httparse",
+ "libc",
  "lzma-rust2",
  "pulldown-cmark",
  "regex",

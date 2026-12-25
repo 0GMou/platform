@@ -28,15 +28,19 @@ const DETAILS: &str = "json";
 /// Where an image can be got for an environment.
 pub fn source_for<'a>(image: &'a Value, provider: &str) -> Option<&'a Value> {
     let mut sources = list(&image["sources"]).iter();
-    sources.find(|source| {
-        source["kind"] == "disk"
-            && source["format"] != "iso"
-            && strings(&source["providers"]).any(|name| name == provider)
+    sources.find(|source| match source["kind"].as_str() {
+        Some("disk") => {
+            source["format"] != "iso" && strings(&source["providers"]).any(|name| name == provider)
+        }
+        Some("container") => provider == "container",
+        _ => false,
     })
 }
 
+/// What tells an image from the others: its checksum, or the reference that has it.
 fn name(source: &Value) -> String {
-    key(&[source["checksum"].as_str().unwrap_or_default()])
+    let own = source["checksum"].as_str().or(source["reference"].as_str());
+    key(&[own.unwrap_or_default()])
 }
 
 /// The base of an image, when it is ready.
@@ -77,7 +81,13 @@ pub fn ensure(
     let _ = remove_folder(&staging);
     let path = result?;
     let title = image["title"].as_str().unwrap_or_default();
-    let details = json!({ "title": title, "url": source["url"], "checksum": source["checksum"] });
+    let mut details = json!({ "title": title, "environment": provider.name() });
+    // The file of a container only says which one it is.
+    let size = (source["kind"] == "container").then(|| &source["size-mib"]);
+    details["size-mib"] = json!(size);
+    for name in ["url", "checksum", "reference"] {
+        details[name] = source[name].clone();
+    }
     // It is only for showing the list. Without it, the image still works.
     let _ = fs::write(path.with_extension(DETAILS), details.to_string());
     Ok(path)
@@ -93,6 +103,23 @@ fn bring(
     let text = |name: &str| source[name].as_str().unwrap_or_default();
     let packed = staging.join("download");
     work.stage("download");
+    let keep = |imported: PathBuf| {
+        let ready = paths.images.join(imported.file_name().unwrap_or_default());
+        patiently(|| fs::rename(&imported, &ready))?;
+        Ok(ready)
+    };
+    if source["kind"] == "container" {
+        let reference = text("reference");
+        work.log(reference);
+        return keep(
+            provider.pull(reference, &staging.join(name(source)), &mut |line| {
+                if !line.is_empty() {
+                    work.log(line);
+                }
+                work.check()
+            })?,
+        );
+    }
     work.log(text("url"));
     download(source, &packed, work)?;
     work.log(text("checksum"));
@@ -120,10 +147,7 @@ fn bring(
     fs::remove_file(packed)?;
 
     work.stage("import");
-    let imported = provider.import(&disk, &staging.join(name(source)))?;
-    let ready = paths.images.join(imported.file_name().unwrap_or_default());
-    patiently(|| fs::rename(&imported, &ready))?;
-    Ok(ready)
+    keep(provider.import(&disk, &staging.join(name(source)))?)
 }
 
 fn copy_unpacked(packed: &Path, packaging: &str, target: &Path, work: &Work) -> Result<()> {
@@ -221,11 +245,25 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
         images.push(json!({
             "id": path.file_stem().map(|name| name.to_string_lossy()),
             "title": details["title"],
-            "size": fs::metadata(&path)?.len(),
+            "size": match details["size-mib"].as_u64() {
+                Some(size) => size * 1024 * 1024,
+                None => fs::metadata(&path)?.len(),
+            },
         }));
     }
     images.sort_by_key(|image| image["title"].to_string());
     Ok(images)
+}
+
+/// The base of an image and the environment that prepared it.
+pub fn origin(paths: &Paths, id: &str) -> Result<(PathBuf, String)> {
+    let mut disks = disks(paths)?;
+    let base = disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *id));
+    let base = base.ok_or_else(|| Error::new(Code::NotFound, id))?;
+    let details = fs::read(base.with_extension(DETAILS)).unwrap_or_default();
+    let details: Value = serde_json::from_slice(&details).unwrap_or_default();
+    let environment = details["environment"].as_str().unwrap_or_default();
+    Ok((base, environment.to_string()))
 }
 
 /// Deletes an image. The disks of the labs depend on it, so whoever calls has checked that none does.
@@ -270,7 +308,8 @@ mod tests {
             })
         });
         let folder = std::env::temp_dir().join(unique());
-        let app = App::open_with(&folder, None, Box::new(crate::system::Own)).unwrap();
+        let app =
+            App::open_with(&folder, Default::default(), Box::new(crate::system::Own)).unwrap();
         let bring = |checksum: String, size: u64| {
             let source = json!({ "url": url, "checksum": checksum, "size-mib": size });
             let place = "test";

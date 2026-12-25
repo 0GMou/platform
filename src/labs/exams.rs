@@ -81,16 +81,22 @@ impl App {
     fn all_machines(&self) -> Result<Inventory> {
         match self.lab_problems.lock().unwrap().is_empty() {
             true => Ok(Inventory::default()),
-            false => self.provider()?.list(&lab::mark()),
+            false => self.inventory(&lab::all(&self.paths)?),
         }
     }
 
     fn exam_problems(&self, content: &Content, declared: &Value) -> Vec<&'static str> {
         let resolved = &content.resolved;
-        let provider = self.provider.as_deref().map(|provider| provider.name());
+        let computers = self.environments.computers();
         let mut problems = Vec::new();
         for (_, exercise) in choice::possible_exercises(resolved, declared) {
-            for problem in support::problems(resolved, exercise, provider) {
+            let mut found = support::problems(resolved, exercise, &computers);
+            if !found.is_empty()
+                && support::problems(resolved, exercise, &self.environments).is_empty()
+            {
+                found = vec!["exam"];
+            }
+            for problem in found {
                 if !problems.contains(&problem) {
                     problems.push(problem);
                 }
@@ -283,7 +289,7 @@ impl App {
                 .filter(|machine| machine.internet.is_some());
             let connected: Vec<_> = connected.map(|machine| machine.name.as_str()).collect();
             if !connected.is_empty() {
-                self.provider()?.cut_internet(&connected)?;
+                self.provider_of(lab)?.cut_internet(&connected)?;
             }
         }
         lab.current = Some(Current {
@@ -746,7 +752,7 @@ impl App {
         let folder = lab.folder(&self.paths);
         let mut silent = BTreeMap::new();
         for machine in &lab.machines {
-            match Guest::new(self.provider()?, lab, machine, &folder).wait(work, None) {
+            match Guest::new(self.provider_of(lab)?, lab, machine, &folder).wait(work, None) {
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error.detail);
                 }
@@ -759,7 +765,7 @@ impl App {
     /// The learner has nothing more to do in the machines.
     fn close_access(&self, lab: &Lab, work: &Work) {
         let folder = lab.folder(&self.paths);
-        let Ok(provider) = self.provider() else {
+        let Ok(provider) = self.provider_of(lab) else {
             return;
         };
         for machine in &lab.machines {
@@ -846,7 +852,7 @@ impl App {
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let is_shown = view["phase"] == json!(Phase::Running) && current.is_some();
         let found = match is_shown || has_problem {
-            true => self.provider()?.list(&lab::mark())?,
+            true => self.inventory(&labs)?,
             false => Inventory::default(),
         };
         let operation = self.operation(&place, &found);

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::guest::Guest;
 use super::lab::{self, Lab, mark, minimum};
-use super::provider::{Found, Power};
+use super::provider::{Found, Power, Provider};
 use super::{Work, seed};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -57,14 +57,15 @@ pub fn even(memory_mib: u64) -> u64 {
 }
 
 /// A machine that is on and has more than it needs.
-struct Holder {
+struct Holder<'a> {
+    provider: &'a dyn Provider,
     name: String,
     memory_mib: u64,
     spare: u64,
 }
 
 /// Least and most memory that a machine of a lab can have.
-fn limits(declared: &Value) -> (u64, u64) {
+pub(super) fn limits(declared: &Value) -> (u64, u64) {
     let number = |name: &str| declared["memory-mib"][name].as_u64().unwrap_or(0);
     let least = even(number("minimum"));
     (least, even(number("ideal")).max(least))
@@ -73,10 +74,17 @@ fn limits(declared: &Value) -> (u64, u64) {
 impl App {
     /// Memory for the labs. It is negative when the computer already has less than what has to be
     /// left for it. What a machine gives up covers that first.
-    fn free_memory(&self) -> Result<i64> {
-        let free = self.provider()?.capacity(&self.paths.labs)?.memory_mib;
+    fn free_memory(&self, provider: &dyn Provider) -> Result<i64> {
+        let free = provider.capacity(&self.paths.labs)?.memory_mib;
+        let mut promised = 0;
+        for name in lab::environments(&lab::all(&self.paths)?) {
+            // One that does not answer has nothing on that is known.
+            let provider = self.environments.get(name);
+            let own = provider.and_then(|provider| provider.promised_memory());
+            promised += own.unwrap_or(0);
+        }
         let reserve = self.settings()?["memory-reserve-mib"].as_i64();
-        Ok(free as i64 - reserve.unwrap_or(0))
+        Ok(free as i64 - promised as i64 - reserve.unwrap_or(0))
     }
 
     /// Space that the labs that exist can still take, because it was promised to them.
@@ -90,8 +98,8 @@ impl App {
     }
 
     /// What is free, and who can give up the rest. It fails if both together are not enough.
-    fn find_memory(&self, needed: u64) -> Result<(i64, Vec<Holder>)> {
-        let free = self.free_memory()?;
+    fn find_memory(&self, provider: &dyn Provider, needed: u64) -> Result<(i64, Vec<Holder<'_>>)> {
+        let free = self.free_memory(provider)?;
         let holders = match needed as i64 > free {
             true => self.holders(&lab::all(&self.paths)?)?,
             false => Vec::new(),
@@ -102,16 +110,19 @@ impl App {
     }
 
     /// Fails if some memory could not be got, without taking it from anyone yet.
-    pub(super) fn check_memory(&self, needed: u64) -> Result<()> {
-        self.find_memory(needed).map(drop)
+    pub(super) fn check_memory(&self, provider: &dyn Provider, needed: u64) -> Result<()> {
+        self.find_memory(provider, needed).map(drop)
     }
 
     /// The machines of some labs that could give up memory now.
-    fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder>> {
-        let provider = self.provider()?;
-        let found = provider.list(&mark())?.machines;
+    fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder<'_>>> {
+        let found = self
+            .environments
+            .list(&lab::environments(labs), &mark())?
+            .machines;
         let mut holders = Vec::new();
         for lab in labs {
+            let provider = self.provider_of(lab)?;
             let folder = lab.folder(&self.paths);
             for machine in &lab.machines {
                 let declared = seed::declared(lab, machine);
@@ -129,6 +140,7 @@ impl App {
                 let unused = Guest::new(provider, lab, machine, &folder).unused_memory();
                 let unused = unused.unwrap_or(0).saturating_sub(MARGIN_MIB);
                 holders.push(Holder {
+                    provider,
                     name: machine.name.clone(),
                     memory_mib: found.memory_mib,
                     spare: above.min(unused) & !1,
@@ -139,8 +151,8 @@ impl App {
     }
 
     /// Gets some memory, from the machines that have too much if needed. Returns what is left.
-    fn make_room(&self, needed: u64, work: &Work) -> Result<u64> {
-        let (free, holders) = self.find_memory(needed)?;
+    fn make_room(&self, provider: &dyn Provider, needed: u64, work: &Work) -> Result<u64> {
+        let (free, holders) = self.find_memory(provider, needed)?;
         let left = free - needed as i64;
         if left >= 0 {
             return Ok(left as u64);
@@ -154,13 +166,13 @@ impl App {
                 "{}: {} → {memory} MiB",
                 holder.name, holder.memory_mib
             ));
-            if let Err(error) = self.provider()?.resize(&holder.name, memory) {
+            if let Err(error) = holder.provider.resize(&holder.name, memory) {
                 work.log(&error.to_string());
             }
         }
         let start = Instant::now();
         loop {
-            let free = sum(self.free_memory()?, 0);
+            let free = sum(self.free_memory(provider)?, 0);
             if needed <= free || start.elapsed() > RELEASE_LIMIT {
                 return check(Code::NotEnoughMemory, needed, free).map(|()| free - needed);
             }
@@ -177,7 +189,7 @@ impl App {
             .unwrap_or_else(|broken| broken.into_inner());
         for holder in self.holders(slice::from_ref(lab))? {
             let memory = holder.memory_mib - holder.spare;
-            self.provider()?.resize(&holder.name, memory)?;
+            holder.provider.resize(&holder.name, memory)?;
         }
         Ok(())
     }
@@ -185,7 +197,7 @@ impl App {
     /// Turns on the machines of a lab that are not, each one with the memory that it can have now.
     /// Returns their names.
     pub(super) fn start_machines(&self, lab: &Lab, work: &Work) -> Result<Vec<String>> {
-        let provider = self.provider()?;
+        let provider = self.provider_of(lab)?;
         // Two labs that start at the same time do not count on the same memory.
         let _turn = self
             .room
@@ -211,7 +223,7 @@ impl App {
             return Ok(Vec::new());
         }
         let needed = starting.iter().map(|(_, _, needed, _)| needed).sum();
-        let spare = self.make_room(needed, work)?;
+        let spare = self.make_room(provider, needed, work)?;
         let wanted = starting
             .iter()
             .map(|(found, _, needed, most)| match found.power {

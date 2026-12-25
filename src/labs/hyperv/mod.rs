@@ -165,11 +165,13 @@ impl Provider for HyperV {
         found.map_err(|error| Error::new(Code::NoInternet, error.detail))
     }
 
-    fn create_network(&self, name: &str) -> Result<()> {
+    fn create_network(&self, name: &str, _: &str) -> Result<()> {
         self.tell("create-network", json!({ "name": name }))
     }
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
+        let cards = machine.cards.iter();
+        let cards: Vec<_> = cards.map(|card| (card.network, card.hardware)).collect();
         self.read(
             "create-machine",
             json!({
@@ -181,7 +183,7 @@ impl Provider for HyperV {
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
                 "extra_disks_gib": machine.extra_disks_gib,
-                "cards": machine.cards,
+                "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
             }),
@@ -268,6 +270,10 @@ impl Provider for HyperV {
             })
             .map_err(|error| Error::new(Code::NoAnswer, error))?;
         Ok(Box::new(stream))
+    }
+
+    fn channel_module(&self) -> Option<&'static str> {
+        Some("hv_sock")
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {

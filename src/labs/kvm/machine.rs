@@ -1,0 +1,381 @@
+//! The record of each machine, next to its disks, and the order that turns it on. QEMU has no list of
+//! machines: one exists while its record does, and is on while its process lives.
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::firmware::File;
+use crate::error::Result;
+use crate::paths::write_whole;
+
+const RECORD: &str = "machine";
+
+/// Name of the memory that is kept when a machine is saved, among its points.
+pub const SAVED: &str = "saved";
+
+/// Addresses of the network with which a machine goes to the internet, which is only its own.
+pub const OUTSIDE: Outside = Outside {
+    network: "172.29.0.0/24",
+    router: [172, 29, 0, 2],
+    names: [172, 29, 0, 3],
+};
+
+pub struct Outside {
+    pub network: &'static str,
+    pub router: [u8; 4],
+    pub names: [u8; 4],
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Machine {
+    pub name: String,
+    /// Number of the machine in the internal channel.
+    pub number: u32,
+    /// Exact model of the computer, so that a new version of QEMU does not change it.
+    pub model: String,
+    pub firmware: File,
+    pub memory_mib: u64,
+    /// The memory that its system believes it has. The balloon keeps what it should not use.
+    pub memory_limit_mib: u64,
+    pub processors: u64,
+    pub nested: bool,
+    pub extra_disks: usize,
+    pub cards: Vec<Card>,
+    /// Address of the card that goes to the internet.
+    pub internet: Option<String>,
+    /// Disc with which it configures itself.
+    pub disc: Option<PathBuf>,
+    pub points: Vec<Point>,
+    /// Moment in which it has to go on. Without it, a machine without a process is off.
+    pub resume: Option<String>,
+    /// Moments that nothing needs, and are still in the disks.
+    pub stale: Vec<String>,
+    /// It is stopped for a moment while something is kept.
+    pub frozen: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Card {
+    pub network: String,
+    pub hardware: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Point {
+    pub name: String,
+    /// Without it, the machine was off.
+    pub has_memory: bool,
+}
+
+/// Every record of a folder.
+pub fn all(folder: &Path) -> Vec<Machine> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    let records = files.map(|file| file.path());
+    let records = records.filter(|path| path.extension().is_some_and(|kind| kind == RECORD));
+    let read = |path: PathBuf| serde_json::from_slice(&fs::read(path).ok()?).ok();
+    let mut machines: Vec<Machine> = records.filter_map(read).collect();
+    machines.sort_by(|one, other| one.name.cmp(&other.name));
+    machines
+}
+
+/// Name of the socket of a network, in the folder of the lab.
+pub fn network_socket(network: &str) -> String {
+    format!("net-{network}")
+}
+
+/// Colons between each two digits.
+fn hardware(address: &str) -> String {
+    let pairs = address.as_bytes().chunks(2).map(String::from_utf8_lossy);
+    pairs.collect::<Vec<_>>().join(":").to_lowercase()
+}
+
+impl Machine {
+    pub fn read(folder: &Path, name: &str) -> io::Result<Self> {
+        let content = fs::read(folder.join(format!("{name}.{RECORD}")))?;
+        Ok(serde_json::from_slice(&content)?)
+    }
+
+    pub fn save(&self, folder: &Path) -> Result<()> {
+        let path = folder.join(self.file(RECORD));
+        Ok(write_whole(&path, &serde_json::to_vec_pretty(self)?)?)
+    }
+
+    /// Its files start with its name and a dot, which no name has.
+    pub fn file(&self, kind: &str) -> String {
+        format!("{}.{kind}", self.name)
+    }
+
+    /// The disks that it writes, with the name that each one has inside QEMU.
+    pub fn disks(&self) -> Vec<(String, String)> {
+        let extra = (1..=self.extra_disks).map(|number| format!("extra{number}"));
+        let names = ["disk".to_string()].into_iter().chain(extra);
+        let names = names.chain(["settings".to_string()]);
+        names
+            .map(|name| {
+                let file = self.file(&format!("{name}.qcow2"));
+                (name, file)
+            })
+            .collect()
+    }
+
+    /// The arguments of QEMU. It starts stopped, and the sockets are relative to the folder, because
+    /// their paths cannot be long.
+    pub fn arguments(&self, folder: &Path) -> Vec<String> {
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let mut arguments: Vec<String> = Vec::new();
+        let mut add = |option: &str, value: String| {
+            arguments.extend([format!("-{option}"), value]);
+        };
+        let block = |name: &str, format: &str, path: String, is_read: bool| {
+            let discard = if is_read { "ignore" } else { "unmap" };
+            json!({
+                "driver": format,
+                "node-name": name,
+                "read-only": is_read,
+                "discard": discard,
+                "file": { "driver": "file", "filename": path, "discard": discard },
+            })
+            .to_string()
+        };
+        add("name", self.name.clone());
+        add(
+            "machine",
+            format!("{},accel=kvm,pflash0=firmware,pflash1=settings", self.model),
+        );
+        let nested = if self.nested { "" } else { ",vmx=off,svm=off" };
+        add("cpu", format!("host{nested}"));
+        add("smp", self.processors.to_string());
+        add("m", self.memory_limit_mib.to_string());
+        add("rtc", "base=utc".into());
+        add("display", "none".into());
+        add("pidfile", text(&folder.join(self.file("pid"))));
+        let firmware = &self.firmware;
+        add(
+            "blockdev",
+            block("firmware", &firmware.format, text(&firmware.path), true),
+        );
+        add("device", "virtio-scsi-pci,id=scsi".into());
+        for (index, (name, file)) in self.disks().into_iter().enumerate() {
+            add(
+                "blockdev",
+                block(&name, "qcow2", text(&folder.join(file)), false),
+            );
+            if name != "settings" {
+                let first = if index == 0 { ",bootindex=1" } else { "" };
+                let device = format!("scsi-hd,drive={name},bus=scsi.0,scsi-id={index}{first}");
+                add("device", device);
+            }
+        }
+        // The drive is always there, so that the machine does not change when the disc is taken out.
+        let mut drive = "scsi-cd,id=drive,bus=scsi.0,scsi-id=100".to_string();
+        if let Some(disc) = &self.disc {
+            add("blockdev", block("disc", "raw", text(disc), true));
+            drive.push_str(",drive=disc");
+        }
+        add("device", drive);
+        let wire = |name: &str, socket: String| {
+            json!({
+                "type": "stream",
+                "id": name,
+                "server": false,
+                "addr": { "type": "unix", "path": socket },
+            })
+            .to_string()
+        };
+        for (index, card) in self.cards.iter().enumerate() {
+            let name = format!("card{index}");
+            add("netdev", wire(&name, network_socket(&card.network)));
+            let hardware = hardware(&card.hardware);
+            let device =
+                format!("virtio-net-pci,id=nic{index},netdev={name},mac={hardware},romfile=");
+            add("device", device);
+        }
+        if let Some(address) = &self.internet {
+            // What goes out passes first through the process that carries the networks, which decides
+            // whether it can.
+            add("netdev", wire("internet", self.file("in")));
+            let hardware = hardware(address);
+            let device =
+                format!("virtio-net-pci,id=outside,netdev=internet,mac={hardware},romfile=");
+            add("device", device);
+            let written = |address: [u8; 4]| std::net::Ipv4Addr::from(address).to_string();
+            add("netdev", wire("allowed", self.file("out")));
+            add(
+                "netdev",
+                format!(
+                    "user,id=nat,ipv6=off,net={},host={},dns={}",
+                    OUTSIDE.network,
+                    written(OUTSIDE.router),
+                    written(OUTSIDE.names)
+                ),
+            );
+            for (index, end) in ["allowed", "nat"].iter().enumerate() {
+                add(
+                    "netdev",
+                    format!("hubport,id=end{index},hubid=0,netdev={end}"),
+                );
+            }
+        }
+        add(
+            "device",
+            format!("vhost-vsock-pci,guest-cid={}", self.number),
+        );
+        add(
+            "device",
+            "virtio-balloon-pci,id=balloon,free-page-reporting=on".into(),
+        );
+        add("device", "virtio-rng-pci".into());
+        add(
+            "chardev",
+            format!(
+                "socket,id=control,path={},server=on,wait=off",
+                self.file("qmp")
+            ),
+        );
+        add("mon", "chardev=control,mode=control".into());
+        add(
+            "sandbox",
+            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny".into(),
+        );
+        for option in ["-nodefaults", "-no-user-config", "-daemonize", "-S"] {
+            arguments.push(option.into());
+        }
+        arguments
+    }
+
+    /// What an order about the points of a machine that is on needs to know.
+    pub fn moment(&self, tag: &str) -> Value {
+        let disks: Vec<_> = self.disks().into_iter().map(|(name, _)| name).collect();
+        json!({ "tag": tag, "vmstate": "disk", "devices": disks })
+    }
+
+    /// Number of its process, if it lives.
+    pub fn process(&self, folder: &Path) -> Option<i32> {
+        let written = fs::read_to_string(folder.join(self.file("pid"))).ok()?;
+        let process: i32 = written.trim().parse().ok()?;
+        let order = fs::read(format!("/proc/{process}/cmdline")).ok()?;
+        // The number could now belong to any other program.
+        let mut words = order.split(|byte| *byte == 0);
+        words
+            .any(|word| word == self.name.as_bytes())
+            .then_some(process)
+    }
+
+    /// MiB that its process has of the memory of this computer.
+    pub fn resident_mib(process: i32) -> u64 {
+        let facts = fs::read_to_string(format!("/proc/{process}/status")).unwrap_or_default();
+        let mut lines = facts.lines();
+        let own = lines.find_map(|line| line.strip_prefix("VmRSS:"));
+        let own = own.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok());
+        own.unwrap_or(0) / 1024
+    }
+
+    pub fn remove_files(&self, folder: &Path) -> io::Result<()> {
+        let start = self.file("");
+        let record = self.file(RECORD);
+        for entry in fs::read_dir(folder)?.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(&start) && *name != *record {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        // The last one, so that what is left can still be deleted.
+        fs::remove_file(folder.join(record))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine() -> Machine {
+        Machine {
+            name: "lab-web".into(),
+            number: 7,
+            model: "pc-q35-8.2".into(),
+            firmware: File {
+                path: "/firmware.fd".into(),
+                format: "raw".into(),
+            },
+            memory_mib: 512,
+            memory_limit_mib: 1024,
+            processors: 1,
+            nested: false,
+            extra_disks: 1,
+            cards: vec![Card {
+                network: "lab-office".into(),
+                hardware: "02AABBCCDDEE".into(),
+            }],
+            internet: None,
+            disc: Some("/a, strange \"folder\"/web.iso".into()),
+            points: Vec::new(),
+            resume: None,
+            stale: Vec::new(),
+            frozen: false,
+        }
+    }
+
+    #[test]
+    fn the_machine_is_the_same_without_its_disc() {
+        let mut machine = machine();
+        let devices = |machine: &Machine| {
+            let arguments = machine.arguments(Path::new("/labs/a"));
+            let pairs = arguments.windows(2).filter(|pair| pair[0] == "-device");
+            let devices = pairs.map(|pair| pair[1].replace(",drive=disc", ""));
+            devices.collect::<Vec<_>>()
+        };
+        let with = devices(&machine);
+        machine.disc = None;
+        assert_eq!(devices(&machine), with);
+        assert!(
+            with.iter()
+                .any(|device| device.contains("mac=02:aa:bb:cc:dd:ee"))
+        );
+    }
+
+    #[test]
+    fn a_path_cannot_add_options() {
+        let arguments = machine().arguments(Path::new("/labs/one,two"));
+        let blocks = arguments.windows(2).filter(|pair| pair[0] == "-blockdev");
+        let blocks: Vec<Value> = blocks
+            .map(|pair| serde_json::from_str(&pair[1]).unwrap())
+            .collect();
+        let of = |name: &str| {
+            let found = blocks.iter().find(|block| block["node-name"] == name);
+            found.unwrap()["file"]["filename"].clone()
+        };
+        assert_eq!(of("disc"), "/a, strange \"folder\"/web.iso");
+        assert_eq!(of("disk"), "/labs/one,two/lab-web.disk.qcow2");
+        assert_eq!(of("extra1"), "/labs/one,two/lab-web.extra1.qcow2");
+    }
+
+    #[test]
+    fn deleting_a_machine_leaves_the_others() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        fs::create_dir(&folder).unwrap();
+        let machine = machine();
+        machine.save(&folder).unwrap();
+        for name in [
+            "lab-web.disk.qcow2",
+            "lab-web-two.disk.qcow2",
+            "net-lab-web",
+        ] {
+            fs::write(folder.join(name), "").unwrap();
+        }
+        assert_eq!(all(&folder).len(), 1);
+        machine.remove_files(&folder).unwrap();
+        let mut left: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["lab-web-two.disk.qcow2", "net-lab-web"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
