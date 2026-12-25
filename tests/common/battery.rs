@@ -1310,7 +1310,7 @@ impl Exam {
 
     fn begin(&self) -> Value {
         self.bench.say("begin");
-        self.bench.app.begin_exam(self.id, false).unwrap();
+        self.bench.app.begin_exam(self.id, false, 0).unwrap();
         self.look()
     }
 

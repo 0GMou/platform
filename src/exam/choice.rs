@@ -14,7 +14,8 @@ use crate::error::Result;
 pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<Value>> {
     let mut chosen = Vec::new();
     for (position, section) in list(&exam["sections"]).iter().enumerate() {
-        let mut items = Vec::new();
+        // Those of a case go together, and count as one.
+        let mut units = Vec::new();
         for id in strings(&section["questions"]) {
             let set = &resolved["questions"][id];
             let groups: Vec<&Value> = strings(&set["variables"])
@@ -22,35 +23,33 @@ pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<
                 .collect();
             let values = variables::generate(&groups, random)?;
             let set = questions::prepare(set, &values, random);
-            items.extend(list(&set["questions"]).iter().map(|question| {
+            let questions = list(&set["questions"]).iter().map(|question| {
                 json!({
                     "kind": "question",
                     "block": set["block"],
                     "introduction": set["introduction"],
                     "question": question,
                 })
-            }));
+            });
+            if set["together"] == true {
+                units.push(questions.collect());
+                continue;
+            }
+            let questions: Vec<_> = questions.map(|question| vec![question]).collect();
+            units.extend(pick(questions, &section["quotas"][id], false, random));
         }
         for id in strings(&section["exercises"]) {
             let exercise = &resolved["exercises"][id];
-            items.push(json!({
+            units.push(vec![json!({
                 "kind": "exercise",
                 "block": exercise["block"],
                 "id": id,
                 "exercise": exercise,
-            }));
+            })]);
         }
-        let count = section["count"].as_u64().map(|count| count as usize);
-        let mut picked: Vec<usize> = (0..items.len()).collect();
-        random.shuffle(&mut picked);
-        picked.truncate(count.unwrap_or(items.len()));
-        if section["shuffle"] == false {
-            picked.sort();
-        }
-        let mut items: Vec<Value> = picked
-            .into_iter()
-            .map(|index| items[index].take())
-            .collect();
+        let is_mixed = section["shuffle"] != false;
+        let picked = pick(units, &section["count"], is_mixed, random);
+        let mut items: Vec<Value> = picked.into_iter().flatten().collect();
         sort_exercises(&resolved["exercises"], &mut items)?;
         for item in &mut items {
             item["section"] = json!(position);
@@ -58,6 +57,19 @@ pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<
         chosen.append(&mut items);
     }
     Ok(chosen)
+}
+
+/// As many as `count` says, at random, or all of them without it. Only the mixed ones change their order.
+fn pick<T>(all: Vec<T>, count: &Value, is_mixed: bool, random: &mut Random) -> Vec<T> {
+    let mut picked: Vec<usize> = (0..all.len()).collect();
+    random.shuffle(&mut picked);
+    picked.truncate(count.as_u64().map_or(all.len(), |count| count as usize));
+    if !is_mixed {
+        picked.sort();
+    }
+    let mut all: Vec<Option<T>> = all.into_iter().map(Some).collect();
+    let picked = picked.into_iter();
+    picked.filter_map(|index| all[index].take()).collect()
 }
 
 /// Leaves the exercises in an order in which they could happen, without moving the questions.
@@ -101,6 +113,7 @@ mod tests {
             "questions": {
                 "one": { "block": "a", "questions": set(&["q1", "q2", "q3"]) },
                 "two": { "block": "b", "questions": set(&["q4"]) },
+                "case": { "block": "b", "together": true, "questions": set(&["c1", "c2", "c3"]) },
             },
             "exercises": {
                 "first": { "block": "a", "requires": [], "undoes": [] },
@@ -135,6 +148,29 @@ mod tests {
             seen.extend(names);
         }
         assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
+    fn each_set_gives_its_quota_and_a_case_is_never_divided() {
+        let exam = json!({ "sections": [{
+            "questions": ["one", "two", "case"], "quotas": { "one": 2 }, "count": 2, "shuffle": true,
+        }]});
+        let mut sizes = BTreeSet::new();
+        for seed in 0..100 {
+            let names = names(exam.clone(), seed);
+            let of = |start: char| names.iter().filter(|name| name.starts_with(start)).count();
+            assert!(
+                of('c') == 0 || names.join(" ").contains("c1 c2 c3"),
+                "{names:?}"
+            );
+            assert!(
+                !["q1", "q2", "q3"]
+                    .iter()
+                    .all(|id| names.contains(&id.to_string()))
+            );
+            sizes.insert((of('q'), of('c')));
+        }
+        assert_eq!(sizes, [(1, 3), (2, 0)].into());
     }
 
     #[test]

@@ -513,6 +513,8 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .dots .good { background: var(--ink); border-color: var(--ink); color: var(--plate); }
 .dots .bad { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .dots .notice { border: 1px dashed var(--ink); }
+.dots .marked { position: relative; }
+.dots .marked::after { content: ""; position: absolute; inset: 3px 3px auto auto; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--plate); }
 .dots [aria-current] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dots .bad[aria-current] { outline-color: var(--ink); }
 

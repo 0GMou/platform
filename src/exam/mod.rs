@@ -35,6 +35,8 @@ pub enum Phase {
     Ready,
     Running,
     Paused,
+    /// Between two sections. The learner goes on when they want, or when it ends.
+    Resting,
     /// Handed in, and waiting for its result.
     Grading,
     Done,
@@ -45,8 +47,15 @@ pub enum Phase {
 #[serde(rename_all = "kebab-case", default)]
 pub struct State {
     pub phase: Phase,
-    /// Moment in which the time ends. With the clock stopped there is none.
+    /// Moment in which the time ends: that of the section if it has its own, or that of the exam. With
+    /// the clock stopped there is none.
     pub deadline: Option<i64>,
+    /// Seconds of the exam that are left after that moment, for the next sections.
+    pub beyond: i64,
+    /// Moment in which the rest ends.
+    pub rested: Option<i64>,
+    /// How much longer than for the others all the times are, as a percentage.
+    pub extra: i64,
     /// Seconds that were left when the clock stopped.
     pub left: Option<i64>,
     /// The clock is stopped because the application is getting the machines ready. This is the last
@@ -57,6 +66,8 @@ pub struct State {
     /// Item being shown.
     pub place: usize,
     pub visited: BTreeSet<usize>,
+    /// Those that the learner wants to look at again.
+    pub marked: BTreeSet<usize>,
     pub answers: BTreeMap<usize, Value>,
     /// Times that the learner has taken a lab back to its start.
     pub restores: u64,
@@ -85,6 +96,7 @@ pub struct Clock {
     pub deadline: Option<i64>,
     pub left: Option<i64>,
     pub held: Option<i64>,
+    pub rested: Option<i64>,
 }
 
 impl Clock {
@@ -94,7 +106,8 @@ impl Clock {
 
     /// Seconds that are left.
     pub fn seconds(&self) -> i64 {
-        let left = self.deadline.map(|deadline| deadline - now());
+        let end = self.rested.or(self.deadline);
+        let left = end.map(|end| end - now());
         left.or(self.left).unwrap_or(0).max(0)
     }
 }
@@ -167,6 +180,7 @@ pub fn clock(store: &Store, id: i64) -> Result<Option<Clock>> {
         deadline: state.deadline,
         left: state.left,
         held: state.held,
+        rested: state.rested,
     }))
 }
 
@@ -296,6 +310,101 @@ impl Attempt {
         self.content["navigation"] == "forward-only"
     }
 
+    fn section_of(&self, position: usize) -> &Value {
+        &self.items()[position]["section"]
+    }
+
+    /// Whether going to an item leaves behind a section to which there is no way back.
+    pub fn crosses(&self, position: usize) -> bool {
+        self.content["navigation"] != "free"
+            && self.section_of(position) != self.section_of(self.state.place)
+    }
+
+    /// The first item of the next section.
+    pub fn next_section(&self) -> Option<usize> {
+        let place = self.state.place;
+        (place..self.items().len()).find(|position| self.crosses(*position))
+    }
+
+    fn can_visit(&self, position: usize) -> bool {
+        let place = self.state.place;
+        match self.content["navigation"].as_str() {
+            _ if position >= self.items().len() => false,
+            Some("forward-only") => [place, place + 1].contains(&position),
+            Some("by-section") => !self.crosses(position) || self.next_section() == Some(position),
+            _ => true,
+        }
+    }
+
+    /// Seconds of a time that the certification gives in minutes.
+    fn seconds(&self, minutes: &Value) -> Option<i64> {
+        let minutes = minutes.as_i64()?;
+        Some(minutes * 60 * (100 + self.state.extra) / 100)
+    }
+
+    /// Begins the section of an item in a moment, with what is left of the exam.
+    fn enter(&mut self, position: usize, at: i64, total: i64) {
+        let section = self.section_of(position).as_u64().unwrap_or(0) as usize;
+        let own = self.seconds(&self.sections()[section]["duration-minutes"]);
+        let time = own.map_or(total, |own| own.min(total));
+        self.state.deadline = Some(at + time);
+        self.state.beyond = total - time;
+        self.state.rested = None;
+        self.state.phase = Phase::Running;
+        self.state.place = position;
+        self.state.visited.insert(position);
+    }
+
+    /// Leaves a section for the next one, which begins now or after its rest. It can be because its
+    /// time ended, maybe with the application closed.
+    pub fn cross(&mut self) -> Result<()> {
+        let invalid = || Error::new(Code::InvalidRequest, "section");
+        let next = self.next_section().ok_or_else(invalid)?;
+        let deadline = self
+            .state
+            .deadline
+            .filter(|_| self.state.phase == Phase::Running);
+        let deadline = deadline.ok_or_else(invalid)?;
+        let at = now().min(deadline);
+        let total = deadline - at + self.state.beyond;
+        let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
+        match self.seconds(&self.sections()[section]["break-minutes"]) {
+            Some(rest) => {
+                self.state.phase = Phase::Resting;
+                self.state.place = next;
+                self.state.deadline = None;
+                self.state.left = Some(total);
+                self.state.rested = Some(at + rest);
+            }
+            None => self.enter(next, at, total),
+        }
+        Ok(())
+    }
+
+    /// Ends the rest, before its time or because of it.
+    pub fn go_on(&mut self) -> Result<()> {
+        let rested = self
+            .state
+            .rested
+            .ok_or_else(|| Error::new(Code::InvalidRequest, "rest"))?;
+        let total = self.state.left.take().unwrap_or(0);
+        self.enter(self.state.place, now().min(rested), total);
+        Ok(())
+    }
+
+    /// Keeps whether the learner wants to look at an item again.
+    pub fn mark(&mut self, position: usize, is_marked: bool) -> Result<()> {
+        self.check_running()?;
+        if position >= self.items().len() {
+            return Err(Error::new(Code::NotFound, position));
+        }
+        match is_marked {
+            true => self.state.marked.insert(position),
+            false => self.state.marked.remove(&position),
+        };
+        Ok(())
+    }
+
     /// Fails if there is no time to do anything.
     pub fn check_running(&self) -> Result<()> {
         let is_late = self.state.deadline.is_none_or(|deadline| deadline <= now());
@@ -309,11 +418,9 @@ impl Attempt {
         if self.state.phase != Phase::Ready {
             return Err(Error::new(Code::InvalidRequest, "ready"));
         }
-        let minutes = self.content["duration-minutes"].as_i64().unwrap_or(0);
+        let total = self.seconds(&self.content["duration-minutes"]).unwrap_or(0);
         self.started = now();
-        self.state.phase = Phase::Running;
-        self.state.deadline = Some(self.started + minutes * 60);
-        self.state.visited.insert(self.state.place);
+        self.enter(self.state.place, self.started, total);
         Ok(())
     }
 
@@ -360,13 +467,14 @@ impl Attempt {
         Ok(())
     }
 
-    /// Goes to an item. Without a way back, only to the next one or to the same.
+    /// Goes to an item, if the exam lets go there. In another section, its time begins.
     pub fn visit(&mut self, position: usize) -> Result<()> {
         self.check_running()?;
-        let place = self.state.place;
-        let allowed = !self.is_forward_only() || [place, place + 1].contains(&position);
-        if position >= self.items().len() || !allowed {
+        if !self.can_visit(position) {
             return Err(Error::new(Code::InvalidRequest, position));
+        }
+        if self.crosses(position) {
+            return self.cross();
         }
         self.state.place = position;
         self.state.visited.insert(position);
@@ -379,7 +487,8 @@ impl Attempt {
         let question = self.items().get(position).map(|item| &item["question"]);
         let question = question.filter(|question| !question.is_null());
         let question = question.ok_or_else(|| Error::new(Code::NotFound, position))?;
-        if self.is_forward_only() && position != self.state.place {
+        let is_closed = self.is_forward_only() && position != self.state.place;
+        if is_closed || self.crosses(position) {
             return Err(Error::new(Code::InvalidRequest, position));
         }
         if questions::is_blank(answer) {
@@ -394,7 +503,8 @@ impl Attempt {
 
     /// Ends the time of the learner. Returns whether it had not ended before.
     pub fn hand_in(&mut self) -> bool {
-        if !matches!(self.state.phase, Phase::Running | Phase::Paused) {
+        let phases = [Phase::Running, Phase::Paused, Phase::Resting];
+        if !phases.contains(&self.state.phase) {
             return false;
         }
         // The application could have been closed when the time ended.
@@ -402,6 +512,7 @@ impl Attempt {
         self.state.handed = Some(now().min(end));
         self.state.left = None;
         self.state.held = None;
+        self.state.rested = None;
         self.state.phase = Phase::Grading;
         true
     }
@@ -479,6 +590,7 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
     }
     let material = list(&exam["allowed-material"]).iter().map(|material| {
         json!({
+            "id": material["id"],
             "kind": material["kind"],
             "title": material["title"],
             "url": material["url"],
@@ -510,11 +622,14 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "left": state.left,
         "handed": state.handed,
         "restores": state.restores,
+        "extra": state.extra,
         "exercises": exercises(&attempt.content).count(),
     });
     match state.phase {
         Phase::Running => {
             view["position"] = json!(state.place);
+            view["section"] = attempt.section();
+            attempt.close_material(&mut view["rules"]);
             view["items"] = attempt.overview();
             view["held"] = json!(state.held.is_some());
             view["item"] = attempt.item(state.place);
@@ -523,6 +638,12 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
                 let item = view["item"].as_object_mut().into_iter();
                 item.for_each(|item| item.retain(|name, _| HEADING.contains(&name.as_str())));
             }
+        }
+        Phase::Resting => {
+            view["rested"] = json!(state.rested);
+            view["next"] = attempt.section()["title"].clone();
+            // Nothing can be consulted meanwhile.
+            view["rules"]["allowed-material"] = json!([]);
         }
         Phase::Done => view["result"] = attempt.result(),
         _ => {}
@@ -535,15 +656,43 @@ impl Attempt {
         &self.content["sections"]
     }
 
+    /// The section of the current item, if the learner has to know when it ends.
+    fn section(&self) -> Value {
+        let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
+        let declared = &self.sections()[section];
+        let next = self.next_section();
+        json!({
+            "title": declared["title"],
+            "timed": declared["duration-minutes"].is_number() && self.state.beyond > 0,
+            "next": next,
+            "break-minutes": next.and(declared["break-minutes"].as_i64()),
+        })
+    }
+
+    /// Leaves out what cannot be consulted in the current section.
+    fn close_material(&self, rules: &mut Value) {
+        let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
+        let Some(open) = self.sections()[section]["allowed-material"].as_array() else {
+            return;
+        };
+        if let Some(material) = rules["allowed-material"].as_array_mut() {
+            material.retain(|material| open.contains(&material["id"]));
+        }
+    }
+
     fn overview(&self) -> Value {
         let items = self.items().iter().enumerate().map(|(position, item)| {
             // Without a way back or forward, what comes next is a surprise, as in the real one.
-            let is_known = !self.is_forward_only() || self.state.visited.contains(&position);
+            let is_known = self.state.visited.contains(&position)
+                || !(self.is_forward_only() || self.crosses(position));
             json!({
                 "kind": is_known.then_some(&item["kind"]),
                 "title": is_known.then_some(&item["exercise"]["title"]),
                 "visited": self.state.visited.contains(&position),
                 "answered": self.state.answers.contains_key(&position),
+                "marked": self.state.marked.contains(&position),
+                "open": self.can_visit(position),
+                "apart": self.crosses(position),
             })
         });
         items.collect()
@@ -600,6 +749,12 @@ impl Attempt {
                 json!({ "title": block.map(|block| &block["title"]), "share": own["share"] })
             });
             view["blocks"] = named.collect();
+            let sections = list(&score["sections"]).iter().map(|own| {
+                let position = own["section"].as_u64().unwrap_or(0) as usize;
+                let title = &self.sections()[position]["title"];
+                json!({ "title": title, "share": own["share"], "minimum": own["minimum"] })
+            });
+            view["sections"] = sections.collect();
         }
         if feedback == "full" {
             let items = (0..self.items().len()).map(|position| self.corrected(position));

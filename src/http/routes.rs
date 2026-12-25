@@ -294,13 +294,22 @@ impl Server {
                 app.discard_exam(id)?;
                 return Ok(done(()));
             }
-            ("POST", ["start"]) => app.begin_exam(id, body()?["whole-computer"] == true)?,
+            ("POST", ["start"]) => {
+                let body = body()?;
+                let extra = body["extra"].as_i64().unwrap_or(0);
+                app.begin_exam(id, body["whole-computer"] == true, extra)?;
+            }
             ("POST", ["cut"]) => app.cut_again(id)?,
             ("POST", ["visit"]) => app.visit_exam(id, position(&body()?)?)?,
             ("POST", ["answers"]) => {
                 let body = body()?;
                 app.answer_exam(id, position(&body)?, &body["answer"])?;
             }
+            ("POST", ["marks"]) => {
+                let body = body()?;
+                app.mark_exam(id, position(&body)?, body["marked"] == true)?;
+            }
+            ("POST", ["go-on"]) => app.end_rest(id)?,
             ("POST", ["restore"]) => app.restart_task(id)?,
             ("POST", ["pause"]) => app.pause_exam(id)?,
             ("POST", ["resume"]) => app.resume_exam(id)?,

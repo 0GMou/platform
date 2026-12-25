@@ -10,6 +10,8 @@ pub struct Score {
     /// In the scale of the exam.
     pub score: f64,
     pub passed: bool,
+    /// The same in each section that asks for a minimum, with that minimum, by its position.
+    pub sections: Vec<(usize, f64, f64)>,
     /// Share of the points in each block of the certification, from 0 to 1, by its id.
     pub blocks: Vec<(String, f64)>,
 }
@@ -44,6 +46,15 @@ pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
     let pass = |name: &str| content["pass"][name].as_f64().unwrap_or(0.0);
     let (minimum, maximum) = (pass("minimum"), pass("maximum"));
     let score = minimum + result * (maximum - minimum);
+    let sections = list(&content["sections"]).iter().enumerate();
+    let sections: Vec<_> = sections
+        .filter_map(|(position, section)| {
+            let minimum = section["minimum"].as_f64()? / 100.0;
+            let share = share(&|item| item["section"] == position)?;
+            Some((position, share, minimum))
+        })
+        .collect();
+    let reaches = |(_, share, minimum): &(usize, f64, f64)| *share >= minimum - 1e-9;
     let blocks = list(&content["blocks"]).iter().filter_map(|block| {
         let share = share(&|item| item["block"] == block["id"])?;
         Some((block["id"].as_str()?.to_string(), share))
@@ -51,7 +62,8 @@ pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
     Score {
         score,
         // The sums of fractions are not exact.
-        passed: score >= pass("score") - (maximum - minimum) * 1e-9,
+        passed: score >= pass("score") - (maximum - minimum) * 1e-9 && sections.iter().all(reaches),
+        sections,
         blocks: blocks.collect(),
     }
 }
@@ -59,9 +71,13 @@ pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
 impl Score {
     pub fn view(&self) -> Value {
         let blocks = self.blocks.iter();
+        let sections = self.sections.iter().map(|(position, share, minimum)| {
+            json!({ "section": position, "share": share, "minimum": minimum })
+        });
         json!({
             "score": self.score,
             "passed": self.passed,
+            "sections": sections.collect::<Vec<_>>(),
             "blocks": blocks.map(|(id, share)| json!({ "id": id, "share": share })).collect::<Vec<_>>(),
         })
     }
@@ -105,6 +121,17 @@ mod tests {
         assert_eq!(of(&[(-1.0, 1.0), (0.0, 1.0), (0.0, 2.0)]), 100.0);
         let failed = score(&content, &[(1.0, 1.0); 3], true);
         assert!(failed.score == 100.0 && !failed.passed);
+    }
+
+    #[test]
+    fn a_section_below_its_minimum_does_not_let_pass() {
+        let mut content = content([Some(40.0), Some(60.0)]);
+        content["sections"][0]["minimum"] = json!(50);
+        let of = |first: f64| score(&content, &[(first, 1.0), (0.0, 1.0), (5.0, 5.0)], false);
+        assert!(of(1.0).passed);
+        let failed = of(0.8);
+        assert!(!failed.passed && failed.score > 700.0);
+        assert_eq!(failed.sections, [(0, 0.4, 0.5)]);
     }
 
     #[test]
