@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
+use super::roles::{self, Roles};
 use super::{Amazon, KINDS, NAME, NETWORK};
 use crate::aws::{Aws, IDENTITIES, Key, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
 use crate::client::{self, Trust, encode};
@@ -91,23 +92,17 @@ fn made_here(cloud: &Aws) -> Result<BTreeSet<String>> {
 struct Needs {
     /// What has to be done to manage them.
     permissions: BTreeSet<String>,
-    /// The properties of each kind in which there can be a role.
-    roles: BTreeMap<String, Vec<String>>,
-}
-
-/// Those in which something has the role that it works with.
-fn roles(schema: &Value) -> Vec<String> {
-    let names = schema["properties"].as_object().into_iter().flatten();
-    names
-        .map(|(name, _)| name.clone())
-        .filter(|name| name.contains("Role") || name.contains("InstanceProfile"))
-        .collect()
+    /// How each kind can have a role.
+    roles: BTreeMap<String, Roles>,
 }
 
 fn needs(cloud: &Aws, kinds: &[String]) -> Result<Needs> {
-    let mut all = BTreeSet::new();
-    let mut with_role = BTreeMap::new();
-    if let Some(kind) = kinds.iter().find(|kind| manages_keys(kind)) {
+    let mut needs = Needs {
+        permissions: BTreeSet::new(),
+        roles: BTreeMap::new(),
+    };
+    let is_refused = |kind: &&String| manages_keys(kind) || roles::runs_in_others(kind);
+    if let Some(kind) = kinds.iter().find(is_refused) {
         return Err(Error::new(Code::NotSupported, kind));
     }
     for kind in kinds {
@@ -116,33 +111,27 @@ fn needs(cloud: &Aws, kinds: &[String]) -> Result<Needs> {
         let schema = inside(&found["DescribeTypeResult"]["Schema"]);
         let handlers = &schema["handlers"];
         let needs_parent = !handlers["list"]["handlerSchema"]["required"].is_null();
-        // Nobody could delete it.
-        if handlers["list"].is_null() || handlers["delete"].is_null() || needs_parent {
+        // Nobody could delete it, or make it.
+        if handlers["list"].is_null()
+            || handlers["delete"].is_null()
+            || needs_parent
+            || roles::is_required(&schema)
+        {
             return Err(Error::new(Code::NotSupported, kind));
         }
-        let handlers = handlers.as_object().into_iter().flatten();
-        let asked = handlers.flat_map(|(_, handler)| strings(&handler["permissions"]));
-        let asked: Vec<_> = asked.map(str::to_string).collect();
-        if asked.iter().any(|permission| permission == "iam:PassRole") {
-            let roles = roles(&schema);
-            // The key of a lab cannot give a role to anything, so nobody could make it.
-            if strings(&schema["required"]).any(|name| roles.iter().any(|role| role == name)) {
-                return Err(Error::new(Code::NotSupported, kind));
-            }
-            with_role.insert(kind.clone(), roles);
+        for (_, handler) in handlers.as_object().into_iter().flatten() {
+            let permissions = strings(&handler["permissions"]).map(str::to_string);
+            needs.permissions.extend(permissions);
         }
-        all.extend(asked);
+        needs.roles.insert(kind.clone(), roles::of(&schema));
     }
     // With these, the key of the lab could give itself all the others.
     let is_own = |permission: &String| {
         let service = permission.split(':').next().unwrap_or_default();
-        service != "*" && !gives_keys(service)
+        service != "*" && !gives_keys(service) && !roles::is_order(permission)
     };
-    all.retain(is_own);
-    Ok(Needs {
-        permissions: all,
-        roles: with_role,
-    })
+    needs.permissions.retain(is_own);
+    Ok(needs)
 }
 
 /// All the properties of something, if it still exists. The list does not say everything about each one.
@@ -264,15 +253,15 @@ impl Account for Amazon {
     fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()> {
         let cloud = self.cloud()?;
         let needs = needs(&cloud, kinds)?;
-        // Changing what one of these runs is acting with the permissions of its role.
+        // Changing what one of these does is acting with the permissions of its role.
         let mut lend = Vec::new();
         for (kind, id) in others {
-            let Some(roles) = needs.roles.get(kind).filter(|roles| !roles.is_empty()) else {
-                continue;
+            let lends = match needs.roles.get(kind) {
+                None | Some(Roles::Never) => false,
+                Some(Roles::Seen) => whole(&cloud, kind, id)?.is_some_and(|own| roles::is_in(&own)),
+                Some(Roles::Hidden) => true,
             };
-            let known = whole(&cloud, kind, id)?.unwrap_or_default();
-            let has_role = |role: &String| !known[role].is_null() && known[role] != "";
-            if roles.iter().any(has_role) {
+            if lends {
                 lend.push(format!("{kind} {id}"));
             }
         }

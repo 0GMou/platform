@@ -411,7 +411,11 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
         )
     };
     // Nor could the key of a lab give a role to what cannot exist without one.
-    for kind in ["AWS::IAM::Role", "AWS::Lambda::Function"] {
+    for kind in [
+        "AWS::IAM::Role",
+        "AWS::Lambda::Function",
+        "AWS::SSM::Association",
+    ] {
         assert_eq!(open(kind, &[]).unwrap_err().code, Code::NotSupported);
     }
     // What already had one would lend it to whoever changed what it runs.
@@ -419,6 +423,9 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     assert_eq!(refused.code, Code::RolesInAccount);
     assert_eq!(refused.detail, format!("{instance} i-role"));
     open(instance, &["i-plain", "i-gone"]).unwrap();
+    // Of a template, the cloud does not say what it has inside.
+    let refused = open("AWS::EC2::LaunchTemplate", &["lt-1"]).unwrap_err();
+    assert_eq!(refused.code, Code::RolesInAccount);
     account.close(&bench.prefix).unwrap();
 
     let folder = common::workspace("cloud-account-lab");
