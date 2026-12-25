@@ -560,7 +560,9 @@ class Server:
             node.__dict__.update(known["kept"], folder=self.folder / known["kept"]["id"])
             lab.nodes[node.id] = node
         for id, ends in facts["links"].items():
-            lab.links[id] = Link(lab, *ends)
+            link = Link(lab, *(lab.interface(end["id"]) for end in ends))
+            link.id = id
+            lab.links[id] = link
 
     def leave(self):
         """Turns everything off and keeps it for the next start."""
