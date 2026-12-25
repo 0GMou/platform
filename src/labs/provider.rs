@@ -90,6 +90,15 @@ pub trait Provider: Send + Sync {
     fn is_remote(&self) -> bool {
         false
     }
+    /// The processor of its machines, as the standard calls it.
+    fn architecture(&self) -> &'static str {
+        match std::env::consts::ARCH {
+            _ if self.is_remote() => "x86-64",
+            "x86_64" => "x86-64",
+            "aarch64" => "arm64",
+            other => other,
+        }
+    }
     /// Whether the learner uses it. Those of this computer do not need to be asked for.
     fn is_set_up(&self) -> bool {
         true
@@ -97,6 +106,23 @@ pub trait Provider: Send + Sync {
 
     fn kind(&self) -> Kind {
         Kind::Computer
+    }
+
+    /// Whether it could ever have some machines at once, with nothing else in it.
+    fn admits(&self, _machines: &[Needs]) -> bool {
+        true
+    }
+    /// Fails if some machines do not fit now in what it gives, before making any of them.
+    fn check_room(&self, _machines: &[Needs]) -> Result<()> {
+        Ok(())
+    }
+    /// Whether its machines receive only what they need, because it is paid for or there is little.
+    fn is_scarce(&self) -> bool {
+        self.is_paid()
+    }
+    /// Whether it only has place for a few points, so the ones that could be spared are not kept.
+    fn has_few_points(&self) -> bool {
+        false
     }
 
     /// Fails with what the learner has to do before using it.
@@ -258,7 +284,7 @@ pub struct Capacity {
 }
 
 /// What a machine takes from its environment.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Needs<'a> {
     /// The image, as the environment calls it.
     pub image: &'a str,
@@ -267,7 +293,7 @@ pub struct Needs<'a> {
     /// In networks of its lab.
     pub cards: u64,
     pub disk_gib: u64,
-    pub extra_disks_gib: u64,
+    pub extra_disks_gib: Vec<u64>,
 }
 
 /// In dollars, before taxes. What goes in and out to the internet is not here, because nobody knows it

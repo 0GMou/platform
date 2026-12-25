@@ -69,6 +69,9 @@ codes! {
     ProxmoxLock "proxmox-lock" 409
     Cloud "cloud" 502
     CloudLimit "cloud-limit" 409
+    CloudBusy "cloud-busy" 409
+    OldAnswer "old-answer" 409
+    FreeLimit "free-limit" 409
     CostNotAccepted "cost-not-accepted" 409
     UnclearResources "unclear-resources" 409
     NoCloudAccess "no-cloud-access" 409

@@ -270,8 +270,9 @@ fn an_exercise_from_beginning_to_end() {
     assert_eq!(attempt["points"], attempt["maximum"]);
 
     let view = bench.open_exercise("mount-disk");
-    // The system does not always give the disks the same names.
-    let find = "lsblk -dnpo NAME,TYPE,SIZE | awk '$2 == \"disk\" && $3 == \"1G\" { print $1 }'";
+    // The system does not always give the disks the same names, nor all the places the same sizes.
+    let find = "for disk in $(lsblk -dnpo NAME,TYPE | awk '$2 == \"disk\" { print $1 }'); do \
+                [ $(lsblk -no NAME $disk | wc -l) = 1 ] && echo $disk; done";
     let disk = bench.learner(&view, find);
     let solve = format!(
         "sudo mkfs.ext4 -q {disk} && sudo mkdir -p /srv/{0} && echo \"UUID=$(sudo blkid -s UUID -o value {disk}) /srv/{0} ext4 defaults 0 2\" | sudo tee -a /etc/fstab && sudo mount -a",
@@ -426,6 +427,10 @@ fn the_life_of_a_lab() {
             .open_exercise(&bench.certification, "create-user", "es", None, true)
             .unwrap();
         thread::sleep(Duration::from_millis(wait));
+        // A cloud is asked for what there is in it before there is a lab.
+        while bench.labs().is_empty() && bench.app.is_busy() {
+            thread::sleep(Duration::from_millis(100));
+        }
         let labs = bench.labs();
         bench.say(&format!("cancel during {}", labs[0]["stage"]));
         bench.app.cancel(labs[0]["place"].as_str().unwrap());

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::guest::Guest;
 use super::lab::{self, Lab};
 use super::provider::{Power, Provider};
-use super::{aws, proxmox};
+use super::{aws, oci, proxmox};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 
@@ -43,6 +43,7 @@ impl App {
         let policy = serde_json::to_string_pretty(&policy)?;
         Ok(json!([
             view(proxmox::NAME, scripts),
+            view(oci::NAME, oci::scripts()?),
             view(aws::NAME, json!({ "policy": policy })),
         ]))
     }
@@ -58,10 +59,11 @@ impl App {
         let _turn = self.reserve(&place(name))?;
         let (settings, key) = match name {
             aws::NAME => aws::try_settings(written)?,
+            oci::NAME => oci::try_settings(written)?,
             _ => proxmox::try_settings(written)?,
         };
         let same = |old: &Value| {
-            ["address", "account", "region"]
+            ["address", "account", "region", "place"]
                 .iter()
                 .all(|place| old[place] == settings[place])
         };
@@ -120,7 +122,7 @@ impl App {
 
     fn refuse_unknown(&self, name: &str) -> Result<()> {
         match name {
-            proxmox::NAME | aws::NAME => Ok(()),
+            proxmox::NAME | aws::NAME | oci::NAME => Ok(()),
             _ => Err(Error::new(Code::NotFound, name)),
         }
     }

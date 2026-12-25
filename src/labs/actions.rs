@@ -200,6 +200,11 @@ impl App {
         };
         self.turn_on(&lab, work)?;
         let plan = order::plan(&lab.content["exercises"], &lab.done, id)?;
+        if self.provider_of(&lab)?.has_few_points() {
+            // The one of the exercise that has just ended leaves its place to the new ones.
+            lab.current = None;
+            self.tidy_points(&mut lab)?;
+        }
         let safe = self.add_lab_point(&mut lab, None, work)?;
         lab.unsettled = Some(safe.clone());
         lab.save(&self.paths)?;
@@ -915,8 +920,9 @@ impl App {
         labs.retain(|lab| {
             // Nobody would be looking at what is made.
             sealed.push(self.seal_space(lab));
-            // Nor does what is paid stay on without anyone.
-            let is_saved = saves || lab.exam.is_some() || self.is_paid(lab);
+            // Nor does what is paid, or what there is little of, stay on without anyone.
+            let is_scarce = self.provider_of(lab).is_ok_and(Provider::is_scarce);
+            let is_saved = saves || lab.exam.is_some() || is_scarce;
             if !is_saved {
                 self.hold(lab);
             }
@@ -955,7 +961,7 @@ impl App {
         let used = labs.iter().flat_map(|lab| {
             let images = lab.content["images"].as_object().into_iter().flatten();
             images.filter_map(|(_, image)| {
-                let source = images::source_for(image, &lab.environment)?;
+                let source = images::source_for(image, self.provider_of(lab).ok()?)?;
                 Some(images::id(source, &lab.environment))
             })
         });
@@ -1179,7 +1185,7 @@ impl App {
             // The first environment that can have all of them.
             let mut environments = self.environments.iter().map(|provider| {
                 let sources = images.iter().map(|image| {
-                    let source = images::source_for(image, provider.name())?;
+                    let source = images::source_for(image, provider)?;
                     Some((source, provider.name()))
                 });
                 sources.collect::<Option<Vec<_>>>()
@@ -1201,7 +1207,8 @@ impl App {
     /// What is happening in a place, and what failed the last time.
     pub(super) fn operation(&self, place: &str, found: &Inventory) -> Value {
         let mut problem = json!(self.lab_problems.lock().unwrap().get(place));
-        if problem["error"] == Code::NotEnoughMemory.name() {
+        let lacks_room = [Code::NotEnoughMemory, Code::FreeLimit].map(Code::name);
+        if lacks_room.iter().any(|code| problem["error"] == *code) {
             problem["labs"] = self.labs_on(place, found);
         }
         json!({

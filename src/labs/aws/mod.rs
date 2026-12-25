@@ -8,29 +8,22 @@ mod space;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
-use std::{env, thread};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use std::{env, io};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::lab::{self, host, mark};
+use super::cloud::{self, Way, entrance_range, prefix, until};
+use super::lab::{host, mark};
 use super::provider::{
     Account, Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Power,
     Provider, Stream,
 };
-use super::{ACCESS_PORT, AGENT_PORT, seed};
+use super::{ACCESS_PORT, AGENT_PORT};
 use crate::aws::{Aws, Key, gone, is_missing, tag};
-use crate::client::{self, Trust};
 use crate::connections::Connections;
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
@@ -39,34 +32,15 @@ use crate::system::keys::Secret;
 use sizes::Size;
 
 pub const NAME: &str = "cloud:aws";
-/// What each machine does first.
-const FIRST: &str = include_str!("../../../guest/cloud.py");
-/// The most that the cloud admits for it.
-const FIRST_LIMIT: usize = 16 * 1024;
-/// Extension of the file that says which image it is, and of the one with the address of a machine.
+/// How a machine asks the cloud what it has.
+const CARDS: &str = include_str!("../../../guest/aws.py");
+/// Extension of the file that says which image it is.
 const RECORD: &str = "ami";
-const ADDRESS: &str = "address";
-/// Time without the application after which a machine turns itself off.
-const LEASE: Duration = Duration::from_secs(30 * 60);
-const TASK_LIMIT: Duration = Duration::from_secs(20 * 60);
-const PAUSE: Duration = Duration::from_secs(2);
-const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
-/// How often it looks, at most, whether the learner is in another place.
-const LOOK: Duration = Duration::from_secs(30);
-/// Who tells the address with which the learner goes out.
-const MIRROR: &str = "https://checkip.amazonaws.com/";
-
-type Answering = Arc<Mutex<BTreeSet<String>>>;
 
 pub struct Amazon {
-    root: PathBuf,
-    labs: PathBuf,
-    program: PathBuf,
+    way: Way,
     connections: Arc<Connections>,
     cloud: Mutex<Option<(Value, Arc<Aws>)>>,
-    looked: Mutex<Option<Instant>>,
-    /// Machines that answered the last time that something was said to them.
-    answering: Answering,
     prices: prices::Prices,
 }
 
@@ -170,13 +144,9 @@ impl Amazon {
 
     pub fn with_program(paths: &Paths, connections: Arc<Connections>, program: PathBuf) -> Self {
         Amazon {
-            root: paths.data.parent().unwrap_or(&paths.data).to_path_buf(),
-            labs: paths.labs.clone(),
-            program,
+            way: Way::new(NAME, paths, program),
             connections,
             cloud: Mutex::default(),
-            looked: Mutex::default(),
-            answering: Answering::default(),
             prices: prices::Prices::default(),
         }
     }
@@ -285,10 +255,6 @@ impl Amazon {
         Ok(found.find(|(_, own)| own == name).map(|(id, _)| id))
     }
 
-    fn folder_of(&self, name: &str) -> Result<PathBuf> {
-        lab::folder_of(&self.labs, name)
-    }
-
     /// The network of a lab, with the part by which its machines are reached. It is made the first time.
     /// `range` is that of the first network that it will have.
     fn space(&self, cloud: &Aws, name: &str, range: &str) -> Result<Space> {
@@ -389,7 +355,7 @@ impl Amazon {
 
     /// Lets the learner in from where they are now, and nobody else.
     fn admit(cloud: &Aws, group: &str) -> Result<()> {
-        let wanted = format!("{}/32", own_address(cloud)?);
+        let wanted = format!("{}/32", Self::own_address(cloud)?);
         let found = cloud.machines("DescribeSecurityGroups", &[("GroupId.1", group)])?;
         let rules = list(&found["securityGroupInfo"][0]["ipPermissions"]);
         let ranges = rules.iter().flat_map(|rule| {
@@ -427,17 +393,15 @@ impl Amazon {
         Ok(())
     }
 
+    fn own_address(cloud: &Aws) -> Result<String> {
+        match cloud.is_simulated() {
+            true => Ok(cloud::SIMULATED_ADDRESS.into()),
+            false => cloud::own_address(),
+        }
+    }
+
     /// The learner can have moved to another place, or have received another address.
     fn admit_again(&self, name: &str) -> Result<()> {
-        let mut looked = self
-            .looked
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        if looked.is_some_and(|looked| looked.elapsed() < LOOK) {
-            return Ok(());
-        }
-        *looked = Some(Instant::now());
-        drop(looked);
         let cloud = self.cloud()?;
         match Self::known(&cloud, &GROUP, &format!("{}{SPACE}", prefix(name)))? {
             Some(group) => Self::admit(&cloud, &group),
@@ -449,13 +413,9 @@ impl Amazon {
     fn give_address(&self, cloud: &Aws, machine: &Machine) -> Result<()> {
         let entrance = machine.entrance.as_deref();
         let entrance = entrance.ok_or_else(|| Error::new(Code::Cloud, &machine.name))?;
-        let folder = self.folder_of(&machine.name)?;
-        let write = |address: &str| {
-            let file = folder.join(format!("{}.{ADDRESS}", machine.name));
-            crate::paths::write_whole(&file, address.as_bytes())
-        };
+        let write = |address: &str| self.way.write_address(&machine.name, address);
         if let Some(address) = &machine.address {
-            return Ok(write(address)?);
+            return write(address);
         }
         let (given, address) = Self::take_address(cloud, &machine.name)?;
         // A machine that already has it is not given one again, so nothing else would write it down.
@@ -544,6 +504,7 @@ impl Amazon {
 
     fn point_file(&self, machine: &str, point: &str) -> Result<PathBuf> {
         Ok(self
+            .way
             .folder_of(machine)?
             .join(format!("{machine}.{point}.point")))
     }
@@ -612,47 +573,9 @@ impl Amazon {
         Ok(())
     }
 
-    fn address_of(&self, machine: &str) -> Result<String> {
-        let file = self
-            .folder_of(machine)?
-            .join(format!("{machine}.{ADDRESS}"));
-        let silent = |_| Error::new(Code::NoAnswer, machine);
-        fs::read_to_string(file).map_err(silent)
-    }
-
-    fn reach(&self, machine: &str, port: u32) -> Result<TcpStream> {
-        let silent = |error: &dyn std::fmt::Display| {
-            Error::new(Code::NoAnswer, format!("{machine}: {error}"))
-        };
-        let address = format!("{}:{port}", self.address_of(machine)?);
-        let address: SocketAddr = address.parse().map_err(|error| silent(&error))?;
-        TcpStream::connect_timeout(&address, PATIENCE_TO_CONNECT).map_err(|error| {
-            // Nobody says no: the way is closed for this address.
-            if error.kind() == io::ErrorKind::TimedOut {
-                let _ = self.admit_again(machine);
-            }
-            silent(&error)
-        })
-    }
-
     /// Takes the terminal of the learner to a port of a machine, until one of them ends.
     pub fn enter(&self, machine: &str, port: u32) -> Result<()> {
-        let stream = self.reach(machine, port)?;
-        let mut sending = stream.try_clone()?;
-        thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut sending);
-            let _ = sending.shutdown(Shutdown::Write);
-        });
-        let (mut stream, mut output) = (stream, io::stdout().lock());
-        let mut chunk = vec![0; 64 * 1024];
-        loop {
-            match stream.read(&mut chunk)? {
-                0 => return Ok(()),
-                size => output
-                    .write_all(&chunk[..size])
-                    .and_then(|()| output.flush())?,
-            }
-        }
+        self.way.enter(machine, port, || self.admit_again(machine))
     }
 }
 
@@ -697,34 +620,6 @@ struct Space {
     part: String,
     entrance: String,
     outside: String,
-}
-
-/// Start of the names of a lab, by the name of something of it.
-fn prefix(name: &str) -> String {
-    let id = name.strip_prefix(&mark()).unwrap_or(name);
-    format!("{}{}-", mark(), id.split('-').next().unwrap_or_default())
-}
-
-/// A range that no certification needs, of the same kind as the one of a lab: the cloud does not mix
-/// them in a network.
-fn entrance_range(range: &str) -> &'static str {
-    match range.split('.').next() {
-        Some("172") => "172.31.255.240/28",
-        Some("192") => "192.168.255.240/28",
-        _ => "10.255.255.240/28",
-    }
-}
-
-/// Asks again until something is as it should. What it says meanwhile is how it is now.
-fn until(look: impl Fn() -> Result<std::result::Result<(), String>>) -> Result<()> {
-    let start = Instant::now();
-    loop {
-        match look()? {
-            Ok(()) => return Ok(()),
-            Err(now) if start.elapsed() > TASK_LIMIT => return Err(Error::new(Code::Cloud, now)),
-            Err(_) => thread::sleep(PAUSE),
-        }
-    }
 }
 
 fn id(value: &Value) -> Result<String> {
@@ -792,55 +687,6 @@ fn close(cloud: &Aws, group: &str) -> Result<()> {
     cloud
         .machines("RevokeSecurityGroupEgress", &fields)
         .map(drop)
-}
-
-/// The address with which the learner goes out to the internet.
-fn own_address(cloud: &Aws) -> Result<String> {
-    if cloud.is_simulated() {
-        return Ok("203.0.113.1".into());
-    }
-    let unreachable = |error| Error::new(Code::Unreachable, format!("{MIRROR}: {error}"));
-    let answer = client::agent(&Trust::System, Duration::from_secs(20))
-        .get(MIRROR)
-        .call();
-    let said = answer.and_then(|mut answer| answer.body_mut().read_to_string());
-    let said = said.map_err(unreachable)?;
-    let address: std::result::Result<std::net::Ipv4Addr, _> = said.trim().parse();
-    let address = address.map_err(|error| Error::new(Code::Unreachable, error))?;
-    Ok(address.to_string())
-}
-
-/// What a machine runs first, which takes to it what the others read from a disc.
-fn first(new: &NewMachine) -> Result<String> {
-    let files = new.files.iter();
-    let files = files.map(|(name, content)| (name.to_string(), json!(STANDARD.encode(content))));
-    let files: serde_json::Map<_, _> = files.collect();
-    let written = |hardware: &str| {
-        let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
-        pairs.collect::<Vec<_>>().join(":").to_lowercase()
-    };
-    let cards = new.cards.iter();
-    let cards = cards.map(|card| {
-        (
-            host(card.address).to_string(),
-            json!(written(card.hardware)),
-        )
-    });
-    let cards: serde_json::Map<_, _> = cards.collect();
-    let script = FIRST
-        .replace("@files@", &Value::Object(files).to_string())
-        .replace("@cards@", &Value::Object(cards).to_string())
-        .replace("@agent@", &seed::agent_unit())
-        .replace("@access@", &written(new.internet.unwrap_or(seed::ENTRANCE)));
-    let mut packed = GzEncoder::new(Vec::new(), Compression::best());
-    // The first line makes it run before anything else is done with the machine.
-    packed.write_all(b"#cloud-boothook\n")?;
-    packed.write_all(script.as_bytes())?;
-    let packed = packed.finish()?;
-    if packed.len() > FIRST_LIMIT {
-        return Err(Error::new(Code::Cloud, format!("{} bytes", packed.len())));
-    }
-    Ok(STANDARD.encode(packed))
 }
 
 impl Provider for Amazon {
@@ -991,7 +837,7 @@ impl Provider for Amazon {
             ("MinCount", "1"),
             ("MaxCount", "1"),
             ("ClientToken", &once),
-            ("UserData", &first(new)?),
+            ("UserData", &cloud::first(new, CARDS)?),
             // It turns itself off, and that is never the same as deleting it.
             ("InstanceInitiatedShutdownBehavior", "stop"),
             // Without this, a machine that works a lot would cost more than what was said.
@@ -1256,58 +1102,12 @@ impl Provider for Amazon {
     }
 
     fn connect(&self, name: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
-        // The tool of SSH does not say why it does not enter. But whoever opens many connections
-        // without entering by them is left out for a while by the machine itself.
-        let is_known = answers(&self.answering).contains(name);
-        if !is_known {
-            drop(self.reach(name, port)?);
-        }
-        let folder = self.folder_of(name)?;
-        let option =
-            |name: &str, value: &Path| format!("{name}=\"{}\"", value.display()).replace('\\', "/");
-        let mut command = Command::new(super::keys::client());
-        command
-            .args(["-T", "-F", if cfg!(windows) { "NUL" } else { "/dev/null" }])
-            .args(["-p", &port.to_string()])
-            .args(["-o", &option("IdentityFile", &folder.join("learner"))])
-            .args([
-                "-o",
-                &option("UserKnownHostsFile", &folder.join("known_hosts")),
-            ])
-            .args(["-o", "HostKeyAlias=lab", "-o", "StrictHostKeyChecking=yes"])
-            .args(["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
-            .args(["-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15"])
-            .arg(format!("root@{}", self.address_of(name)?))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut command,
-            super::hyperv::WITHOUT_WINDOW,
-        );
-        let missing = |error| Error::new(Code::NoAccessTool, error);
-        let mut child = command.spawn().map_err(missing)?;
-        let (input, output) = (child.stdin.take(), child.stdout.take());
-        let child = Arc::new(Mutex::new(child));
-        let watched = Arc::downgrade(&child);
-        thread::spawn(move || {
-            thread::sleep(wait);
-            if let Some(child) = watched.upgrade() {
-                let _ = child.lock().map(|mut child| child.kill());
-            }
-        });
-        Ok(Box::new(Conversation {
-            child,
-            input: input.ok_or(Code::NoAnswer)?,
-            output: output.ok_or(Code::NoAnswer)?,
-            machine: name.to_string(),
-            answering: self.answering.clone(),
-        }))
+        self.way
+            .connect(name, port, wait, || self.admit_again(name))
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
-        super::enter_command(&self.program, &self.root, NAME, machine, port)
+        self.way.command(machine, port)
     }
 
     fn channel(&self) -> Channel {
@@ -1315,66 +1115,10 @@ impl Provider for Amazon {
     }
 
     fn lease(&self) -> Option<Duration> {
-        Some(LEASE)
+        Some(cloud::LEASE)
     }
 
     fn outside(&self, _: &str) -> Option<Outside> {
-        // The machine changes these for the ones that the cloud has given it.
-        Some(Outside {
-            address: [192, 0, 2, 1],
-            size: 32,
-            router: [192, 0, 2, 2],
-            names: [[9, 9, 9, 9], [1, 1, 1, 1]],
-        })
-    }
-}
-
-/// What is said with a machine by means of the client of SSH.
-struct Conversation {
-    child: Arc<Mutex<Child>>,
-    input: ChildStdin,
-    output: ChildStdout,
-    machine: String,
-    answering: Answering,
-}
-
-fn answers(answering: &Answering) -> MutexGuard<'_, BTreeSet<String>> {
-    answering
-        .lock()
-        .unwrap_or_else(|broken| broken.into_inner())
-}
-
-impl Read for Conversation {
-    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
-        let size = self.output.read(target)?;
-        let mut answering = answers(&self.answering);
-        match size {
-            0 => answering.remove(&self.machine),
-            _ => answering.insert(self.machine.clone()),
-        };
-        Ok(size)
-    }
-}
-
-impl Write for Conversation {
-    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
-        self.input.write(content).inspect_err(|_| {
-            answers(&self.answering).remove(&self.machine);
-        })
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.input.flush()
-    }
-}
-
-impl Drop for Conversation {
-    fn drop(&mut self) {
-        let mut child = self
-            .child
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        let _ = child.kill();
-        let _ = child.wait();
+        Some(cloud::OUTSIDE)
     }
 }

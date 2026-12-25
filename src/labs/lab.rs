@@ -10,7 +10,8 @@ use serde_json::Value;
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
-use super::provider::Cost;
+use super::images;
+use super::provider::{Cost, Needs, Provider};
 use crate::embedded::BRAND;
 use crate::engine::variables::Values;
 use crate::error::{Code, Error, Result};
@@ -387,6 +388,27 @@ pub struct Minimum {
     pub memory_mib: u64,
     pub processors: u64,
     pub disk_mib: u64,
+}
+
+/// What each machine of a lab takes, at least, from an environment that gives it for itself.
+pub fn needs<'a>(lab: &'a Value, images: &'a Value, provider: &dyn Provider) -> Vec<Needs<'a>> {
+    let number = |value: &Value| value.as_u64().unwrap_or(0);
+    let machines = list(&lab["machines"]).iter();
+    let needs = machines.map(|machine| {
+        let image = &images[machine["image"].as_str().unwrap_or_default()];
+        let source = images::source_for(image, provider);
+        let reference = source.and_then(|source| source["reference"].as_str());
+        let extra = list(&machine["extra-disks"]).iter();
+        Needs {
+            image: reference.unwrap_or_default(),
+            memory_mib: number(&machine["memory-mib"]["minimum"]),
+            processors: number(&machine["cpus"]["minimum"]),
+            cards: list(&machine["interfaces"]).len() as u64,
+            disk_gib: number(&machine["disk-gib"]),
+            extra_disks_gib: extra.map(|disk| number(&disk["size-gib"])).collect(),
+        }
+    });
+    needs.collect()
 }
 
 pub fn minimum(lab: &Value) -> Minimum {

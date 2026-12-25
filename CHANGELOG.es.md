@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md)
 
+## Sin publicar
+
+- **Oracle Cloud:** los ejercicios con máquinas, en tu cuenta, en procesadores Arm y solo con lo que tiene gratis. Lo que no cabe no se crea. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
+
 ## 0.8.0
 
 Laboratorios en otros equipos: un servidor Proxmox VE, o una cuenta de AWS.
