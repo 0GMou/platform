@@ -242,8 +242,8 @@ impl Amazon {
     }
 
     fn find(cloud: &Aws, name: &str) -> Result<Machine> {
-        let found = Self::machines(cloud, name)?.into_iter();
-        let found = found.filter(|machine| machine.name == name).next();
+        let mut found = Self::machines(cloud, name)?.into_iter();
+        let found = found.find(|machine| machine.name == name);
         found.ok_or_else(|| Error::new(Code::MissingMachine, name))
     }
 
