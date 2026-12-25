@@ -95,7 +95,9 @@ insist oci iam policy create --compartment-id "$account" --name "$name" --descri
 statements="[\"zero compute-core quotas in compartment $name\",
 \"zero compute-memory quotas in compartment $name\",
 \"set compute-core quota standard-a1-core-count to @processors@ in compartment $name\",
+\"set compute-core quota standard-a1-core-regional-count to @processors@ in compartment $name\",
 \"set compute-memory quota standard-a1-memory-count to @memory@ in compartment $name\",
+\"set compute-memory quota standard-a1-memory-regional-count to @memory@ in compartment $name\",
 \"set block-storage quota total-storage-gb to @disk@ in compartment $name\",
 \"set block-storage quota backup-count to @copies@ in compartment $name\"]"
 insist oci limits quota create --compartment-id "$account" --name "$name" --description "$about" --statements "$statements"
