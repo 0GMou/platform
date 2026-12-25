@@ -54,10 +54,12 @@ Laboratorios en Linux, y contenedores.
 - **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
 - **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
 - **Reloj de los simulacros:** se detiene mientras la aplicación prepara las máquinas al cambiar de tarea o al volver a su inicio.
+- **Arranques que no terminan:** muy de vez en cuando, el sistema de una máquina no llega a responder al encenderla. En vez de fallar a los cinco minutos, se apaga y se enciende otra vez, sin perder nada de su disco; si es nueva, se vuelve a crear el laboratorio. Lo que dijo la máquina queda en la actividad.
 
 Correcciones en Hyper-V:
 
 - **Red:** al encender un laboratorio o volver a un punto, las máquinas se quedaban sin red durante unos segundos cuando ya se podía usar. Ahora no está listo, ni empieza el reloj de un simulacro, hasta que la red funciona. Tarda unos segundos más.
+- **Reinicios:** a veces Hyper-V tarda minutos en devolver una máquina que se reinicia, o no la devuelve nunca. Ahora la aplicación la apaga y la enciende.
 - **Laboratorios de la 0.5:** un ejercicio que ya estaba empezado perdía los puntos de los programas usados, que entonces no se registraban. Ahora no cuentan en la nota.
 
 Los laboratorios de la 0.6 siguen funcionando.

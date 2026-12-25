@@ -16,7 +16,7 @@ use crate::error::{Code, Error, Result};
 
 /// Extra time to answer, apart from what each order takes.
 const PATIENCE: Duration = Duration::from_secs(30);
-const START_LIMIT: Duration = Duration::from_secs(300);
+pub const START_LIMIT: Duration = Duration::from_secs(300);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -81,6 +81,31 @@ impl<'a> Guest<'a> {
     /// Waits until it answers, in a different start from the one given. If it was turning off, it is
     /// turned on again.
     pub fn wait(&self, work: &Work, previous: Option<&str>) -> Result<()> {
+        self.wait_for(work, previous, START_LIMIT)
+    }
+
+    /// Waits until it answers after being turned on. If its system does not get to the end, it is turned
+    /// off and on once, and its disk keeps what the learner has done. If they have broken it, it does
+    /// not answer the second time either. Without `was_off`, it goes on where it was, and would lose
+    /// what is in its memory.
+    pub fn wait_on(&self, work: &Work, was_off: bool) -> Result<()> {
+        let Some(limit) = self.provider.first_start().filter(|_| was_off) else {
+            return self.wait(work, None);
+        };
+        // The firmware tidies what it keeps every fifty starts or so, and that can take two minutes.
+        let limit = limit * 3 / 2;
+        match self.wait_for(work, None, limit) {
+            Err(error) if error.code == Code::NoAnswer => {
+                work.log(&format!("{error}; it is turned off and on"));
+                self.turn_again(work, limit)?;
+                self.log_last_start(work);
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    pub fn wait_for(&self, work: &Work, previous: Option<&str>, limit: Duration) -> Result<()> {
         let start = Instant::now();
         let mut looked = start;
         loop {
@@ -96,13 +121,31 @@ impl<'a> Guest<'a> {
             }
             match self.boot() {
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
-                Err(error) if start.elapsed() > START_LIMIT => return Err(error),
-                Ok(_) if start.elapsed() > START_LIMIT => {
+                Err(error) if start.elapsed() > limit => return Err(error),
+                Ok(_) if start.elapsed() > limit => {
                     let detail = format!("{}: it does not restart", self.machine.id);
                     return Err(Error::new(Code::NoAnswer, detail));
                 }
                 _ => thread::sleep(PAUSE),
             }
+        }
+    }
+
+    /// Cuts its power, turns it on and waits until it answers.
+    pub fn turn_again(&self, work: &Work, limit: Duration) -> Result<()> {
+        let name = self.machine.name.as_str();
+        self.provider.cut_power(name)?;
+        self.provider.start(&[name], !self.lab.offline)?;
+        self.wait_for(work, None, limit)
+    }
+
+    /// Writes down what the machine said in the start before this one.
+    pub fn log_last_start(&self, work: &Work) {
+        let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
+        let request = json!({ "do": "run", "command": command, "timeout": 30 });
+        match self.ask(&request, &[]) {
+            Ok(facts) => work.log(facts["output"].as_str().unwrap_or_default()),
+            Err(error) => work.log(&error.to_string()),
         }
     }
 

@@ -172,9 +172,10 @@ impl State {
     }
 }
 
-/// How many packages are installed, when the installer says it.
+/// How many packages are installed, when the installer says it. It counts its own tasks in the same way.
 fn packages(line: &str) -> Option<(u64, u64)> {
-    let (_, rest) = line.rsplit_once('(')?;
+    let (_, rest) = line.split_once("Installing ")?;
+    let (_, rest) = rest.rsplit_once('(')?;
     let (done, total) = rest.strip_suffix(')')?.split_once('/')?;
     Some((done.parse().ok()?, total.parse().ok()?))
 }
@@ -220,7 +221,8 @@ mod tests {
         assert_eq!(lines[0], "[2J");
         assert_eq!(lines[1], BEGUN);
         assert_eq!(packages(&lines[2]), Some((3, 12)));
-        assert_eq!(packages("one (more)"), None);
+        assert_eq!(packages("Task started: Installation queue (1/43)"), None);
+        assert_eq!(packages("Installing one (more)"), None);
         assert_eq!(lines.len(), 7);
     }
 

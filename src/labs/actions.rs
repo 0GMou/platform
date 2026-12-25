@@ -524,11 +524,19 @@ impl App {
         Ok(self.provider_of(lab)?.list(&lab.prefix())?.machines)
     }
 
+    /// Names of the machines that will start from nothing.
+    pub(super) fn off(&self, lab: &Lab) -> Result<Vec<String>> {
+        let found = self.found(lab)?.into_iter();
+        let off = found.filter(|found| found.power == Power::Off);
+        Ok(off.map(|found| found.name).collect())
+    }
+
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(super) fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
+        let off = self.off(lab)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,
             Err(error) => {
@@ -550,7 +558,7 @@ impl App {
         };
         for machine in &lab.machines {
             let guest = Guest::new(provider, lab, machine, &folder);
-            guest.wait(work, None)?;
+            guest.wait_on(work, off.contains(&machine.name))?;
             if is_held(machine) {
                 let _ = guest.hold_access();
             }
@@ -598,11 +606,43 @@ impl App {
         Ok(())
     }
 
+    /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
+    /// that is a result, and not a failure. Returns those, and why.
+    pub(super) fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
+        let off = self.off(lab)?;
+        let started = self.start_machines(lab, work)?;
+        let folder = lab.folder(&self.paths);
+        let mut silent = BTreeMap::new();
+        for machine in &lab.machines {
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            match guest.wait_on(work, off.contains(&machine.name)) {
+                Err(error) if error.code == Code::NoAnswer => {
+                    silent.insert(machine.id.clone(), error.detail);
+                }
+                result => result?,
+            }
+        }
+        let answers = |name: &String| {
+            lab.machines
+                .iter()
+                .any(|one| one.name == *name && !silent.contains_key(&one.id))
+        };
+        let started: Vec<_> = started.into_iter().filter(answers).collect();
+        self.wait_links(lab, &started, work)?;
+        Ok(silent)
+    }
+
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
     fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
         work.stage("restart");
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        // Hyper-V sometimes takes minutes to bring back a machine that restarts by itself, or never does
+        // it. In a cloud, turning it off is slower and changes its address.
+        if provider.first_start().is_some() {
+            self.stop_machines(lab)?;
+            return self.wake(lab, work);
+        }
         let guests = lab.machines.iter();
         let guests = guests.map(|machine| (machine, Guest::new(provider, lab, machine, &folder)));
         let guests: Vec<_> = guests.collect();
@@ -636,6 +676,11 @@ impl App {
             self.turn_on(lab, work)?;
         }
         work.stage("stop");
+        self.stop_machines(lab)?;
+        self.provider_of(lab)?.rest(&lab.prefix())
+    }
+
+    fn stop_machines(&self, lab: &Lab) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
@@ -649,7 +694,7 @@ impl App {
                 .filter(|machine| machine.power != Power::Off)
                 .collect();
             if left.is_empty() {
-                return provider.rest(&lab.prefix());
+                return Ok(());
             }
             for machine in left {
                 if start.elapsed() > STOP_LIMIT {
