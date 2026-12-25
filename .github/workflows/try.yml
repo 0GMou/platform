@@ -10,7 +10,7 @@ permissions:
 jobs:
   simulator:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: platform
@@ -25,12 +25,13 @@ jobs:
           path: mocks
       - run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso moreutils
           sudo modprobe vhost_vsock
           # Its permissions are given a moment later.
           sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
           free -m; df -h .
-      - run: |
+      - shell: bash
+        run: |
           tests/cml-server/files.sh "$RUNNER_TEMP/files"
-          CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture
+          CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture 2>&1 | ts "%H:%M:%S"
