@@ -334,6 +334,9 @@ impl App {
             if kept.is_none() && machine.internet.is_some() {
                 guest.wait_internet()?;
             }
+            if lab.may_use_console(&machine.id) {
+                guest.show_start()?;
+            }
             if is_computer {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;

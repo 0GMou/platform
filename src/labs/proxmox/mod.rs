@@ -2,6 +2,7 @@
 //! that can only touch what is of the labs, and nothing is made in it outside of them. It was prepared
 //! once with `guest/proxmox.sh`.
 
+mod console;
 mod line;
 pub mod server;
 
@@ -940,6 +941,21 @@ impl Provider for Proxmox {
 
     fn proxy(&self, machine: &str, port: u32) -> String {
         super::enter_command(&self.program, &self.root, NAME, machine, port)
+    }
+
+    fn has_console(&self) -> bool {
+        true
+    }
+
+    fn console(&self, machine: &str, wait: Duration) -> Result<Box<dyn Stream>> {
+        let server = self.server()?;
+        let found = Self::find(&server, machine)?;
+        if found.power != Power::On {
+            // The server would only say it inside the conversation.
+            return Err(Error::new(Code::NoAnswer, machine));
+        }
+        let path = format!("qemu/{}", found.number);
+        Ok(Box::new(console::Console::open(&server, &path, wait)?))
     }
 
     fn channel(&self) -> Channel {

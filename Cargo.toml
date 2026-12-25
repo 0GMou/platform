@@ -19,10 +19,11 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "20ad096dccd0932324f83089f0264fd6392eee4a" }
+standard = { git = "https://github.com/0GMou/standard", rev = "9f40a4cb10d68a2131dd5460fe51c9aeee97c4cd" }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
@@ -40,7 +41,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Rpc",
     "Win32_System_SystemInformation",

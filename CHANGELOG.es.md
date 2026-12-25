@@ -10,6 +10,7 @@
 - **Laboratorios que tardan en prepararse:** si la certificación lo pide, se preparan una vez y los siguientes empiezan desde ahí, como un clúster ya montado. Lo guardado se ve y se borra en «Imágenes». En Hyper-V y KVM.
 - **Datos que solo tienes tú:** una certificación puede pedirte, por ejemplo, la clave de una suscripción. Se guarda en el almacén de claves del sistema, solo la reciben sus laboratorios y no aparece en los registros. Al borrar un laboratorio se devuelve lo que ocupaba en tu cuenta.
 - **Máquinas y nube en el mismo laboratorio:** un ejercicio puede tener máquinas y recursos en tu cuenta de AWS, y corregir los dos lados. Todavía no en los simulacros, y solo se ha probado con algo que se comporta como AWS.
+- **Máquinas que no arrancan:** ejercicios de recuperar una contraseña perdida o reparar un arranque, en los que solo tienes la consola de la máquina, en tu propio terminal. En práctica y en simulacros, con Hyper-V, KVM y Proxmox. Si ya tenías conectado un servidor Proxmox, vuelve a ejecutar su script.
 - **Formato 0.3:** sigue leyendo las certificaciones escritas para la 0.2.
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio.

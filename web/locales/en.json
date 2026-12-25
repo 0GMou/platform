@@ -315,6 +315,7 @@
   "reason.reboot": "The machine did not start again",
   "reason.running": "Running",
   "reason.script": "Check",
+  "reason.password": "Password",
   "reason.shell": "Shell",
   "reason.target": "Target of the link",
   "reason.type": "Type",
@@ -718,5 +719,15 @@
   "data.forget.question": "“{name}” will be deleted from this computer. The exercises that need it will ask for it again.",
   "data.given": "Kept",
   "data.none": "Missing",
-  "data.kept": "It is kept in the key store of the system, and only the labs of this certification receive it. Do not provide anything that has nothing to do with it."
+  "data.kept": "It is kept in the key store of the system, and only the labs of this certification receive it. Do not provide anything that has nothing to do with it.",
+  "console.open": "Console of {name}. If nothing appears, press Enter. Ctrl+] leaves it.",
+  "console.off": "{name} is off or starting. What it shows will appear here. Ctrl+] leaves.",
+  "console.held": "The application is using this console. It will be yours again when it ends.",
+  "console.busy": "This console is already open in another terminal.",
+  "labs.console": "There is only its console. Open a terminal on this computer and run:",
+  "labs.console.copy": "Copy the console of {name}",
+  "labs.console.help": "Copy the console and paste it in a terminal. Then turn the machine off and on to see how it starts.",
+  "labs.console.power": "Turn {name} off and on",
+  "activity.machine-restart": "Turn off and on a machine of {subject}",
+  "unsupported.console": "It needs the console of a machine, and only this computer or a server with virtual machines has it."
 }

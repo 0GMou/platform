@@ -13,6 +13,9 @@ use crate::paths::write_whole;
 
 const RECORD: &str = "machine";
 
+/// The socket of its serial port.
+pub const SERIAL: &str = "serial";
+
 /// Name of the memory that is kept when a machine is saved, among its points.
 pub const SAVED: &str = "saved";
 
@@ -59,6 +62,10 @@ pub struct Machine {
     pub stale: Vec<String>,
     /// It is stopped for a moment while something is kept.
     pub frozen: bool,
+    /// It has a serial port. Those made before 1.0 do not, and could not go on where they were if they
+    /// had it.
+    #[serde(default)]
+    pub serial: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -186,10 +193,6 @@ impl Machine {
             add("blockdev", block("installer", "raw", text(installer), true));
             let drive = "scsi-cd,bus=scsi.0,scsi-id=30,drive=installer,bootindex=2";
             add("device", drive.into());
-            let path = self.file("serial");
-            let socket = format!("socket,id=serial,path={path},server=on,wait=off");
-            add("chardev", socket);
-            add("device", "isa-serial,chardev=serial".into());
         }
         let wire = |name: &str, socket: String| {
             json!({
@@ -251,6 +254,14 @@ impl Machine {
             ),
         );
         add("mon", "chardev=control,mode=control".into());
+        if self.serial {
+            let socket = self.file(SERIAL);
+            add(
+                "chardev",
+                format!("socket,id=serial,path={socket},server=on,wait=off"),
+            );
+            add("device", "isa-serial,chardev=serial".into());
+        }
         add(
             "sandbox",
             "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny".into(),
@@ -331,6 +342,7 @@ mod tests {
             resume: None,
             stale: Vec::new(),
             frozen: false,
+            serial: true,
         }
     }
 

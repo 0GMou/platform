@@ -1,13 +1,15 @@
 //! Talks with the servers of the learner: how each one proves which one it is, and what it answers.
 
-use std::fmt;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::{fmt, io};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
+use rustls_platform_verifier::BuilderVerifierExt;
 use sha2::{Digest, Sha256};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -131,6 +133,48 @@ pub fn fingerprint(address: &str) -> Result<Fingerprint, ureq::Error> {
         (None, Err(error)) => Err(error),
         (None, Ok(_)) => Err(ureq::Error::Tls("without a certificate")),
     }
+}
+
+/// A connection of its own with a server, for what is not a question and its answer. `wait` is the
+/// longest silence.
+pub fn connect(
+    url: &str,
+    trust: &Trust,
+    wait: Duration,
+) -> io::Result<StreamOwned<ClientConnection, TcpStream>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, url);
+    let address: ureq::http::Uri = url.parse().map_err(|_| invalid())?;
+    let host = address.host().ok_or_else(invalid)?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let config = match trust {
+        Trust::System => ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .and_then(BuilderVerifierExt::with_platform_verifier)
+            .map(|builder| Arc::new(builder.with_no_client_auth()))
+            .map_err(io::Error::other)?,
+        Trust::Exact(wanted) => verifying(Check {
+            wanted: Some(*wanted),
+            seen: Arc::default(),
+        }),
+    };
+    let name = ServerName::try_from(host.to_string()).map_err(|_| invalid())?;
+    let mut failure = invalid();
+    for place in (host, address.port_u16().unwrap_or(443)).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&place, PATIENCE_TO_CONNECT) {
+            Ok(stream) => {
+                stream.set_read_timeout(Some(PATIENCE_TO_CONNECT))?;
+                stream.set_write_timeout(Some(PATIENCE_TO_CONNECT))?;
+                stream.set_nodelay(true)?;
+                let connection = ClientConnection::new(config, name).map_err(io::Error::other)?;
+                let mut stream = StreamOwned::new(connection, stream);
+                stream.conn.complete_io(&mut stream.sock)?;
+                stream.sock.set_read_timeout(Some(wait))?;
+                return Ok(stream);
+            }
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
 }
 
 /// Accepts one exact certificate, or none if it only looks at it.

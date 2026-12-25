@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    Bench, Fake, IMAGE, Inside, SERVER, Space, bench, bench_with, reopen, reopen_with,
+    Bench, Fake, IMAGE, Inside, SERVER, START, Space, bench, bench_with, reopen, reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -307,6 +307,57 @@ fn a_start_that_does_not_end_is_tried_once_more_without_losing_anything() {
     bench.fake.state().silent = false;
     wait(&bench.app);
     assert_eq!(bench.fake.state().machine("-web").starts, starts);
+}
+
+#[test]
+fn a_start_is_repaired_with_only_the_console() {
+    let bench = bench_with("console", START, &[]);
+    let machine = |view: &Value| view["lab"]["machines"][0].clone();
+    let view = bench.open("recover-root");
+    let key = bench.app.lab(&bench.lab()).unwrap().values["keys"]["key"].clone();
+    let shown = machine(&view);
+    // Nobody enters in another way.
+    assert!(shown["console"].as_str().unwrap().contains("--console"));
+    assert!(shown["access"].is_null(), "{shown}");
+    assert_eq!(shown["power"], "on");
+    assert!(bench.fake.state().machine("").inside.is_closed);
+    assert_eq!(bench.grade("recover-root")["points"], 0.0);
+
+    // The button of the machine, in the middle of what it was doing.
+    let starts = bench.fake.state().machine("").starts;
+    let press = |id: &str| bench.app.press_power(&bench.lab(), id);
+    press("server").unwrap();
+    assert!(bench.exercise("recover-root")["problem"].is_null());
+    assert_eq!(bench.fake.state().machine("").starts, starts + 1);
+    assert_eq!(press("other").unwrap_err().code, Code::InvalidRequest);
+
+    // Once it is repaired, it is a machine as any other.
+    bench
+        .fake
+        .at_console(&format!("echo 'root:{key}' | chpasswd"));
+    let passed = bench.grade("recover-root");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    assert!(!bench.fake.state().machine("").inside.is_closed);
+    let shown = machine(&bench.exercise("recover-root"));
+    assert!(shown["console"].is_null() && shown["access"].is_string());
+    assert_eq!(press("server").unwrap_err().code, Code::InvalidRequest);
+
+    // One that does not start is what the exercise leaves, and is not a failure of the application.
+    bench.open("repair-mounts");
+    assert!(bench.fake.state().machine("").is_mute);
+    let failed = bench.grade("repair-mounts");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    bench.fake.at_console("sed -i '/archive/d' /etc/fstab");
+    let passed = bench.grade("repair-mounts");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+
+    let other = bench_with("no-console", START, &[]);
+    other.fake.state().without_console = true;
+    let view = other
+        .app
+        .exercise(&other.key, "recover-root", "es")
+        .unwrap();
+    assert_eq!(view["problems"], json!(["console"]));
 }
 
 #[test]
@@ -681,7 +732,7 @@ fn a_point_that_was_interrupted_is_forgotten() {
         .state()
         .machine("")
         .points
-        .insert("halfway".into(), Inside::default());
+        .insert("halfway".into(), (Inside::default(), false));
     assert_eq!(bench.labs()[0]["points"].as_array().unwrap().len(), 1);
     bench.grade("create-user");
     assert!(

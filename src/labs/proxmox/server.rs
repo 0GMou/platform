@@ -1,7 +1,8 @@
 //! The interface of a server of Proxmox VE: how to ask it for something, and to wait until it does it.
 
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -59,6 +60,8 @@ fn is_busy(error: &Error) -> bool {
 pub fn is_gone(error: &Error) -> bool {
     error.detail.contains("Configuration file") && error.detail.contains("does not exist")
 }
+
+pub type Connection = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
 /// Pairs of names and values.
 pub type Fields<'a> = &'a [(&'a str, &'a str)];
@@ -178,6 +181,23 @@ impl Server {
             false => self.agent.run(request.body(()).map_err(wrong)?),
         };
         answer(path, sent)
+    }
+
+    /// Asks for a conversation of its own. What the server answers has not been read yet.
+    pub fn converse(&self, path: &str, fields: Fields, headers: &str) -> Result<Connection> {
+        let failed = |error: std::io::Error| Error::new(Code::Unreachable, error);
+        let mut stream =
+            client::connect(&self.address.url, &self.address.trust, PATIENCE).map_err(failed)?;
+        let url = self.path(path);
+        let target = url.strip_prefix(&self.address.url).unwrap_or_default();
+        let host = self.address.url.trim_start_matches("https://");
+        let question = format!(
+            "GET {target}?{} HTTP/1.1\r\nHost: {host}\r\nAuthorization: {}\r\n{headers}\r\n",
+            form(fields),
+            self.key()
+        );
+        stream.write_all(question.as_bytes()).map_err(failed)?;
+        Ok(stream)
     }
 
     /// Asks for something that takes a while, and returns the task that does it.

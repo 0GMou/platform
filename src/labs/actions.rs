@@ -8,13 +8,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use super::guest::Guest;
 use super::lab::{self, Current, Lab, Machine, Point, mark, place};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, images, seed, support};
+use super::{Work, console, images, seed, support};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -22,9 +22,15 @@ use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
 use crate::library::{Content, sorted};
 use crate::paths::{now, unique};
+use crate::system::package;
 use crate::{exam, exercise};
 
 const STOP_LIMIT: Duration = Duration::from_secs(90);
+/// Time for a machine that the learner had to repair to answer. A system that has lost its labels gives
+/// them back to all its files in the first start, and then restarts.
+const CONSOLE_LIMIT: Duration = Duration::from_secs(240);
+/// How many times one of those is asked to stop. The first one, it could have just gone on.
+const CONSOLE_TRIES: usize = 3;
 pub(super) const PAUSE: Duration = Duration::from_millis(500);
 /// Operations after which there is more memory free.
 const FREEING: [&str; 3] = ["lab-save", "lab-stop", "lab-delete"];
@@ -235,6 +241,9 @@ impl App {
         });
         lab.unsettled = None;
         lab.save(&self.paths)?;
+        if !lab.consoles().is_empty() {
+            self.start_machines(&lab, work)?;
+        }
         self.tidy_points(&mut lab)
     }
 
@@ -269,7 +278,57 @@ impl App {
         let steps = lab.exercise(id)["prepare"].clone();
         self.run_steps(lab, &steps, Some(id), work)?;
         self.record_procedure(lab, procedure::is_needed(lab.exercise(id)))?;
+        let consoles = strings(&lab.exercise(id)["console"]).collect();
+        self.leave_consoles(lab, &consoles, work)?;
         Ok(start)
+    }
+
+    /// Leaves some machines off and only with their console, as an exercise about their start needs.
+    pub(super) fn leave_consoles(
+        &self,
+        lab: &Lab,
+        consoles: &BTreeSet<&str>,
+        work: &Work,
+    ) -> Result<()> {
+        let folder = lab.folder(&self.paths);
+        let provider = self.provider_of(lab)?;
+        for machine in &lab.machines {
+            if !consoles.contains(machine.id.as_str()) {
+                continue;
+            }
+            work.log(&machine.name);
+            let guest = Guest::new(provider, lab, machine, &folder);
+            if seed::declared(lab, machine)["learner-access"] != false {
+                guest.close_access()?;
+            }
+            // Its system could no longer stop well.
+            guest.sync()?;
+            provider.cut_power(&machine.name)?;
+        }
+        Ok(())
+    }
+
+    /// Lets the learner enter again in the machines of which they only had the console.
+    fn open_consoles(&self, lab: &Lab, consoles: &BTreeSet<String>) -> Result<()> {
+        let folder = lab.folder(&self.paths);
+        for machine in &lab.machines {
+            let is_closed = seed::declared(lab, machine)["learner-access"] == false;
+            if consoles.contains(&machine.id) && !is_closed {
+                Guest::new(self.provider_of(lab)?, lab, machine, &folder).open_access()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the learner out of the consoles until what it returns is dropped.
+    pub(super) fn hold_consoles(&self, lab: &Lab) -> Result<Vec<console::Held>> {
+        let folder = lab.folder(&self.paths);
+        let consoles = lab.consoles();
+        let machines = lab.machines.iter();
+        let machines = machines.filter(|machine| consoles.contains(&machine.id));
+        machines
+            .map(|machine| console::hold(&folder, &machine.name))
+            .collect()
     }
 
     /// Takes back what is left of an exercise that was not finished, or of the same one.
@@ -292,9 +351,18 @@ impl App {
             app.settle_lab(lab)?;
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
-            let restarts = lab.exercise(&current.exercise)["reboot"] == true;
+            let _held = app.hold_consoles(lab)?;
+            let exercise = lab.exercise(&current.exercise);
+            // They are restarted before asking them anything, because they can be in any moment of
+            // their start.
+            let has_console = !list(&exercise["console"]).is_empty();
+            let restarts = exercise["reboot"] == true && !has_console;
+            let mut silent = match has_console {
+                true => app.restart_machines(lab, work)?,
+                false => BTreeMap::new(),
+            };
             let (result, points, maximum) =
-                app.examine(lab, &current.exercise, restarts, &mut BTreeMap::new(), work)?;
+                app.examine(lab, &current.exercise, restarts, &mut silent, work)?;
 
             let mut attempt = current.attempt;
             if !exercise::is_open(&app.store, attempt, lab) {
@@ -302,6 +370,7 @@ impl App {
             }
             exercise::save_result(&app.store, attempt, &result, points, maximum)?;
             if points >= maximum && !lab.done.contains(&current.exercise) {
+                app.open_consoles(lab, &lab.consoles())?;
                 lab.done.push(current.exercise.clone());
             }
             lab.current = Some(Current { attempt, ..current });
@@ -493,15 +562,37 @@ impl App {
 
     // The machines.
 
-    pub fn change_power(self: &Arc<Self>, id: &str, wanted: &str) -> Result<()> {
+    /// Turns off and on a machine of which the learner only has the console, as its button would. It
+    /// does not wait for it, because the learner wants to see how it starts.
+    pub fn press_power(self: &Arc<Self>, id: &str, machine: &str) -> Result<()> {
         let lab = self.lab(id)?;
+        self.refuse_idle(&lab)?;
+        if !lab.consoles().contains(machine) {
+            return Err(Error::new(Code::InvalidRequest, machine));
+        }
+        let machine = json!(machine);
+        self.operate_lab("machine-restart", id, move |app, lab, work| {
+            work.stage("restart");
+            let name = &lab.machine(&machine)?.name;
+            app.provider_of(lab)?.cut_power(name)?;
+            app.start_machines(lab, work).map(drop)
+        })
+    }
+
+    /// In an exam, the power is only of the learner in the task that is being done, and while there is
+    /// time.
+    fn refuse_idle(&self, lab: &Lab) -> Result<()> {
         if let Some(sitting) = &lab.exam {
-            // Only the one of the task that is being done, and while there is time.
             let clock = exam::clock(&self.store, sitting.attempt)?;
             if lab.current.is_none() || !clock.is_some_and(|clock| clock.is_running()) {
-                return Err(Error::new(Code::ExamOpen, id));
+                return Err(Error::new(Code::ExamOpen, &lab.id));
             }
         }
+        Ok(())
+    }
+
+    pub fn change_power(self: &Arc<Self>, id: &str, wanted: &str) -> Result<()> {
+        self.refuse_idle(&self.lab(id)?)?;
         match wanted {
             "on" => self.operate_lab("lab-start", id, |app, lab, work| {
                 app.settle_lab(lab)?;
@@ -517,6 +608,10 @@ impl App {
             }),
             "restart" => self.operate_lab("lab-restart", id, |app, lab, work| {
                 app.settle_lab(lab)?;
+                if !lab.consoles().is_empty() {
+                    app.stop_machines(lab)?;
+                    return app.turn_on(lab, work);
+                }
                 app.turn_on(lab, work)?;
                 let silent = app.restart_machines(lab, work)?;
                 match silent.into_values().next() {
@@ -559,12 +654,15 @@ impl App {
         let folder = lab.folder(&self.paths);
         // In an exam nobody works before it is ready, because the clock is stopped. If the learner has
         // broken what it needs, that is not a failure.
+        let consoles = lab.consoles();
+        let answers = |machine: &&Machine| !consoles.contains(&machine.id);
+        let answering = || lab.machines.iter().filter(answers);
         let is_held = |machine: &Machine| {
             lab.exam.is_some()
                 && started.contains(&machine.name)
                 && seed::declared(lab, machine)["learner-access"] != false
         };
-        for machine in &lab.machines {
+        for machine in answering() {
             let guest = Guest::new(provider, lab, machine, &folder);
             guest.wait_on(work, off.contains(&machine.name))?;
             if is_held(machine) {
@@ -575,14 +673,16 @@ impl App {
                 let _ = guest.set_clock();
             }
         }
-        self.wait_links(lab, &started, work)?;
-        for machine in &lab.machines {
+        let ready = |name: &String| answering().any(|machine| machine.name == *name);
+        let ready: Vec<_> = started.iter().filter(|name| ready(name)).cloned().collect();
+        self.wait_links(lab, &ready, work)?;
+        for machine in answering() {
             if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
                 // The learner may have changed its network. That is not a failure.
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
         }
-        for machine in lab.machines.iter().filter(|machine| is_held(machine)) {
+        for machine in answering().filter(|machine| is_held(machine)) {
             let _ = Guest::new(provider, lab, machine, &folder).give_access();
         }
         Ok(())
@@ -620,10 +720,22 @@ impl App {
         let off = self.off(lab)?;
         let started = self.start_machines(lab, work)?;
         let folder = lab.folder(&self.paths);
+        let consoles = lab.consoles();
         let mut silent = BTreeMap::new();
         for machine in &lab.machines {
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
-            match guest.wait_on(work, off.contains(&machine.name)) {
+            let provider = self.provider_of(lab)?;
+            let guest = Guest::new(provider, lab, machine, &folder);
+            let answered = match consoles.contains(&machine.id) {
+                // If it does not start, it is because of the exercise.
+                true => {
+                    let limit = provider
+                        .first_start()
+                        .map_or(CONSOLE_LIMIT, |limit| limit * 2);
+                    guest.wait_for(work, None, limit)
+                }
+                false => guest.wait_on(work, off.contains(&machine.name)),
+            };
+            match answered {
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error.detail);
                 }
@@ -650,13 +762,17 @@ impl App {
     }
 
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
-    fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
+    pub(super) fn restart_machines(
+        &self,
+        lab: &Lab,
+        work: &Work,
+    ) -> Result<BTreeMap<String, String>> {
         work.stage("restart");
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         // Hyper-V sometimes takes minutes to bring back a machine that restarts by itself, or never does
         // it. In a cloud, turning it off is slower and changes its address.
-        if provider.first_start().is_some() {
+        if provider.first_start().is_some() || !lab.consoles().is_empty() {
             self.stop_machines(lab)?;
             return self.wake(lab, work);
         }
@@ -700,8 +816,18 @@ impl App {
     pub(super) fn stop_machines(&self, lab: &Lab) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        let consoles = lab.consoles();
         for machine in &lab.machines {
-            let _ = Guest::new(provider, lab, machine, &folder).launch_stop();
+            let guest = Guest::new(provider, lab, machine, &folder);
+            if !consoles.contains(&machine.id) {
+                let _ = guest.launch_stop();
+                continue;
+            }
+            // One that does not answer is in the middle of its start, and nobody else would stop it.
+            let mut tries = (0..CONSOLE_TRIES).map(|_| guest.launch_stop());
+            if !tries.any(|asked| asked.is_ok()) {
+                provider.cut_power(&machine.name)?;
+            }
         }
         let start = Instant::now();
         loop {
@@ -1062,12 +1188,18 @@ impl App {
         let provider = self.provider_of(lab).ok();
         let is_silent = found.silent.iter().any(|name| *name == lab.environment);
         let absent = if is_silent { "silent" } else { "missing" };
+        let consoles = lab.consoles();
         let machines = lab.machines.iter().map(|machine| {
             let found = find(&machine.name);
             let image = seed::declared(lab, machine)["image"].as_str();
             let is_over = lab.exam.is_some() && lab.current.is_none();
+            let has_console = consoles.contains(&machine.id);
+            let console = has_console.then(|| {
+                let root = self.paths.root();
+                console::command(&package::program(), root, &lab.environment, &machine.name)
+            });
             let hidden =
-                is_over || super::seed::declared(lab, machine)["learner-access"] == false;
+                is_over || has_console || super::seed::declared(lab, machine)["learner-access"] == false;
             let own = provider.and_then(|provider| provider.access(&machine.name));
             let command = own.unwrap_or_else(|| {
                 format!("ssh -F \"{}\" {}", folder.join("ssh").display(), machine.id)
@@ -1082,6 +1214,7 @@ impl App {
                 "addresses": machine.cards.iter().map(|card| (card.network.clone(), json!(card.host()))).collect::<serde_json::Map<_, _>>(),
                 "internet": machine.internet.is_some(),
                 "access": if hidden { Value::Null } else { json!(command) },
+                "console": console,
             })
         });
         let mut networks = lab.content["lab"]["networks"].clone();

@@ -9,7 +9,7 @@ use super::{given, images, lab};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 11] = [
+pub const REASONS: [&str; 12] = [
     "environment",
     "cloud",
     "image",
@@ -19,6 +19,7 @@ pub const REASONS: [&str; 11] = [
     "size",
     "checks",
     "container",
+    "console",
     "link",
     "exam",
 ];
@@ -93,6 +94,10 @@ pub fn problems_in(
     let mut objectives = list(&exercise["objectives"]).iter();
     add("checks", !objectives.any(checks::is_supported));
     add("container", is_container && needs_computer(lab, exercise));
+    add(
+        "console",
+        !list(&exercise["console"]).is_empty() && !provider.has_console(),
+    );
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;
     let mut networks = list(&lab["networks"]).iter();

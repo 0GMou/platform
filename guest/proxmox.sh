@@ -36,8 +36,8 @@ fi
 # What the key can do, and only in the places of below.
 privileges="Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate Datastore.Audit Pool.Audit \
 SDN.Use Sys.Audit VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Disk VM.Config.HWType \
-VM.Config.Memory VM.Config.Network VM.Config.Options VM.GuestAgent.Unrestricted VM.PowerMgmt VM.Snapshot \
-VM.Snapshot.Rollback"
+VM.Config.Memory VM.Config.Network VM.Config.Options VM.Console VM.GuestAgent.Unrestricted VM.PowerMgmt \
+VM.Snapshot VM.Snapshot.Rollback"
 quietly pveum role add "$name"
 pveum role modify "$name" --privs "$privileges"
 quietly pvesh create /pools --poolid "$name"
