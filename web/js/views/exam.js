@@ -214,14 +214,12 @@ function running(attempt) {
   };
   const isTask = item.kind === "exercise";
   const isOpen = isTask && lab && attempt.task === item.id;
-  const steps = h(
-    "div",
-    { class: "row last" },
+  const ways = [
     free && position > 0 && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
     !isLast && button(t("question.next"), visit(position + 1), "main", { disabled: busy }),
-    isLast && button(t("exam.finish"), finish, "main"),
     isOpen && restore(attempt, act),
-  );
+  ].filter(Boolean);
+  const steps = ways.length > 0 && h("div", { class: "row last" }, ways);
   // Its lab could not be opened.
   const isLost = isTask && !busy && attempt.task !== item.id;
   return {
@@ -237,7 +235,7 @@ function running(attempt) {
         clock(attempt),
         internet(attempt),
         places(attempt, free && !busy, visit),
-        !isLast && button(t("exam.finish"), finish),
+        button(t("exam.finish"), finish, isLast ? "main" : ""),
       ),
       isOpen && toUse(lab),
       material(rules),
@@ -319,9 +317,10 @@ function waiting({ item }, steps) {
 }
 
 function inExercise({ item, position, total }, steps) {
+  const end = [item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps].filter(Boolean);
   return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
-    objectives(item, h("div", { class: "note stack last" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
+    objectives(item, end.length > 0 && h("div", { class: "note stack last" }, end)),
   );
 }
 

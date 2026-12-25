@@ -7,10 +7,11 @@ use std::{mem, ptr};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FW_SEMIBOLD,
-    FillRect, FrameRect, InvalidateRect, MONITOR_DEFAULTTONULL, MonitorFromPoint, PAINTSTRUCT,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
+    CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC,
+    DeleteObject, DrawTextW, EndPaint, FW_SEMIBOLD, FillRect, FrameRect, InvalidateRect,
+    MONITOR_DEFAULTTONULL, MonitorFromPoint, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -188,6 +189,7 @@ unsafe fn tick(window: HWND) {
     }
 }
 
+/// It is drawn aside and shown at once, so that it is never seen without the time.
 unsafe fn paint(window: HWND) {
     let left = SHOWN.with_borrow(|shown| shown.as_ref().map_or(0, |shown| shown.left));
     let (hours, minutes, seconds) = (left / 3600, left / 60 % 60, left % 60);
@@ -197,11 +199,15 @@ unsafe fn paint(window: HWND) {
     unsafe {
         let dots = GetDpiForWindow(window) as i32;
         let mut order: PAINTSTRUCT = mem::zeroed();
-        let canvas = BeginPaint(window, &mut order);
+        let screen = BeginPaint(window, &mut order);
         let mut area: RECT = mem::zeroed();
         GetWindowRect(window, &mut area);
         area.right -= mem::take(&mut area.left);
         area.bottom -= mem::take(&mut area.top);
+        let (width, height) = (area.right, area.bottom);
+        let canvas = CreateCompatibleDC(screen);
+        let sheet = CreateCompatibleBitmap(screen, width, height);
+        let blank = SelectObject(canvas, sheet);
         let is_late = left <= HURRY;
         let (inside, edge) = match is_late {
             true => (ACCENT, ACCENT),
@@ -239,8 +245,12 @@ unsafe fn paint(window: HWND) {
             &mut area,
             flags,
         );
+        BitBlt(screen, 0, 0, width, height, canvas, 0, 0, SRCCOPY);
         SelectObject(canvas, previous);
         DeleteObject(font);
+        SelectObject(canvas, blank);
+        DeleteObject(sheet);
+        DeleteDC(canvas);
         EndPaint(window, &order);
     }
 }
