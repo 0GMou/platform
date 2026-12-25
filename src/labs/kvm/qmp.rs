@@ -123,3 +123,52 @@ impl Control {
         let _ = self.ask("quit", json!({}));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The machine answers late to an application that was killed, and still has its work.
+    #[test]
+    fn what_another_application_left_halfway_is_not_mixed() {
+        let (own, other) = UnixStream::pair().unwrap();
+        let machine = thread::spawn(move || {
+            let mut writer = other.try_clone().unwrap();
+            let mut say = |line: Value| writeln!(writer, "{line}").unwrap();
+            say(json!({ "QMP": {} }));
+            say(json!({ "return": {}, "id": "other" }));
+            let mut left = 2;
+            for line in BufReader::new(other).lines().map_while(io::Result::ok) {
+                let asked: Value = serde_json::from_str(&line).unwrap();
+                say(json!({ "event": "STOP" }));
+                let answer = match asked["execute"].as_str().unwrap() {
+                    "query-jobs" if left > 0 => {
+                        let status = if left == 2 { "running" } else { "concluded" };
+                        left -= 1;
+                        json!([{ "id": "lost", "status": status }])
+                    }
+                    "query-jobs" => json!([]),
+                    "job-dismiss" => {
+                        assert_eq!(asked["arguments"]["id"], "lost");
+                        json!({})
+                    }
+                    "wrong" => {
+                        say(json!({ "error": { "desc": "no" }, "id": asked["id"] }));
+                        continue;
+                    }
+                    order => json!(order),
+                };
+                say(json!({ "return": answer, "id": asked["id"] }));
+            }
+            left
+        });
+        let mut control = Control::new(own).unwrap();
+        assert_eq!(control.ask("status", json!({})).unwrap(), "status");
+        assert_eq!(
+            control.ask("wrong", json!({})).unwrap_err().detail,
+            "wrong: no"
+        );
+        drop(control);
+        assert_eq!(machine.join().unwrap(), 0);
+    }
+}
