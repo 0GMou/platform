@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
 use super::lab::{Lab, Machine};
-use super::provider::{Channel, Provider, Way};
+use super::provider::Provider;
 use super::seed::{Files, Keys, declared, name};
 use super::{ACCESS_PORT, AGENT_PORT, Work};
 use crate::catalog::source;
@@ -43,7 +43,7 @@ const SERVER: &str = "https://github.com/PowerShell/Win32-OpenSSH/releases/downl
 const SERVER_CHECKSUM: &str = "23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5";
 const SERVER_LIMIT: u64 = 16 * 1024 * 1024;
 
-/// The port of the agent of QEMU in a machine of a server. The first one is that of its console.
+/// The port of the agent of QEMU in a machine. The first one is that of its console.
 const LINE: &str = "COM2";
 
 /// Whether the application knows how to prepare the machines of an image.
@@ -131,7 +131,6 @@ fn administrators(language: &str) -> &'static str {
 pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Files {
     let language = language(image(lab, machine));
     let keyboard = crate::system::keyboard();
-    let way = provider.way();
     let answers = [
         ("@name@", name()),
         ("@host@", &machine.id),
@@ -143,7 +142,6 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
             "@password@",
             machine.password.as_deref().unwrap_or_default(),
         ),
-        ("@way@", &way.as_ref().map(card).unwrap_or_default()),
     ];
     let answers = answers
         .iter()
@@ -155,8 +153,7 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         "secret": machine.secret,
         "agent-port": AGENT_PORT,
         "access-port": ACCESS_PORT,
-        "way": way.map(|way| json!({ "from": way.from, "shift": way.shift })),
-        "line": (provider.channel() == Channel::Line).then_some(LINE),
+        "line": provider.has_line().then_some(LINE),
         "lease": provider.lease().map(|lease| lease.as_secs()),
     });
     let mut files = vec![
@@ -204,13 +201,6 @@ fn server_settings(learner: &str) -> String {
     )
 }
 
-/// The address of the card of the application, as Windows writes it.
-fn card(way: &Way) -> String {
-    let pairs = way.hardware.as_bytes().chunks(2);
-    let pairs: Vec<_> = pairs.map(String::from_utf8_lossy).collect();
-    pairs.join("-")
-}
-
 /// What the machine is told when it already answers.
 pub fn settings(lab: &Lab, machine: &Machine, provider: &dyn Provider) -> Value {
     let cards = machine.cards.iter().map(
@@ -226,14 +216,10 @@ pub fn settings(lab: &Lab, machine: &Machine, provider: &dyn Provider) -> Value 
         }
         card
     });
-    // It receives its address.
-    let way = provider.way();
-    let way =
-        way.map(|way| json!({ "name": "application", "hardware": way.hardware, "address": "" }));
     json!({
         "learner": machine.learner,
         "admin": declared(lab, machine)["learner-admin"] != false,
-        "cards": cards.chain(internet).chain(way).collect::<Vec<_>>(),
+        "cards": cards.chain(internet).collect::<Vec<_>>(),
     })
 }
 

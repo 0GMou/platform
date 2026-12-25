@@ -3,14 +3,11 @@
 //! once with `guest/proxmox.sh`.
 
 mod console;
-mod line;
 pub mod server;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,6 +17,7 @@ use standard::certification::list;
 
 use super::disk::Format;
 use super::lab::{self, mark};
+use super::line::{self, Line};
 use super::provider::{
     Capacity, Channel, Found, Installer, Inventory, NewMachine, Outside, Power, Provider, Stream,
 };
@@ -28,7 +26,6 @@ use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
-use line::Line;
 use server::{Address, Server, is_gone, name, volume};
 
 pub const NAME: &str = "proxmox";
@@ -58,8 +55,6 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
 const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// How long the system of a machine can take to turn it off.
 const STOP_LIMIT: Duration = Duration::from_secs(60);
-/// How long a program of a machine has to end when whoever was talking with it leaves.
-const PATIENCE_TO_LEAVE: Duration = Duration::from_secs(5);
 
 pub struct Proxmox {
     root: PathBuf,
@@ -71,6 +66,29 @@ pub struct Proxmox {
     server: Mutex<Option<(Value, Arc<Server>)>>,
     /// Numbers of machines and networks are chosen by one at a time.
     turn: Mutex<()>,
+}
+
+/// The agent of a machine, through the server that has it.
+struct Agent {
+    server: Arc<Server>,
+    path: String,
+}
+
+impl line::Carrier for Agent {
+    fn run(&self, command: &[&str], content: Option<&str>) -> Result<()> {
+        let mut fields: Vec<_> = command.iter().map(|part| ("command", *part)).collect();
+        fields.extend(content.map(|content| ("input-data", content)));
+        let path = format!("{}/exec", self.path);
+        self.server.ask("POST", &path, &fields).map(drop)
+    }
+
+    fn state(&self, number: &str) -> Result<(bool, String)> {
+        let path = format!("{}/exec-status", self.path);
+        let answer = self.server.ask("GET", &path, &[("pid", number)])?;
+        let is_over = answer["exited"] == 1 || answer["exited"] == true;
+        let content = answer["out-data"].as_str().unwrap_or_default();
+        Ok((is_over, content.to_string()))
+    }
 }
 
 /// A machine as the server describes it.
@@ -633,7 +651,8 @@ impl Proxmox {
     fn line(server: Arc<Server>, machine: &str, port: u32, wait: Duration) -> Result<Line> {
         // It is only a number, but it comes from a file.
         let path = format!("qemu/{}/agent", encode(machine));
-        Line::open(server, path, port, wait).map_err(|error| match error.code {
+        let agent = Arc::new(Agent { server, path });
+        Line::open(agent, port, wait).map_err(|error| match error.code {
             // It is off, or still starting.
             Code::Hypervisor => Error::new(Code::NoAnswer, error.detail),
             _ => error,
@@ -642,58 +661,8 @@ impl Proxmox {
 
     /// Takes the terminal of the learner to a port of a machine, until one of them ends.
     pub fn enter(&self, machine: &str, port: u32) -> Result<()> {
-        // Someone who thinks does not say anything.
-        let silence = Duration::from_secs(24 * 60 * 60);
-        outlive_client();
-        let mut line = Self::line(self.server()?, machine, port, silence)?;
-        let end = line.end();
-        let has_left = Arc::new(AtomicBool::new(false));
-        let leaving = has_left.clone();
-        thread::spawn(move || {
-            let mut chunk = vec![0; 256 * 1024];
-            let mut input = io::stdin().lock();
-            loop {
-                match input.read(&mut chunk) {
-                    Ok(0) | Err(_) => break,
-                    Ok(size) if end.write(&chunk[..size]).is_err() => return,
-                    Ok(_) => {}
-                }
-            }
-            leaving.store(true, Ordering::Relaxed);
-            let _ = end.end();
-            // The program of the machine ends by itself, unless it has not heard it.
-            loop {
-                thread::sleep(PATIENCE_TO_LEAVE);
-                let _ = end.close();
-            }
-        });
-        let mut output = io::stdout().lock();
-        let mut chunk = vec![0; 256 * 1024];
-        loop {
-            let size = match line.read(&mut chunk) {
-                Err(_) if has_left.load(Ordering::Relaxed) => 0,
-                read => read?,
-            };
-            if size == 0 {
-                return Ok(());
-            }
-            let written = output.write_all(&chunk[..size]);
-            match written.and_then(|()| output.flush()) {
-                // Nobody reads it anymore. The conversation is closed on the way out.
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
-                result => result?,
-            }
-        }
-    }
-}
-
-/// The client of SSH kills the program that takes it to the machine as soon as it ends, and the machine
-/// would keep the conversation open for a while. It only admits some of them at once.
-fn outlive_client() {
-    #[cfg(unix)]
-    for signal in [libc::SIGHUP, libc::SIGINT] {
-        // SAFETY: it only says that the signal is ignored, and nothing else in this process uses it.
-        unsafe { libc::signal(signal, libc::SIG_IGN) };
+        let server = self.server()?;
+        line::enter(|silence| Self::line(server, machine, port, silence))
     }
 }
 

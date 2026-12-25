@@ -13,8 +13,10 @@ use crate::paths::write_whole;
 
 const RECORD: &str = "machine";
 
-/// The socket of its serial port, and that of its screen.
+/// The sockets of its serial ports, that of its console and the one for the agent of QEMU, and that of its
+/// screen.
 pub const SERIAL: &str = "serial";
+pub const LINE: &str = "line";
 pub const SCREEN: &str = "screen";
 
 /// Most disks and discs of each controller for Windows.
@@ -29,18 +31,6 @@ pub const OUTSIDE: Outside = Outside {
     router: [172, 29, 0, 2],
     names: [172, 29, 0, 3],
 };
-
-/// The network of the card with which the application talks with a machine with Windows. It leads
-/// nowhere else.
-pub const WAY: Outside = Outside {
-    network: "172.28.0.0/24",
-    router: [172, 28, 0, 2],
-    names: [172, 28, 0, 3],
-};
-/// The address that the machine receives in it, and that of its card.
-const WAY_MACHINE: [u8; 4] = [172, 28, 0, 15];
-pub const WAY_CARD: &str = "525400AC1C0F";
-pub const WAY_SHIFT: u32 = 100;
 
 pub struct Outside {
     pub network: &'static str,
@@ -85,16 +75,6 @@ pub struct Machine {
     /// Its system is Windows, which does not know the devices that only exist in virtual machines.
     #[serde(default)]
     pub windows: bool,
-    /// Ports of this computer that lead to those of the machine, since it was turned on.
-    #[serde(default)]
-    pub ways: Vec<Port>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-pub struct Port {
-    /// In the internal channel.
-    pub inside: u32,
-    pub outside: u16,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -311,26 +291,6 @@ impl Machine {
             );
             add("device", "virtio-rng-pci".into());
         }
-        if !self.ways.is_empty() {
-            let ways = self.ways.iter().map(|Port { inside, outside }| {
-                let (machine, inside) = (written(WAY_MACHINE), inside + WAY_SHIFT);
-                format!(",hostfwd=tcp:127.0.0.1:{outside}-{machine}:{inside}")
-            });
-            add(
-                "netdev",
-                format!(
-                    "user,id=way,restrict=on,ipv6=off,net={},host={},dns={},dhcpstart={}{}",
-                    WAY.network,
-                    written(WAY.router),
-                    written(WAY.names),
-                    written(WAY_MACHINE),
-                    ways.collect::<String>()
-                ),
-            );
-            let hardware = hardware(WAY_CARD);
-            let device = format!("{kind},id=application,netdev=way,mac={hardware},romfile=");
-            add("device", device);
-        }
         add(
             "chardev",
             format!(
@@ -339,13 +299,14 @@ impl Machine {
             ),
         );
         add("mon", "chardev=control,mode=control".into());
-        if self.serial {
-            let socket = self.file(SERIAL);
+        let ports = [(SERIAL, self.serial), (LINE, self.windows)].into_iter();
+        for (name, _) in ports.filter(|(_, has)| *has) {
+            let socket = self.file(name);
             add(
                 "chardev",
-                format!("socket,id=serial,path={socket},server=on,wait=off"),
+                format!("socket,id={name},path={socket},server=on,wait=off"),
             );
-            add("device", "isa-serial,chardev=serial".into());
+            add("device", format!("isa-serial,chardev={name}"));
         }
         add(
             "sandbox",
@@ -429,7 +390,6 @@ mod tests {
             frozen: false,
             serial: true,
             windows: false,
-            ways: Vec::new(),
         }
     }
 
@@ -456,15 +416,17 @@ mod tests {
         let mut machine = machine();
         machine.windows = true;
         machine.extra_disks = 5;
-        machine.ways = vec![Port {
-            inside: 1000,
-            outside: 40000,
-        }];
         machine.installer = Some("/windows.iso".into());
         let arguments = machine.arguments(Path::new("/labs/a"));
         assert!(!arguments.iter().any(|argument| argument.contains("virtio")));
         let has = |text: &str| arguments.iter().any(|argument| argument.contains(text));
-        assert!(has("hostfwd=tcp:127.0.0.1:40000-172.28.0.15:1100"));
+        // The second serial port, after that of the console.
+        let ports = arguments.iter().filter(|one| one.starts_with("isa-serial"));
+        let ports: Vec<_> = ports.collect();
+        assert_eq!(
+            ports,
+            ["isa-serial,chardev=serial", "isa-serial,chardev=line"]
+        );
         // Each one in its place, with the discs after the disks.
         for place in [
             "ide-hd,bus=sata0.0,drive=disk,bootindex=1",

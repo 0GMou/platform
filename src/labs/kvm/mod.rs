@@ -1,6 +1,7 @@
 //! Machines in KVM. Each one is a process of QEMU of the learner, without any service nor any
 //! administrator, and everything it has is in the folder of its lab.
 
+mod agent;
 mod firmware;
 mod machine;
 pub mod network;
@@ -9,27 +10,26 @@ mod socket;
 
 use std::fs::{self, File};
 use std::io::Read;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::provider::{
-    Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream, Way,
-};
-use super::{ACCESS_PORT, AGENT_PORT, computer};
+use super::computer;
+use super::line::{self, Line};
+use super::provider::{Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
-use machine::{Card, Machine, Point, Port, SAVED, SCREEN, SERIAL};
+use agent::Agent;
+use machine::{Card, LINE, Machine, Point, SAVED, SCREEN, SERIAL};
 use qmp::Control;
 
 const EMULATOR: &str = "qemu-system-x86_64";
@@ -184,14 +184,8 @@ impl Kvm {
     }
 
     /// Starts the process of a machine, which stays stopped until it is told to go on.
-    fn launch(&self, folder: &Path, machine: &Machine) -> Result<Control> {
-        let mut machine = machine.clone();
-        if machine.windows && machine.installer.is_none() {
-            let ways = free_ports(&[AGENT_PORT, ACCESS_PORT])?;
-            self.change(folder, &mut machine, |machine| machine.ways = ways)?;
-        }
-        let machine = &machine;
-        for socket in ["qmp", SERIAL] {
+    fn launch(folder: &Path, machine: &Machine) -> Result<Control> {
+        for socket in ["qmp", SERIAL, LINE] {
             let _ = fs::remove_file(folder.join(machine.file(socket)));
         }
         // What it says goes to a file, because the process that stays would keep a pipe open.
@@ -232,7 +226,7 @@ impl Kvm {
 
     /// The same, in the moment in which it has to go on.
     fn launch_saved(&self, folder: &Path, machine: &Machine) -> Result<Control> {
-        let mut control = once_free(|| self.launch(folder, machine))?;
+        let mut control = once_free(|| Self::launch(folder, machine))?;
         if let Some(moment) = &machine.resume
             && let Err(error) = control.work("snapshot-load", machine.moment(moment))
         {
@@ -258,35 +252,23 @@ impl Kvm {
         Ok(())
     }
 
-    /// Opens one of the ports of a machine, by its number.
-    fn open(&self, id: &str, port: u32) -> io::Result<Line> {
-        let id = id.parse().map_err(io::Error::other)?;
-        let machines = self
-            .machines("")
-            .map_err(|error| io::Error::other(error.detail))?;
-        let machine = machines.into_iter().find(|(_, own)| own.number == id);
-        let way = match machine {
-            Some((_, machine)) if machine.windows => {
-                let mut ways = machine.ways.iter();
-                let way = ways.find(|way| way.inside == port);
-                way.ok_or(io::ErrorKind::NotConnected)?.outside
-            }
-            _ => return socket::connect(id, port, PATIENCE_TO_CONNECT).map(Line::Channel),
-        };
-        let place = SocketAddr::from((Ipv4Addr::LOCALHOST, way));
-        let stream = TcpStream::connect_timeout(&place, PATIENCE_TO_CONNECT)?;
-        stream.set_nodelay(true)?;
-        Ok(Line::Way(stream))
+    /// The port of the agent of a machine with Windows, by the number of the machine. The others do not
+    /// have it.
+    fn agent(&self, id: &str) -> Result<Option<Agent>> {
+        let id = id.parse().ok();
+        let mut machines = self.machines("")?.into_iter();
+        let found = machines.find(|(_, machine)| machine.windows && Some(machine.number) == id);
+        Ok(found.map(|(folder, machine)| Agent {
+            socket: machine.file(LINE),
+            folder,
+        }))
     }
 
     /// Takes the terminal of the learner to a machine with Windows.
     pub fn enter(&self, id: &str, port: u32) -> Result<()> {
-        let silent = |error| Error::new(Code::NoAnswer, error);
-        match self.open(id, port).map_err(silent)? {
-            Line::Channel(stream) => carry(stream.try_clone()?, stream, UnixStream::shutdown),
-            Line::Way(stream) => carry(stream.try_clone()?, stream, TcpStream::shutdown),
-        }
-        .map_err(silent)
+        let agent = self.agent(id)?;
+        let agent = Arc::new(agent.ok_or_else(|| Error::new(Code::NotFound, id))?);
+        line::enter(|silence| Line::open(agent, port, silence))
     }
 
     fn cut(folder: &Path, machine: &Machine) -> Result<()> {
@@ -462,24 +444,6 @@ fn new_number() -> u32 {
     (u32::from_le_bytes(random_bytes()) >> 1).max(1024)
 }
 
-/// Ports of this computer that nobody uses, for those of a machine.
-fn free_ports(inside: &[u32]) -> io::Result<Vec<Port>> {
-    // All of them are taken before any is left, so that they are different.
-    let taken = inside.iter().map(|inside| {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let outside = listener.local_addr()?.port();
-        Ok((
-            listener,
-            Port {
-                inside: *inside,
-                outside,
-            },
-        ))
-    });
-    let taken: Vec<_> = taken.collect::<io::Result<_>>()?;
-    Ok(taken.into_iter().map(|(_, port)| port).collect())
-}
-
 fn create_disk(path: &str, size_gib: u64) -> Result<()> {
     let size = format!("{size_gib}G");
     run(DISK_TOOL, &["create", "-q", "-f", "qcow2", path, &size]).map(drop)
@@ -524,25 +488,12 @@ fn has_moment(disk: &Path, tag: &str) -> Result<bool> {
 /// Takes the terminal of the learner to a port of a machine, until one of them ends.
 pub fn enter(machine: u32, port: u32) -> io::Result<()> {
     let stream = socket::connect(machine, port, PATIENCE_TO_CONNECT)?;
-    carry(stream.try_clone()?, stream, UnixStream::shutdown)
-}
-
-fn carry<S: Read + io::Write + Send + 'static>(
-    mut writer: S,
-    mut stream: S,
-    shutdown: fn(&S, std::net::Shutdown) -> io::Result<()>,
-) -> io::Result<()> {
+    let mut writer = stream.try_clone()?;
     thread::spawn(move || {
         let _ = copy(&mut io::stdin().lock(), &mut writer);
-        let _ = shutdown(&writer, std::net::Shutdown::Write);
+        let _ = writer.shutdown(std::net::Shutdown::Write);
     });
-    copy(&mut stream, &mut io::stdout().lock())
-}
-
-/// The way to a port of a machine.
-enum Line {
-    Channel(UnixStream),
-    Way(TcpStream),
+    copy(&mut &stream, &mut io::stdout().lock())
 }
 
 /// Each thing is delivered as soon as it arrives.
@@ -681,7 +632,6 @@ impl Provider for Kvm {
             frozen: false,
             serial: true,
             windows: new.is_windows,
-            ways: Vec::new(),
         };
         machine.save(new.folder)?;
         let base_size = facts(new.base)?["virtual-size"].as_u64().unwrap_or(0);
@@ -735,7 +685,6 @@ impl Provider for Kvm {
             frozen: false,
             serial: true,
             windows: new.is_windows,
-            ways: Vec::new(),
         };
         machine.save(new.folder)?;
         let disk = new.folder.join(machine.file("disk.qcow2"));
@@ -926,31 +875,23 @@ impl Provider for Kvm {
     }
 
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
-        let silent = |error| Error::new(Code::NoAnswer, error);
-        match self.open(id, port).map_err(silent)? {
-            Line::Channel(stream) => {
-                stream.set_read_timeout(Some(wait))?;
-                stream.set_write_timeout(Some(wait))?;
-                Ok(Box::new(stream))
-            }
-            Line::Way(stream) => {
-                stream.set_read_timeout(Some(wait))?;
-                stream.set_write_timeout(Some(wait))?;
-                Ok(Box::new(stream))
-            }
+        if let Some(agent) = self.agent(id)? {
+            return Ok(Box::new(Line::open(Arc::new(agent), port, wait)?));
         }
+        let silent = |error| Error::new(Code::NoAnswer, error);
+        let number = id.parse().map_err(|_| Error::new(Code::NotFound, id))?;
+        let stream = socket::connect(number, port, PATIENCE_TO_CONNECT).map_err(silent)?;
+        stream.set_read_timeout(Some(wait))?;
+        stream.set_write_timeout(Some(wait))?;
+        Ok(Box::new(stream))
     }
 
     fn runs_windows(&self) -> bool {
         true
     }
 
-    fn way(&self) -> Option<Way> {
-        Some(Way {
-            hardware: machine::WAY_CARD,
-            from: machine::written(machine::WAY.router),
-            shift: machine::WAY_SHIFT,
-        })
+    fn has_line(&self) -> bool {
+        true
     }
 
     fn resizes_windows(&self) -> bool {
@@ -1001,11 +942,7 @@ impl Provider for Kvm {
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
-        let id = machine.parse().ok();
-        let machines = self.machines("").unwrap_or_default();
-        let mut windows = machines.iter().filter(|(_, own)| own.windows);
-        if windows.any(|(_, own)| Some(own.number) == id) {
-            // Its ports change each time that it is turned on, and they are looked for then.
+        if self.agent(machine).is_ok_and(|agent| agent.is_some()) {
             return super::enter_command(&self.program, &self.root, self.name(), machine, port);
         }
         // SSH gives it to a shell, after changing what goes after each "%".

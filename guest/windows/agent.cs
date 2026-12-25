@@ -37,8 +37,6 @@ class Agent : ServiceBase
     static Facts settings;
     static string boot;
     static Access access;
-    // How the application gets here where there is no internal channel: by a card that only leads to it.
-    static Facts way;
     static Lease lease;
 
     static void Main()
@@ -50,16 +48,10 @@ class Agent : ServiceBase
     {
         settings = Json().Deserialize<Facts>(File.ReadAllText(Path.Combine(Folder, "agent.json")));
         boot = Boot();
-        object found;
-        if (settings.TryGetValue("way", out found) && found != null)
-        {
-            way = (Facts)found;
-            Begin(KeepOpen);
-        }
-        lease = new Lease(settings["lease"] == null ? 0 : Number(settings, "lease"));
+        lease = new Lease(Text(settings, "lease") == null ? 0 : Number(settings, "lease"));
         access = new Access(Number(settings, "access-port"), Folder);
         Listen(Number(settings, "agent-port"), Attend);
-        if (settings["line"] != null) Begin(() => Line.Carry(Text(settings, "line")));
+        if (Text(settings, "line") != null) Begin(() => Line.Carry(Text(settings, "line")));
     }
 
     protected override void OnStop()
@@ -137,38 +129,27 @@ class Agent : ServiceBase
 
     static void Listen(int port, Action<Socket> attend)
     {
-        if (settings["line"] != null)
+        if (Text(settings, "line") != null)
         {
             Line.Programs[port] = attend;
             return;
         }
-        var from = way == null ? null : IPAddress.Parse(Text(way, "from"));
-        var listener = way == null
-            ? new Socket((AddressFamily)34, SocketType.Stream, (ProtocolType)1)
-            : new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        if (way == null) listener.Bind(new Place(Parent, port));
-        else listener.Bind(new IPEndPoint(IPAddress.Any, port + Number(way, "shift")));
+        var listener = new Socket((AddressFamily)34, SocketType.Stream, (ProtocolType)1);
+        listener.Bind(new Place(Parent, port));
         listener.Listen(16);
         Begin(() =>
         {
             while (true)
             {
                 var connection = listener.Accept();
-                Begin(() =>
-                {
-                    using (connection)
-                    {
-                        if (from != null && !((IPEndPoint)connection.RemoteEndPoint).Address.Equals(from)) return;
-                        attend(connection);
-                    }
-                });
+                Begin(() => { using (connection) attend(connection); });
             }
         });
     }
 
-    // Takes to a program of the machine what the application says through Proxmox, which can only talk with
-    // what it believes to be the agent of QEMU. It does the same as line.py in the others, by a serial port,
-    // because that is what Windows has a driver for.
+    // Takes to a program of the machine what the application says to what QEMU, or Proxmox, believes to be
+    // its agent. It does the same as line.py in the others, by a serial port, because that is what Windows
+    // has a driver for.
     static class Line
     {
         // What is given at once. The port is slow, and Proxmox does not wait for long.
@@ -437,26 +418,6 @@ class Agent : ServiceBase
                 }
                 Power("off");
             }
-        }
-    }
-
-    // The firewall lets the application in. What the learner does with its rules can take this one away.
-    static void KeepOpen()
-    {
-        const string rules = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
-        var name = settings["name"] + "-agent";
-        var rule = "advfirewall firewall add rule name=" + name + " dir=in action=allow protocol=tcp remoteip=" + Text(way, "from")
-            + " program=\"" + Process.GetCurrentProcess().MainModule.FileName + "\"";
-        while (true)
-        {
-            using (var key = Registry.LocalMachine.OpenSubKey(rules))
-            {
-                var exists = key != null && key.GetValueNames().Any(one => ("" + key.GetValue(one)).Contains("|Name=" + name + "|"));
-                if (!exists)
-                    using (var command = Process.Start(new ProcessStartInfo("netsh.exe", rule) { UseShellExecute = false, CreateNoWindow = true }))
-                        command.WaitForExit();
-            }
-            Thread.Sleep(5000);
         }
     }
 

@@ -87,7 +87,6 @@ En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en
 
 - **Entrar:** por el escritorio o por un terminal. En KVM, el escritorio necesita el visor de TigerVNC (`vncviewer`). En Proxmox VE se abre en la web del servidor, en la que tienes que haber entrado antes.
 - **Evaluación:** el laboratorio dice hasta cuándo funciona. La de Windows 11 tiene que activarse por internet desde el primer día o se apaga cada hora. La aplicación no activa nada.
-- **KVM:** la aplicación habla con Windows por una tarjeta de red propia, `application`. Si la quitas o cierras el cortafuegos por completo, deja de responder.
 
 ### Simulacros
 

@@ -30,21 +30,10 @@ pub enum Channel {
     /// The one that the computer has with its machines. It can need a part of the system that has to be
     /// asked for.
     Direct(Option<&'static str>),
-    /// The one that a server has with the agent of QEMU.
+    /// The one that is for the agent of QEMU.
     Line,
     /// A card of the machine that only the computer of the learner can reach, by SSH.
     Entrance,
-}
-
-/// A card of a machine with Windows that only the application reaches, where its system does not have
-/// what the internal channel needs.
-pub struct Way {
-    /// As twelve hexadecimal digits.
-    pub hardware: &'static str,
-    /// The only address from which the machine is talked to.
-    pub from: String,
-    /// What is added to each port of the channel, because the machine already uses some of them inside.
-    pub shift: u32,
 }
 
 /// How a machine goes to the internet when nobody gives it an address.
@@ -201,9 +190,10 @@ pub trait Provider: Send + Sync {
     fn runs_windows(&self) -> bool {
         false
     }
-    /// How they are talked to, if it is not by the channel.
-    fn way(&self) -> Option<Way> {
-        None
+    /// Whether those are talked to by the port of the agent of QEMU, because their system does not have
+    /// what the internal channel needs.
+    fn has_line(&self) -> bool {
+        self.channel() == Channel::Line
     }
     /// Whether the memory of one with Windows can change while it is on. Otherwise it is always the one
     /// with which it started first.

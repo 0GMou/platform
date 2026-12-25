@@ -87,7 +87,6 @@ In the cloud, a machine that is saved keeps its files but not what was running, 
 
 - **Entering:** by the desktop or by a terminal. In KVM, the desktop needs the viewer of TigerVNC (`vncviewer`). In Proxmox VE it opens in the page of the server, where you have to have entered before.
 - **Evaluation:** the lab says until when it works. That of Windows 11 has to be activated through the internet from the first day, or it turns itself off every hour. The application does not activate anything.
-- **KVM:** the application talks with Windows by a network card of its own, `application`. If you take it out or close the firewall completely, it stops answering.
 
 ### Mock exams
 

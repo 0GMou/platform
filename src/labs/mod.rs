@@ -20,6 +20,7 @@ mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod kvm;
 pub mod lab;
+mod line;
 mod making;
 pub mod oci;
 pub mod own;

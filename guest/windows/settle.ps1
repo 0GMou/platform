@@ -29,6 +29,8 @@ foreach ($card in $settings.cards) {
     # They can take a while to appear.
     while (-not ($found = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.MacAddress.Replace('-', '') -eq $card.hardware })) { Start-Sleep 1 }
     if ($found.Name -ne $card.name) { $found | Rename-NetAdapter -NewName $card.name }
+    # Whoever looks for a machine by its name has to find it in the network of the lab.
+    if ($card.name -eq 'internet') { Set-DnsClient -InterfaceIndex $found.ifIndex -RegisterThisConnectionsAddress $false }
     if ($card.address) {
         $address, $size = $card.address.Split('/')
         # By its number: what was found still has the name of before.
