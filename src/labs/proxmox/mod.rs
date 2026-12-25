@@ -10,14 +10,14 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use serde_json::Value;
 use standard::certification::list;
 
 use super::disk::Format;
-use super::lab::mark;
+use super::lab::{self, mark};
 use super::provider::{
     Capacity, Channel, Found, Inventory, NewMachine, Outside, Power, Provider, Stream,
 };
@@ -41,8 +41,14 @@ const NUMBERS: std::ops::RangeInclusive<u32> = 2..=4094;
 const LEASE: Duration = Duration::from_secs(4 * 60 * 60);
 /// Extension of the file that says where an image is in the server.
 const RECORD: &str = "proxmox";
-/// Extension of the file with the number of a network.
+/// Extension of the file with the number of a network, and of the one with that of a machine.
 const NETWORK: &str = "network";
+const NUMBER: &str = "number";
+const START: &str = "status/start";
+const STOP: &str = "status/stop";
+const TO_DISK: server::Fields = &[("todisk", "1")];
+/// How long it waits for what the server was already doing with a machine.
+const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
 
 pub struct Proxmox {
     root: PathBuf,
@@ -212,7 +218,36 @@ impl Proxmox {
             let at = at.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
             Ok(found.swap_remove(at))
         };
-        names.iter().map(find).collect()
+        let found: Vec<Machine> = names.iter().map(find).collect::<Result<_>>()?;
+        let numbers: Vec<_> = found.iter().map(|machine| machine.number).collect();
+        match Self::settle(server, &numbers)? {
+            // How they were could have changed.
+            true => Self::find_all(server, names),
+            false => Ok(found),
+        }
+    }
+
+    /// Waits until the server has ended what it was doing with some machines, such as what an
+    /// application that was killed asked for. Says whether it was doing anything.
+    fn settle(server: &Server, numbers: &[u64]) -> Result<bool> {
+        let start = Instant::now();
+        let mut was_busy = false;
+        loop {
+            let doing = server.ask("GET", "tasks", &[("source", "active")])?;
+            let is_own = |task: &&Value| {
+                let number = task["id"].as_str().and_then(|id| id.parse().ok());
+                // One that has ended can still be in the list.
+                task["endtime"].is_null() && number.is_some_and(|number| numbers.contains(&number))
+            };
+            let Some(task) = list(&doing).iter().find(is_own) else {
+                return Ok(was_busy);
+            };
+            if start.elapsed() > SETTLE_LIMIT {
+                return Err(Error::new(Code::Hypervisor, &task["upid"]));
+            }
+            was_busy = true;
+            thread::sleep(Duration::from_millis(500));
+        }
     }
 
     fn find(server: &Server, name: &str) -> Result<Machine> {
@@ -226,24 +261,26 @@ impl Proxmox {
         path: &str,
         fields: server::Fields,
     ) -> Result<()> {
-        let tasks = machines.iter().map(|machine| {
-            let task = server.launch("POST", &machine.path(path), fields)?;
-            Ok((machine, task))
-        });
-        let tasks: Vec<Result<_>> = tasks.collect();
-        let done = tasks.into_iter().map(|task| {
-            let (machine, task) = task?;
-            server.wait(&task).map_err(|error| Error {
+        if path == START || path.ends_with("rollback") {
+            server.let_clean();
+        }
+        let paths: Vec<_> = machines.iter().map(|machine| machine.path(path)).collect();
+        let done = server.run_all("POST", &paths, fields);
+        if path == STOP || fields == TO_DISK {
+            server.note_off();
+        }
+        // One that fails does not leave the others halfway.
+        let done = machines.iter().zip(done).map(|(machine, done)| {
+            done.map_err(|error| Error {
                 detail: format!("{}: {}", machine.name, error.detail),
                 ..error
             })
         });
-        // One that fails does not leave the others halfway.
         done.collect::<Vec<_>>().into_iter().collect()
     }
 
     fn configure(server: &Server, machine: &Machine, fields: server::Fields) -> Result<()> {
-        server.ask("PUT", &machine.path("config"), fields).map(drop)
+        server.run("PUT", &machine.path("config"), fields)
     }
 
     fn settings(server: &Server, machine: &Machine) -> Result<Value> {
@@ -294,7 +331,7 @@ impl Proxmox {
         if saved.is_empty() {
             return work();
         }
-        Self::run_all(server, &saved, "status/start", &[])?;
+        Self::run_all(server, &saved, START, &[])?;
         let done = work();
         Self::save_all(server, &saved)?;
         done
@@ -303,18 +340,7 @@ impl Proxmox {
     fn save_all(server: &Server, machines: &[Machine]) -> Result<()> {
         // Frozen all at once, none notices that another one is no longer there.
         Self::run_all(server, machines, "status/suspend", &[])?;
-        Self::run_all(server, machines, "status/suspend", &[("todisk", "1")])
-    }
-
-    /// The lab to which something belongs, by its name.
-    fn folder_of(&self, name: &str) -> Result<PathBuf> {
-        let is_own = |folder: &PathBuf| {
-            let id = folder.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with(&format!("{}{id}-", mark()))
-        };
-        let mut folders = fs::read_dir(&self.labs)?.flatten().map(|lab| lab.path());
-        let found = folders.find(is_own);
-        found.ok_or_else(|| Error::new(Code::NotFound, name))
+        Self::run_all(server, machines, "status/suspend", TO_DISK)
     }
 
     /// Numbers of the networks that are being used, or are going to be.
@@ -341,7 +367,7 @@ impl Proxmox {
     }
 
     /// Makes a machine with a number that nothing else has.
-    fn make(&self, server: &Server, fields: server::Fields) -> Result<u64> {
+    fn make(&self, server: &Server, record: &Path, fields: server::Fields) -> Result<u64> {
         let _turn = self
             .turn
             .lock()
@@ -353,6 +379,8 @@ impl Proxmox {
                 Value::String(number) => number.clone(),
                 number => number.to_string(),
             };
+            // Written before it exists, there is always a way to find it.
+            fs::write(record, &number)?;
             let own = [&[("vmid", number.as_str())], fields].concat();
             tries += 1;
             match server.run("POST", "qemu", &own) {
@@ -528,7 +556,7 @@ impl Provider for Proxmox {
         let free: Vec<u32> = NUMBERS.filter(|number| !used.contains(number)).collect();
         let chosen = u32::from_le_bytes(random_bytes()) as usize % free.len().max(1);
         let number = free.get(chosen).ok_or(Code::NetworkInUse)?;
-        let file = self.folder_of(name)?.join(format!("{name}.{NETWORK}"));
+        let file = lab::folder_of(&self.labs, name)?.join(format!("{name}.{NETWORK}"));
         Ok(fs::write(file, number.to_string())?)
     }
 
@@ -590,11 +618,12 @@ impl Provider for Proxmox {
         for (index, card) in cards.into_iter().enumerate() {
             fields.push((format!("net{index}"), card));
         }
+        let record = new.folder.join(format!("{}.{NUMBER}", new.name));
         let fields: Vec<_> = fields
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
-        let number = self.make(&server, &fields)?;
+        let number = self.make(&server, &record, &fields)?;
         let machine = Self::find(&server, new.name)?;
         Self::grow(&server, &machine, new.disk_gib)?;
         Ok(number.to_string())
@@ -630,8 +659,8 @@ impl Provider for Proxmox {
         for machine in frozen.iter().chain(&off) {
             Self::connect_outside(&server, machine, internet)?;
         }
-        Self::run_all(&server, &off, "status/start", &[])?;
-        Self::run_all(&server, &saved, "status/start", &[])?;
+        Self::run_all(&server, &off, START, &[])?;
+        Self::run_all(&server, &saved, START, &[])?;
         Self::run_all(&server, &frozen, "status/resume", &[])?;
         for machine in &saved {
             Self::connect_outside(&server, machine, internet)?;
@@ -657,12 +686,12 @@ impl Provider for Proxmox {
 
     fn cut_power(&self, machine: &str) -> Result<()> {
         let server = self.server()?;
-        let machine = Self::find(&server, machine)?;
-        if machine.power == Power::Saved {
+        let machines = Self::find_all(&server, &[machine])?;
+        if machines[0].power == Power::Saved {
             // What it had in its memory is only forgotten when it goes on.
-            server.run("POST", &machine.path("status/start"), &[])?;
+            Self::run_all(&server, &machines, START, &[])?;
         }
-        server.run("POST", &machine.path("status/stop"), &[])
+        Self::run_all(&server, &machines, STOP, &[])
     }
 
     fn eject(&self, machine: &str) -> Result<()> {
@@ -721,26 +750,25 @@ impl Provider for Proxmox {
         Self::awake(&server, &[machine], || server.run("DELETE", &path, &[]))
     }
 
-    fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
+    fn remove_machine(&self, machine: &str, folder: &Path) -> Result<()> {
         let server = self.server()?;
         let disc = format!("{machine}.iso");
-        // An interrupted creation could have made two.
-        for machine in Self::machines(&server, machine)? {
-            if machine.name != disc.trim_end_matches(".iso") {
+        // The application could have ended without knowing that the server was still making it. Until
+        // that ends, the key does not even see it.
+        let written = fs::read_to_string(folder.join(format!("{machine}.{NUMBER}")));
+        if let Some(number) = written.ok().and_then(|number| number.parse().ok()) {
+            Self::settle(&server, &[number])?;
+        }
+        for found in Self::machines(&server, machine)? {
+            if found.name != machine {
                 continue;
             }
-            let number = machine.number.to_string();
-            // What an application that was killed left the server doing.
-            let doing = [("vmid", number.as_str()), ("source", "active")];
-            for task in list(&server.ask("GET", "tasks", &doing)?) {
-                let task = encode(task["upid"].as_str().unwrap_or_default());
-                server.ask("DELETE", &format!("tasks/{task}"), &[])?;
-            }
-            if matches!(machine.power, Power::On | Power::Moving) {
-                let _ = server.run("POST", &machine.path("status/stop"), &[]);
+            Self::settle(&server, &[found.number])?;
+            if matches!(found.power, Power::On | Power::Moving) {
+                let _ = server.run("POST", &found.path(STOP), &[]);
             }
             let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];
-            server.run("DELETE", &format!("qemu/{number}"), &fields)?;
+            server.run("DELETE", &format!("qemu/{}", found.number), &fields)?;
         }
         match server.files("iso")?.contains(&disc) {
             true => server.remove_file("iso", &disc),

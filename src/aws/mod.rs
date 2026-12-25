@@ -111,6 +111,11 @@ impl Aws {
         Aws::new(key, &self.region, self.endpoint.as_deref())
     }
 
+    /// Whether it asks something that only behaves like the cloud.
+    pub fn is_simulated(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
     fn address(&self, service: Service) -> (String, &str) {
         let region = match service.has_regions {
             true => self.region.as_str(),
@@ -294,10 +299,7 @@ fn wrong(action: &str, code: &str, text: &str) -> Error {
 /// Whether what was asked about does not exist, which is what whoever deletes wants.
 pub fn is_missing(error: &Error) -> bool {
     let code = error.detail.split(": ").nth(1).unwrap_or_default();
-    code.ends_with(".NotFound")
-        || code.ends_with("NotFoundException")
-        || code == "NoSuchEntity"
-        || code == "InvalidNetworkInterfaceID.NotFound"
+    code.ends_with(".NotFound") || code.ends_with("NotFoundException") || code == "NoSuchEntity"
 }
 
 /// The same, as the result of a deletion.

@@ -11,7 +11,7 @@ use standard::network;
 
 use super::guest::Guest;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum};
-use super::provider::{Kind, NewCard, NewMachine, Provider};
+use super::provider::{Cost, Kind, Needs, NewCard, NewMachine, Provider};
 use super::{Work, images, keys, room, seed};
 use crate::app::App;
 use crate::engine::random::Random;
@@ -23,9 +23,11 @@ use crate::paths::{hexadecimal, now, random_bytes, write_private};
 
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;
-const DELETE_LIMIT: Duration = Duration::from_secs(60);
+/// How long it goes on deleting, and how long it waits before looking again for what could appear.
+const DELETE_LIMIT: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(3));
 /// Another computer can be ending what it was asked for before.
-const REMOTE_DELETE_LIMIT: Duration = Duration::from_secs(5 * 60);
+const REMOTE_DELETE_LIMIT: (Duration, Duration) =
+    (Duration::from_secs(5 * 60), Duration::from_secs(10));
 
 /// Values of each group of variables.
 pub type Groups = BTreeMap<String, Values>;
@@ -38,6 +40,7 @@ impl App {
         exercise: &str,
         values: Option<Groups>,
         exam: Option<Sitting>,
+        accepts_cost: bool,
         work: &Work,
     ) -> Result<Lab> {
         let declared = &content.resolved["exercises"][exercise];
@@ -48,9 +51,13 @@ impl App {
             Some(_) => &computers,
             None => &self.environments,
         };
-        let provider = environments.choose(&content.resolved, declared)?;
+        let preferred = &self.settings()?["environment"];
+        let provider = environments.choose(&content.resolved, declared, preferred)?;
         let mut lab = self.describe_lab(content, exercise, values, provider)?;
         lab.exam = exam;
+        if provider.is_paid() {
+            lab.cost = accept_cost(&lab, provider, accepts_cost)?;
+        }
         lab.save(&self.paths)?;
         let made = self.make_lab(content, &mut lab, provider, work);
         if let Err(error) = made {
@@ -144,6 +151,7 @@ impl App {
             unsettled: None,
             exam: None,
             offline: false,
+            cost: None,
             id,
         };
         let prefix = lab.prefix();
@@ -156,7 +164,7 @@ impl App {
                 name: name(id),
             })
             .collect();
-        lab.machines = describe_machines(&lab, free.processors, name)?;
+        lab.machines = describe_machines(&lab, free.processors, provider.is_paid(), name)?;
         Ok(lab)
     }
 
@@ -212,9 +220,11 @@ impl App {
             let machine = &lab.machines[index];
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
-            if let Some(keys) = &keys {
-                let content = seed::disc(lab, machine, keys, provider);
-                write_private(&disc, &content)?;
+            let files = keys
+                .as_ref()
+                .map(|keys| seed::files(lab, machine, keys, provider));
+            if let Some(files) = &files {
+                write_private(&disc, &seed::disc(files))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
             let cards = machine.cards.iter().filter_map(|card| {
@@ -235,6 +245,7 @@ impl App {
                 folder: &folder,
                 base: &bases[declared["image"].as_str().unwrap_or_default()],
                 seed: &disc,
+                files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
                 processors: machine.processors,
@@ -309,7 +320,7 @@ impl App {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let start = Instant::now();
-        let limit = match provider.is_remote() {
+        let (limit, pause) = match provider.is_remote() {
             true => REMOTE_DELETE_LIMIT,
             false => DELETE_LIMIT,
         };
@@ -321,6 +332,7 @@ impl App {
             for network in &lab.networks {
                 provider.remove_network(&network.name)?;
             }
+            provider.remove_rest(&prefix)?;
             let left = provider.list(&prefix)?;
             let machines = left.machines.into_iter().map(|machine| machine.name);
             let left: Vec<_> = machines.chain(left.networks).collect();
@@ -345,7 +357,7 @@ impl App {
             });
             match result {
                 Ok(()) if turns == 0 => return Ok(()),
-                Ok(()) => thread::sleep(Duration::from_secs(3)),
+                Ok(()) => thread::sleep(pause),
                 // Without a way to it, waiting here is of no use: it is tried again later.
                 Err(error) if start.elapsed() > limit || error.code == Code::Unreachable => {
                     return Err(error);
@@ -358,6 +370,37 @@ impl App {
             }
         }
     }
+}
+
+/// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
+fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
+    let declared = list(&lab.content["lab"]["machines"]);
+    let needs = lab
+        .machines
+        .iter()
+        .zip(declared)
+        .map(|(machine, declared)| {
+            let extra = list(&declared["extra-disks"]).iter();
+            let extra = extra.filter_map(|disk| disk["size-gib"].as_u64());
+            Needs {
+                memory_mib: machine.memory_mib,
+                processors: machine.processors,
+                cards: machine.cards.len() as u64,
+                disk_gib: declared["disk-gib"].as_u64().unwrap_or_default() + extra.sum::<u64>(),
+            }
+        });
+    let cost = provider.cost(&needs.collect::<Vec<_>>());
+    if is_accepted {
+        return Ok(cost.unwrap_or_default());
+    }
+    let (cost, problem) = match cost {
+        Ok(cost) => (cost, None),
+        // It is not free: the learner decides without knowing it, and knows that.
+        Err(error) if error.code == Code::NotSupported => return Err(error),
+        Err(error) => (None, Some(error.view())),
+    };
+    let facts = json!({ "environment": provider.name(), "cost": cost, "problem": problem });
+    Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 
 /// Uses the values that are given, and generates those of the other groups.
@@ -380,6 +423,7 @@ fn complete_values(
 fn describe_machines(
     lab: &Lab,
     processors: u64,
+    is_paid: bool,
     name: impl Fn(&str) -> String,
 ) -> Result<Vec<Machine>> {
     let mut declared = lab.content["lab"].clone();
@@ -439,7 +483,11 @@ fn describe_machines(
                 .to_string(),
             // It receives more when it starts, if there is more.
             memory_mib: room::even(number(&machine["memory-mib"]["minimum"])),
-            processors: number(&machine["cpus"]["ideal"]).min(processors),
+            // What is not needed would be paid for.
+            processors: match is_paid {
+                true => number(&machine["cpus"]["minimum"]),
+                false => number(&machine["cpus"]["ideal"]).min(processors),
+            },
             internet: is_connected(machine).then(hardware),
             cards,
         });

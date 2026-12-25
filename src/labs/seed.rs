@@ -10,6 +10,11 @@ use crate::embedded::BRAND;
 
 pub const AGENT: &str = include_str!("../../guest/agent.py");
 const LINE: &str = include_str!("../../guest/line.py");
+const PIPE: &str = include_str!("../../guest/pipe.py");
+const WAY: &str = include_str!("../../guest/way.sh");
+
+/// Address of the card by which a machine is reached, when it does not go to the internet.
+pub const ENTRANCE: &str = "02FFFFFFFFFF";
 
 fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
@@ -44,25 +49,27 @@ pub struct Keys {
     pub machine: String,
 }
 
-/// The disc for `cloud-init`.
-pub fn disc(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Vec<u8> {
+/// What `cloud-init` reads: each file with its content.
+pub type Files = [(&'static str, String); 3];
+
+pub fn disc(files: &Files) -> Vec<u8> {
+    let files = files.each_ref();
+    let files = files.map(|(name, content)| (*name, content.as_bytes()));
+    iso::build("cidata", &files)
+}
+
+pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Files {
     let declared = declared(lab, machine);
     let user_data = format!(
         "#cloud-config\n{}",
         user_data(declared, machine, keys, provider)
     );
     let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
-    iso::build(
-        "cidata",
-        &[
-            ("user-data", user_data.as_bytes()),
-            ("meta-data", meta_data.to_string().as_bytes()),
-            (
-                "network-config",
-                networks(machine, provider).to_string().as_bytes(),
-            ),
-        ],
-    )
+    [
+        ("user-data", user_data),
+        ("meta-data", meta_data.to_string()),
+        ("network-config", networks(machine, provider).to_string()),
+    ]
 }
 
 /// The machine as the certification describes it.
@@ -85,6 +92,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
             format!("{sockets}/{AGENT_PORT}"),
             format!("{sockets}/{ACCESS_PORT}"),
         ),
+        Channel::Entrance => (format!("{sockets}/{AGENT_PORT}"), ACCESS_PORT.to_string()),
     };
     let has_access = declared["learner-access"] != false;
     let mut user = json!({
@@ -144,16 +152,70 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
         ]);
         units.push(unit);
     }
+    if channel == Channel::Entrance {
+        let service = |name: String, command: String| {
+            let content = format!(
+                "[Service]\nExecStart={command}\nRestart=always\nRestartSec=1\n\
+                 RuntimeDirectory=sshd\nRuntimeDirectoryPreserve=yes\n\
+                 [Install]\nWantedBy=multi-user.target\n"
+            );
+            file(format!("/etc/systemd/system/{name}"), "0644", content)
+        };
+        let (way, application) = (
+            format!("{name}-way.service"),
+            format!("{name}-application.service"),
+        );
+        files.extend([
+            file(format!("{folder}/pipe.py"), "0644", PIPE.into()),
+            file(format!("{folder}/way.sh"), "0644", WAY.into()),
+            service(way.clone(), format!("/bin/sh {folder}/way.sh")),
+            // The application enters as the administrator, and can only talk with its own program.
+            file(
+                format!("{folder}/application_config"),
+                "0644",
+                format!(
+                    "Port {AGENT_PORT}\n\
+                     HostKey {folder}/host_key\n\
+                     AuthorizedKeysFile {folder}/application_keys\n\
+                     AllowUsers root\n\
+                     PermitRootLogin forced-commands-only\n\
+                     PasswordAuthentication no\n\
+                     KbdInteractiveAuthentication no\n\
+                     UsePAM no\n\
+                     PidFile none\n"
+                ),
+            ),
+            file(
+                format!("{folder}/application_keys"),
+                "0644",
+                format!(
+                    "restrict,command=\"/usr/bin/python3 {folder}/pipe.py {agent}\" {}\n",
+                    keys.learner
+                ),
+            ),
+            service(
+                application.clone(),
+                format!("/usr/sbin/sshd -D -f {folder}/application_config"),
+            ),
+        ]);
+        units.extend([way, application]);
+    }
     if let Channel::Direct(Some(module)) = channel {
         let path = format!("/etc/modules-load.d/{name}.conf");
         files.push(file(path, "0644", format!("{module}\n")));
         commands.push(vec!["modprobe", module]);
     }
+    if has_access || channel == Channel::Entrance {
+        files.push(file(
+            format!("{folder}/host_key"),
+            "0600",
+            keys.machine.clone(),
+        ));
+    }
     if has_access {
         // Apart from the service of the machine, which can be part of an exercise.
         let learner = &machine.learner;
         files.extend([
-            file(format!("{folder}/host_key"), "0600", keys.machine.clone()),
             file(
                 format!("{folder}/authorized_keys"),
                 "0644",
@@ -235,16 +297,23 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
         let settings = card(&own.hardware, &[&own.address]);
         (format!("card{index}"), settings)
     });
-    let internet = machine.internet.iter();
-    let internet = internet.map(|hardware| {
+    // The one by which a machine of the cloud is reached also takes it to the internet.
+    let entrance = provider.channel() == Channel::Entrance;
+    let outside = match &machine.internet {
+        None if entrance => Some(ENTRANCE),
+        internet => internet.as_deref(),
+    };
+    let internet = outside.map(|hardware| {
         let settings = match provider.outside(hardware) {
             None => card(hardware, &[]),
             Some(outside) => {
                 let written = |address: [u8; 4]| std::net::Ipv4Addr::from(address).to_string();
                 let address = format!("{}/{}", written(outside.address), outside.size);
                 let mut settings = card(hardware, &[&address]);
-                settings["gateway4"] = json!(written(outside.router));
-                settings["nameservers"] = json!({ "addresses": outside.names.map(written) });
+                if machine.internet.is_some() {
+                    settings["gateway4"] = json!(written(outside.router));
+                    settings["nameservers"] = json!({ "addresses": outside.names.map(written) });
+                }
                 settings
             }
         };

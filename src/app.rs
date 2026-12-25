@@ -26,7 +26,7 @@ use crate::{backup, exam, exercise, install, practice, progress};
 
 const DATA: &str = "data.sqlite";
 /// Settings with their initial values, as JSON.
-const SETTINGS: [(&str, &str); 6] = [
+const SETTINGS: [(&str, &str); 7] = [
     // Null follows the browser.
     ("language", "null"),
     ("theme", r#""dark""#),
@@ -35,6 +35,8 @@ const SETTINGS: [(&str, &str); 6] = [
     ("automatic-updates", "false"),
     // What to do with the machines that are on: `save` or `keep`.
     ("labs-on-close", r#""save""#),
+    // The environment that goes before the others.
+    ("environment", "null"),
     // Memory that the labs never take, so that the computer goes on well.
     ("memory-reserve-mib", "1024"),
 ];
@@ -246,6 +248,10 @@ impl App {
                 "automatic-updates" => value.is_boolean(),
                 "labs-on-close" => value == "save" || value == "keep",
                 "memory-reserve-mib" => value.is_u64(),
+                "environment" => {
+                    let mut names = self.environments.iter().map(|one| one.name());
+                    value.is_null() || names.any(|name| value == name)
+                }
                 _ => false,
             };
             if !valid {

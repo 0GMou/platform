@@ -115,13 +115,15 @@ impl App {
     // Exercises.
 
     /// Prepares an exercise, with everything it needs before. `attempt` asks for the values of
-    /// another attempt. An exam of the same certification has to end first.
+    /// another attempt. An exam of the same certification has to end first. Without `accepts_cost`, what
+    /// is paid is not made, and the problem that stays says what it would cost.
     pub fn open_exercise(
         self: &Arc<Self>,
         key: &str,
         id: &str,
         language: &str,
         attempt: Option<i64>,
+        accepts_cost: bool,
     ) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
         let content = self.content(key, language)?;
@@ -148,7 +150,7 @@ impl App {
         let subject = title.as_str().unwrap_or(id).to_string();
         let (id, place) = (id.to_string(), place(key, &scenario));
         self.operate("exercise", place, subject, move |app, work| {
-            app.prepare_exercise(&content, &scenario, &id, values, work)
+            app.prepare_exercise(&content, &scenario, &id, values, accepts_cost, work)
         })
     }
 
@@ -158,6 +160,7 @@ impl App {
         scenario: &str,
         id: &str,
         values: Option<Groups>,
+        accepts_cost: bool,
         work: &Work,
     ) -> Result<()> {
         let mut lab = self.lab_of(&content.key, scenario)?;
@@ -183,7 +186,7 @@ impl App {
         }
         let mut lab = match lab {
             Some(lab) => lab,
-            None => self.create_lab(content, id, values, None, work)?,
+            None => self.create_lab(content, id, values, None, accepts_cost, work)?,
         };
         self.turn_on(&lab, work)?;
         let plan = order::plan(&lab.content["exercises"], &lab.done, id)?;
@@ -545,7 +548,7 @@ impl App {
                 .filter(|machine| machine.power != Power::Off)
                 .collect();
             if left.is_empty() {
-                return Ok(());
+                return provider.rest(&lab.prefix());
             }
             for machine in left {
                 if start.elapsed() > STOP_LIMIT {
@@ -756,6 +759,12 @@ impl App {
         });
         let saved: Vec<_> = labs.iter().map(|lab| self.save_machines(lab)).collect();
         saved.into_iter().collect()
+    }
+
+    /// Whether something that was halfway has not been deleted.
+    pub fn is_anything_left(&self) -> bool {
+        let labs = lab::all(&self.paths);
+        labs.is_ok_and(|labs| labs.iter().any(|lab| !lab.complete))
     }
 
     pub fn remove_image(&self, id: &str) -> Result<()> {

@@ -135,7 +135,7 @@ impl Bench {
     fn repeat(&self, id: &str, attempt: Option<i64>) -> Value {
         self.say(&format!("open {id}"));
         self.app
-            .open_exercise(&self.certification, id, "es", attempt)
+            .open_exercise(&self.certification, id, "es", attempt, false)
             .unwrap();
         self.wait();
         self.exercise(id)
@@ -384,7 +384,7 @@ fn the_life_of_a_lab() {
     for wait in [500, 2500, 5000, 9000] {
         bench
             .app
-            .open_exercise(&bench.certification, "create-user", "es", None)
+            .open_exercise(&bench.certification, "create-user", "es", None, false)
             .unwrap();
         thread::sleep(Duration::from_millis(wait));
         let labs = bench.labs();
@@ -966,7 +966,7 @@ fn two_labs_live_together() {
     bench.app.change_settings(&reserve).unwrap();
     bench
         .app
-        .open_exercise(&bench.certification, "mount-disk", "es", None)
+        .open_exercise(&bench.certification, "mount-disk", "es", None, false)
         .unwrap();
     bench.wait();
     let view = bench

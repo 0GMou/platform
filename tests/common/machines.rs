@@ -631,7 +631,7 @@ impl Bench {
     }
 
     pub fn ask(&self, id: &str, attempt: Option<i64>) {
-        let opened = self.app.open_exercise(&self.key, id, "es", attempt);
+        let opened = self.app.open_exercise(&self.key, id, "es", attempt, false);
         opened.unwrap();
     }
 

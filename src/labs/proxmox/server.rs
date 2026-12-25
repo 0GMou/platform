@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,10 @@ const TASK_LIMIT: Duration = Duration::from_secs(15 * 60);
 const UPLOAD_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 const FIRST_PAUSE: Duration = Duration::from_millis(50);
 const LAST_PAUSE: Duration = Duration::from_secs(1);
+/// When a machine goes off, the server cleans what it leaves in its own time and without saying it. If
+/// the machine is on again before that, nothing else can be done with it for half a minute.
+const CLEANING: Duration = Duration::from_secs(3);
+const BUSY_LIMIT: Duration = Duration::from_secs(2 * 60);
 
 /// Where it is and how to enter, as the learner writes it.
 #[derive(Clone)]
@@ -40,6 +45,13 @@ pub struct Server {
     uploads: Agent,
     /// The one that has the storage of the labs.
     pub node: String,
+    /// When the last machine went off.
+    went_off: Mutex<Option<Instant>>,
+}
+
+/// Whether something has not even begun because the server was busy with the machine.
+fn is_busy(error: &Error) -> bool {
+    error.detail.contains("can't lock file") && error.detail.contains("got timeout")
 }
 
 /// Pairs of names and values.
@@ -96,6 +108,7 @@ impl Server {
             address,
             secret,
             node: String::new(),
+            went_off: Mutex::default(),
         };
         let nodes = server.get("/nodes")?;
         for node in list(&nodes) {
@@ -169,7 +182,47 @@ impl Server {
 
     /// The same, until it ends.
     pub fn run(&self, method: &str, path: &str, fields: Fields) -> Result<()> {
-        self.wait(&self.launch(method, path, fields)?)
+        let start = Instant::now();
+        loop {
+            let done = self.launch(method, path, fields);
+            match done.and_then(|task| self.wait(&task)) {
+                Err(error) if is_busy(&error) && start.elapsed() < BUSY_LIMIT => {}
+                done => return done,
+            }
+        }
+    }
+
+    /// The same for several places at once. Returns what has happened in each one.
+    pub fn run_all(&self, method: &str, paths: &[String], fields: Fields) -> Vec<Result<()>> {
+        let launched = paths.iter().map(|path| self.launch(method, path, fields));
+        let launched: Vec<_> = launched.collect();
+        let done = paths.iter().zip(launched);
+        let done = done.map(
+            |(path, task)| match task.and_then(|task| self.wait(&task)) {
+                Err(error) if is_busy(&error) => self.run(method, path, fields),
+                done => done,
+            },
+        );
+        done.collect()
+    }
+
+    /// Says that a machine has gone off.
+    pub fn note_off(&self) {
+        *self.off_time() = Some(Instant::now());
+    }
+
+    /// Waits, before a machine goes on, until those that went off are clean.
+    pub fn let_clean(&self) {
+        let last = *self.off_time();
+        if let Some(last) = last {
+            thread::sleep(CLEANING.saturating_sub(last.elapsed()));
+        }
+    }
+
+    fn off_time(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.went_off
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner())
     }
 
     /// Waits for a task, and fails with what it says at the end.

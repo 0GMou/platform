@@ -30,6 +30,7 @@ impl Environments {
             Arc::new(super::kvm::Kvm::new(paths)),
             Arc::new(super::container::Containers::new(paths)),
             Arc::new(super::proxmox::Proxmox::new(paths, connections.clone())),
+            Arc::new(super::aws::Amazon::new(paths, connections.clone())),
         ])
     }
 
@@ -45,10 +46,10 @@ impl Environments {
         one == other || !(is_remote(one) || is_remote(other))
     }
 
-    /// Only those whose machines are whole computers.
+    /// Only those whose machines are whole computers, and go on as they were.
     pub fn computers(&self) -> Self {
         let all = self.0.iter();
-        let computers = all.filter(|provider| provider.kind() == Kind::Computer);
+        let computers = all.filter(|one| one.kind() == Kind::Computer && one.keeps_memory());
         Environments(computers.cloned().collect())
     }
 
@@ -70,9 +71,22 @@ impl Environments {
 
     /// The first one that can do an exercise and is ready. If none is, it says what the preferred one
     /// needs.
-    pub fn choose(&self, resolved: &Value, exercise: &Value) -> Result<&dyn Provider> {
+    /// The one that the learner prefers goes before, and one that is paid is never chosen without that
+    /// if another one could do it.
+    pub fn choose(
+        &self,
+        resolved: &Value,
+        exercise: &Value,
+        preferred: &Value,
+    ) -> Result<&dyn Provider> {
+        let mut suitable: Vec<_> = self.suitable(resolved, exercise).collect();
+        suitable.sort_by_key(|provider| *preferred != provider.name());
+        let is_first = |provider: &&dyn Provider| *preferred == provider.name();
+        if suitable.iter().any(|provider| !provider.is_paid()) {
+            suitable.retain(|provider| !provider.is_paid() || is_first(provider));
+        }
         let mut first = None;
-        for provider in self.suitable(resolved, exercise) {
+        for provider in suitable {
             match provider.check() {
                 Ok(()) => return Ok(provider),
                 Err(error) => first = first.or(Some(error)),

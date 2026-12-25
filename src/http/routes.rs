@@ -161,8 +161,15 @@ impl Server {
             }
             ("GET", ["certifications", key, "exercises", id]) => app.exercise(key, id, language)?,
             ("POST", ["certifications", key, "exercises", id]) => {
-                let attempt = body()?["attempt"].as_i64();
-                done(app.open_exercise(key, id, language, attempt)?)
+                let body = body()?;
+                let accepts_cost = body["accepts-cost"] == true;
+                done(app.open_exercise(
+                    key,
+                    id,
+                    language,
+                    body["attempt"].as_i64(),
+                    accepts_cost,
+                )?)
             }
 
             ("GET", ["certifications", key, "exams", id]) => app.exam(key, id, language)?,

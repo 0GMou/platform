@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::guest::Guest;
 use super::lab::{self, Lab};
 use super::provider::{Power, Provider};
-use super::proxmox;
+use super::{aws, proxmox};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 
@@ -27,16 +27,23 @@ impl App {
     /// The servers and accounts that the learner can use, without their keys.
     pub fn connections(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
-        let view = |name: &str| {
+        let view = |name: &str, texts: Value| {
             json!({
                 "name": name,
                 "settings": self.connections.settings(name),
                 "labs": labs.iter().filter(|lab| lab.environment == name).count(),
-                "prepare": proxmox::script("prepare"),
-                "remove": proxmox::script("remove"),
+                "texts": texts,
             })
         };
-        Ok(json!([view(proxmox::NAME)]))
+        let scripts = json!({
+            "prepare": proxmox::script("prepare"),
+            "remove": proxmox::script("remove"),
+        });
+        let policy = serde_json::to_string_pretty(&aws::policy())?;
+        Ok(json!([
+            view(proxmox::NAME, scripts),
+            view(aws::NAME, json!({ "policy": policy })),
+        ]))
     }
 
     /// Whether what is needed to use one of them is still in its place.
@@ -48,8 +55,15 @@ impl App {
     pub fn connect(self: &Arc<Self>, name: &str, written: &Value) -> Result<()> {
         self.refuse_unknown(name)?;
         let _turn = self.reserve(&place(name))?;
-        let (settings, key) = proxmox::try_settings(written)?;
-        let same = |old: &Value| old["address"] == settings["address"];
+        let (settings, key) = match name {
+            aws::NAME => aws::try_settings(written)?,
+            _ => proxmox::try_settings(written)?,
+        };
+        let same = |old: &Value| {
+            ["address", "account", "region"]
+                .iter()
+                .all(|place| old[place] == settings[place])
+        };
         let old = self.connections.settings(name);
         // Nobody would delete what is in the other one.
         if !old.as_ref().is_none_or(same) {
@@ -72,7 +86,7 @@ impl App {
 
     fn refuse_unknown(&self, name: &str) -> Result<()> {
         match name {
-            proxmox::NAME => Ok(()),
+            proxmox::NAME | aws::NAME => Ok(()),
             _ => Err(Error::new(Code::NotFound, name)),
         }
     }
@@ -103,6 +117,7 @@ impl App {
                 if renewed.elapsed() > RENEWAL {
                     for lab in &labs {
                         app.call_machines(lab, "hello");
+                        app.rest(lab);
                     }
                     renewed = Instant::now();
                 }
@@ -128,6 +143,17 @@ impl App {
             // While it is being deleted it is not here, so the time counts from the end.
             (*last, *wait) = (Instant::now(), (*wait * 2).min(LAST_RETRY));
             let _ = self.delete_lab(&lab.id);
+        }
+    }
+
+    /// A machine can turn itself off, and what it had goes on being paid.
+    fn rest(&self, lab: &Lab) {
+        if lab.complete
+            && !self.is_reserved(&lab.place())
+            && let Ok(provider) = self.provider_of(lab)
+        {
+            // It is done again in a while.
+            let _ = provider.rest(&lab.prefix());
         }
     }
 

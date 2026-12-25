@@ -40,6 +40,10 @@ pub fn source_for<'a>(image: &'a Value, provider: &str) -> Option<&'a Value> {
                 && strings(&source["providers"]).any(|name| name == provider)
         }
         Some("container") => provider == "container",
+        Some("cloud") => {
+            let service = provider.strip_prefix("cloud:");
+            service.is_some_and(|service| source["service"] == service)
+        }
         _ => false,
     })
 }
@@ -125,7 +129,7 @@ fn bring(
         Ok(ready)
     };
     let own = id(source, provider.name());
-    if source["kind"] == "container" {
+    if source["kind"] == "container" || source["kind"] == "cloud" {
         let reference = text("reference");
         work.log(reference);
         return keep(provider.pull(reference, &staging.join(own), &mut |line| {

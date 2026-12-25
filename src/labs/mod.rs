@@ -1,6 +1,7 @@
 //! Labs: the machines in which the exercises happen, from their creation until nothing is left.
 
 mod actions;
+pub mod aws;
 mod computer;
 pub mod container;
 pub mod disk;
@@ -67,6 +68,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
     let connections = Connections::new(&paths, Box::new(crate::system::keys::Own));
     match environment {
         proxmox::NAME => proxmox::Proxmox::new(&paths, Arc::new(connections)).enter(machine, port),
+        aws::NAME => aws::Amazon::new(&paths, Arc::new(connections)).enter(machine, port),
         _ => Err(Error::new(Code::NoEnvironment, environment)),
     }
 }

@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::provider::Cost;
 use crate::embedded::BRAND;
 use crate::engine::variables::Values;
 use crate::error::{Code, Error, Result};
@@ -57,6 +58,9 @@ pub struct Lab {
     /// Its machines do not reach the internet, even if their networks do.
     #[serde(default)]
     pub offline: bool,
+    /// What it costs, as it was when it was made. A lab of which it is not known does not say it.
+    #[serde(default)]
+    pub cost: Option<Cost>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
@@ -286,6 +290,17 @@ pub fn place(certification: &str, scenario: &str) -> String {
 
 pub fn exam_place(certification: &str, exam: &str) -> String {
     format!("exam/{certification}/{exam}")
+}
+
+/// The folder of the lab to which something belongs, by its name in its environment.
+pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
+    let is_own = |folder: &PathBuf| {
+        let id = folder.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with(&format!("{}{id}-", mark()))
+    };
+    let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
+    let found = folders.find(is_own);
+    found.ok_or_else(|| Error::new(Code::NotFound, name))
 }
 
 /// Every lab with a record, from oldest to newest.

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::disk::Format;
 use crate::error::{Code, Error, Result};
@@ -30,6 +30,8 @@ pub enum Channel {
     Direct(Option<&'static str>),
     /// The one that a server has with the agent of QEMU.
     Line,
+    /// A card of the machine that only the computer of the learner can reach, by SSH.
+    Entrance,
 }
 
 /// How a machine goes to the internet when nobody gives it an address.
@@ -139,6 +141,14 @@ pub trait Provider: Send + Sync {
     /// Deletes a machine only if its files are inside the folder.
     fn remove_machine(&self, machine: &str, folder: &Path) -> Result<()>;
     fn remove_network(&self, name: &str) -> Result<()>;
+    /// Deletes what a lab has that is neither a machine nor a network. `prefix` begins all its names.
+    fn remove_rest(&self, _prefix: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Gives back what is paid for although the machines of a lab are off.
+    fn rest(&self, _prefix: &str) -> Result<()> {
+        Ok(())
+    }
 
     /// Talks to a program of the machine without using its network.
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>>;
@@ -162,6 +172,19 @@ pub trait Provider: Send + Sync {
     fn outside(&self, _hardware: &str) -> Option<Outside> {
         None
     }
+    /// Whether a machine goes on with what it had in its memory. Without that, what was running in it
+    /// is lost when it is saved.
+    fn keeps_memory(&self) -> bool {
+        true
+    }
+    /// Whether each hour of a machine costs money.
+    fn is_paid(&self) -> bool {
+        false
+    }
+    /// What some machines cost, if they are paid.
+    fn cost(&self, _machines: &[Needs]) -> Result<Option<Cost>> {
+        Ok(None)
+    }
     /// Whether the clock of a machine that goes on where it was is put right by itself.
     fn keeps_clock(&self) -> bool {
         true
@@ -175,13 +198,38 @@ pub struct Capacity {
     pub disk_mib: u64,
 }
 
+/// What a machine takes from its environment.
+#[derive(Clone, Copy, Debug)]
+pub struct Needs {
+    pub memory_mib: u64,
+    pub processors: u64,
+    /// In networks of its lab.
+    pub cards: u64,
+    pub disk_gib: u64,
+}
+
+/// In dollars, before taxes. What goes in and out to the internet is not here, because nobody knows it
+/// before.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Cost {
+    /// Everything on, for an hour.
+    pub on_hour: f64,
+    /// What goes on being paid with everything off, for a month.
+    pub off_month: f64,
+    /// Each GiB that is kept in a point, for a month.
+    pub copy_month: f64,
+}
+
 pub struct NewMachine<'a> {
     pub name: &'a str,
     /// Name that the machine has for itself.
     pub host: &'a str,
     pub folder: &'a Path,
     pub base: &'a Path,
+    /// The disc with which it configures itself, and what it has.
     pub seed: &'a Path,
+    pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
     /// The most that it can have later.
     pub memory_limit_mib: u64,

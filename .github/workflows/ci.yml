@@ -76,6 +76,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools qemu-utils
+          # The machines of the tests need more room than what is left.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
           tests/proxmox-server/start.sh > server
           set -a; . ./server; set +a

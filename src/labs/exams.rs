@@ -220,7 +220,8 @@ impl App {
                 exam: attempt.exam.clone(),
                 tasks: Vec::new(),
             };
-            let mut lab = self.create_lab(content, exercises[0], known, Some(sitting), work)?;
+            let mut lab =
+                self.create_lab(content, exercises[0], known, Some(sitting), false, work)?;
             let clean = self.add_lab_point(&mut lab, None, work)?;
             lab.unsettled = Some(clean.clone());
             for (index, id) in exercises.into_iter().enumerate() {
