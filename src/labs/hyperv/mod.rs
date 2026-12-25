@@ -5,6 +5,7 @@ mod socket;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -21,6 +22,8 @@ use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
 pub const WITHOUT_WINDOW: u32 = 0x0800_0000;
+/// Whoever answers in a pipe can know who asks, and not act in its place.
+const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
 /// A machine that is starting does not refuse the connection: it says nothing.
 const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -212,7 +215,11 @@ impl Provider for HyperV {
     }
 
     fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
-        let port = File::open(format!(r"\\.\pipe\{machine}"));
+        // If another program had taken the name before, it could not act as the learner.
+        let port = File::options()
+            .read(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(format!(r"\\.\pipe\{machine}"));
         Ok(Box::new(port.map_err(|error| {
             Error::new(Code::Hypervisor, format!("{machine}: {error}"))
         })?))

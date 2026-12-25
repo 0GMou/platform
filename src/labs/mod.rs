@@ -119,7 +119,11 @@ impl Work<'_> {
     }
 
     pub fn progress(&self, done: u64, total: u64) {
-        let percent = (done * 100).checked_div(total).unwrap_or(0).min(100);
+        let percent = done
+            .saturating_mul(100)
+            .checked_div(total)
+            .unwrap_or(0)
+            .min(100);
         self.app.set_progress(self.place, percent);
     }
 
