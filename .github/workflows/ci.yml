@@ -105,6 +105,7 @@ jobs:
           sudo chmod 666 /dev/kvm
           sudo tests/cloud-server/start.sh "$RUNNER_TEMP/cloud"
           MOTO=http://127.0.0.1:5002 cargo test --locked --test cloud -- --ignored
+          ORACLE=http://127.0.0.1:5003 cargo test --locked --test oracle -- --ignored
           export MOTO=http://127.0.0.1:5001
           dbus-run-session -- sh -c '
             printf test | gnome-keyring-daemon --unlock --components=secrets

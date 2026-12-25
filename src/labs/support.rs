@@ -4,16 +4,17 @@ use serde_json::Value;
 use standard::certification::list;
 
 use super::environments::Environments;
-use super::images;
 use super::provider::{Kind, Provider};
+use super::{images, lab};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 7] = [
+pub const REASONS: [&str; 8] = [
     "environment",
     "cloud",
     "image",
     "processor",
+    "size",
     "checks",
     "container",
     "exam",
@@ -67,15 +68,18 @@ pub fn problems_in(
         machines.iter().map(image).any(|image| {
             image["os"] != "linux"
                 || (image["initialization"] != "cloud-init" && !is_container)
-                || images::source_for(image, provider.name()).is_none()
+                || images::source_for(image, provider).is_none()
         }),
     );
-    // The processor of another computer is known when it is asked.
-    let can_run = |image: &Value| match provider.is_remote() {
-        true => image["architecture"] == "x86-64",
-        false => runs_here(image),
+    let can_run = |image: &Value| {
+        let source = images::source_for(image, provider).unwrap_or(&Value::Null);
+        images::architecture(image, source) == provider.architecture()
+            // The one of another computer is known when it is asked.
+            && (provider.is_remote() || has_level(image["cpu-level"].as_str()))
     };
     add("processor", !machines.iter().map(image).all(can_run));
+    let needs = lab::needs(lab, &resolved["images"], provider);
+    add("size", !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
     add("checks", !objectives.any(checks::is_supported));
     add("container", is_container && needs_computer(lab, exercise));
@@ -95,15 +99,6 @@ fn needs_computer(lab: &Value, exercise: &Value) -> bool {
             let mut checks = list(&objective["checks"]).iter();
             checks.any(|check| check["kind"] == "service")
         })
-}
-
-fn runs_here(image: &Value) -> bool {
-    let architecture = match std::env::consts::ARCH {
-        "x86_64" => "x86-64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    image["architecture"] == architecture && has_level(image["cpu-level"].as_str())
 }
 
 /// Levels of the x86-64 processors, by one of the instructions that each one adds.

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use std::{env, io, thread};
+use std::{io, thread};
 
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -25,6 +25,7 @@ use super::computer;
 use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
+use crate::system::package;
 use machine::{Card, Machine, Point, SAVED};
 use qmp::Control;
 
@@ -110,7 +111,7 @@ fn open_socket(folder: &Path, name: &str) -> io::Result<UnixStream> {
 
 impl Kvm {
     pub fn new(paths: &Paths) -> Self {
-        let own = env::current_exe().unwrap_or_default();
+        let own = package::program();
         Kvm::with_program(paths, own)
     }
 

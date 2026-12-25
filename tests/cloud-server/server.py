@@ -241,6 +241,9 @@ class Others:
 
 
 class Cloud:
+    # Who tells a machine what it has.
+    program = __file__
+
     def __init__(self, image, folder):
         self.image, self.folder = image, folder
         self.lock = threading.RLock()
@@ -314,7 +317,7 @@ class Cloud:
             run("ip", "address", "add", f"{METADATA}/32", "dev", "lo", inside=name)
             facts = self.folder / "facts" / name
             facts.mkdir(parents=True)
-            program = launch(sys.executable, __file__, "--metadata", facts, inside=name)
+            program = launch(sys.executable, self.program, "--metadata", facts, inside=name)
             self.networks[network] = [program]
         return name
 
@@ -325,6 +328,7 @@ class Cloud:
         run("ip", "netns", "del", "v" + network[-10:])
 
     def part(self, part, inside):
+        """The part of a network in which some cards are."""
         name = "b" + part.id[-10:]
         if part.id not in self.parts:
             hosts = self.folder / "hosts" / name
@@ -343,6 +347,18 @@ class Cloud:
             self.networks[part.vpc_id].append(program)
             self.parts[part.id] = hosts
         return name
+
+    def plug(self, card, inside):
+        """The end of the cable of a card, which receives its address."""
+        bridge = self.part(card.subnet, inside)
+        tap = "t" + card.id[-10:]
+        exists = subprocess.run(["ip", "-n", inside, "link", "show", tap], capture_output=True)
+        if exists.returncode:
+            run("ip", "tuntap", "add", tap, "mode", "tap", inside=inside)
+            run("ip", "link", "set", tap, "master", bridge, "up", inside=inside)
+        host = f"{card.mac_address},{card.private_ip_address}\n"
+        (self.parts[card.subnet.id] / tap).write_text(host)
+        return tap
 
     def write_facts(self, machine):
         macs = {}
@@ -411,14 +427,7 @@ class Cloud:
             serial = volume.id.replace("-", "")[:20]
             command += ["-device", f"nvme,drive=disk{index},serial={serial},bootindex={index}"]
         for index, card in sorted(machine.nics.items()):
-            bridge = self.part(card.subnet, inside)
-            tap = "t" + card.id[-10:]
-            exists = subprocess.run(["ip", "-n", inside, "link", "show", tap], capture_output=True)
-            if exists.returncode:
-                run("ip", "tuntap", "add", tap, "mode", "tap", inside=inside)
-                run("ip", "link", "set", tap, "master", bridge, "up", inside=inside)
-            host = f"{card.mac_address},{card.private_ip_address}\n"
-            (self.parts[card.subnet.id] / tap).write_text(host)
+            tap = self.plug(card, inside)
             command += ["-netdev", f"tap,id=net{index},ifname={tap},script=no,downscript=no"]
             command += ["-device", f"virtio-net-pci,netdev=net{index},mac={card.mac_address}"]
         log = open(self.folder / "logs" / f"{machine.id}.qemu", "a")
@@ -439,7 +448,8 @@ class Cloud:
         with line, line.makefile("rw") as talk:
             talk.readline()
             for name in ("qmp_capabilities", *names):
-                talk.write(json.dumps({"execute": name}) + "\n")
+                asked = name if isinstance(name, dict) else {"execute": name}
+                talk.write(json.dumps(asked) + "\n")
                 talk.flush()
                 while "return" not in (answer := json.loads(talk.readline() or '{"return": 0}')):
                     if "error" in answer:

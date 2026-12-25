@@ -3,6 +3,7 @@
 mod account;
 mod actions;
 pub mod aws;
+mod cloud;
 mod computer;
 pub mod container;
 pub mod disk;
@@ -19,6 +20,7 @@ mod keys;
 pub mod kvm;
 pub mod lab;
 mod making;
+pub mod oci;
 pub mod provider;
 pub mod proxmox;
 mod remote;
@@ -71,6 +73,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
     match environment {
         proxmox::NAME => proxmox::Proxmox::new(&paths, Arc::new(connections)).enter(machine, port),
         aws::NAME => aws::Amazon::new(&paths, Arc::new(connections)).enter(machine, port),
+        oci::NAME => oci::Oracle::new(&paths, Arc::new(connections)).enter(machine, port),
         _ => Err(Error::new(Code::NoEnvironment, environment)),
     }
 }
