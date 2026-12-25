@@ -4,13 +4,16 @@ mod account;
 mod actions;
 pub mod aws;
 mod cloud;
+pub mod cml;
 mod computer;
 pub mod console;
 pub mod container;
+pub mod device;
 pub mod disk;
 pub mod environments;
 mod erase;
 mod exams;
+mod frames;
 pub mod guest;
 #[cfg(windows)]
 pub mod hyperv;

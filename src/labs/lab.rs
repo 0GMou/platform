@@ -307,6 +307,17 @@ impl Lab {
         self.values_of(shared.into_iter().flatten().chain(strings(own)))
     }
 
+    /// Users and passwords that the exercises give to a machine, any of which it could have now.
+    pub fn credentials(&self, machine: &str) -> Vec<Value> {
+        let exercises = self.content["exercises"].as_object().into_iter().flatten();
+        let own = exercises.flat_map(|(id, exercise)| {
+            let mut own = exercise["credentials"].clone();
+            fill_with(&mut own, &self.lookup(&self.values_for(Some(id))));
+            list(&own).to_vec()
+        });
+        own.filter(|own| own["machine"] == machine).collect()
+    }
+
     pub fn address(&self, machine: &str) -> Option<String> {
         let machine = self.machines.iter().find(|known| known.id == machine)?;
         machine.address().map(str::to_string)

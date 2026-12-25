@@ -81,6 +81,15 @@ jobs:
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
       - if: matrix.test == 'podman' || matrix.test == 'docker'
         run: cargo test --locked --test containers -- --ignored --nocapture
+      # Something that behaves like Cisco Modeling Labs, with real routers. Once is enough.
+      - if: matrix.test == 'podman' && matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends frr iproute2 iputils-ping
+          sudo systemctl disable --now frr
+          sudo python3 tests/cml-server/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
+          timeout 30 sh -c 'until curl --insecure --silent https://127.0.0.1:9443 > /dev/null; do sleep 1; done'
+          CML=https://127.0.0.1:9443 cargo test --locked --test cml -- --ignored --nocapture --test-threads=1
       # The key goes to a store as the one of any desktop.
       - if: matrix.test == 'proxmox'
         run: |

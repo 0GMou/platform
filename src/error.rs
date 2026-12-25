@@ -68,6 +68,9 @@ codes! {
     NoKey "no-key" 409
     Unreachable "unreachable" 502
     UnknownCertificate "unknown-certificate" 409
+    NoCml "no-cml" 409
+    NoCmlAccess "no-cml-access" 409
+    NoDevice "no-device" 409
     NoProxmox "no-proxmox" 409
     NoProxmoxAccess "no-proxmox-access" 409
     NoProxmoxPermission "no-proxmox-permission" 409

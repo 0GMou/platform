@@ -9,10 +9,12 @@ import { dialog, empty, failed, toast } from "../ui.js";
 import { copying } from "./connections.js";
 
 const AMAZON = "cloud:aws";
+const CISCO = "simulator:cml";
 
 // What each one asks for: its name, and whether it is secret.
 const FIELDS = {
   proxmox: [["address"], ["token"], ["key", true]],
+  [CISCO]: [["address"], ["user"], ["key", true]],
   "cloud:oci": [["answer"]],
   [AMAZON]: [["id"], ["key", true], ["region"]],
 };
@@ -26,6 +28,7 @@ const REGIONS = [
   "ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2",
 ];
 const USERS = "https://console.aws.amazon.com/iam/home#/users";
+const SIMULATOR = "https://mkto.cisco.com/cml-free.html";
 
 export async function show({ name }) {
   const place = { section: "/connections", trail: [[t("menu.connections"), "/connections"]] };
@@ -38,16 +41,15 @@ function steps({ name, texts }) {
   const count = name === AMAZON ? 4 : 3;
   const text = (index) => h("li", {}, t(`connection.${name}.step-${index + 1}`));
   const link = (text, href) => href && h("a", { class: "button", href, target: "_blank", rel: "noopener noreferrer" }, text);
+  const tools = () => {
+    if (name === CISCO) return link(t("connection.simulator"), SIMULATOR);
+    if (texts.prepare) return [copying(t("connection.script.copy"), texts.prepare), link(t("connection.terminal"), TERMINALS[name])];
+    return [copying(t("connection.policy.copy"), texts.policy), link(t("connection.users"), USERS)];
+  };
   return card(
-    { title: t(texts.prepare ? "connection.prepare" : "connection.make-key"), image: "practice", size: "grows" },
+    { title: t(name === AMAZON ? "connection.make-key" : "connection.prepare"), image: "practice", size: "grows" },
     h("ol", { class: "steps" }, Array.from({ length: count }, (_, index) => text(index))),
-    h(
-      "div",
-      { class: "buttons" },
-      texts.prepare
-        ? [copying(t("connection.script.copy"), texts.prepare), link(t("connection.terminal"), TERMINALS[name])]
-        : [copying(t("connection.policy.copy"), texts.policy), link(t("connection.users"), USERS)],
-    ),
+    h("div", { class: "buttons" }, tools()),
     h("p", { class: "small soft" }, t(`connection.${name}.limits`)),
   );
 }
@@ -76,7 +78,7 @@ function form({ name, settings }) {
       await put(`connections/${name}`, written);
       await go("/connections");
     } catch (failure) {
-      if (failure.code === "unknown-certificate") return compare(failure.facts.fingerprint, (fingerprint) => connect({ ...written, fingerprint }));
+      if (failure.code === "unknown-certificate") return compare(name, failure.facts.fingerprint, (fingerprint) => connect({ ...written, fingerprint }));
       // It says which one is wrong.
       const wrong = FIELDS[name].find(([id]) => failure.code === "invalid-request" && failure.detail === id);
       if (wrong) toast(t("connection.wrong", { name: t(`connection.${name}.${wrong[0]}`) }));
@@ -104,8 +106,8 @@ function form({ name, settings }) {
 }
 
 // The system does not know who signs the certificate of the server, so the learner has to look.
-function compare(shown, accept) {
-  const content = h("div", { class: "stack" }, h("p", {}, t("connection.compare.help")), h("code", { class: "address" }, shown));
+function compare(name, shown, accept) {
+  const content = h("div", { class: "stack" }, h("p", {}, t(`connection.${name}.compare`)), h("code", { class: "address" }, shown));
   dialog(t("connection.compare"), content, (close) => [
     button(t("connection.compare.no"), close),
     button(t("connection.compare.yes"), () => {

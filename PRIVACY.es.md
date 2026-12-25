@@ -11,6 +11,7 @@ Solo se conecta con otros para lo que tú le pides:
 | Los catálogos que vinculas, como los de GitHub | Al abrir la aplicación, al vincular uno o al buscar novedades | Tu dirección IP, como cualquier página |
 | Quien ofrece el sistema de un laboratorio: su página de descargas o su registro de contenedores | La primera vez que haces un ejercicio con ese sistema | Tu dirección IP |
 | Tu servidor Proxmox | Si lo conectas | Tu clave, y lo que necesitan los laboratorios |
+| Tu Cisco Modeling Labs | Si lo conectas | Tu usuario y contraseña, y lo que necesitan los laboratorios |
 | Tu cuenta en una nube | Si la conectas | Tus peticiones, firmadas con tu clave, y lo que necesitan los laboratorios |
 | `checkip.amazonaws.com` | Si creas laboratorios en una nube | Tu dirección IP: solo desde ella se podrá entrar en tus máquinas |
 

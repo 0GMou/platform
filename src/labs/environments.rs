@@ -30,6 +30,7 @@ impl Environments {
             Arc::new(super::kvm::Kvm::new(paths)),
             Arc::new(super::container::Containers::new(paths)),
             Arc::new(super::proxmox::Proxmox::new(paths, connections.clone())),
+            Arc::new(super::cml::Cml::new(paths, connections.clone())),
             Arc::new(super::oci::Oracle::new(paths, connections.clone())),
             Arc::new(super::aws::Amazon::new(paths, connections.clone())),
         ])
@@ -50,7 +51,7 @@ impl Environments {
     /// Only those whose machines are whole computers, and go on as they were.
     pub fn computers(&self) -> Self {
         let all = self.0.iter();
-        let computers = all.filter(|one| one.kind() == Kind::Computer && one.keeps_memory());
+        let computers = all.filter(|one| one.kind() == Kind::Computer && one.keeps_work());
         Environments(computers.cloned().collect())
     }
 

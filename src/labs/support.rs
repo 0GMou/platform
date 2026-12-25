@@ -3,6 +3,7 @@
 use serde_json::Value;
 use standard::certification::list;
 
+use super::device::Shell;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
 use super::{images, lab};
@@ -65,8 +66,10 @@ pub fn problems_in(
         "cloud",
         lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
     );
-    let prepares =
-        |image: &Value| images::can_prepare(image) || (is_container && image["os"] == "linux");
+    let prepares = |image: &Value| match Shell::is_in(image) {
+        true => provider.has_console(),
+        false => images::can_prepare(image) || (is_container && image["os"] == "linux"),
+    };
     let lacks_own = |image: &Value| {
         images::source_for(image, provider).is_none()
             && images::is_for_learner(image, provider.name())
@@ -88,7 +91,17 @@ pub fn problems_in(
     let needs = lab::needs(lab, &resolved["images"], provider);
     add("size", !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
-    add("checks", !objectives.any(checks::is_supported));
+    // Nothing in a device records what the learner does.
+    let is_recorded = |check: &Value| {
+        let mut devices = machines
+            .iter()
+            .filter(|machine| Shell::is_in(image(machine)));
+        check["kind"] != "procedure" || devices.all(|machine| machine["id"] != check["machine"])
+    };
+    let can_check = |objective: &Value| {
+        checks::is_supported(objective) && list(&objective["checks"]).iter().all(is_recorded)
+    };
+    add("checks", !objectives.any(can_check));
     add("container", is_container && needs_computer(lab, exercise));
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;

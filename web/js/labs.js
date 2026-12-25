@@ -161,7 +161,7 @@ export function machines(lab, side) {
     const { id, power, addresses } = machine;
     const name = t(`power.${power}`);
     const title = power === "moving" ? [id, " ", h("span", { class: "small soft" }, name)] : id;
-    const text = Object.values(addresses).join(" · ");
+    const text = Object.values(addresses).filter(Boolean).join(" · ");
     return line({ image: lamp(POWERS[power], name), title, text, side: side(machine) });
   };
   return lines(lab.machines.map(one), "brief");

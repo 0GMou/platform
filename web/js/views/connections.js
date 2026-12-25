@@ -33,6 +33,7 @@ function known(one) {
   const forget = () => confirm(t("connection.forget"), t(`connection.${name}.forget`), t("connection.forget"), () => remove(`connections/${name}`), "danger");
   const list = [
     settings.address && [t("connection.address"), settings.address],
+    settings.user && [t("connection.user"), settings.user],
     settings.token && [t("connection.token"), settings.token],
     settings.account && [t("connection.account"), settings.account],
     settings.region && [t("connection.region"), settings.region],

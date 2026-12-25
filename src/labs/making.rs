@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::Guest;
+use super::guest::{Guest, is_device};
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
 use super::{Work, images, keys, room, seed};
@@ -216,15 +216,21 @@ impl App {
             provider.create_network(&network.name, range)?;
         }
         let is_computer = provider.kind() == Kind::Computer;
-        let keys = is_computer.then(|| keys::create(&folder)).transpose()?;
+        let has_access = lab.machines.iter().any(|one| !is_device(lab, one));
+        let keys = (is_computer && has_access).then(|| keys::create(&folder));
+        let keys = keys.transpose()?;
         for index in 0..lab.machines.len() {
             work.check()?;
             let machine = &lab.machines[index];
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
-            let files = keys
-                .as_ref()
-                .map(|keys| seed::files(lab, machine, keys, provider));
+            // A device would not read it, and what it has is not for the learner.
+            let files = is_computer.then(|| match &keys {
+                Some(keys) if !is_device(lab, machine) => {
+                    seed::files(lab, machine, keys, provider).to_vec()
+                }
+                _ => Vec::new(),
+            });
             if let Some(files) = &files {
                 write_private(&disc, &seed::disc(files))?;
             }

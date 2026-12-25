@@ -1,0 +1,215 @@
+//! The interface of a server of Cisco Modeling Labs: how to ask it for something.
+
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use ureq::Agent;
+use ureq::http::Request;
+
+use super::socket::Socket;
+use crate::client::{self, Fingerprint, Trust};
+use crate::error::{Code, Error, Result};
+use crate::system::keys::Secret;
+
+/// Longest silence to something that is answered at once.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Where it is and how to enter, as the learner writes it.
+#[derive(Clone)]
+pub struct Address {
+    /// As `https://server`.
+    pub url: String,
+    pub user: String,
+    pub trust: Trust,
+}
+
+pub struct Server {
+    address: Address,
+    secret: Secret,
+    agent: Agent,
+    /// What it gives for the password, which is only good for a while.
+    pass: Mutex<Option<String>>,
+}
+
+/// Reads the address of a server, which can be copied from the browser with the rest of the page.
+pub fn parse_address(written: &str) -> Result<String> {
+    let invalid = || Error::new(Code::InvalidAddress, written);
+    let host = match written.trim().split_once("://") {
+        Some(("https", host)) => host,
+        Some(_) => return Err(invalid()),
+        None => written.trim(),
+    };
+    let host = host.split(['/', '#', '?']).next().unwrap_or_default();
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-._:[]".contains(c);
+    if host.is_empty() || !host.chars().all(is_plain) {
+        return Err(invalid());
+    }
+    let url = format!("https://{}", host.to_lowercase());
+    match url.parse::<ureq::http::Uri>() {
+        Ok(_) => Ok(url),
+        Err(_) => Err(invalid()),
+    }
+}
+
+fn unreachable(error: impl std::fmt::Display) -> Error {
+    Error::new(Code::Unreachable, error)
+}
+
+impl Server {
+    /// Enters in a server, once it is ready.
+    pub fn enter(address: Address, secret: Secret) -> Result<Self> {
+        let server = Server {
+            agent: client::agent(&address.trust, PATIENCE),
+            address,
+            secret,
+            pass: Mutex::default(),
+        };
+        server.check()?;
+        server.renew()?;
+        Ok(server)
+    }
+
+    /// The certificate of a server, when the system does not trust it.
+    pub fn unknown_certificate(url: &str) -> Result<Option<Fingerprint>> {
+        let agent = client::agent(&Trust::System, PATIENCE);
+        match agent.get(url).call() {
+            Ok(_) => Ok(None),
+            Err(_) => client::fingerprint(url).map(Some).map_err(unreachable),
+        }
+    }
+
+    /// Fails if it is not one of these servers, or it is still starting.
+    pub fn check(&self) -> Result<()> {
+        let facts = self.send("GET", "system_information", None, None)?.1;
+        match (facts["version"].as_str(), facts["ready"].as_bool()) {
+            (Some(_), Some(true)) => Ok(()),
+            (Some(_), _) => Err(unreachable("it is still starting")),
+            _ => Err(Error::new(Code::NoCml, &self.address.url)),
+        }
+    }
+
+    fn pass(&self) -> MutexGuard<'_, Option<String>> {
+        self.pass
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    fn renew(&self) -> Result<String> {
+        let who = json!({ "username": self.address.user, "password": self.secret.reveal() });
+        let (status, said) = self.send("POST", "authenticate", Some(&who), None)?;
+        match said.as_str() {
+            Some(pass) if status == 200 => {
+                *self.pass() = Some(pass.to_string());
+                Ok(pass.to_string())
+            }
+            _ if status == 401 || status == 403 => Err(Error::new(
+                Code::NoCmlAccess,
+                detail("authenticate", status, &said),
+            )),
+            _ => Err(problem("authenticate", status, &said)),
+        }
+    }
+
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        pass: Option<&str>,
+    ) -> Result<(u16, Value)> {
+        let wrong = |error| Error::new(Code::InvalidRequest, error);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("{}/api/v0/{path}", self.address.url));
+        if let Some(pass) = pass {
+            request = request.header("Authorization", format!("Bearer {pass}"));
+        }
+        let sent = match body {
+            Some(body) => {
+                let request = request.header("Content-Type", "application/json");
+                self.agent
+                    .run(request.body(body.to_string()).map_err(wrong)?)
+            }
+            None => self.agent.run(request.body(()).map_err(wrong)?),
+        };
+        let mut response = sent.map_err(unreachable)?;
+        let text = response.body_mut().read_to_string().map_err(unreachable)?;
+        let said = serde_json::from_str(&text).unwrap_or_default();
+        Ok((response.status().as_u16(), said))
+    }
+
+    pub fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let known = self.pass().clone();
+        let pass = known.map_or_else(|| self.renew(), Ok)?;
+        let (mut status, mut said) = self.send(method, path, body, Some(&pass))?;
+        if status == 401 {
+            let pass = self.renew()?;
+            (status, said) = self.send(method, path, body, Some(&pass))?;
+        }
+        match status {
+            200..=299 => Ok(said),
+            _ => Err(problem(path, status, &said)),
+        }
+    }
+
+    pub fn get(&self, path: &str) -> Result<Value> {
+        self.ask("GET", path, None)
+    }
+
+    pub fn put(&self, path: &str) -> Result<()> {
+        self.ask("PUT", path, None).map(drop)
+    }
+
+    /// The console of a node, by the key that the server gives for it.
+    pub fn console(&self, key: &str, wait: Duration) -> Result<Socket> {
+        // The server does not check it before giving it to the program that has all the consoles.
+        let is_plain = |c: char| c.is_ascii_hexdigit() || c == '-';
+        if key.len() != 36 || !key.chars().all(is_plain) {
+            return Err(Error::new(Code::Hypervisor, format!("console: {key}")));
+        }
+        let path = format!("/ws/dispatch/frontend/console?uuid={key}");
+        let opened = Socket::open(&self.address.url, &self.address.trust, &path, wait);
+        opened.map_err(|error| Error::new(Code::NoAnswer, error))
+    }
+}
+
+fn detail(path: &str, status: u16, said: &Value) -> String {
+    let reason = match &said["description"] {
+        Value::Null => said.to_string(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    format!("{path}: {status} {reason}")
+}
+
+fn problem(path: &str, status: u16, said: &Value) -> Error {
+    let code = match status {
+        404 => Code::MissingMachine,
+        // Its door answers, but not the service behind it.
+        502..=504 => Code::Unreachable,
+        _ => Code::Hypervisor,
+    };
+    Error::new(code, detail(path, status, said))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_understood_as_it_is_copied() {
+        for (written, url) in [
+            ("192.168.1.20", "https://192.168.1.20"),
+            (" https://CML.lan/lab/0a1b#x ", "https://cml.lan"),
+            ("cml.lan:8443", "https://cml.lan:8443"),
+            ("[fd00::1]", "https://[fd00::1]"),
+        ] {
+            assert_eq!(parse_address(written).unwrap(), url, "{written}");
+        }
+        for written in ["", "http://cml.lan", "a b", "user@cml.lan"] {
+            let error = parse_address(written).unwrap_err();
+            assert_eq!(error.code, Code::InvalidAddress, "{written}");
+        }
+    }
+}
