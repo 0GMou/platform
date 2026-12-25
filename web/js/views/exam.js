@@ -449,7 +449,7 @@ function works({ id, result }) {
       toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
     );
     return card(
-      { title: work.title, image: "theory", side: work.until && (isOpen ? clock(work.until) : tag(t("exam.work.over"))), size: "wide" },
+      { title: work.title, image: "theory", side: work.until && (isOpen ? clock({ deadline: work.until }) : tag(t("exam.work.over"))), size: "wide" },
       rich(work.instructions),
       points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)],
     );

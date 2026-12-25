@@ -450,6 +450,11 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
             view["deadline"].is_null() && (599..=600).contains(&view["left"].as_i64().unwrap())
         );
         assert!(app.has_exam_running());
+        // Its machines are already there, without asking how they are.
+        assert_eq!(view["task"], view["item"]["id"]);
+        let machine = &view["lab"]["machines"][0];
+        assert!(machine["power"] == "moving" && machine["access"].is_string());
+        assert_eq!(view["lab"]["busy"], true);
         // There is nothing to gain meanwhile.
         assert!(view["item"]["title"].is_string() && view["item"]["statement"].is_null());
         assert!(app.visit_exam(sitting.id, 0).is_err() && app.pause_exam(sitting.id).is_err());

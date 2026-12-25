@@ -14,7 +14,7 @@ use standard::certification::list;
 use super::guest::Guest;
 use super::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
 use super::making::Groups;
-use super::provider::Inventory;
+use super::provider::{Inventory, Power};
 use super::{Work, seed, support};
 use crate::app::App;
 use crate::engine::{checks, order, procedure};
@@ -900,10 +900,25 @@ impl App {
         let attempt = exam::read(&self.store, id)?;
         let place = exam_place(&attempt.certification, &attempt.exam);
         let labs = self.exam_labs(id)?;
-        let current = labs.iter().find(|lab| lab.current.is_some());
+        let is_held = view["held"] == true;
+        // While its machines are made ready, the lab is already that of the task.
+        let item = view["item"]["id"].as_str().filter(|_| is_held);
+        let next = item.and_then(|item| self.task(id, item).ok());
+        let next = next.map(|(mut lab, task)| {
+            lab.current = Some(Current {
+                exercise: task.exercise,
+                attempt: id,
+                start: task.start,
+            });
+            lab
+        });
+        let current = next
+            .as_ref()
+            .or_else(|| labs.iter().find(|lab| lab.current.is_some()));
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let is_shown = view["phase"] == json!(Phase::Running) && current.is_some();
-        let found = match is_shown || has_problem {
+        // Asking how they are would wait for what the environment is doing.
+        let found = match !is_held && (is_shown || has_problem) {
             true => self.inventory(&labs)?,
             false => Inventory::default(),
         };
@@ -914,7 +929,14 @@ impl App {
         let current = current.filter(|_| is_shown);
         let exercise = current.and_then(|lab| Some(lab.current.as_ref()?.exercise.clone()));
         view["task"] = json!(exercise);
-        view["lab"] = json!(current.map(|lab| self.lab_view(lab, &found)));
+        view["lab"] = json!(current.map(|lab| {
+            let mut lab = self.lab_view(lab, &found);
+            let machines = lab["machines"].as_array_mut().into_iter().flatten();
+            for machine in machines.filter(|_| is_held) {
+                machine["power"] = json!(Power::Moving.name());
+            }
+            lab
+        }));
         view["cut"] = json!({
             "possible": self.desktop.can_cut(),
             "accepted": attempt.state.whole_computer,
