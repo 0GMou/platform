@@ -173,6 +173,8 @@ export function inAccount(lab, size) {
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
   if (lab.space) return inAccount(lab);
+  // One that is still being made in the account.
+  if (!lab.machines.length) return null;
   const canEnter = lab.machines.some(({ access }) => access);
   const enter = (machine) => {
     if (isOpen(machine)) return tool("copy", t("labs.copy", { name: machine.id }), (event) => copy(machine.access, event));

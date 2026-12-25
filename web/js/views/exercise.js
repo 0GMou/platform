@@ -5,7 +5,7 @@ import { draw, go } from "../app.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, ungraded } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -13,7 +13,8 @@ import { attempt as run, confirm } from "../ui.js";
 import { attemptsOf, lastAttempts } from "./progress.js";
 
 export async function show({ key, exercise: id }) {
-  const [item, certification] = await Promise.all([get(`certifications/${key}/exercises/${id}`), get(`certifications/${key}`)]);
+  const [found, certification] = await Promise.all([get(`certifications/${key}/exercises/${id}`), get(`certifications/${key}`)]);
+  const item = asSeen(found, `${key} ${id}`);
   const { lab, attempt } = item;
   const section = `/certifications/${key}/practice`;
   const start = () => post(`certifications/${key}/exercises/${id}`, {});
@@ -35,6 +36,17 @@ export async function show({ key, exercise: id }) {
     },
     ...(attempt ? doing(item, key, start) : await before(item, start, certification, cost)),
   };
+}
+
+// The exercise that was seen last, if it had an attempt.
+let last = {};
+
+// While it starts again there is no attempt. The one that was seen stays until the new one arrives.
+function asSeen(item, address) {
+  const isAgain = item.busy && !item.attempt && last.address === address;
+  if (!isAgain) last = item.attempt ? { address, item } : {};
+  const { attempt, lab, next } = last.item ?? {};
+  return isAgain ? { ...item, attempt, lab: item.lab ?? lab, next } : item;
 }
 
 // Without a lab there are no values yet, so the statement cannot be shown.
@@ -79,7 +91,7 @@ async function before(item, start, certification, cost) {
 function doing(item, key, start) {
   const { attempt, lab } = item;
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt)) }), objectives(attempt, notes(attempt))),
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, notes(attempt))),
     side: [own(item, key, start), toUse(lab)],
   };
 }
@@ -98,7 +110,7 @@ function own({ attempt, lab, next, busy }, key, start) {
   const { finished, graded } = attempt;
   return card(
     { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
-    graded ? score(attempt) : h("p", { class: "soft" }, t(lab.space ? "exercise.help.account" : "exercise.help")),
+    graded ? score(attempt) : ungraded(t(lab.space ? "exercise.help.account" : "exercise.help")),
     attempt.breaches?.length > 0 && breaches(attempt.breaches),
     !finished && button(t("exercise.check"), grade, "main", extra),
     next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),
@@ -111,7 +123,7 @@ function notes({ records, reboot, finished }) {
   return (records || reboots) && h("div", { class: "note stack last" }, records && recorded(), reboots && h("p", { class: "small soft" }, t("exercise.reboots")));
 }
 
-function hint(attempt) {
+function hint(attempt, disabled) {
   const seen = attempt.hints.length;
   const total = attempt["hints-total"];
   const left = seen < total ? "exercise.hint.show" : attempt["has-solution"] && !attempt.solution && "exercise.solution.show";
@@ -121,5 +133,5 @@ function hint(attempt) {
       await post(`attempts/${attempt.id}/hint`);
       await draw();
     });
-  return h("div", {}, button(t(left), more));
+  return h("div", {}, button(t(left), more, "", { disabled }));
 }
