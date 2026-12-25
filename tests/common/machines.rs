@@ -13,7 +13,8 @@ use platform::error::{Code, Error, Result};
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Capacity, Found, Installer, Inventory, Kind, NewMachine, Power, Provider, Stream,
+    Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
+    Resource, Stream,
 };
 use platform::system::{Clock, Cut, Desktop};
 use serde_json::{Value, json};
@@ -210,6 +211,32 @@ pub struct State {
     pub given: Vec<(String, Value)>,
     /// What had inside each machine that was kept.
     pub kept: Vec<Inside>,
+    /// It is a cloud, which only has what is made in the account of the learner.
+    pub account: Option<Space>,
+}
+
+/// What there is in an account. Each resource goes with its name.
+#[derive(Default)]
+pub struct Space {
+    pub resources: Vec<(String, Resource)>,
+    made: u64,
+    /// Whether the key of the lab can make anything.
+    pub is_open: bool,
+}
+
+impl Space {
+    /// Makes something, as the learner would.
+    pub fn make(&mut self, kind: &str, name: &str, properties: &Value) -> String {
+        self.made += 1;
+        let id = format!("{name}-{}", self.made);
+        let made = Resource {
+            kind: kind.into(),
+            id: id.clone(),
+            properties: properties.clone(),
+        };
+        self.resources.push((name.into(), made));
+        id
+    }
 }
 
 impl State {
@@ -275,9 +302,88 @@ impl Fake {
     }
 }
 
+impl Account for Fake {
+    fn open(&self, _: &str, _: &[String]) -> Result<()> {
+        self.space(|space| space.is_open = true)
+    }
+
+    fn enter(&self, _: &str) -> Result<Entry> {
+        Err(Code::NotSupported.into())
+    }
+
+    fn seal(&self, _: &str) -> Result<()> {
+        self.space(|space| space.is_open = false)
+    }
+
+    fn close(&self, prefix: &str) -> Result<()> {
+        self.seal(prefix)
+    }
+
+    fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
+        self.space(|space| {
+            let all = space.resources.iter().map(|(_, resource)| resource);
+            let found = all.filter(|resource| kinds.contains(&resource.kind));
+            found.cloned().collect()
+        })
+    }
+
+    fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {
+        self.space(|space| {
+            let is_it = |id: &str| {
+                let mut all = space.resources.iter();
+                all.any(|(known, resource)| known == name && resource.id == id)
+            };
+            let mut own = resources.iter().filter(|resource| resource.kind == kind);
+            own.find(|resource| is_it(&resource.id)).cloned()
+        })
+    }
+
+    fn make(&self, _: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
+        self.space(|space| {
+            assert!(space.is_open);
+            space.make(kind, name, properties)
+        })
+    }
+
+    fn remove(&self, resources: &[Resource]) -> Result<()> {
+        self.space(|space| {
+            let is_left = |id: &str| resources.iter().all(|resource| resource.id != id);
+            space.resources.retain(|(_, one)| is_left(&one.id));
+        })
+    }
+
+    fn key(&self, prefix: &str) -> String {
+        format!("{prefix}key")
+    }
+}
+
+impl Fake {
+    fn space<T>(&self, work: impl FnOnce(&mut Space) -> T) -> Result<T> {
+        let mut state = self.state();
+        match state.is_unreachable {
+            true => Err(Code::Unreachable.into()),
+            false => Ok(work(state.account.as_mut().unwrap())),
+        }
+    }
+}
+
 impl Provider for Fake {
+    fn account(&self) -> Option<&dyn Account> {
+        self.state().account.is_some().then_some(self as _)
+    }
+
+    fn keeps_memory(&self) -> bool {
+        self.state().account.is_none()
+    }
+
+    fn is_paid(&self) -> bool {
+        self.state().account.is_some()
+    }
+
     fn name(&self) -> &'static str {
-        match self.state().is_container {
+        let state = self.state();
+        match state.is_container {
+            _ if state.account.is_some() => "cloud:aws",
             true => "container",
             false => "hyper-v",
         }

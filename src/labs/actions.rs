@@ -187,7 +187,12 @@ impl App {
                 || order::plan(&found.content["exercises"], &found.done, id).map(|plan| plan.again);
             // Not all the environments can do the same exercises.
             let declared = &content.resolved["exercises"][id];
-            let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
+            let fits = support::problems_in(
+                &content.resolved,
+                declared,
+                self.provider_of(found)?,
+                &self.environments,
+            );
             let fits = declared.is_null() || fits.is_empty();
             if !found.complete || !same || !fits || again()? {
                 match self.close_lab(found, work) {
@@ -208,7 +213,7 @@ impl App {
             lab.current = None;
             self.tidy_points(&mut lab)?;
         }
-        let safe = self.add_lab_point(&mut lab, None, work)?;
+        let safe = self.add_exercise_point(&mut lab, work)?;
         lab.unsettled = Some(safe.clone());
         lab.save(&self.paths)?;
         let prepared = self.apply(&mut lab, &plan.apply, id, safe.clone(), work);
@@ -258,7 +263,7 @@ impl App {
         }
         let start = match before {
             [] => safe,
-            _ => self.add_lab_point(lab, None, work)?,
+            _ => self.add_exercise_point(lab, work)?,
         };
         work.stage("prepare");
         let steps = lab.exercise(id)["prepare"].clone();
@@ -742,7 +747,7 @@ impl App {
         }
         self.refuse_exams(id)?;
         // There is no way to keep how an account is.
-        if !self.lab(id)?.content["lab"]["cloud"].is_null() {
+        if self.lab(id)?.cloud().is_some() {
             return Err(Error::new(Code::NotSupported, id));
         }
         self.operate_lab("point-add", id, move |app, lab, work| {
@@ -799,6 +804,14 @@ impl App {
         Ok(id)
     }
 
+    /// The point to which an exercise goes back.
+    fn add_exercise_point(&self, lab: &mut Lab, work: &Work) -> Result<String> {
+        match &lab.ground {
+            Some(ground) => Ok(ground.clone()),
+            None => self.add_lab_point(lab, None, work),
+        }
+    }
+
     pub fn restore_point(self: &Arc<Self>, id: &str, point: &str) -> Result<()> {
         self.refuse_exams(id)?;
         let point = point.to_string();
@@ -850,7 +863,7 @@ impl App {
         self.empty_space(lab)?;
         lab.done = point.done;
         lab.current = point.current;
-        if !lab.content["lab"]["cloud"].is_null() {
+        if lab.cloud().is_some() {
             // Nothing is left in the account of what was already done.
             lab.done.clear();
             lab.current = None;
@@ -897,7 +910,8 @@ impl App {
     /// learner has to have asked for it to be deleted before.
     pub fn forget_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         let lab = self.lab(id)?;
-        if lab.complete || lab.exam.is_some() || !self.is_remote(&lab) {
+        let is_here = !self.is_remote(&lab) && !self.found(&lab)?.is_empty();
+        if lab.complete || lab.exam.is_some() || !self.is_elsewhere(&lab) || is_here {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_lab("lab-forget", id, |app, lab, _| {
@@ -1001,8 +1015,11 @@ impl App {
         Ok(used.collect())
     }
 
-    fn is_paid(&self, lab: &Lab) -> bool {
-        self.provider_of(lab).is_ok_and(Provider::is_paid)
+    /// Whether its machines or its account can cost money.
+    pub(super) fn is_paid(&self, lab: &Lab) -> bool {
+        let names = lab.cloud().into_iter().chain([lab.environment.clone()]);
+        let mut providers = names.map(|name| self.environments.get(&name));
+        providers.any(|provider| provider.is_ok_and(Provider::is_paid))
     }
 
     pub(super) fn provider_of(&self, lab: &Lab) -> Result<&dyn Provider> {
@@ -1047,6 +1064,7 @@ impl App {
         let absent = if is_silent { "silent" } else { "missing" };
         let machines = lab.machines.iter().map(|machine| {
             let found = find(&machine.name);
+            let image = seed::declared(lab, machine)["image"].as_str();
             let is_over = lab.exam.is_some() && lab.current.is_none();
             let hidden =
                 is_over || super::seed::declared(lab, machine)["learner-access"] == false;
@@ -1056,6 +1074,7 @@ impl App {
             });
             json!({
                 "id": machine.id,
+                "system": lab.content["images"][image.unwrap_or_default()]["os"],
                 "power": found.map_or(absent, |found| found.power.name()),
                 "memory-mib": found.map_or(machine.memory_mib, |found| found.memory_mib),
                 "processors": machine.processors,
@@ -1088,7 +1107,9 @@ impl App {
             ("size", json!(lab.size(&self.paths))),
             ("cost", json!(lab.cost)),
             ("space", self.space_view(lab)),
+            ("account", json!(lab.cloud())),
             ("environment", json!(lab.environment)),
+            ("elsewhere", json!(self.is_elsewhere(lab))),
             (
                 "remote",
                 json!(provider.is_some_and(|provider| provider.is_remote())),
@@ -1192,6 +1213,7 @@ impl App {
             ),
             // Only if it is another computer, which is where the learner would not expect it.
             ("environment", json!(place_of_lab.map(|first| first.name()))),
+            ("account", json!(lab::cloud(declared_lab))),
             ("plan", plan),
             (
                 "next",

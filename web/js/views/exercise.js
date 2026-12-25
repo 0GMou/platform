@@ -59,6 +59,7 @@ async function before(item, start, certification, cost) {
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
     item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
+    item.account && item.account !== item.environment && [t("account"), h("a", { href: "/connections" }, nameOf(item.account))],
     needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
     needs["disk-mib"] > 0 && [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
     needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
@@ -100,7 +101,8 @@ function doing(item, key, start) {
 function own({ attempt, lab, next, busy }, key, start) {
   const extra = { disabled: busy };
   const grade = () => run(() => post(`labs/${lab.id}/grade`));
-  const again = () => confirm(t("exercise.restart"), lab.space ? deleted(lab) : t("exercise.restart.question"), t("exercise.restart"), start);
+  const loses = t("exercise.restart.question");
+  const again = () => confirm(t("exercise.restart"), lab.space ? deleted(lab, loses) : loses, t("exercise.restart"), start);
   // The lab goes on as it is, so the next one starts at once.
   const open = () =>
     run(async () => {
@@ -110,12 +112,17 @@ function own({ attempt, lab, next, busy }, key, start) {
   const { finished, graded } = attempt;
   return card(
     { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
-    graded ? score(attempt) : ungraded(t(lab.space ? "exercise.help.account" : "exercise.help")),
+    graded ? score(attempt) : ungraded(t(helpOf(lab))),
     attempt.breaches?.length > 0 && breaches(attempt.breaches),
     !finished && button(t("exercise.check"), grade, "main", extra),
     next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),
     button(t("exercise.restart"), again, "", extra),
   );
+}
+
+function helpOf({ space, machines }) {
+  if (space && machines.length) return "exercise.help.both";
+  return space ? "exercise.help.account" : "exercise.help";
 }
 
 function notes({ records, reboot, finished }) {

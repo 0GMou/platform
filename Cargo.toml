@@ -22,7 +22,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "76b747307f7eeabb69caab7cf7cc054b942ae559" }
+standard = { git = "https://github.com/0GMou/standard", rev = "20ad096dccd0932324f83089f0264fd6392eee4a" }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

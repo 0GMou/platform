@@ -348,25 +348,23 @@ impl<'a> Guest<'a> {
         Err(Error::new(Code::StepFailed, detail.trim()))
     }
 
-    /// Runs a step of the certification. `step` still has its variables.
+    /// Runs a step of the certification, already filled.
     pub fn step(&self, step: &Value, values: &Values, given: &[Given]) -> Result<()> {
-        let mut filled = step.clone();
-        fill_with(&mut filled, &self.lab.lookup(values));
-        let text = |name: &str| filled[name].as_str().unwrap_or_default();
-        if !filled["file"].is_null() {
+        let text = |name: &str| step[name].as_str().unwrap_or_default();
+        if !step["file"].is_null() {
             let mut content = self.material(text("file"))?;
-            if filled["substitute"] == true {
+            if step["substitute"] == true {
                 let mut written = String::from_utf8(content)
                     .map(Value::String)
                     .map_err(|error| Error::new(Code::StepFailed, error))?;
                 fill_with(&mut written, &self.lab.lookup(values));
                 content = written.as_str().unwrap_or_default().into();
             }
-            let request = json!({ "do": "write", "path": filled["to"], "mode": filled["mode"], "owner": filled["owner"] });
+            let request = json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": step["owner"] });
             return self.ask(&request, &content).map(drop);
         }
-        let facts = self.run(&filled, values, given)?;
-        let what = if filled["run"].is_null() {
+        let facts = self.run(step, values, given)?;
+        let what = if step["run"].is_null() {
             "script"
         } else {
             "run"

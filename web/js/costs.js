@@ -11,14 +11,19 @@ export const needsPrice = (view) => !view.busy && view.problem?.error === "cost-
 
 // What it would cost to make a lab, with the button to do it anyway.
 export function price({ problem: { facts: found } }, accept) {
-  const { cost, resources, problem: failure } = found;
-  const name = nameOf(found.environment);
+  const { environment, cost, account, resources, problem: failure } = found;
   return [
-    h("p", {}, t(resources ? "cost.account" : "cost.before", { name })),
-    cost && facts(pricesOf(cost)),
-    resources && h("div", { class: "row" }, resources.map((kind) => h("code", { class: "small" }, kind))),
-    failure && h("p", { class: "message bad" }, t("cost.unknown", { reason: t(`error.${failure.error}`) })),
-    h("p", { class: "small soft" }, t(resources ? "cost.account.help" : "cost.help")),
+    environment && [
+      h("p", {}, t("cost.before", { name: nameOf(environment) })),
+      cost && facts(pricesOf(cost)),
+      failure && h("p", { class: "message bad" }, t("cost.unknown", { reason: t(`error.${failure.error}`) })),
+      h("p", { class: "small soft" }, t("cost.help")),
+    ],
+    account && [
+      h("p", {}, t("cost.account", { name: nameOf(account) })),
+      h("div", { class: "row" }, resources.map((kind) => h("code", { class: "small" }, kind))),
+      h("p", { class: "small soft" }, t("cost.account.help")),
+    ],
     button(t("cost.accept"), accept, "main"),
   ];
 }
@@ -64,15 +69,18 @@ export function entrance(lab) {
       throw failure;
     }
   };
-  const copy = async () => {
+  const copy = async (system) => {
     const { variables } = await post(`labs/${lab.id}/entry`);
-    const isWindows = navigator.userAgent.includes("Windows");
-    const one = ([name, value]) => (isWindows ? `$env:${name}="${value}"` : `export ${name}="${value}"`);
+    const one = ([name, value]) => (system === "windows" ? `$env:${name}="${value}"` : `export ${name}="${value}"`);
     await navigator.clipboard.writeText(Object.entries(variables).map(one).join("\n"));
     toast(t("account.copied"));
   };
+  const own = navigator.userAgent.includes("Windows") ? "windows" : "linux";
+  // It is also used from the machines of the lab, which can have another system.
+  const systems = [...new Set([own, ...lab.machines.map(({ system }) => system)])].filter((system) => ["windows", "linux"].includes(system));
+  const nameIn = (system) => t(systems.length > 1 ? `account.copy.${system}` : "account.copy");
   const extra = { disabled: lab.busy || !lab.complete };
-  return h("div", { class: "buttons" }, button(t("account.open"), () => quietly(open), "main", extra), button(t("account.copy"), () => quietly(copy), "", extra));
+  return h("div", { class: "buttons" }, button(t("account.open"), () => quietly(open), "main", extra), systems.map((system) => button(nameIn(system), () => quietly(() => copy(system)), "", extra)));
 }
 
 const claim = (lab, resources, own) => attempt(() => post(`labs/${lab.id}/resources`, { resources, own }));
@@ -97,17 +105,18 @@ export function resources(lab) {
       ),
     ],
     own.length > 0
-      ? lines(own.map((one) => row(one, tool("cross", t("account.not-own"), () => not(one), extra))))
+      ? lines(own.map((one) => row(one, tool("cross", t("account.not-own"), () => not(one), extra))), "brief")
       : h("p", { class: "note soft" }, t("account.nothing")),
     h("p", { class: "note thin small soft" }, t("account.seen", { date: date(seen) })),
   ];
 }
 
-// What is going to be deleted, with its names.
-export function deleted(lab) {
+// What is going to be deleted, with its names. `machines` is what happens to them, if it has any.
+export function deleted(lab, machines) {
   return h(
     "div",
     { class: "stack" },
+    lab.machines.length > 0 && h("p", {}, machines),
     h("p", {}, t("account.delete.question", { name: lab.title })),
     lab.space.own.length > 0 ? lines(lab.space.own.map((one) => line({ title: one.id, text: one.kind }))) : h("p", { class: "soft" }, t("account.nothing")),
   );

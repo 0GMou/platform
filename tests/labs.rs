@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    Bench, Fake, IMAGE, Inside, SERVER, bench, bench_with, reopen, reopen_with,
+    Bench, Fake, IMAGE, Inside, SERVER, Space, bench, bench_with, reopen, reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -1109,4 +1109,136 @@ pattern = "[A-Z]+-[0-9]+"
     app.install(key).unwrap();
     wait(app);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+#[test]
+fn machines_and_the_account_go_together() {
+    let folder = "certifications/single-server";
+    let mut bench = bench_with(
+        "bridge",
+        "single-server",
+        &[
+            (
+                &format!("{folder}/certification.toml"),
+                "standard = \"0.2\"",
+                "standard = \"0.3\"",
+            ),
+            (
+                &format!("{folder}/exams/accounts.toml"),
+                "internet = \"lab-offline\"",
+                "internet = \"allowed\"",
+            ),
+            (
+                SERVER,
+                "[[machines]]",
+                r#"[cloud]
+service = "aws"
+permissions = ["Create networks"]
+resources = ["AWS::EC2::VPC"]
+
+[[prepare]]
+run = "groupadd helpers"
+
+[[machines]]"#,
+            ),
+            (
+                &format!("{folder}/scenarios/crew.toml"),
+                "variables = [\"crew\"]",
+                r#"variables = ["crew"]
+
+[[prepare]]
+resource = "AWS::EC2::VPC"
+id = "far"
+name = "far"
+
+[[prepare]]
+run = "echo '{{resource.far}}' > /far""#,
+            ),
+            (
+                &format!("{folder}/exercises/create-group.toml"),
+                "checks = [{",
+                "checks = [{ kind = \"cloud-resource\", resource = \"AWS::EC2::VPC\", name = \"near\" }, {",
+            ),
+            (
+                &format!("{folder}/exercises/create-group.toml"),
+                "[[solve]]",
+                "[[solve]]\nresource = \"AWS::EC2::VPC\"\nname = \"near\"\n\n[[solve]]",
+            ),
+        ],
+    );
+    let id = "create-group";
+    assert_eq!(bench.exercise(id)["problems"], json!(["cloud"]));
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    let mine = space.make("AWS::EC2::VPC", "near", &Value::Null);
+    cloud.state().account = Some(space);
+    let both = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    let fake = bench.fake.clone();
+    bench.app = reopen_with(&bench.folder, both, &bench.desk);
+    let resources = || {
+        let state = cloud.state();
+        let all = state.account.as_ref().unwrap().resources.iter();
+        all.map(|(_, one)| one.id.clone()).collect::<Vec<_>>()
+    };
+    let inside = || fake.state().machine("-server").inside.clone();
+
+    // The account does not wait while an exam is paused.
+    let exam = bench.app.exam(&bench.key, "accounts", "es").unwrap();
+    assert_eq!(exam["problems"], json!(["exam"]));
+    // The machine is free, and what is made in the account is not known.
+    bench.ask(id, None);
+    let problem = bench.exercise(id)["problem"].clone();
+    assert_eq!(problem["error"], "cost-not-accepted");
+    assert_eq!(problem["facts"]["environment"], Value::Null);
+    assert_eq!(problem["facts"]["account"], "cloud:aws");
+    assert_eq!(fake.names(), Vec::<String>::new());
+
+    let begin = |id: &str| {
+        let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+        opened.unwrap();
+        let view = bench.exercise(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view
+    };
+    let view = begin(id);
+    assert_eq!(view["lab"]["environment"], "hyper-v");
+    assert_eq!(inside().files["/far"], "far-2");
+    assert_eq!(resources(), [&mine, "far-2"]);
+    fake.learner(&format!("groupadd {}", bench.value("team")));
+    assert_eq!(bench.grade(id)["points"], 0.0);
+    let make = |name: &str| {
+        let mut state = cloud.state();
+        let space = state.account.as_mut().unwrap();
+        space.make("AWS::EC2::VPC", name, &Value::Null)
+    };
+    make("near");
+    assert_eq!(bench.grade(id)["points"], 1.0);
+
+    // The next one goes on from both.
+    begin("create-user");
+    assert_eq!(resources(), [&mine, "far-2", "near-3"]);
+    // Again, everything is prepared from the beginning, except what the lab itself had in the machine.
+    begin("create-user");
+    assert_eq!(resources(), [&mine, "far-4", "near-5"]);
+    assert_eq!(inside().files["/far"], "far-4");
+    assert!(inside().groups.contains(&bench.value("team")));
+    bench.create_user();
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    // There is only the point of the beginning, and the learner cannot make others.
+    assert_eq!(fake.state().machine("-server").points.len(), 1);
+    let refused = bench.app.save_point(&bench.lab(), "one").unwrap_err();
+    assert_eq!(refused.code, Code::NotSupported);
+
+    // Without a connection, what is in this computer is deleted, and the rest later.
+    let lab = bench.lab();
+    assert_eq!(bench.app.connections().unwrap()[2]["labs"], 1);
+    cloud.state().is_unreachable = true;
+    bench.app.delete_lab(&lab).unwrap();
+    let left = bench.labs()[0].clone();
+    assert_eq!(left["problem"]["error"], "unreachable");
+    assert_eq!((fake.names().len(), resources().len()), (0, 3));
+    cloud.state().is_unreachable = false;
+    bench.app.delete_lab(&lab).unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(resources(), [mine]);
 }

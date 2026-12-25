@@ -84,7 +84,9 @@ impl Catalog {
         let report = standard::catalog::read(&self.folder);
         fs::write(
             self.folder.join(INDEX),
-            report.index.expect("a valid catalog"),
+            report
+                .index
+                .unwrap_or_else(|| panic!("{:?}", report.diagnostics)),
         )
         .unwrap();
     }

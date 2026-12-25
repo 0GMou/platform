@@ -31,7 +31,7 @@ pub fn problems(
 ) -> Vec<&'static str> {
     let problems = environments
         .iter()
-        .map(|provider| problems_in(resolved, exercise, provider));
+        .map(|provider| problems_in(resolved, exercise, provider, environments));
     // Of the environment in which less is missing.
     let least = problems.min_by_key(Vec::len);
     least.unwrap_or_else(|| vec!["environment"])
@@ -42,6 +42,7 @@ pub fn problems_in(
     resolved: &Value,
     exercise: &Value,
     provider: &dyn Provider,
+    environments: &Environments,
 ) -> Vec<&'static str> {
     let scenario = &resolved["scenarios"][exercise["scenario"].as_str().unwrap_or_default()];
     let lab = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
@@ -55,12 +56,11 @@ pub fn problems_in(
             problems.push(reason);
         }
     };
-    // A lab in the account of the learner has no machines, or they would not be in the same place.
     let is_in_account = |cloud: &Value| {
-        provider.account().is_some()
-            && cloud["service"].as_str() == provider.name().strip_prefix("cloud:")
-            && !list(&cloud["resources"]).is_empty()
-            && machines.is_empty()
+        // Without machines, everything happens in the account.
+        let is_there =
+            |account: &dyn Provider| !machines.is_empty() || account.name() == provider.name();
+        environments.account_of(lab).is_some_and(is_there) && !list(&cloud["resources"]).is_empty()
     };
     add(
         "cloud",

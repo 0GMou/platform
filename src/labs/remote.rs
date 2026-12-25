@@ -31,7 +31,7 @@ impl App {
             json!({
                 "name": name,
                 "settings": self.connections.settings(name),
-                "labs": labs.iter().filter(|lab| lab.environment == name).count(),
+                "labs": labs.iter().filter(|lab| lab.is_in(name)).count(),
                 "texts": texts,
             })
         };
@@ -129,14 +129,20 @@ impl App {
 
     fn refuse_labs(&self, name: &str) -> Result<()> {
         let labs = lab::all(&self.paths)?;
-        match labs.iter().any(|lab| lab.environment == name) {
+        match labs.iter().any(|lab| lab.is_in(name)) {
             true => Err(Error::new(Code::LabsExist, name)),
             false => Ok(()),
         }
     }
 
+    /// Whether its machines are in another computer.
     pub(super) fn is_remote(&self, lab: &Lab) -> bool {
         self.provider_of(lab).is_ok_and(Provider::is_remote)
+    }
+
+    /// Whether anything of it is in another computer: its machines, or what is made in an account.
+    pub(super) fn is_elsewhere(&self, lab: &Lab) -> bool {
+        lab.cloud().is_some() || self.is_remote(lab)
     }
 
     /// While the application is open, tells the machines of other computers that there is still
@@ -149,11 +155,13 @@ impl App {
             while !app.closing.load(Ordering::Relaxed) {
                 thread::sleep(PAUSE);
                 let labs = lab::all(&app.paths).unwrap_or_default();
-                let labs: Vec<_> = labs.iter().filter(|lab| app.is_remote(lab)).collect();
+                let labs: Vec<_> = labs.iter().filter(|lab| app.is_elsewhere(lab)).collect();
                 if renewed.elapsed() > RENEWAL {
                     for lab in &labs {
-                        app.call_machines(lab, "hello");
-                        app.rest(lab);
+                        if app.is_remote(lab) {
+                            app.call_machines(lab, "hello");
+                            app.rest(lab);
+                        }
                         app.watch_space(lab);
                     }
                     renewed = Instant::now();

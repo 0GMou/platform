@@ -40,6 +40,7 @@ function about(lab) {
     { title: t("module.about"), image: "about" },
     facts([
       lab.remote && [t("connections.where"), nameOf(lab.environment)],
+      lab.account && lab.machines.length > 0 && [t("account"), nameOf(lab.account)],
       lab.machines.length > 0 && [t("lab.memory"), bytes(memoryOf(lab))],
       [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],

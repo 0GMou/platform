@@ -61,7 +61,7 @@ impl App {
         for limit in limits {
             let mut lab = self.describe_lab(content, exercise, values, provider)?;
             lab.exam = exam.clone();
-            if provider.is_paid() {
+            if self.is_paid(&lab) {
                 lab.cost = accept_cost(&lab, provider, accepts_cost)?;
             }
             let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
@@ -175,6 +175,7 @@ impl App {
             cost: None,
             kept: None,
             holds: false,
+            ground: None,
             id,
         };
         let prefix = lab.prefix();
@@ -352,6 +353,9 @@ impl App {
         work.stage("prepare");
         lab.holds = !list(&lab.content["lab"]["release"]).is_empty();
         lab.save(&self.paths)?;
+        if lab.prepares_account() {
+            self.set_ground(lab, work)?;
+        }
         if kept.is_none() {
             self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
             let images = lab.content["images"].as_object();
@@ -363,6 +367,7 @@ impl App {
                 work.stage("prepare");
             }
         }
+        self.set_ground(lab, work)?;
         self.run_steps(lab, &lab.content["scenario"]["prepare"], None, work)?;
         lab.complete = true;
         lab.save(&self.paths)
@@ -382,12 +387,22 @@ impl App {
         Ok(fs::write(folder.join("ssh"), access)?)
     }
 
-    /// What every exercise of a lab finds.
-    pub(super) fn prepare_ground(&self, lab: &Lab, work: &Work) -> Result<()> {
-        for part in ["lab", "scenario"] {
-            self.run_steps(lab, &lab.content[part]["prepare"], None, work)?;
+    /// There is no way to keep how an account is, so the machines that go with one only go back to their
+    /// beginning. This is that point.
+    fn set_ground(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        if lab.ground.is_none() && lab.cloud().is_some() && !lab.machines.is_empty() {
+            lab.ground = Some(self.add_lab_point(lab, None, work)?);
+            work.stage("prepare");
         }
         Ok(())
+    }
+
+    /// What every exercise of a lab finds, when its account has been emptied.
+    pub(super) fn prepare_ground(&self, lab: &Lab, work: &Work) -> Result<()> {
+        if lab.ground.is_none() || lab.prepares_account() {
+            self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
+        }
+        self.run_steps(lab, &lab.content["scenario"]["prepare"], None, work)
     }
 
     /// Runs some steps of the certification in their machines, or in the account.
@@ -412,7 +427,8 @@ impl App {
             }
             let machine = lab.machine(&step["machine"])?;
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
-            guest.step(step, &values, &given)?;
+            let step = self.filled_step(lab, step, &values)?;
+            guest.step(&step, &values, &given)?;
         }
         Ok(())
     }
@@ -425,13 +441,14 @@ impl App {
             work.log(&error.to_string());
         }
         let start = Instant::now();
-        let (limit, pause) = match provider.is_remote() {
+        let (limit, pause) = match self.is_elsewhere(lab) {
             true => REMOTE_DELETE_LIMIT,
             false => DELETE_LIMIT,
         };
         let prefix = lab.prefix();
         let remove = || -> Result<()> {
-            self.remove_space(lab)?;
+            // The machines are deleted although the account cannot be reached.
+            let space = self.remove_space(lab);
             for machine in &lab.machines {
                 provider.remove_machine(&machine.name, &folder)?;
             }
@@ -447,7 +464,7 @@ impl App {
             let machines = left.machines.into_iter().map(|machine| machine.name);
             let left: Vec<_> = machines.chain(left.networks).collect();
             match left.is_empty() {
-                true => Ok(()),
+                true => space,
                 false => Err(Error::new(Code::Hypervisor, left.join(", "))),
             }
         };
@@ -491,9 +508,10 @@ impl App {
 
 /// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
 fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
+    // What the learner is going to make in the account is not known.
     let kinds = &lab.content["lab"]["cloud"]["resources"];
-    // What the learner is going to make is not known.
-    let cost = match kinds.is_null() {
+    let are_paid = provider.is_paid() && !lab.machines.is_empty();
+    let cost = match are_paid {
         true => provider.cost(&needs(
             &lab.content["lab"],
             &lab.content["images"],
@@ -510,7 +528,8 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
         Err(error) if error.code == Code::NotSupported => return Err(error),
         Err(error) => (None, Some(error.view())),
     };
-    let facts = json!({ "environment": provider.name(), "cost": cost, "problem": problem, "resources": kinds });
+    let environment = are_paid.then(|| provider.name());
+    let facts = json!({ "environment": environment, "cost": cost, "problem": problem, "account": lab.cloud(), "resources": kinds });
     Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 

@@ -127,8 +127,10 @@ impl App {
     }
 
     fn account(&self, lab: &Lab) -> Result<&dyn Account> {
-        let account = self.provider_of(lab)?.account();
-        account.ok_or_else(|| Error::new(Code::NotSupported, &lab.environment))
+        // Of one that was lost, only its environment is known.
+        let name = lab.cloud().unwrap_or_else(|| lab.environment.clone());
+        let account = self.environments.get(&name)?.account();
+        account.ok_or_else(|| Error::new(Code::NotSupported, name))
     }
 
     /// Looks at what there is, writes it down and changes the record.
@@ -193,13 +195,7 @@ impl App {
         if self.space(lab)?.is_some_and(|space| space.is_sealed) {
             self.open_space(lab)?;
         }
-        let known = self.known_resources(lab, &step["properties"])?;
-        let lookup = lab.lookup(values);
-        let mut step = step.clone();
-        fill_with(&mut step, &|placeholder| match placeholder {
-            Placeholder::Resource(id) => known.get(id).cloned(),
-            other => lookup(other),
-        });
+        let step = self.filled_step(lab, step, values)?;
         let text = |name: &str| step[name].as_str().unwrap_or_default();
         let kind = text("resource").to_string();
         let made =
@@ -225,9 +221,21 @@ impl App {
         }
     }
 
-    /// What identifies in the account each resource that some properties name.
-    fn known_resources(&self, lab: &Lab, properties: &Value) -> Result<Values> {
-        let written = properties.to_string();
+    /// Puts in a step the values that it uses, and what identifies each resource that it names.
+    pub(super) fn filled_step(&self, lab: &Lab, step: &Value, values: &Values) -> Result<Value> {
+        let known = self.known_resources(lab, step)?;
+        let lookup = lab.lookup(values);
+        let mut step = step.clone();
+        fill_with(&mut step, &|placeholder| match placeholder {
+            Placeholder::Resource(id) => known.get(id).cloned(),
+            other => lookup(other),
+        });
+        Ok(step)
+    }
+
+    /// What identifies in the account each resource that a step names.
+    fn known_resources(&self, lab: &Lab, step: &Value) -> Result<Values> {
+        let written = step.to_string();
         let ids: BTreeSet<_> = text::placeholders(&written)
             .filter_map(|(placeholder, _)| match placeholder {
                 Placeholder::Resource(id) => Some(id),
