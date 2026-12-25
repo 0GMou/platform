@@ -52,7 +52,8 @@ fn mocks() -> PathBuf {
     repository.parent().unwrap().join("mocks")
 }
 
-/// The catalog of the tests with some texts changed, in the folder of a test.
+/// The catalog of the tests with some texts changed, in the folder of a test, and with what the disk of
+/// the learner needs.
 fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
     let catalog = folder.join("catalog");
     let _ = fs::remove_dir_all(&catalog);
@@ -61,7 +62,12 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
         &catalog.join("certifications"),
     );
     fs::copy(mocks().join("catalog.toml"), catalog.join("catalog.toml")).unwrap();
-    for (file, from, to) in changes {
+    let own: &[&[_]] = match own_disk() {
+        Some(disk) if is_installer(&disk) => &[&LARGE, &INSTALLED],
+        Some(_) => &[&LARGE],
+        None => &[],
+    };
+    for (file, from, to) in own.iter().copied().flatten().chain(changes) {
         let file = catalog.join("certifications").join(file);
         // Without anything to change, it goes at the end.
         let content = match from.is_empty() {
@@ -81,6 +87,10 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
 /// another system.
 fn own_disk() -> Option<PathBuf> {
     env::var_os("TEST_DISK").map(PathBuf::from)
+}
+
+fn is_installer(disk: &Path) -> bool {
+    disk.extension().is_some_and(|kind| kind == "iso")
 }
 
 /// Its machines have what the large systems need to start.
@@ -128,10 +138,8 @@ impl Bench {
     fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
         let larger;
         let catalog = match own_disk() {
-            Some(disk) if *catalog == mocks() => {
-                let is_installer = disk.extension().is_some_and(|kind| kind == "iso");
-                let more: &[_] = if is_installer { &INSTALLED } else { &[] };
-                larger = changed_catalog(folder, &[&LARGE, more].concat());
+            Some(_) if *catalog == mocks() => {
+                larger = changed_catalog(folder, &[]);
                 &larger
             }
             _ => catalog,
@@ -1019,8 +1027,7 @@ fn the_exercises_of_several_machines_are_linked() {
 #[test]
 #[ignore = "needs real machines"]
 fn an_installation_with_a_mistake_ends() {
-    let Some(disc) = own_disk().filter(|disk| disk.extension().is_some_and(|kind| kind == "iso"))
-    else {
+    let Some(disc) = own_disk().filter(|disk| is_installer(disk)) else {
         return;
     };
     let _turn = with_others();
@@ -1031,8 +1038,7 @@ fn an_installation_with_a_mistake_ends() {
         let name = format!("{}-wrong-{name}", computer::ENVIRONMENT);
         let folder = folder().with_file_name(name);
         let answers = ("single-server/files/system.ks", right, wrong);
-        let changes = [&LARGE[..], &INSTALLED[..], &[answers]].concat();
-        let catalog = changed_catalog(&folder, &changes);
+        let catalog = changed_catalog(&folder, &[answers]);
         let bench = Bench::open_with(&folder, &catalog, "single-server");
         let id = "create-user";
         let opened = bench
