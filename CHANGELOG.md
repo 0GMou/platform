@@ -7,7 +7,7 @@
 Labs on other computers: a server of Proxmox VE, or an account of AWS.
 
 - **Proxmox:** the same exercises and mock exams, on your server. A script prepares it once, and the key of the application cannot see anything else there.
-- **AWS:** the exercises with machines, in networks of their own. The price is asked to Amazon and nothing is made until you accept it.
+- **AWS:** the exercises with machines, in networks of their own. The price is asked to Amazon and nothing is made until you accept it. It has not been tested in a real account yet, only against something that behaves like it.
 - **Your account:** some exercises are done in the account itself, with a key that lasts for an hour. The application grades what you make and deletes it at the end, and nothing else.
 - **Keys:** in the credential store of the system, and nowhere else.
 - **Nothing left on:** what is deleted is tried again until it is done, also after a forced close or without connection. The machines turn themselves off if this computer stops answering, and the remains of other labs are shown so that you can delete them.

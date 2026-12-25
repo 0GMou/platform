@@ -71,6 +71,8 @@ Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que pid
 
 En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en marcha, así que no hay simulacros en ella.
 
+**Todavía sin probar en una cuenta real:** lo que se le pide a AWS solo se ha probado con algo que se comporta como ella, con máquinas virtuales reales detrás. Hasta entonces, mira en la consola de AWS que no quede nada.
+
 Esta versión no puede hacer ejercicios con máquinas Windows: cada uno dice el motivo.
 
 ### Simulacros
