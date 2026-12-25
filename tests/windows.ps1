@@ -72,7 +72,7 @@ Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date)
 # What the application would ask it, without the channel.
 $program = [Reflection.Assembly]::LoadFile("$folder\agent.exe")
 $hidden = [Reflection.BindingFlags]'Static, NonPublic'
-$type = $program.GetTypes() | Where-Object { $_.GetMethod('Do', $hidden) }
+$type = $program.GetType('Agent')
 $do = $type.GetMethod('Do', $hidden)
 Add-Type -AssemblyName System.Web.Extensions
 $json = New-Object Web.Script.Serialization.JavaScriptSerializer
