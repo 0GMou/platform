@@ -2,7 +2,7 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, facts, h, section, tag } from "../dom.js";
+import { button, facts, h, picture, section, tag } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm, dialog, empty } from "../ui.js";
@@ -46,7 +46,7 @@ function one(catalog) {
 function card(item, catalog) {
   const names = modulesOf(item.modules ?? []).map((module) => t(`module.${module.name}`));
   return [
-    item.image ? h("img", { class: "picture", src: item.image, alt: "" }) : h("div", { class: "picture" }),
+    item.image ? picture(item.image) : h("div", { class: "picture" }),
     h(
       "div",
       { class: "stack" },

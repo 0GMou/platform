@@ -1,7 +1,7 @@
 // Certifications of the learner.
 
 import { get, post } from "../api.js";
-import { bar, button, h, tag } from "../dom.js";
+import { bar, button, h, picture, tag } from "../dom.js";
 import { percent, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, empty, origin } from "../ui.js";
@@ -25,7 +25,7 @@ function unit(item, items) {
   const address = `/certifications/${item.key}`;
   const names = modulesOf(item.modules).map((module) => t(`module.${module.name}`));
   return [
-    h("img", { class: "picture", src: item.image, alt: "" }),
+    item.image && picture(item.image),
     h(
       "div",
       { class: "stack" },

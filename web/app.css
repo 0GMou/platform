@@ -149,7 +149,9 @@ p.bad { color: var(--bad); }
 #place { font-size: 20px; font-weight: 600; line-height: 1.25; }
 #place > a { text-decoration: none; }
 
-main { display: grid; gap: var(--gap); align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px 24px 40px; }
+main { display: grid; gap: var(--gap); align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px; }
+/* With something above the columns, they end before too, so that nothing is moved without need. */
+main:has(> header) { --sight: calc(100vh - var(--top) - 104px); }
 main:focus { outline: none; }
 main header.spread > .grow { flex-basis: min(100%, 320px); }
 
@@ -229,14 +231,14 @@ a.card:hover, .card:not(.flush):has(.whole:hover) { border-color: var(--edge); b
 .card .button, .over { position: relative; z-index: 1; }
 
 /* With its picture at one side, as high as the text. */
-.beside-picture, .hero { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0; padding: 0; overflow: clip; }
+.beside-picture, .hero { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 0; padding: 0; overflow: clip; }
 .beside-picture > .stack { grid-template-rows: auto; padding: 18px 20px; align-content: stretch; }
-.picture { width: 100%; height: 100%; max-width: none; object-fit: cover; background: var(--raised); filter: grayscale(1); }
+.picture { width: 100%; height: 100%; max-width: none; object-fit: contain; background: var(--raised); filter: grayscale(1); }
 img.picture { position: absolute; inset: 0 auto 0 0; }
 .beside-picture > .stack, .hero > .stack { grid-column: 2; }
-.beside-picture > img.picture { width: 132px; }
-.hero { grid-template-columns: clamp(140px, 24%, 260px) minmax(0, 1fr); }
-.hero > img.picture { width: clamp(140px, 24%, 260px); }
+.beside-picture > img.picture { width: 148px; }
+.hero { grid-template-columns: clamp(140px, 32%, 320px) minmax(0, 1fr); }
+.hero > img.picture { width: clamp(140px, 32%, 320px); }
 .hero:not(:has(> .picture)) { grid-template-columns: 0 minmax(0, 1fr); }
 .hero > .stack { padding: 24px; align-content: center; }
 .hero h2 { font-size: 20px; }
@@ -389,7 +391,7 @@ option { background: var(--plate); }
 .meter > :last-child { text-align: end; }
 
 .ring { flex: none; display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--ink) var(--done), var(--edge) 0); }
-.ring.short { background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--accent) var(--done), var(--edge) 0); }
+.ring.bad { background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--accent) var(--done), var(--edge) 0); }
 .ring strong { font-size: 18px; }
 .score { gap: 16px; }
 

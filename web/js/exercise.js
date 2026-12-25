@@ -35,12 +35,12 @@ export function recorded() {
   return h("p", { class: "message small" }, t("exercise.recorded"));
 }
 
-// Of a graded attempt, or of a finished test.
+// Of a graded attempt, or of a finished test, which has nothing to reach.
 export function score({ points, maximum, graded, finished }) {
   return h(
     "div",
     { class: "row score" },
-    ring(points, maximum, percent(points, maximum)),
+    ring(points, maximum, percent(points, maximum), Boolean(graded) && points < maximum),
     h(
       "div",
       { class: "stack tight grow" },

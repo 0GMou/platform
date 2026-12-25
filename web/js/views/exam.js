@@ -370,7 +370,7 @@ function done(attempt) {
     ],
     side: card(
       { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
-      result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score),
+      result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score, result.passed),
       h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       button(t("test.repeat"), again),
       h("p", { class: "small soft" }, t("exam.repeat.help")),
@@ -378,11 +378,11 @@ function done(attempt) {
   };
 }
 
-function score(pass, value) {
+function score(pass, value, passed) {
   return h(
     "div",
     { class: "row score" },
-    ring(value, pass.maximum, number(value)),
+    ring(value, pass.maximum, number(value), !passed),
     h("div", { class: "stack tight grow" }, h("strong", {}, t("progress.score", { points: number(value), maximum: number(pass.maximum) })), h("span", { class: "small soft" }, passMark(pass))),
   );
 }

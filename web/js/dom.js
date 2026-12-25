@@ -103,6 +103,20 @@ export function lamp(tone, meaning) {
   return h("span", { class: `lamp ${tone}`, ...properties }, icon(LAMPS[tone] ?? "pending"));
 }
 
+// The picture of a certification, always whole. What it leaves around takes the color of its corner.
+export function picture(address) {
+  const image = h("img", { class: "picture", src: address, alt: "" });
+  image.addEventListener("load", () => {
+    if (!image.naturalWidth) return;
+    const [width, height] = [16, 9];
+    const canvas = h("canvas", { width, height }).getContext("2d");
+    canvas.drawImage(image, 0, 0, width, height);
+    const [red, green, blue, alpha] = canvas.getImageData(0, 0, 1, 1).data;
+    if (alpha === 255) image.style.background = `rgb(${red} ${green} ${blue})`;
+  });
+  return image;
+}
+
 // A piece of a screen, with its name and what can be done with it at the top.
 export function card({ title, image, side, flush }, ...content) {
   const head = title && h("header", {}, image && icon(image), h("h2", {}, title), side && h("div", { class: "row end" }, side));
@@ -179,8 +193,9 @@ export function meter(name, value, done, total) {
   return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, name), h("span", { class: "small soft" }, value));
 }
 
-export function ring(done, total, text) {
-  const element = h("div", { class: `ring ${total && done >= total ? "" : "short"}` }, h("strong", {}, text));
+// `failed` is only for what is not enough. What is not finished yet is not wrong.
+export function ring(done, total, text, failed = false) {
+  const element = h("div", { class: `ring ${failed ? "bad" : ""}` }, h("strong", {}, text));
   element.style.setProperty("--done", `${share(done, total)}%`);
   return element;
 }

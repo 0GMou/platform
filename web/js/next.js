@@ -1,6 +1,6 @@
 // What the learner can go on with in a certification: first what is started, and then what is new.
 
-import { bar, h, icon, line, tag } from "./dom.js";
+import { bar, h, icon, line, picture, tag } from "./dom.js";
 import { percent, t } from "./i18n.js";
 import { isPending } from "./modules/practice.js";
 
@@ -46,7 +46,7 @@ export function hero(certification, [first], about) {
   return h(
     "section",
     { class: "card hero" },
-    image && h("img", { class: "picture", src: image, alt: "" }),
+    image && picture(image),
     h(
       "div",
       { class: "stack" },
