@@ -69,6 +69,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
+          # The system gives its own permissions to the device a moment after it appears.
+          sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
       - if: matrix.test == 'kvm'
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1
