@@ -168,7 +168,7 @@ impl App {
         })
     }
 
-    fn prepare_exercise(
+    pub(super) fn prepare_exercise(
         &self,
         content: &Content,
         scenario: &str,
@@ -184,10 +184,12 @@ impl App {
             // What the same one costs is already known.
             accepts_cost |= self.is_paid(found);
             let same = values.as_ref().is_none_or(|values| *values == found.values);
+            let mut is_current = true;
             if found.complete && same {
                 self.settle_lab(found)?;
                 self.leave_exercise(found, id)?;
                 values = Some(found.values.clone());
+                is_current = self.renew(found, content)?;
             }
             let again =
                 || order::plan(&found.content["exercises"], &found.done, id).map(|plan| plan.again);
@@ -195,7 +197,7 @@ impl App {
             let declared = &content.resolved["exercises"][id];
             let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
             let fits = declared.is_null() || fits.is_empty();
-            if !found.complete || !same || !fits || again()? {
+            if !found.complete || !same || !is_current || !fits || again()? {
                 self.close_lab(found, work)?;
                 lab = None;
             }
@@ -324,7 +326,7 @@ impl App {
     }
 
     /// Takes back what is left of an exercise that was not finished, or of the same one.
-    fn leave_exercise(&self, lab: &mut Lab, next: &str) -> Result<()> {
+    pub(super) fn leave_exercise(&self, lab: &mut Lab, next: &str) -> Result<()> {
         let Some(current) = lab.current.clone() else {
             return Ok(());
         };
@@ -344,18 +346,7 @@ impl App {
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
             let _held = app.hold_consoles(lab)?;
-            let exercise = lab.exercise(&current.exercise);
-            // They are restarted before asking them anything, because they can be in any moment of
-            // their start.
-            let has_console = !list(&exercise["console"]).is_empty();
-            let restarts = exercise["reboot"] == true && !has_console;
-            let mut silent = match has_console {
-                true => app.restart_machines(lab, work)?,
-                false => BTreeMap::new(),
-            };
-            let (result, points, maximum) =
-                app.examine(lab, &current.exercise, restarts, &mut silent, work)?;
-
+            let (result, points, maximum) = app.look(lab, &current.exercise, work)?;
             let mut attempt = current.attempt;
             if !exercise::is_open(&app.store, attempt, lab) {
                 attempt = exercise::start(&app.store, lab, &current.exercise)?;
@@ -368,6 +359,20 @@ impl App {
             lab.current = Some(Current { attempt, ..current });
             lab.save(&app.paths)
         })
+    }
+
+    /// Grades an exercise outside an exam, and restarts its machines first if it asks for that.
+    pub(super) fn look(&self, lab: &Lab, id: &str, work: &Work) -> Result<(Value, f64, f64)> {
+        let exercise = lab.exercise(id);
+        // They are restarted before asking them anything, because they can be in any moment of their
+        // start.
+        let has_console = !list(&exercise["console"]).is_empty();
+        let restarts = exercise["reboot"] == true && !has_console;
+        let mut silent = match has_console {
+            true => self.restart_machines(lab, work)?,
+            false => BTreeMap::new(),
+        };
+        self.examine(lab, id, restarts, &mut silent, work)
     }
 
     /// Grades an exercise by how the machines are now: what each objective gives, the points and the
@@ -1310,6 +1315,7 @@ impl App {
                 json!(next.map(|id| json!({ "id": id, "title": title(id) }))),
             ),
             ("attempt", json!(attempt)),
+            ("trial", self.trial(&content, id)),
         ] {
             view[name] = value;
         }

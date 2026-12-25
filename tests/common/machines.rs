@@ -455,6 +455,8 @@ impl Provider for Fake {
                 let (inside, is_off) = made.points[point].clone();
                 made.inside = inside;
                 made.power = if is_off { Power::Off } else { Power::Saved };
+                // It was answering when the point was made.
+                made.is_mute = false;
             })?;
         }
         Ok(())

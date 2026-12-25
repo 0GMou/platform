@@ -349,7 +349,7 @@ function inExercise({ item, position, total }, steps) {
   const end = [item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps].filter(Boolean);
   return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
-    objectives(item, end.length > 0 && h("div", { class: "note stack last" }, end)),
+    objectives(item, { more: end.length > 0 && h("div", { class: "note stack last" }, end) }),
   );
 }
 

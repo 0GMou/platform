@@ -2,6 +2,7 @@
 
 import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
+import { folder, stopped } from "../author.js";
 import { bar, button, card, facts, h, icon, line, lines, table, tag } from "../dom.js";
 import { language, languageName, t } from "../i18n.js";
 import { byBlock, overview, progress, sum, syllabus } from "../modules/blocks.js";
@@ -25,6 +26,7 @@ export async function show({ key, module: chosen }) {
     ...place,
     trail: [[item.title, `/certifications/${key}`]],
     title: t(`module.${module ? module.name : "about"}`),
+    notice: stopped(item),
     ...(module ? { content: module.show(item), side: module.tally && (await beside(item, module, steps)) } : about(item, modules)),
   };
 }
@@ -52,6 +54,7 @@ async function summary(item, modules, steps) {
       counted.length > 1 && card({ title: t("module.content"), image: "summary", flush: true, size: "grows" }, lines(counted.map((module) => part(item, module)), "parts")),
       lastAttempts(await attemptsOf(item.key), "grows"),
       syllabus(item),
+      folder(item),
     ],
   };
 }

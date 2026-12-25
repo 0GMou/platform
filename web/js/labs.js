@@ -21,6 +21,7 @@ export const OPERATIONS = [
   "exam-resume",
   "exam-task",
   "exercise",
+  "exercise-test",
   "grade",
   "lab-start",
   "lab-save",

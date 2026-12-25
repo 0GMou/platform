@@ -9,6 +9,7 @@ use std::{fs, thread};
 use serde_json::{Value, json};
 use standard::SUPPORTED_STANDARD;
 use standard::certification::strings;
+use standard::diagnostic::Diagnostic;
 
 use crate::activity::{self, Events, Task};
 use crate::catalog::index::{card_texts, compatibility, is_newer};
@@ -57,6 +58,10 @@ pub struct App {
     pub(crate) importing: Mutex<()>,
     /// What failed in each lab the last time.
     pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
+    /// What the last trial of each exercise gave.
+    pub(crate) trials: Mutex<BTreeMap<String, Value>>,
+    /// What the standard says of the catalogs that are folders, by address.
+    pub(crate) drafts: Mutex<BTreeMap<String, Vec<Diagnostic>>>,
     pub(crate) desktop: Box<dyn Desktop>,
     /// Only one exam is open at a time.
     pub(crate) exams: Mutex<()>,
@@ -120,6 +125,8 @@ impl App {
             room: Mutex::default(),
             importing: Mutex::default(),
             lab_problems: Mutex::default(),
+            trials: Mutex::default(),
+            drafts: Mutex::default(),
             desktop,
             exams: Mutex::default(),
             cut: Mutex::default(),
@@ -386,12 +393,18 @@ impl App {
         Ok(())
     }
 
-    fn bring(self: &Arc<Self>, _: &Reservation, address: &str, entry: &Entry) -> Result<()> {
+    pub(crate) fn bring(
+        self: &Arc<Self>,
+        _: &Reservation,
+        address: &str,
+        entry: &Entry,
+    ) -> Result<()> {
         let old = install::read(&self.paths, &entry.key);
         let kind = if old.is_some() { "update" } else { "install" };
         self.record(kind, entry.title(), |task| {
             let (_, source) = source::parse(address)?;
-            if old.is_some() {
+            // Its author installs the same version again and again.
+            if old.is_some_and(|old| old.current.version != entry.version) {
                 backup::save(&self.store, &self.paths)?;
             }
             let installed = install::install(&self.paths, address, &source, entry, task)?;
@@ -476,6 +489,7 @@ impl App {
             .filter(|(_, entry)| is_newer(&entry.version, &content.installed.current.version));
         overview["update"] = json!(newer.map(|(_, entry)| entry.version));
         overview["busy"] = json!(self.is_reserved(key));
+        overview["draft"] = self.draft(&content.installed, language);
         Ok(overview)
     }
 

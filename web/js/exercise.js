@@ -64,8 +64,8 @@ export function repeating(text, repeat) {
 // What it asks and how it is graded, in one piece.
 export const paper = (...parts) => h("section", { class: "card flush panel long" }, parts);
 
-// `more` goes after them.
-export function objectives(attempt, more) {
+// `more` goes after them. In a trial of the author, `before` says if it was achieved before solving it.
+export function objectives(attempt, { title = t("exercise.objectives"), more } = {}) {
   const items = attempt.objectives.map((objective, position) => {
     const { result, supported } = objective;
     const tone = result ? (result.achieved ? "good" : "bad") : "";
@@ -77,6 +77,7 @@ export function objectives(attempt, more) {
         "div",
         { class: "grow" },
         h("p", {}, objective.title),
+        objective.before && h("p", { class: "small soft" }, t("author.before")),
         result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
         objective.advice && fold(`advice ${attempt.id} ${position}`, {}, t("exercise.advice"), rich(objective.advice)),
       ),
@@ -85,7 +86,7 @@ export function objectives(attempt, more) {
     );
   });
   return card(
-    { title: t("exercise.objectives"), image: "check", flush: true, size: "wide" },
+    { title, image: "check", flush: true, size: "wide" },
     h("ol", { class: "lines" }, items),
     attempt.grading === "all-or-nothing" && h("p", { class: "note small soft" }, t("exercise.all-or-nothing")),
     more,

@@ -2,6 +2,7 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
+import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
@@ -28,13 +29,13 @@ export async function show({ key, exercise: id }) {
     text: item.scenario,
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     actions: item.busy && working(item),
-    notice: cost ? attempt && cost : !item.busy && lastProblem(item),
-    live: ["labs"],
+    notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
+    live: certification.draft ? ["labs", "library"] : ["labs"],
     watch: lab && {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    ...(attempt ? doing(item, key, start) : await before(item, start, certification, cost)),
+    ...(attempt ? doing(item, key, start, certification) : await before(item, start, certification, cost)),
   };
 }
 
@@ -81,6 +82,7 @@ async function before(item, start, certification, cost) {
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
+      trial(certification, item),
       card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
@@ -88,11 +90,11 @@ async function before(item, start, certification, cost) {
   };
 }
 
-function doing(item, key, start) {
+function doing(item, key, start, certification) {
   const { attempt, lab } = item;
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, notes(attempt))),
-    side: [own(item, key, start), toUse(lab)],
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt) })),
+    side: [own(item, key, start), toUse(lab), trial(certification, item)],
   };
 }
 

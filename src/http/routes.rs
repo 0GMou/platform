@@ -182,6 +182,9 @@ impl Server {
                 )?)
             }
 
+            ("POST", ["certifications", key, "exercises", id, "test"]) => {
+                done(app.try_exercise(key, id, language, false)?)
+            }
             ("GET", ["certifications", key, "exams", id]) => app.exam(key, id, language)?,
             ("POST", ["certifications", key, "exams", id]) => {
                 let repeated = body()?["attempt"].as_i64();

@@ -29,6 +29,7 @@ mod remote;
 mod room;
 mod seed;
 pub mod support;
+pub mod trial;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -81,7 +82,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 14] = [
+pub const STAGES: [&str; 15] = [
     "verify",
     "download",
     "unpack",
@@ -90,6 +91,7 @@ pub const STAGES: [&str; 14] = [
     "start",
     "configure",
     "prepare",
+    "solve",
     "point",
     "restore",
     "restart",
