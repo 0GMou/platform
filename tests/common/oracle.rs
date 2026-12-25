@@ -54,7 +54,7 @@ fn cloud() -> Oci {
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
-    let connections = super::common::connections(folder);
+    let connections = super::common::shared_connections(folder);
     let settings = json!({
         "account": "account", "user": "user", "fingerprint": "00:11", "region": REGION,
         "place": PLACE, "endpoint": endpoint(),
