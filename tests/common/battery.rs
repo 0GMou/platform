@@ -419,6 +419,10 @@ fn the_life_of_a_lab() {
             .open_exercise(&bench.certification, "create-user", "es", None, true)
             .unwrap();
         thread::sleep(Duration::from_millis(wait));
+        // A cloud is asked for what there is in it before there is a lab.
+        while bench.labs().is_empty() && bench.app.is_busy() {
+            thread::sleep(Duration::from_millis(100));
+        }
         let labs = bench.labs();
         bench.say(&format!("cancel during {}", labs[0]["stage"]));
         bench.app.cancel(labs[0]["place"].as_str().unwrap());
