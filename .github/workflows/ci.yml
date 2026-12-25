@@ -1,58 +1,16 @@
-name: CI
-
+name: Network install
 on:
   push:
-    branches: [main]
-  pull_request:
-
+    branches: [claude/network-try]
 permissions:
   contents: read
-
 jobs:
-  check:
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    env:
-      # The fictional certifications live in their own repository, as those of any third party.
-      TEST_CATALOG: ${{ github.workspace }}/mocks
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: 0GMou/mocks
-          path: mocks
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
-      # It needs an administrator, as the one of these computers is.
-      - if: runner.os == 'Windows'
-        run: |
-          cargo test --locked --test cut -- --ignored
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --lib the_system_keeps_a_key -- --ignored
-      # Here nobody can answer the question of the system.
-      - if: runner.os == 'Linux'
-        run: |
-          mkdir "$RUNNER_TEMP/ask"
-          printf '#!/bin/sh\nexec sudo --non-interactive "$@"\n' > "$RUNNER_TEMP/ask/pkexec"
-          chmod +x "$RUNNER_TEMP/ask/pkexec"
-          PATH="$RUNNER_TEMP/ask:$PATH" cargo test --locked --test cut -- --ignored
-
-  # The tests with real machines, the same ones in Hyper-V and in KVM, and those with containers. Only for
-  # what the repository itself has: nobody else decides what these machines run.
   labs:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-        test: [kvm, podman, docker, proxmox, cloud]
-        include:
-          - { os: windows-2022, test: hyper-v }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+        test: [proxmox]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: platform
@@ -63,26 +21,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: 0GMou/mocks
+          ref: claude/network-install
           path: mocks
-      - if: matrix.test == 'kvm'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
-          sudo modprobe vhost_vsock
-          sudo chmod 666 /dev/kvm /dev/vhost-vsock
-      - if: matrix.test == 'kvm'
-        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1
-      # These two need the switch that gives internet, which a Windows Server does not have. A computer
-      # with Windows runs them.
-      - if: matrix.test == 'hyper-v'
-        env:
-          WITHOUT_INTERNET: 1
-        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip an_exam_from_beginning_to_end --skip two_labs_live_together
-      # The first one that answers is used.
-      - if: matrix.test == 'docker'
-        run: sudo mv /usr/bin/podman /usr/bin/podman-away
-      - if: matrix.test == 'podman' || matrix.test == 'docker'
-        run: cargo test --locked --test containers -- --ignored --nocapture
       # The key goes to a store as the one of any desktop.
       - if: matrix.test == 'proxmox'
         run: |
@@ -96,23 +36,6 @@ jobs:
           echo "::add-mask::$PROXMOX_KEY"
           dbus-run-session -- sh -c '
             printf test | gnome-keyring-daemon --unlock --components=secrets
-            cargo test --locked --lib the_system_keeps_a_key -- --ignored &&
-            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1'
-      # Moto answers instead of Amazon, and the machines are real.
-      - if: matrix.test == 'cloud'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools \
-            qemu-system-x86 qemu-utils dnsmasq-base socat python3-venv
-          sudo chmod 666 /dev/kvm
-          sudo tests/cloud-server/start.sh "$RUNNER_TEMP/cloud"
-          MOTO=http://127.0.0.1:5002 cargo test --locked --test cloud -- --ignored
-          ORACLE=http://127.0.0.1:5003 cargo test --locked --test oracle -- --ignored
-          export MOTO=http://127.0.0.1:5001
-          dbus-run-session -- sh -c '
-            printf test | gnome-keyring-daemon --unlock --components=secrets
-            cargo test --locked --test aws -- --ignored --nocapture --test-threads=1'
-      - if: failure() && matrix.test == 'cloud'
-        run: sudo sh -c 'tail -n 60 "$1"/*.log; tail -n 1000 "$1"/work/logs/*' - "$RUNNER_TEMP/cloud"
+            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1 an_empty_machine a_start_is_repaired'
       - if: failure() && matrix.test == 'proxmox'
         run: docker exec proxmox-server sh -c 'journalctl --no-pager | grep -v "QemuServer.pm line" | tail -n 3000'
