@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{Bench, START, bench_with, reopen};
+use common::machines::{APPLIED, Bench, START, bench_with, reopen};
 use common::wait;
 use platform::activity;
 use platform::app::App;
@@ -62,7 +62,7 @@ impl Sitting {
     }
 
     fn begin(&self) -> Value {
-        self.app().begin_exam(self.id, false).unwrap();
+        self.app().begin_exam(self.id, false, 0).unwrap();
         self.running()
     }
 
@@ -255,6 +255,80 @@ fn an_exam_can_be_about_machines_that_do_not_start() {
 }
 
 #[test]
+fn each_section_has_its_time_and_its_rest() {
+    let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\
+                    allowed-material = []\n\n\
+                    [[sections]]\nid = \"last\"\ntitle = \"Last\"\n\
+                    exercises = [\"create-user\", \"share-folder\"]\nshuffle = false\nminimum = 90";
+    let changes = [
+        (
+            "certifications/single-server/certification.toml",
+            "standard = \"0.2\"",
+            "standard = \"0.3\"",
+        ),
+        (
+            ACCOUNTS,
+            "feedback = \"full\"",
+            "feedback = \"full\"\nnavigation = \"by-section\"",
+        ),
+        (
+            ACCOUNTS,
+            "exercises = [\"create-group\", \"create-user\", \"share-folder\"]",
+            sections,
+        ),
+    ];
+    let sitting = sit("exam-sections", "single-server", "accounts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    let left = |view: &Value, name: &str| view[name].as_i64().unwrap() - platform::paths::now();
+    // Everything lasts a half more.
+    app.begin_exam(id, false, 50).unwrap();
+    let view = sitting.running();
+    let time = left(&view, "deadline");
+    assert!((7 * 60..=7 * 60 + 30).contains(&time), "{time}");
+    assert_eq!(view["section"]["timed"], true);
+    assert_eq!(view["rules"]["allowed-material"], json!([]));
+    // What comes later is not known, and only its beginning can be reached.
+    assert!(view["items"][1]["title"].is_null());
+    let can_go = |view: &Value| {
+        let items = view["items"].as_array().unwrap().iter();
+        items.map(|item| item["open"] == true).collect::<Vec<_>>()
+    };
+    assert_eq!(can_go(&view), [true, true, false]);
+    assert!(app.visit_exam(id, 2).is_err());
+    app.mark_exam(id, 0, true).unwrap();
+    assert_eq!(sitting.view()["items"][0]["marked"], true);
+    let team = sitting.value("team");
+    let fake = &sitting.bench.fake;
+    fake.learner(&format!("groupadd {team}"));
+
+    // Its time ends, so the rest begins without anyone asking for it.
+    sitting.leave_seconds(1);
+    wait_until(|| sitting.view()["phase"] == "resting");
+    let view = sitting.view();
+    assert_eq!(sitting.power(), ["saved"].into());
+    assert!(view["item"].is_null() && view["lab"].is_null() && view["deadline"].is_null());
+    assert_eq!(view["next"], "Last");
+    assert!((170..=180).contains(&left(&view, "rested")));
+    assert!(app.visit_exam(id, 1).is_err() && app.pause_exam(id).is_err());
+
+    // What was left of the first section is lost, but not what was left of the exam.
+    app.end_rest(id).unwrap();
+    let view = sitting.running();
+    assert_eq!(view["task"], "create-user");
+    let time = left(&view, "deadline");
+    assert!((22 * 60..=22 * 60 + 30).contains(&time), "{time}");
+    assert_eq!(view["rules"]["allowed-material"][0]["id"], "help");
+    assert_eq!(can_go(&view), [false, true, true]);
+    assert!(app.visit_exam(id, 0).is_err());
+    sitting.visit(2);
+    let result = sitting.finish();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    assert_eq!(result["sections"][0]["minimum"], 0.9);
+    assert_eq!(result["passed"], false);
+    sitting.bench.assert_nothing_left();
+}
+
+#[test]
 fn the_exercises_of_an_exam_can_share_their_machines() {
     let changes = [
         (
@@ -402,10 +476,10 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
 
     // Refusing leaves the exam ready, to begin without that cut.
     bench.desk.refuses.store(true, Ordering::Relaxed);
-    let refused = app.begin_exam(sitting.id, true).unwrap_err();
+    let refused = app.begin_exam(sitting.id, true, 0).unwrap_err();
     assert_eq!(refused.code, Code::NoCut);
     bench.desk.refuses.store(false, Ordering::Relaxed);
-    app.begin_exam(sitting.id, true).unwrap();
+    app.begin_exam(sitting.id, true, 0).unwrap();
     let view = sitting.running();
     assert!(bench.desk.is_cut.load(Ordering::Relaxed));
     assert_eq!(
@@ -476,6 +550,63 @@ fn a_machine_that_does_not_start_again_is_a_result() {
     let reason = &attempt.state.results[&0].result["objectives"][0]["reasons"][0];
     assert_eq!(reason["property"], "reboot");
     assert_eq!(attempt.state.phase, Phase::Done);
+}
+
+#[test]
+fn an_exam_also_checks_in_clean_machines() {
+    let watch = "certifications/lighthouse/exams/watch.toml";
+    let theory = "[[sections]]
+id = \"theory\"
+title = \"Before going up\"
+questions = [\"lamp\", \"storm\"]
+quotas = { lamp = 3 }
+minimum = 50
+duration-minutes = 15
+break-minutes = 5
+allowed-material = []
+
+";
+    let translated = "certifications/lighthouse/translations/es/exams/watch.toml";
+    let file = "certifications/lighthouse/exercises/automate-beacon.toml";
+    let panel = "certifications/lighthouse/exercises/publish-panel.toml";
+    for (name, shared) in [("exam-clean", false), ("exam-clean-shared", true)] {
+        let kind = format!("shared-machines = {shared}\nnavigation = \"free\"");
+        let changes = [
+            (translated, "theory.title = \"Antes de subir\"\n", ""),
+            (watch, theory, ""),
+            (watch, "navigation = \"by-section\"", &kind),
+            (
+                watch,
+                "\"automate-beacon\"",
+                "\"automate-beacon\", \"publish-panel\"",
+            ),
+            (file, APPLIED, "groupadd {{var.team}}"),
+            (panel, ", retry-seconds = 20", ""),
+        ];
+        let sitting = sit(name, "lighthouse", "watch", &changes);
+        let fake = &sitting.bench.fake;
+        let content = sitting.content();
+        let [clean, panel] = [0, 1].map(|index| {
+            let items = content["items"].as_array().unwrap();
+            let id = ["automate-beacon", "publish-panel"][index];
+            items.iter().position(|item| item["id"] == id).unwrap()
+        });
+        sitting.begin();
+        sitting.visit(clean);
+        fake.learner_in("-beacon", "groupadd by-hand");
+        sitting.visit(panel);
+        fake.learner_in("-control", "systemctl enable --now panel.service");
+        sitting.finish();
+        let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
+        let achieved = |position: usize, objective: usize| {
+            attempt.state.results[&position].result["objectives"][objective]["achieved"].clone()
+        };
+        assert_eq!(achieved(clean, 0), true, "{name}");
+        assert_eq!(achieved(clean, 1), false);
+        // What is done in one machine is still there after checking another one clean.
+        assert_eq!(achieved(panel, 0), true);
+        sitting.bench.assert_nothing_left();
+    }
 }
 
 #[test]

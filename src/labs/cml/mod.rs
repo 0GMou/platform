@@ -514,7 +514,7 @@ impl Provider for Cml {
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
         let server = self.server()?;
         let place = self.ensure(&server, new.name)?;
-        let kind = fs::read_to_string(new.base)?;
+        let kind = fs::read_to_string(new.base.ok_or(Code::NotSupported)?)?;
         let node = Self::make(&server, &place, new.name, &kind, 0)?;
         let amount = new.cards.len() + usize::from(new.internet.is_some());
         let ends = match amount {

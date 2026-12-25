@@ -5,13 +5,14 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, LazyLock};
-use std::{env, fs};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::client::{Fingerprint, Trust};
 use platform::error::Code;
 use platform::labs::environments::Environments;
-use platform::labs::proxmox::server::{Address, Server};
+use platform::labs::proxmox::server::{Address, Server, is_gone};
 use platform::labs::proxmox::{self, Proxmox};
 use platform::paths::Paths;
 use platform::system::Own;
@@ -26,6 +27,8 @@ pub const ENVIRONMENT: &str = "proxmox";
 pub const SAVED: &str = "Saved";
 /// Whether what is running goes on where it was.
 pub const KEEPS_MEMORY: bool = true;
+/// Whether what takes long to prepare can be kept.
+pub const KEEPS_LABS: bool = false;
 /// All the machines go to the internet by the same network, where each one has its address.
 pub const SHARES_INTERNET: bool = true;
 
@@ -59,7 +62,7 @@ static SERVER: LazyLock<Server> = LazyLock::new(|| {
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
-    let connections = super::common::connections(folder);
+    let connections = super::common::shared_connections(folder);
     let paths = Paths::create(folder).unwrap();
     let proxmox = Proxmox::with_program(&paths, connections.clone(), program);
     let environments = Environments::new(vec![Arc::new(proxmox)]);
@@ -72,8 +75,16 @@ pub fn open(folder: &Path) -> Arc<App> {
 }
 
 fn machines() -> Vec<Value> {
-    let found = SERVER.ask("GET", "qemu", &[("full", "1")]).unwrap();
-    found.as_array().unwrap().clone()
+    let start = Instant::now();
+    loop {
+        match SERVER.ask("GET", "qemu", &[("full", "1")]) {
+            // The application was deleting another one while the server looked at them.
+            Err(error) if is_gone(&error) && start.elapsed() < Duration::from_secs(30) => {
+                thread::sleep(Duration::from_millis(200));
+            }
+            found => return found.unwrap().as_array().unwrap().clone(),
+        }
+    }
 }
 
 /// The state of each machine of the labs of a folder, one in each line.

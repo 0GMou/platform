@@ -14,12 +14,13 @@ use standard::certification::{list, strings};
 
 use super::device::Shell;
 use super::disk::Format;
+use super::kept::{self, Kept};
 use super::lab::Lab;
 use super::provider::Provider;
 use super::{Work, computer, disk, own, proxmox, unattended};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, hexadecimal, key, patiently, remove_folder, unique};
+use crate::paths::{Paths, folder_size, hexadecimal, key, patiently, remove_folder, unique};
 
 /// Longest silence of a server before giving up.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -111,7 +112,8 @@ pub fn ready(paths: &Paths, source: &Value, provider: &str) -> Option<PathBuf> {
 /// The disks, without the files that describe them.
 fn disks(paths: &Paths) -> Result<impl Iterator<Item = PathBuf>> {
     let files = fs::read_dir(&paths.images)?.flatten();
-    let is_disk = |path: &PathBuf| path.extension().is_none_or(|kind| kind != DETAILS);
+    let is_disk =
+        |path: &PathBuf| path.extension().is_none_or(|kind| kind != DETAILS) && !path.is_dir();
     Ok(files.map(|file| file.path()).filter(is_disk))
 }
 
@@ -375,7 +377,7 @@ fn save<T: Read>(
     Ok(file.sync_all()?)
 }
 
-/// Images on the disk, with their size.
+/// Images on the disk and labs that are kept, with their size.
 pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
     let mut images = Vec::new();
     for path in disks(paths)? {
@@ -390,6 +392,15 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
                 Some(size) => size * 1024 * 1024,
                 None => fs::metadata(&path)?.len(),
             },
+        }));
+    }
+    for folder in kept::folders(paths)? {
+        let id = folder.file_name().unwrap_or_default().to_string_lossy();
+        images.push(json!({
+            "id": id,
+            "title": Kept::read(paths, &id).ok().map(|kept| kept.title),
+            "size": folder_size(&folder),
+            "is-lab": true,
         }));
     }
     images.sort_by_key(|image| image["title"].to_string());
@@ -413,17 +424,33 @@ pub fn remove(paths: &Paths, id: &str) -> Result<()> {
     let own = entries.filter(|entry| entry.path().file_stem().is_some_and(|stem| *stem == *id));
     let mut found = false;
     for entry in own {
-        let mut permissions = entry.metadata()?.permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        permissions.set_readonly(false);
-        fs::set_permissions(entry.path(), permissions)?;
-        patiently(|| fs::remove_file(entry.path()))?;
+        match entry.path().is_dir() {
+            true => remove_all(&entry.path())?,
+            false => remove_disk(&entry.path())?,
+        }
         found = true;
     }
     match found {
         true => Ok(()),
         false => Err(Error::new(Code::NotFound, id)),
     }
+}
+
+/// Deletes a file that can only be read.
+fn remove_disk(path: &Path) -> Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions)?;
+    Ok(patiently(|| fs::remove_file(path))?)
+}
+
+/// Deletes a folder with files that can only be read, if it exists.
+pub(super) fn remove_all(folder: &Path) -> Result<()> {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        remove_disk(&entry.path())?;
+    }
+    Ok(remove_folder(folder)?)
 }
 
 #[cfg(test)]

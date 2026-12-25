@@ -2,10 +2,11 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
+import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement, ungraded } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -28,13 +29,13 @@ export async function show({ key, exercise: id }) {
     text: item.scenario,
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     actions: item.busy && working(item),
-    notice: cost ? attempt && cost : !item.busy && lastProblem(item),
-    live: ["labs"],
+    notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
+    live: certification.draft ? ["labs", "library"] : ["labs"],
     watch: lab && {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    ...(attempt ? doing(item, key, start) : await before(item, start, certification, cost)),
+    ...(attempt ? doing(item, key, start, certification) : await before(item, start, certification, cost)),
   };
 }
 
@@ -53,12 +54,13 @@ function asSeen(item, address) {
 async function before(item, start, certification, cost) {
   if (item.problems.length) {
     const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
-    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons), item.problems.includes("own-image") && h("a", { class: "button main", href: "/systems" }, t("own.choose"))) };
+    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons), item.problems.includes("own-image") && h("a", { class: "button main", href: "/systems" }, t("own.choose")), item.problems.includes("learner-data") && h("a", { class: "button main", href: "/connections" }, t("data.write"))) };
   }
   const { needs, plan, lab } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
     item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
+    item.account && item.account !== item.environment && [t("account"), h("a", { href: "/connections" }, nameOf(item.account))],
     needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
     needs["disk-mib"] > 0 && [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
     needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
@@ -81,6 +83,7 @@ async function before(item, start, certification, cost) {
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
+      trial(certification, item),
       card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
@@ -88,11 +91,11 @@ async function before(item, start, certification, cost) {
   };
 }
 
-function doing(item, key, start) {
+function doing(item, key, start, certification) {
   const { attempt, lab } = item;
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, notes(attempt))),
-    side: [own(item, key, start), toUse(lab)],
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt) })),
+    side: [own(item, key, start), toUse(lab), trial(certification, item)],
   };
 }
 
@@ -100,7 +103,8 @@ function doing(item, key, start) {
 function own({ attempt, lab, next, busy }, key, start) {
   const extra = { disabled: busy };
   const grade = () => run(() => post(`labs/${lab.id}/grade`));
-  const again = () => confirm(t("exercise.restart"), lab.space ? deleted(lab) : t("exercise.restart.question"), t("exercise.restart"), start);
+  const loses = t("exercise.restart.question");
+  const again = () => confirm(t("exercise.restart"), lab.space ? deleted(lab, loses) : loses, t("exercise.restart"), start);
   // The lab goes on as it is, so the next one starts at once.
   const open = () =>
     run(async () => {
@@ -110,7 +114,7 @@ function own({ attempt, lab, next, busy }, key, start) {
   const { finished, graded } = attempt;
   return card(
     { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
-    graded ? score(attempt) : ungraded(t(lab.space ? "exercise.help.account" : "exercise.help")),
+    graded ? score(attempt) : ungraded(t(helpOf(lab))),
     attempt.breaches?.length > 0 && breaches(attempt.breaches),
     !finished && button(t("exercise.check"), grade, "main", extra),
     next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),
@@ -118,9 +122,14 @@ function own({ attempt, lab, next, busy }, key, start) {
   );
 }
 
-function notes({ records, reboot, finished }) {
-  const reboots = reboot && !finished;
-  return (records || reboots) && h("div", { class: "note stack last" }, records && recorded(), reboots && h("p", { class: "small soft" }, t("exercise.reboots")));
+function helpOf({ space, machines }) {
+  if (space && machines.length) return "exercise.help.both";
+  return space ? "exercise.help.account" : "exercise.help";
+}
+
+function notes(attempt) {
+  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt))].filter(Boolean);
+  return parts.length > 0 && h("div", { class: "note stack last" }, parts);
 }
 
 function hint(attempt, disabled) {

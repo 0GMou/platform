@@ -16,7 +16,8 @@ use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Capacity, Found, Installer, Inventory, Kind, NewMachine, Power, Provider, Stream,
+    Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
+    Resource, Stream,
 };
 use platform::system::{Clock, Cut, Desktop};
 use serde_json::{Value, json};
@@ -44,7 +45,7 @@ impl Inside {
         // These are looked at first, because they can also have a redirection.
         if command.contains("-access") {
             let opens = ["systemctl start", "systemctl enable"];
-            self.is_closed = !opens.iter().any(|one| command.starts_with(one));
+            self.is_closed = !opens.iter().any(|start| command.starts_with(start));
             return 0;
         }
         if let Some((start, path)) = command.rsplit_once('>')
@@ -165,6 +166,10 @@ pub struct Made {
     /// The least that it has had while it was on.
     pub least_mib: u64,
     pub has_internet: bool,
+    /// Nothing is installed in it, so nobody has anything to ask it.
+    pub is_empty: bool,
+    /// How many times its button has been pressed.
+    pub pressed: u64,
     pub is_offline: bool,
     /// Its next starts do not get to the end, as many as this.
     pub hangs: u64,
@@ -184,6 +189,8 @@ impl Made {
             memory_mib,
             least_mib: u64::MAX,
             has_internet: false,
+            is_empty: false,
+            pressed: 0,
             is_offline: false,
             hangs: 0,
             is_mute: false,
@@ -210,6 +217,7 @@ pub struct State {
     pub mute: u64,
     pub without_internet: bool,
     pub without_console: bool,
+    pub without_network_start: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// They are containers, and not whole computers.
@@ -232,6 +240,40 @@ pub struct State {
     pub said: Option<String>,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
+    /// The commands with this fail, and repeat what the learner gave to them.
+    pub fails: Option<String>,
+    /// Each command, with what the learner gave to it.
+    pub given: Vec<(String, Value)>,
+    /// Seconds that the last of them had to end.
+    pub last_limit: u64,
+    /// What had inside each machine that was kept.
+    pub kept: Vec<Inside>,
+    /// It is a cloud, which only has what is made in the account of the learner.
+    pub account: Option<Space>,
+}
+
+/// What there is in an account. Each resource goes with its name.
+#[derive(Default)]
+pub struct Space {
+    pub resources: Vec<(String, Resource)>,
+    made: u64,
+    /// Whether the key of the lab can make anything.
+    pub is_open: bool,
+}
+
+impl Space {
+    /// Makes something, as the learner would.
+    pub fn make(&mut self, kind: &str, name: &str, properties: &Value) -> String {
+        self.made += 1;
+        let id = format!("{name}-{}", self.made);
+        let made = Resource {
+            kind: kind.into(),
+            id: id.clone(),
+            properties: properties.clone(),
+        };
+        self.resources.push((name.into(), made));
+        id
+    }
 }
 
 impl State {
@@ -335,9 +377,88 @@ impl Fake {
     }
 }
 
+impl Account for Fake {
+    fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
+        self.space(|space| space.is_open = true)
+    }
+
+    fn enter(&self, _: &str) -> Result<Entry> {
+        Err(Code::NotSupported.into())
+    }
+
+    fn seal(&self, _: &str) -> Result<()> {
+        self.space(|space| space.is_open = false)
+    }
+
+    fn close(&self, prefix: &str) -> Result<()> {
+        self.seal(prefix)
+    }
+
+    fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
+        self.space(|space| {
+            let all = space.resources.iter().map(|(_, resource)| resource);
+            let found = all.filter(|resource| kinds.contains(&resource.kind));
+            found.cloned().collect()
+        })
+    }
+
+    fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {
+        self.space(|space| {
+            let is_it = |id: &str| {
+                let mut all = space.resources.iter();
+                all.any(|(known, resource)| known == name && resource.id == id)
+            };
+            let mut own = resources.iter().filter(|resource| resource.kind == kind);
+            own.find(|resource| is_it(&resource.id)).cloned()
+        })
+    }
+
+    fn make(&self, _: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
+        self.space(|space| {
+            assert!(space.is_open);
+            space.make(kind, name, properties)
+        })
+    }
+
+    fn remove(&self, resources: &[Resource]) -> Result<()> {
+        self.space(|space| {
+            let is_left = |id: &str| resources.iter().all(|resource| resource.id != id);
+            space.resources.retain(|(_, one)| is_left(&one.id));
+        })
+    }
+
+    fn key(&self, prefix: &str) -> String {
+        format!("{prefix}key")
+    }
+}
+
+impl Fake {
+    fn space<T>(&self, work: impl FnOnce(&mut Space) -> T) -> Result<T> {
+        let mut state = self.state();
+        match state.is_unreachable {
+            true => Err(Code::Unreachable.into()),
+            false => Ok(work(state.account.as_mut().unwrap())),
+        }
+    }
+}
+
 impl Provider for Fake {
+    fn account(&self) -> Option<&dyn Account> {
+        self.state().account.is_some().then_some(self as _)
+    }
+
+    fn keeps_memory(&self) -> bool {
+        self.state().account.is_none()
+    }
+
+    fn is_paid(&self) -> bool {
+        self.state().account.is_some()
+    }
+
     fn name(&self) -> &'static str {
-        match self.state().is_container {
+        let state = self.state();
+        match state.is_container {
+            _ if state.account.is_some() => "cloud:aws",
             true => "container",
             false => "hyper-v",
         }
@@ -390,12 +511,23 @@ impl Provider for Fake {
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
         let mut state = self.state();
-        assert!(machine.base.is_file() && (state.is_container || machine.seed.is_file()));
+        let is_file = |path: Option<&Path>| path.is_some_and(Path::is_file);
+        match machine.by_network {
+            true => assert!(machine.seed.is_none() && machine.internet.is_none()),
+            false => assert!(is_file(machine.base)),
+        }
+        assert!(state.is_container || machine.by_network || is_file(machine.seed));
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
+        made.is_empty = machine.by_network;
+        let base = machine.base.map(fs::read_to_string);
+        let base = base.and_then(io::Result::ok).unwrap_or_default();
+        if let Some(number) = base.strip_prefix("kept ") {
+            made.inside = state.kept[number.parse::<usize>().unwrap()].clone();
+        }
         made.hangs = u64::from(state.mute > 0);
         state.mute = state.mute.saturating_sub(1);
         let id = made.id.clone();
@@ -417,12 +549,27 @@ impl Provider for Fake {
         Ok(disk)
     }
 
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        let inside = self.change(machine, |made| {
+            assert!(made.power == Power::Off && made.points.is_empty());
+            made.inside.clone()
+        })?;
+        let mut state = self.state();
+        state.kept.push(inside);
+        fs::write(target, format!("kept {}", state.kept.len() - 1)).unwrap();
+        Ok(vec![target.to_path_buf()])
+    }
+
+    fn console(&self, machine: &str, _wait: Duration) -> Result<Box<dyn Stream>> {
         let said = self.state().said.clone();
         match said {
             Some(said) => {
                 self.cut_power(machine)?;
-                Ok(Box::new(Cursor::new(said)))
+                Ok(Box::new(Cursor::new(said.into_bytes())))
             }
             None => Ok(Box::new(io::empty())),
         }
@@ -499,7 +646,20 @@ impl Provider for Fake {
         self.change(machine, |made| made.power = Power::Off)
     }
 
+    fn has_network_start(&self) -> bool {
+        !self.state().without_network_start
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        self.change(machine, |made| {
+            assert!(made.is_empty);
+            made.pressed += 1;
+            made.power = Power::Off;
+        })
+    }
+
     fn eject(&self, machine: &str) -> Result<()> {
+        assert!(!self.state().machines[machine].is_empty);
         self.change(machine, |_| ())
     }
 
@@ -520,6 +680,8 @@ impl Provider for Fake {
                 let (inside, is_off) = made.points[point].clone();
                 made.inside = inside;
                 made.power = if is_off { Power::Off } else { Power::Saved };
+                // It was answering when the point was made.
+                made.is_mute = false;
             })?;
         }
         Ok(())
@@ -555,6 +717,7 @@ impl Provider for Fake {
         }
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
+        assert!(found.is_none_or(|(_, made)| !made.is_empty));
         match found {
             Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),
@@ -618,6 +781,23 @@ impl Read for Line {
                 ));
                 drop(state);
                 return self.read(target);
+            }
+            let own = &request["environment"]["LEARNER_ACTIVATION_KEY"];
+            if command.contains("registration-tool") {
+                let mut state = self.fake.state();
+                state.given.push((command.to_string(), own.clone()));
+                state.last_limit = request["timeout"].as_u64().unwrap_or_default();
+                if state
+                    .fails
+                    .as_ref()
+                    .is_some_and(|text| command.contains(text))
+                {
+                    let answer =
+                        json!({ "code": 1, "output": format!("wrong: {own}"), "errors": "" });
+                    drop(state);
+                    self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
+                    return self.read(target);
+                }
             }
             if let Some(answer) = self.fake.install(&request, &self.asked[first.len() + 1..]) {
                 self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
@@ -704,6 +884,14 @@ pub struct Bench {
 }
 
 pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
+/// Those of the certifications that these tests use.
+pub const IMAGES: [&str; 3] = [
+    IMAGE,
+    "certifications/broken-start/images/debian.toml",
+    "certifications/lighthouse/images/debian.toml",
+];
+/// What `beacon` runs to prepare itself, which these machines cannot do.
+pub const APPLIED: &str = "python3 -c 'import urllib.request as r; print(r.urlopen(\\\"http://{{machine.control.address}}:8000/setup.sh\\\").read().decode())' > /tmp/setup.sh && sh -e /tmp/setup.sh";
 pub const START: &str = "broken-start";
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 
@@ -717,7 +905,7 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    for image in [IMAGE, "certifications/broken-start/images/debian.toml"] {
+    for image in IMAGES {
         catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
     }
     for (file, from, to) in changes {

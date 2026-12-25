@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::account::Name;
 use super::disk::Format;
 use crate::error::{Code, Error, Result};
 
@@ -66,8 +68,9 @@ pub struct Entry {
 /// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
 /// everything that the application makes for a lab.
 pub trait Account {
-    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted.
-    fn open(&self, prefix: &str, kinds: &[String]) -> Result<()>;
+    /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted, or
+    /// if one of `others`, which are not of the lab, would lend its permissions to whoever has the key.
+    fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()>;
     fn enter(&self, prefix: &str) -> Result<Entry>;
     /// Takes away everything from the key, without deleting it.
     fn seal(&self, prefix: &str) -> Result<()>;
@@ -180,8 +183,13 @@ pub trait Provider: Send + Sync {
     fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
         Err(Error::new(Code::NotSupported, machine.name))
     }
-    /// What a machine that is on writes in its serial port. It ends when it is turned off.
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+    /// Whether it can keep the disks of a machine for others.
+    fn can_keep(&self) -> bool {
+        false
+    }
+    /// Copies the disks of a machine that is off, without points, so that they do not depend on any
+    /// other. Returns them, and the one of its system goes first. `target` begins their names.
+    fn keep(&self, machine: &str, _target: &Path) -> Result<Vec<PathBuf>> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Everything whose name starts like this.
@@ -197,6 +205,19 @@ pub trait Provider: Send + Sync {
     /// Asks the environment to stop a machine. It says no when that has to be asked to its system.
     fn stop(&self, _machine: &str) -> Result<bool> {
         Ok(false)
+    }
+    /// Whether its machines can start by their networks, with nothing in their disks.
+    fn has_network_start(&self) -> bool {
+        false
+    }
+    /// The command with which the learner sees the screen of a machine, if there is a better way than its
+    /// serial port. An installer does not always write in it.
+    fn screen(&self, _machine: &str) -> Option<String> {
+        None
+    }
+    /// As pressing the power button of a machine that is on. What it does depends on its system.
+    fn press_button(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
     }
     /// As pulling the plug.
     fn cut_power(&self, machine: &str) -> Result<()>;
@@ -237,6 +258,10 @@ pub trait Provider: Send + Sync {
     fn proxy(&self, machine: &str, port: u32) -> String;
     /// Command with which the learner enters, if it is not by that port.
     fn access(&self, _machine: &str) -> Option<String> {
+        None
+    }
+    /// Command that joins what it receives and says with a port of the machine, if the way in does not do it.
+    fn reach_port(&self, _machine: &str, _port: u64) -> Option<Command> {
         None
     }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
@@ -348,9 +373,10 @@ pub struct NewMachine<'a> {
     /// Name that the machine has for itself.
     pub host: &'a str,
     pub folder: &'a Path,
-    pub base: &'a Path,
+    /// What its disk has. It is empty without it.
+    pub base: Option<&'a Path>,
     /// The disc with which it configures itself, and what it has.
-    pub seed: &'a Path,
+    pub seed: Option<&'a Path>,
     pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
     /// The most that it can have later.
@@ -358,10 +384,15 @@ pub struct NewMachine<'a> {
     pub processors: u64,
     pub disk_gib: u64,
     pub extra_disks_gib: Vec<u64>,
+    /// What each of them already has. They are empty without it.
+    pub extra_bases: &'a [PathBuf],
     pub cards: Vec<NewCard<'a>>,
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,
     pub nested: bool,
+    /// Whether it starts by its networks while its disk cannot. It has no agent, and any system can be
+    /// installed in it.
+    pub by_network: bool,
 }
 
 /// A machine that only exists while a system is installed. It has no card, so what the certification

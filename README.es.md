@@ -84,7 +84,7 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 
 **Probado con Cisco Modeling Labs Free 2.11**, instalado por la aplicación en Hyper-V, con routers `iol-xe`, conmutadores `ioll2-xe` y ordenadores `alpine`. En KVM, en un servidor tuyo o con otros equipos, solo se ha probado con algo que se comporta como él.
 
-Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
+Algunos ejercicios se hacen en tu propia cuenta de AWS: creas en ella lo que piden. La aplicación te da una clave que dura una hora y solo puede gestionar esos tipos de recursos, y apunta lo que aparece mientras el laboratorio está abierto. Eso es lo que borra al final. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada. Si en la región ya hay algo que funciona, o puede funcionar, con un rol y es de un tipo que la clave puede cambiar, el laboratorio no se abre: con ella se podrían usar los permisos de ese rol. Por lo mismo, no crees algo así por tu cuenta mientras está abierto.
 
 En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en marcha, así que no hay simulacros en ella.
 
@@ -103,7 +103,7 @@ Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza d
 
 `platform --help` muestra las opciones, como usar otra carpeta.
 
-Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
+Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catálogo: lo que guardas en ella se ve al momento. `platform --test <carpeta>` prueba todos sus ejercicios con su solución. La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) explica cómo escribirlas.
 
 ### Descarga directa o Microsoft Store
 

@@ -11,7 +11,7 @@ use standard::certification::{self, Certification};
 use standard::diagnostic::Language;
 
 use crate::activity::Task;
-use crate::catalog::index::Entry;
+use crate::catalog::index::{Entry, File};
 use crate::catalog::source::Source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, digest, patiently, remove_folder, unique, write_whole};
@@ -196,6 +196,16 @@ fn activate(
     write(paths, &entry.key, &installed)?;
     sweep_versions(paths, &entry.key);
     Ok(installed)
+}
+
+/// Whether what is installed has the same files as an entry of its catalog.
+pub fn is_same(paths: &Paths, key: &str, installed: &Installed, entry: &Entry) -> bool {
+    let folder = folder(paths, key, &installed.current);
+    let same = |file: &File| {
+        fs::read(folder.join(&file.path)).is_ok_and(|content| digest(&content) == file.digest)
+    };
+    let files = standard::folder::list(&folder, &mut Vec::new());
+    files.len() == entry.files.len() && entry.files.iter().all(same)
 }
 
 /// Goes back to the previous version, once.

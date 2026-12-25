@@ -1,20 +1,20 @@
 // The servers and accounts where there can be labs, besides this computer.
 
-import { get, patch, remove } from "../api.js";
+import { get, patch, put, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, icon, line, lines, tag } from "../dom.js";
+import { button, card, facts, h, icon, line, lines, rich, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
 import { t } from "../i18n.js";
-import { confirm, fold, quietly, toast } from "../ui.js";
+import { confirm, dialog, fold, quietly, toast } from "../ui.js";
 
 export async function show() {
-  const all = await get("connections");
+  const [all, data] = await Promise.all([get("connections"), get("learner-data")]);
   const connected = all.filter(({ settings }) => settings);
   return {
     title: t("menu.connections"),
     text: t("connections.help"),
     live: ["labs", "settings"],
-    content: [all.map((one) => (one.settings ? known(one) : missing(one))), connected.length > 0 && preferred(connected)],
+    content: [all.map((one) => (one.settings ? known(one) : missing(one))), data.map(datum), connected.length > 0 && preferred(connected)],
   };
 }
 
@@ -78,6 +78,43 @@ export function copying(text, content) {
       toast(t("labs.copied"));
     });
   return button(text, copy);
+}
+
+// What a certification asks for, because only the learner has it.
+function datum(one) {
+  const { title, instructions, url, given, certification } = one;
+  const address = `learner-data/${certification}/${one.id}`;
+  const forget = () => confirm(t("data.forget"), t("data.forget.question", { name: title }), t("data.forget"), () => remove(address), "danger");
+  return card(
+    { title, image: "connections", side: given ? tag(t("data.given"), "good") : tag(t("data.none"), "notice") },
+    facts([[t("own.for"), one["certification-title"]]]),
+    rich(instructions),
+    url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+    h("div", { class: "buttons last" }, button(t(given ? "data.change" : "data.write"), () => write(one, address), given ? "" : "main"), given && button(t("data.forget"), forget, "danger")),
+  );
+}
+
+// What it says when it fails stays in the dialog.
+function write({ title, secret }, address) {
+  const input = h("input", { class: "input", id: "datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
+  const failure = h("p", { class: "message bad", role: "alert", hidden: true });
+  const send = async (close) => {
+    failure.hidden = true;
+    try {
+      await put(address, { value: input.value });
+      close();
+    } catch (error) {
+      failure.textContent = error.message;
+      failure.hidden = false;
+    }
+  };
+  const onsubmit = (event) => {
+    event.preventDefault();
+    send(() => input.closest("dialog").close());
+  };
+  const field = h("div", { class: "field" }, h("label", { for: input.id }, title), input);
+  const content = h("form", { class: "stack", onsubmit }, field, failure, h("p", { class: "small soft" }, t("data.kept")));
+  dialog(t("data.write"), content, (close) => [button(t("cancel"), close), button(t("data.write"), () => send(close), "main")]);
 }
 
 function preferred(connected) {

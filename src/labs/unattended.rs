@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::lab::Lab;
-use super::provider::{Installer, Power, Provider};
+use super::provider::{Installer, Power, Provider, Stream};
 use super::{Work, computer, iso};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
@@ -35,6 +35,8 @@ const FAILED: &str = "installation: failed";
 /// Longest time until the installer reads the answers. Before that, it can check its whole disc.
 const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+/// Longest time saying nothing new once it has begun. Now and then one stops halfway forever.
+const LIMIT_OF_SILENCE: Duration = Duration::from_secs(20 * 60);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(1);
 /// What is kept of what the machine says, which could have no end.
@@ -99,7 +101,7 @@ pub fn install(
 fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Result<()> {
     let start = Instant::now();
     let port = loop {
-        match provider.listen(name) {
+        match provider.console(name, LIMIT) {
             Ok(port) => break port,
             Err(error) if start.elapsed() > PATIENCE_TO_LISTEN => return Err(error),
             Err(_) => thread::sleep(Duration::from_millis(200)),
@@ -108,10 +110,17 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
     let lines = read_lines(port);
     let mut state = State::default();
     let mut looked = Instant::now();
+    // It repeats which package it is with.
+    let mut said = (Instant::now(), String::new());
     loop {
         work.check()?;
         match lines.recv_timeout(PAUSE) {
-            Ok(line) => state.hear(&line, work),
+            Ok(line) => {
+                state.hear(&line, work);
+                if line != said.1 {
+                    said = (Instant::now(), line);
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             // It is being turned off.
             Err(RecvTimeoutError::Disconnected) => thread::sleep(PAUSE / 4),
@@ -128,6 +137,14 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
         }
         if !state.has_begun && start.elapsed() > LIMIT_TO_BEGIN {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
+        }
+        if state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
+            let detail = format!(
+                "nothing new in {} min\n{}",
+                LIMIT_OF_SILENCE.as_secs() / 60,
+                said.1
+            );
+            return Err(Error::new(Code::FailedInstallation, detail));
         }
         if start.elapsed() > LIMIT {
             let detail = format!("more than {} min", LIMIT.as_secs() / 60);
@@ -187,7 +204,7 @@ fn packages(line: &str) -> Option<(u64, u64)> {
 }
 
 /// The lines that a machine writes, without anything that is not text.
-fn read_lines(port: Box<dyn Read + Send>) -> Receiver<String> {
+fn read_lines(port: Box<dyn Stream>) -> Receiver<String> {
     let (sender, lines) = sync_channel(1024);
     thread::spawn(move || {
         let mut port = BufReader::new(port);
@@ -198,16 +215,27 @@ fn read_lines(port: Box<dyn Read + Send>) -> Receiver<String> {
             .read_until(b'\n', &mut line)
             .is_ok_and(|read| read > 0)
         {
-            let text = String::from_utf8_lossy(&line);
-            let text: String = text.chars().filter(|c| !c.is_control()).collect();
-            let text = text.trim();
-            if !text.is_empty() && sender.send(text.to_string()).is_err() {
+            let text = plain(&String::from_utf8_lossy(&line));
+            if !text.is_empty() && sender.send(text).is_err() {
                 return;
             }
             line.clear();
         }
     });
     lines
+}
+
+/// A line without the orders for a screen: an escape and a bracket, up to a letter.
+fn plain(line: &str) -> String {
+    let mut parts = line.split("\u{1b}[");
+    let first = parts.next().unwrap_or_default();
+    let rest = parts.map(|part| {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        end.map_or("", |end| &part[end + 1..])
+    });
+    let text: String = [first].into_iter().chain(rest).collect();
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().to_string()
 }
 
 #[cfg(test)]
@@ -217,19 +245,18 @@ mod tests {
     #[test]
     fn what_a_machine_says_is_read_without_trusting_it() {
         let said = [
-            b"\x1b[2J\r\n installation: begun\r\nInstalling one (3/12)\n\xff\xfe\n".to_vec(),
+            b"\x1b[2J\r\n\x1b[01;31m installation: begun\x1b[0m\r\nInstalling one (3/12)\n\xff\xfe\n".to_vec(),
             vec![b'x'; 2500],
         ]
         .concat();
         let lines: Vec<_> = read_lines(Box::new(std::io::Cursor::new(said)))
             .iter()
             .collect();
-        assert_eq!(lines[0], "[2J");
-        assert_eq!(lines[1], BEGUN);
-        assert_eq!(packages(&lines[2]), Some((3, 12)));
+        assert_eq!(lines[0], BEGUN);
+        assert_eq!(packages(&lines[1]), Some((3, 12)));
         assert_eq!(packages("Task started: Installation queue (1/43)"), None);
         assert_eq!(packages("Installing one (more)"), None);
-        assert_eq!(lines.len(), 7);
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]

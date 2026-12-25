@@ -4,8 +4,7 @@
 mod pipe;
 mod socket;
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -190,9 +189,11 @@ impl Provider for HyperV {
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
                 "extra_disks_gib": machine.extra_disks_gib,
+                "extra_bases": machine.extra_bases,
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
+                "by_network": machine.by_network,
             }),
         )
     }
@@ -212,11 +213,12 @@ impl Provider for HyperV {
         )
     }
 
-    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
-        let port = File::open(format!(r"\\.\pipe\{machine}"));
-        Ok(Box::new(port.map_err(|error| {
-            Error::new(Code::Hypervisor, format!("{machine}: {error}"))
-        })?))
+    fn can_keep(&self) -> bool {
+        true
+    }
+
+    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+        self.read("keep", json!({ "name": machine, "target": target }))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -258,6 +260,23 @@ impl Provider for HyperV {
 
     fn cut_power(&self, machine: &str) -> Result<()> {
         self.tell("cut-power", json!({ "name": machine }))
+    }
+
+    fn has_network_start(&self) -> bool {
+        true
+    }
+
+    fn screen(&self, machine: &str) -> Option<String> {
+        // It comes with the tools of Hyper-V, which can be missing.
+        let system = std::env::var_os("SystemRoot")?;
+        let viewer = Path::new(&system).join("System32").join("vmconnect.exe");
+        viewer
+            .is_file()
+            .then(|| format!("vmconnect localhost {machine}"))
+    }
+
+    fn press_button(&self, machine: &str) -> Result<()> {
+        self.tell("press-button", json!({ "name": machine }))
     }
 
     fn eject(&self, machine: &str) -> Result<()> {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::provider::{Inventory, Kind, Provider};
-use super::support;
+use super::{lab, support};
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
@@ -73,6 +73,13 @@ impl Environments {
         found.ok_or_else(|| Error::new(Code::NoEnvironment, name))
     }
 
+    /// The one that manages the account that a lab declares, if the learner uses it.
+    pub fn account_of(&self, lab: &Value) -> Option<&dyn Provider> {
+        let name = lab::cloud(lab)?;
+        self.iter()
+            .find(|provider| provider.name() == name && provider.account().is_some())
+    }
+
     /// Those that can do an exercise.
     pub fn suitable<'a>(
         &'a self,
@@ -80,7 +87,7 @@ impl Environments {
         exercise: &Value,
     ) -> impl Iterator<Item = &'a dyn Provider> {
         self.iter()
-            .filter(|provider| support::problems_in(resolved, exercise, *provider).is_empty())
+            .filter(|provider| support::problems_in(resolved, exercise, *provider, self).is_empty())
     }
 
     /// The same, from the one that is tried first. The one that the learner prefers goes before, and one

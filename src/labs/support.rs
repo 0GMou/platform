@@ -6,20 +6,22 @@ use standard::certification::list;
 use super::device::Shell;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
-use super::{images, lab};
+use super::{given, images, lab};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 11] = [
+pub const REASONS: [&str; 13] = [
     "environment",
     "cloud",
     "image",
     "own-image",
+    "learner-data",
     "processor",
     "size",
     "checks",
     "container",
     "console",
+    "network-start",
     "link",
     "exam",
 ];
@@ -32,7 +34,7 @@ pub fn problems(
 ) -> Vec<&'static str> {
     let problems = environments
         .iter()
-        .map(|provider| problems_in(resolved, exercise, provider));
+        .map(|provider| problems_in(resolved, exercise, provider, environments));
     // Of the environment in which less is missing.
     let least = problems.min_by_key(Vec::len);
     least.unwrap_or_else(|| vec!["environment"])
@@ -43,12 +45,15 @@ pub fn problems_in(
     resolved: &Value,
     exercise: &Value,
     provider: &dyn Provider,
+    environments: &Environments,
 ) -> Vec<&'static str> {
     let scenario = &resolved["scenarios"][exercise["scenario"].as_str().unwrap_or_default()];
     let lab = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
     let machines = list(&lab["machines"]);
-    let image =
-        |machine: &Value| &resolved["images"][machine["image"].as_str().unwrap_or_default()];
+    let ids = machines
+        .iter()
+        .filter_map(|machine| machine["image"].as_str());
+    let own: Vec<_> = ids.map(|id| &resolved["images"][id]).collect();
     let is_container = provider.kind() == Kind::Container;
     let mut problems = Vec::new();
     let mut add = |reason: &'static str, happens: bool| {
@@ -56,12 +61,11 @@ pub fn problems_in(
             problems.push(reason);
         }
     };
-    // A lab in the account of the learner has no machines, or they would not be in the same place.
     let is_in_account = |cloud: &Value| {
-        provider.account().is_some()
-            && cloud["service"].as_str() == provider.name().strip_prefix("cloud:")
-            && !list(&cloud["resources"]).is_empty()
-            && machines.is_empty()
+        // Without machines, everything happens in the account.
+        let is_there =
+            |account: &dyn Provider| !machines.is_empty() || account.name() == provider.name();
+        environments.account_of(lab).is_some_and(is_there) && !list(&cloud["resources"]).is_empty()
     };
     add(
         "cloud",
@@ -77,23 +81,29 @@ pub fn problems_in(
     };
     add(
         "image",
-        machines.iter().map(image).any(|image| {
+        own.iter().any(|image| {
             !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
         }),
     );
-    add("own-image", machines.iter().map(image).any(lacks_own));
+    add("own-image", own.iter().any(|image| lacks_own(image)));
+    let mut asked = given::asked(resolved, lab);
+    add("learner-data", asked.any(|datum| datum["given"] != true));
     let can_run = |image: &Value| {
         let source = images::source_for(image, provider).unwrap_or(&Value::Null);
         images::architecture(image, source) == provider.architecture()
             // The one of another computer is known when it is asked.
             && (provider.is_remote() || has_level(image["cpu-level"].as_str()))
     };
-    add("processor", !machines.iter().map(image).all(can_run));
+    add("processor", !own.iter().all(|image| can_run(image)));
     let needs = lab::needs(lab, &resolved["images"], provider);
     add("size", !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
     // Nothing in a device records what the learner does.
     let is_recorded = |check: &Value| {
+        let image = |machine: &Value| {
+            let id = machine["image"].as_str().unwrap_or_default();
+            &resolved["images"][id]
+        };
         let mut devices = machines
             .iter()
             .filter(|machine| Shell::is_in(image(machine)));
@@ -108,6 +118,8 @@ pub fn problems_in(
         "console",
         !list(&exercise["console"]).is_empty() && !provider.has_console(),
     );
+    let has_empty = machines.iter().any(|machine| machine["empty"] == true);
+    add("network-start", has_empty && !provider.has_network_start());
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;
     let mut networks = list(&lab["networks"]).iter();

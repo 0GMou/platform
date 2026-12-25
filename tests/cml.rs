@@ -374,7 +374,7 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
         view
     };
     view("ready");
-    app.begin_exam(id, false).unwrap();
+    app.begin_exam(id, false, 0).unwrap();
     let address = [ADDRESS.to_string(), ADDRESS.replace("0.1 ", "0.2 ")];
     for position in 0..2 {
         if position > 0 {

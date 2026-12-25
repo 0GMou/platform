@@ -86,19 +86,24 @@ pub fn refresh(store: &Store, paths: &Paths, task: &Task) -> Result<()> {
     for (done, catalog) in catalogs.iter().enumerate() {
         task.progress(done, catalogs.len());
         task.log(&catalog.address);
-        let result = source::parse(&catalog.address)
-            .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source));
-        let problem = result.as_ref().err().map(|error| error.code.name());
-        store.lock().execute(
-            "UPDATE catalogs SET problem = ?1,
-             refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
-            (problem, now(), &catalog.key),
-        )?;
-        if let Err(error) = result {
+        if let Err(error) = read_again(store, paths, catalog) {
             failure = Some(error);
         }
     }
     failure.map_or(Ok(()), Err)
+}
+
+/// Reads a catalog again, and remembers how it went.
+pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog) -> Result<()> {
+    let result = source::parse(&catalog.address)
+        .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source));
+    let problem = result.as_ref().err().map(|error| error.code.name());
+    store.lock().execute(
+        "UPDATE catalogs SET problem = ?1,
+         refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
+        (problem, now(), &catalog.key),
+    )?;
+    result
 }
 
 /// Saves the index and the images of the cards.

@@ -65,6 +65,15 @@ pub struct Lab {
     /// What it costs, as it was when it was made. A lab of which it is not known does not say it.
     #[serde(default)]
     pub cost: Option<Cost>,
+    /// The one that was kept from which its machines come.
+    #[serde(default)]
+    pub kept: Option<String>,
+    /// Something outside its machines depends on them, and has to be given back before deleting them.
+    #[serde(default)]
+    pub holds: bool,
+    /// Point to which its machines go back whenever its account is emptied.
+    #[serde(default)]
+    pub ground: Option<String>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
@@ -109,6 +118,10 @@ pub struct Machine {
     /// Hardware address of the card that goes to the internet, if any of its networks does.
     #[serde(default)]
     pub internet: Option<String>,
+    /// Nothing is installed in it, so the application cannot enter. Its addresses are those that whoever
+    /// installs it should give it.
+    #[serde(default)]
+    pub is_empty: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -126,6 +139,12 @@ impl Card {
     }
 }
 
+/// A hardware address, with colons between each two digits.
+pub fn written_hardware(address: &str) -> String {
+    let pairs = address.as_bytes().chunks(2).map(String::from_utf8_lossy);
+    pairs.collect::<Vec<_>>().join(":").to_lowercase()
+}
+
 /// An address without the size of its network.
 pub fn host(address: &str) -> &str {
     address.split('/').next().unwrap_or_default()
@@ -141,6 +160,18 @@ impl Machine {
         };
         let mut shared = self.cards.iter().filter(is_shared);
         shared.find_map(Card::host).or_else(|| self.address())
+    }
+
+    /// Makes it answer as the one that was kept from which it comes, with the same addresses.
+    pub fn take_after(&mut self, old: &Machine) {
+        self.secret = old.secret.clone();
+        for (own, old) in self.cards.iter_mut().zip(&old.cards) {
+            own.address = old.address.clone();
+            if self.is_empty {
+                // Another machine can already expect it, and this one has nothing that knows it.
+                own.hardware = old.hardware.clone();
+            }
+        }
     }
 
     /// The first of its addresses.
@@ -195,6 +226,7 @@ impl Lab {
             processors: 0,
             cards: Vec::new(),
             internet: None,
+            is_empty: false,
         };
         Lab {
             id: id.to_string(),
@@ -219,11 +251,30 @@ impl Lab {
             offline: false,
             bare: false,
             cost: None,
+            kept: None,
+            holds: false,
+            ground: None,
         }
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
         Ok(serde_json::from_slice(&fs::read(folder.join(RECORD))?)?)
+    }
+
+    /// Name of the cloud in whose account part of it happens, or all of it.
+    pub fn cloud(&self) -> Option<String> {
+        cloud(&self.content["lab"])
+    }
+
+    /// Whether the lab itself makes something in the account, so what it prepares is lost with it.
+    pub fn prepares_account(&self) -> bool {
+        let mut steps = list(&self.content["lab"]["prepare"]).iter();
+        steps.any(|step| step["resource"].is_string())
+    }
+
+    /// Whether something of it is in an environment, or in the account of that name.
+    pub fn is_in(&self, name: &str) -> bool {
+        self.environment == name || self.cloud().is_some_and(|cloud| cloud == name)
     }
 
     pub fn folder(&self, paths: &Paths) -> PathBuf {
@@ -244,6 +295,11 @@ impl Lab {
     pub fn names(&self) -> Vec<&str> {
         let machines = self.machines.iter();
         machines.map(|machine| machine.name.as_str()).collect()
+    }
+
+    /// Its machines in which the application can enter.
+    pub fn systems(&self) -> impl Iterator<Item = &Machine> {
+        self.machines.iter().filter(|machine| !machine.is_empty)
     }
 
     /// One of its machines, by its identifier in the certification.
@@ -375,13 +431,18 @@ impl Lab {
         move |placeholder| match placeholder {
             Placeholder::Variable(name) => values.get(name).cloned(),
             Placeholder::MachineAddress(id) => self.address(id),
+            Placeholder::MachineHardware(id) => {
+                let machine = self.machines.iter().find(|known| known.id == id)?;
+                Some(written_hardware(&machine.cards.first()?.hardware))
+            }
             _ => None,
         }
     }
 
     /// Forgets the points of the application that nothing uses. Returns which ones.
     pub fn drop_points(&mut self) -> Vec<String> {
-        let mut used: Vec<String> = self.unsettled.iter().cloned().collect();
+        let fixed = self.unsettled.iter().chain(&self.ground);
+        let mut used: Vec<String> = fixed.cloned().collect();
         let named = self.points.iter().filter(|point| point.title.is_some());
         let currents = named.map(|point| &point.current).chain([&self.current]);
         used.extend(currents.flatten().map(|current| current.start.clone()));
@@ -396,6 +457,12 @@ impl Lab {
         self.points.retain(is_used);
         unused
     }
+}
+
+/// The cloud that a lab declares, with the name of its environment.
+pub fn cloud(declared: &Value) -> Option<String> {
+    let service = declared["cloud"]["service"].as_str()?;
+    Some(format!("cloud:{service}"))
 }
 
 pub fn place(certification: &str, scenario: &str) -> String {

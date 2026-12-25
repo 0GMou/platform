@@ -22,6 +22,8 @@ pub const ENVIRONMENT: &str = "aws";
 pub const SAVED: &str = "Off";
 /// Whether what is running goes on where it was.
 pub const KEEPS_MEMORY: bool = false;
+/// Whether what takes long to prepare can be kept.
+pub const KEEPS_LABS: bool = false;
 pub const SHARES_INTERNET: bool = true;
 
 const REGION: &str = "eu-west-1";
@@ -41,7 +43,7 @@ fn cloud() -> Aws {
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
-    let connections = super::common::connections(folder);
+    let connections = super::common::shared_connections(folder);
     let settings = json!({
         "id": "AKIDEXAMPLE", "region": REGION, "endpoint": endpoint(), "account": "123456789012",
     });

@@ -41,6 +41,7 @@ function about(lab) {
     { title: t("module.about"), image: "about" },
     facts([
       lab.remote && [t("connections.where"), nameOf(lab.environment)],
+      lab.account && lab.machines.length > 0 && [t("account"), nameOf(lab.account)],
       lab.machines.length > 0 && [t("lab.memory"), bytes(memoryOf(lab))],
       [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],
@@ -54,7 +55,7 @@ function about(lab) {
 
 // Each network, with the machines that it joins hanging from it.
 function networks(lab) {
-  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id));
+  const node = (machine, { id }) => h("li", {}, h("span", { class: "name" }, machine.id), address(machine, id, true));
   const one = (network) =>
     h(
       "div",

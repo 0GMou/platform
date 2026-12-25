@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -10,9 +11,10 @@ use standard::certification::{list, strings};
 use standard::network;
 
 use super::guest::{Guest, START_LIMIT, is_device};
+use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, cml, images, keys, room, seed, unattended};
+use super::{Work, cml, given, images, keys, room, seed, unattended};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -60,7 +62,7 @@ impl App {
         for limit in limits {
             let mut lab = self.describe_lab(content, exercise, values, provider)?;
             lab.exam = exam.clone();
-            if provider.is_paid() {
+            if self.is_paid(&lab) {
                 lab.cost = accept_cost(&lab, provider, accepts_cost)?;
             }
             let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
@@ -96,23 +98,15 @@ impl App {
         let scenario_id = exercise["scenario"].as_str().unwrap_or_default();
         let scenario = &resolved["scenarios"][scenario_id];
         let declared = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
-        let exercises: serde_json::Map<_, _> = resolved["exercises"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, exercise)| exercise["scenario"] == scenario_id)
-            .map(|(id, exercise)| (id.clone(), exercise.clone()))
-            .collect();
-        let images: serde_json::Map<_, _> = list(&declared["machines"])
-            .iter()
-            .filter_map(|machine| machine["image"].as_str())
-            .map(|id| (id.to_string(), resolved["images"][id].clone()))
-            .collect();
+        let known = content_of(resolved, scenario_id);
 
+        let version = install::folder(&self.paths, &content.key, &content.installed.current);
+        let images = known["images"].as_object().cloned().unwrap_or_default();
+        let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
+        let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(declared);
-        let sources = images
-            .values()
-            .filter_map(|image| images::source_for(image, provider));
+        let missing = images.values().filter(|_| kept.is_none());
+        let sources = missing.filter_map(|image| images::source_for(image, provider));
         let download: u64 = sources
             .map(|source| images::needed_disk(&self.paths, source, provider.name()))
             .sum();
@@ -125,16 +119,10 @@ impl App {
             free.disk_mib.saturating_sub(self.promised_disk(provider)?),
         )?;
 
-        let used = |item: &Value| {
-            strings(&item["variables"])
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        };
-        let groups: BTreeSet<String> = [declared, scenario]
-            .into_iter()
-            .chain(exercises.values())
-            .flat_map(used)
-            .collect();
+        let mut values = values.unwrap_or_default();
+        if let Some((_, kept)) = &kept {
+            values.extend(kept.values.clone());
+        }
         let id = hexadecimal(&random_bytes::<4>());
         let mut lab = Lab {
             environment: provider.name().to_string(),
@@ -146,13 +134,8 @@ impl App {
             version: content.installed.current.version.clone(),
             language: content.language.clone(),
             scenario: scenario_id.to_string(),
-            values: complete_values(&resolved["variables"], groups, values)?,
-            content: json!({
-                "scenario": scenario,
-                "lab": declared,
-                "images": images,
-                "exercises": exercises,
-            }),
+            values: complete_values(&resolved["variables"], &known, values)?,
+            content: known,
             created: now(),
             complete: false,
             machines: Vec::new(),
@@ -165,6 +148,9 @@ impl App {
             offline: false,
             bare: false,
             cost: None,
+            kept: None,
+            holds: false,
+            ground: None,
             id,
         };
         let prefix = lab.prefix();
@@ -178,6 +164,12 @@ impl App {
             })
             .collect();
         lab.machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
+        if let Some((id, kept)) = kept {
+            for machine in &mut lab.machines {
+                machine.take_after(kept.machine(&machine.id)?);
+            }
+            lab.kept = Some(id);
+        }
         Ok(lab)
     }
 
@@ -205,8 +197,13 @@ impl App {
         {
             provider.check_internet()?;
         }
+        let kept = match &lab.kept {
+            Some(id) => Some((self.paths.images.join(id), Kept::read(&self.paths, id)?)),
+            None => None,
+        };
         let mut bases = BTreeMap::new();
-        for (id, image) in lab.content["images"].as_object().into_iter().flatten() {
+        let images = lab.content["images"].as_object();
+        for (id, image) in images.filter(|_| kept.is_none()).into_iter().flatten() {
             let source = images::source_for(image, provider);
             let source = source.ok_or(Code::NotSupported)?;
             // Two labs with the same image do not prepare it twice.
@@ -216,7 +213,7 @@ impl App {
                 .unwrap_or_else(|broken| broken.into_inner());
             work.check()?;
             let base = images::ensure(&self.paths, provider, image, source, lab, work)?;
-            bases.insert(id.clone(), base);
+            bases.insert(id.clone(), vec![base]);
         }
 
         work.check()?;
@@ -238,12 +235,10 @@ impl App {
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
             // A device would not read it, and what it has is not for the learner.
-            let files = is_computer.then(|| match &keys {
-                Some(keys) if !is_device(lab, machine) => {
-                    seed::files(lab, machine, keys, provider).to_vec()
-                }
-                _ => Vec::new(),
-            });
+            let files = keys
+                .as_ref()
+                .filter(|_| !machine.is_empty && !is_device(lab, machine))
+                .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
                 write_private(&disc, &seed::disc(files))?;
             }
@@ -256,6 +251,15 @@ impl App {
                 })
             });
             let extra = list(&declared["extra-disks"]).iter();
+            // The disk of its system goes first.
+            let disks = match &kept {
+                Some((folder, kept)) => kept.disks(folder, &machine.id),
+                None => {
+                    let image = declared["image"].as_str();
+                    let base = image.and_then(|image| bases.get(image));
+                    base.cloned().unwrap_or_default()
+                }
+            };
             work.log(&format!(
                 "{} · {} MiB · {} CPU",
                 machine.name, machine.memory_mib, machine.processors
@@ -264,17 +268,19 @@ impl App {
                 name: &machine.name,
                 host: &machine.id,
                 folder: &folder,
-                base: &bases[declared["image"].as_str().unwrap_or_default()],
-                seed: &disc,
+                base: disks.first().map(PathBuf::as_path),
+                seed: (!machine.is_empty).then_some(&*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
+                extra_bases: disks.get(1..).unwrap_or_default(),
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
+                by_network: machine.is_empty,
             })?;
             lab.machines[index].key = Some(key);
             lab.save(&self.paths)?;
@@ -284,7 +290,11 @@ impl App {
 
         work.stage("start");
         self.start_machines(lab, work)?;
-        for machine in &lab.machines {
+        let secrets = lab
+            .systems()
+            .map(|machine| (machine.id.clone(), seed::secret()));
+        let mut secrets: BTreeMap<_, _> = secrets.collect();
+        for machine in lab.systems() {
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
                 if error.code == Code::NoAnswer && provider.first_start().is_some() {
@@ -297,8 +307,15 @@ impl App {
                 return Err(error);
             }
             work.stage("configure");
-            guest.settle()?;
-            if machine.internet.is_some() {
+            match (&kept, &keys) {
+                (Some((_, kept)), Some(keys)) => {
+                    let old = kept.machine(&machine.id)?;
+                    let secret = &secrets[&machine.id];
+                    guest.renew(old, (&kept.learner, &keys.learner), &keys.machine, secret)?;
+                }
+                _ => guest.settle()?,
+            }
+            if kept.is_none() && machine.internet.is_some() {
                 guest.wait_internet()?;
             }
             if lab.may_use_console(&machine.id) {
@@ -309,8 +326,37 @@ impl App {
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
         }
+        if kept.is_some() {
+            self.stop_machines(lab)?;
+            for machine in lab.machines.iter_mut().filter(|own| !own.is_empty) {
+                machine.secret = secrets.remove(&machine.id);
+            }
+            lab.save(&self.paths)?;
+            self.wake_all(lab, work)?;
+            for machine in lab.machines.iter().filter(|own| own.internet.is_some()) {
+                Guest::new(provider, lab, machine, &folder).wait_internet()?;
+            }
+        }
         work.stage("prepare");
-        self.prepare_ground(lab, work)?;
+        lab.holds = !list(&lab.content["lab"]["release"]).is_empty();
+        lab.save(&self.paths)?;
+        if lab.prepares_account() {
+            self.set_ground(lab, work)?;
+        }
+        if kept.is_none() {
+            let images = lab.content["images"].as_object();
+            let images = images.cloned().unwrap_or_default();
+            let declared = &lab.content["lab"];
+            // Before the steps: the learner can change meanwhile what they are given.
+            let id = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
+            self.run_steps(lab, &declared["prepare"], None, work)?;
+            if let (Some(id), Some(keys)) = (id, &keys) {
+                self.keep_lab(lab, &id, &keys.learner, work)?;
+                work.stage("prepare");
+            }
+        }
+        self.set_ground(lab, work)?;
+        self.run_steps(lab, &lab.content["scenario"]["prepare"], None, work)?;
         lab.complete = true;
         lab.save(&self.paths)
     }
@@ -329,12 +375,22 @@ impl App {
         Ok(fs::write(folder.join("ssh"), access)?)
     }
 
-    /// What every exercise of a lab finds.
-    pub(super) fn prepare_ground(&self, lab: &Lab, work: &Work) -> Result<()> {
-        for part in ["lab", "scenario"] {
-            self.run_steps(lab, &lab.content[part]["prepare"], None, work)?;
+    /// There is no way to keep how an account is, so the machines that go with one only go back to their
+    /// beginning. This is that point.
+    fn set_ground(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        if lab.ground.is_none() && lab.cloud().is_some() && !lab.machines.is_empty() {
+            lab.ground = Some(self.add_lab_point(lab, None, work)?);
+            work.stage("prepare");
         }
         Ok(())
+    }
+
+    /// What every exercise of a lab finds, when its account has been emptied.
+    pub(super) fn prepare_ground(&self, lab: &Lab, work: &Work) -> Result<()> {
+        if lab.ground.is_none() || lab.prepares_account() {
+            self.run_steps(lab, &lab.content["lab"]["prepare"], None, work)?;
+        }
+        self.run_steps(lab, &lab.content["scenario"]["prepare"], None, work)
     }
 
     /// Runs some steps of the certification in their machines, or in the account.
@@ -347,6 +403,10 @@ impl App {
     ) -> Result<()> {
         let folder = lab.folder(&self.paths);
         let values = lab.values_for(exercise);
+        let given = match list(steps) {
+            [] => return Ok(()),
+            _ => self.given(lab, work)?,
+        };
         for step in list(steps) {
             work.check()?;
             if step["resource"].is_string() {
@@ -354,7 +414,9 @@ impl App {
                 continue;
             }
             let machine = lab.machine(&step["machine"])?;
-            Guest::new(self.provider_of(lab)?, lab, machine, &folder).step(step, &values)?;
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            let step = self.filled_step(lab, step, &values)?;
+            guest.step(&step, &values, &given)?;
         }
         Ok(())
     }
@@ -370,14 +432,18 @@ impl App {
             }
         }
         self.wake_simulator(provider, work)?;
+        if let Err(error) = self.release(lab, work) {
+            work.log(&error.to_string());
+        }
         let start = Instant::now();
-        let (limit, pause) = match provider.is_remote() {
+        let (limit, pause) = match self.is_elsewhere(lab) {
             true => REMOTE_DELETE_LIMIT,
             false => DELETE_LIMIT,
         };
         let prefix = lab.prefix();
         let remove = || -> Result<()> {
-            self.remove_space(lab)?;
+            // The machines are deleted although the account cannot be reached.
+            let space = self.remove_space(lab);
             for machine in &lab.machines {
                 provider.remove_machine(&machine.name, &folder)?;
             }
@@ -393,7 +459,7 @@ impl App {
             let machines = left.machines.into_iter().map(|machine| machine.name);
             let left: Vec<_> = machines.chain(left.networks).collect();
             match left.is_empty() {
-                true => Ok(()),
+                true => space,
                 false => Err(Error::new(Code::Hypervisor, left.join(", "))),
             }
         };
@@ -402,6 +468,7 @@ impl App {
         // If this is also interrupted, the next start ends it.
         let mut halfway = lab.clone();
         halfway.complete = false;
+        halfway.holds = false;
         halfway.save(&self.paths)?;
         // Said when it is certain, even if the application is closed by force now.
         work.stage("delete");
@@ -436,9 +503,10 @@ impl App {
 
 /// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
 fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
+    // What the learner is going to make in the account is not known.
     let kinds = &lab.content["lab"]["cloud"]["resources"];
-    // What the learner is going to make is not known.
-    let cost = match kinds.is_null() {
+    let are_paid = provider.is_paid() && !lab.machines.is_empty();
+    let cost = match are_paid {
         true => provider.cost(&needs(
             &lab.content["lab"],
             &lab.content["images"],
@@ -455,20 +523,41 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
         Err(error) if error.code == Code::NotSupported => return Err(error),
         Err(error) => (None, Some(error.view())),
     };
-    let facts = json!({ "environment": provider.name(), "cost": cost, "problem": problem, "resources": kinds });
+    let environment = are_paid.then(|| provider.name());
+    let facts = json!({ "environment": environment, "cost": cost, "problem": problem, "account": lab.cloud(), "resources": kinds });
     Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 
-/// Uses the values that are given, and generates those of the other groups.
-fn complete_values(
+/// What a lab keeps of its certification: its scenario, with all that is done in it.
+pub(super) fn content_of(resolved: &Value, id: &str) -> Value {
+    let scenario = &resolved["scenarios"][id];
+    let declared = &resolved["labs"][scenario["lab"].as_str().unwrap_or_default()];
+    let exercises = resolved["exercises"].as_object().into_iter().flatten();
+    let exercises = exercises.filter(|(_, exercise)| exercise["scenario"] == id);
+    let images = list(&declared["machines"]).iter();
+    let images = images.filter_map(|machine| machine["image"].as_str());
+    json!({
+        "scenario": scenario,
+        "lab": declared,
+        "images": images.map(|id| (id, &resolved["images"][id])).collect::<BTreeMap<_, _>>(),
+        "exercises": exercises.collect::<BTreeMap<_, _>>(),
+        "learner-data": given::asked(resolved, declared).collect::<Vec<_>>(),
+    })
+}
+
+/// The values of every variable that a lab uses. Those given stay.
+pub(super) fn complete_values(
     declared: &Value,
-    groups: BTreeSet<String>,
-    given: Option<Groups>,
+    content: &Value,
+    mut values: Groups,
 ) -> Result<Groups> {
-    let mut values = given.unwrap_or_default();
     let mut random = Random::new(i64::from_le_bytes(random_bytes()));
+    let exercises = content["exercises"].as_object().into_iter().flatten();
+    let users = exercises.map(|(_, exercise)| exercise);
+    let users = users.chain([&content["lab"], &content["scenario"]]);
+    let groups: BTreeSet<_> = users.flat_map(|item| strings(&item["variables"])).collect();
     for group in groups {
-        if let Entry::Vacant(place) = values.entry(group) {
+        if let Entry::Vacant(place) = values.entry(group.to_string()) {
             let generated = variables::generate(&[&declared[place.key()]], &mut random)?;
             place.insert(generated);
         }
@@ -542,11 +631,12 @@ fn describe_machines(
             cards.push(own);
         }
         let id = machine["id"].as_str().unwrap_or_default();
+        let is_empty = machine["empty"] == true;
         described.push(Machine {
             id: id.to_string(),
             name: name(id),
             key: None,
-            secret: Some(hexadecimal(&random_bytes::<16>())),
+            secret: Some(seed::secret()),
             learner: machine["learner-user"]
                 .as_str()
                 .unwrap_or("student")
@@ -558,7 +648,9 @@ fn describe_machines(
                 true => number(&machine["cpus"]["minimum"]),
                 false => number(&machine["cpus"]["ideal"]).min(processors),
             },
-            internet: is_connected(machine).then(hardware),
+            // An empty one has only the networks from which it has to be installed.
+            internet: (!is_empty && is_connected(machine)).then(hardware),
+            is_empty,
             cards,
         });
     }
@@ -570,7 +662,7 @@ fn hardware() -> String {
     format!("02{}", hexadecimal(&random_bytes::<5>())).to_uppercase()
 }
 
-fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+pub(super) fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
     if !from.is_dir() {
         return Ok(());
     }

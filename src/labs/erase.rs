@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 
-use super::actions::PAUSE;
 use super::lab::Lab;
 use super::{images, lab};
 use crate::app::App;
@@ -34,7 +33,7 @@ impl App {
     /// needed to try again.
     pub fn erase(self: &Arc<Self>) -> Result<()> {
         // What the last run left halfway is already being deleted.
-        self.wait_for_all();
+        self.wait();
         let (homes, labs) = lab::all(&self.paths)?
             .into_iter()
             .partition::<Vec<_>, _>(Lab::is_simulator);
@@ -61,13 +60,7 @@ impl App {
                 move |app, work| app.close_lab(&lab, work)
             })?;
         }
-        self.wait_for_all();
+        self.wait();
         Ok(())
-    }
-
-    fn wait_for_all(&self) {
-        while self.is_busy() {
-            thread::sleep(PAUSE);
-        }
     }
 }

@@ -127,17 +127,19 @@ impl Bench {
             name: &name,
             host: "server",
             folder: &self.folder,
-            base: &self.base,
-            seed: Path::new(""),
+            base: Some(&self.base),
+            seed: Some(Path::new("")),
             files: &[("user-data", "#cloud-config\n{}".into())],
             memory_mib: 1024,
             memory_limit_mib: 4096,
             processors: 1,
             disk_gib: 10,
             extra_disks_gib: vec![2],
+            extra_bases: &[],
             cards: cards.collect(),
             internet: internet.then_some("020A0B0C0D0E"),
             nested: false,
+            by_network: false,
         });
         assert_eq!(made.unwrap(), name);
     }
@@ -397,8 +399,35 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
 
     // With a role of its own, a certification could do anything in the account.
     let account = bench.amazon.account().unwrap();
-    let refused = account.open(&bench.prefix, &["AWS::IAM::Role".into()]);
-    assert_eq!(refused.unwrap_err().code, Code::NotSupported);
+    let instance = "AWS::EC2::Instance";
+    let open = |kind: &str, others: &[&str]| {
+        let others: Vec<_> = others
+            .iter()
+            .map(|id| (kind.into(), (*id).into()))
+            .collect();
+        account.open(
+            &bench.prefix,
+            &[kind.into()],
+            &others.iter().collect::<Vec<_>>(),
+        )
+    };
+    // Nor could the key of a lab give a role to what cannot exist without one.
+    for kind in [
+        "AWS::IAM::Role",
+        "AWS::Lambda::Function",
+        "AWS::SSM::Association",
+    ] {
+        assert_eq!(open(kind, &[]).unwrap_err().code, Code::NotSupported);
+    }
+    // What already had one would lend it to whoever changed what it runs.
+    let refused = open(instance, &["i-plain", "i-role", "i-gone"]).unwrap_err();
+    assert_eq!(refused.code, Code::RolesInAccount);
+    assert_eq!(refused.detail, format!("{instance} i-role"));
+    open(instance, &["i-plain", "i-gone"]).unwrap();
+    // Of a template, the cloud does not say what it has inside.
+    let refused = open("AWS::EC2::LaunchTemplate", &["lt-1"]).unwrap_err();
+    assert_eq!(refused.code, Code::RolesInAccount);
+    account.close(&bench.prefix).unwrap();
 
     let folder = common::workspace("cloud-account-lab");
     let catalog = common::Catalog::serve(&folder);

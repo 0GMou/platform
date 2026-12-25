@@ -4,10 +4,11 @@
 use serde_json::{Value, json};
 
 use super::guest::is_device;
-use super::lab::{Lab, Machine};
+use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso};
 use crate::embedded::BRAND;
+use crate::paths::{hexadecimal, random_bytes};
 
 pub const AGENT: &str = include_str!("../../guest/agent.py");
 const LINE: &str = include_str!("../../guest/line.py");
@@ -16,6 +17,8 @@ const WAY: &str = include_str!("../../guest/way.sh");
 /// It is sent when it is needed, so that the machines of any version can run it.
 pub const LINKS: &str = include_str!("../../guest/links.py");
 pub const CONSOLE: &str = include_str!("../../guest/console.sh");
+/// The same with what changes a machine that comes from one that was kept.
+pub const RENEW: &str = include_str!("../../guest/renew.py");
 
 /// Address of the card by which a machine is reached, when it does not go to the internet.
 pub const ENTRANCE: &str = "02FFFFFFFFFF";
@@ -24,7 +27,8 @@ fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }
 
-fn folder() -> String {
+/// Where a machine has the programs of the application, and what they need.
+pub fn folder() -> String {
     format!("/usr/local/lib/{}", name())
 }
 
@@ -63,6 +67,11 @@ pub fn open_access() -> String {
 
 pub fn give_access() -> String {
     format!("systemctl start {}-access.socket", name())
+}
+
+/// What the program of a machine asks for before obeying.
+pub fn secret() -> String {
+    hexadecimal(&random_bytes::<16>())
 }
 
 /// Keys of a lab, in the format of SSH.
@@ -306,10 +315,8 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
 
 fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
     let card = |hardware: &str, addresses: &[&str]| {
-        let pairs = hardware.as_bytes().chunks(2).map(String::from_utf8_lossy);
-        let hardware = pairs.collect::<Vec<_>>().join(":").to_lowercase();
         json!({
-            "match": { "macaddress": hardware },
+            "match": { "macaddress": written_hardware(hardware) },
             "addresses": addresses,
             // Losing the connection for a moment does not take away its address, nor the routes that
             // the learner has added.
@@ -364,7 +371,7 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
 /// Settings with which the terminal of the learner enters each machine.
 pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
     let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
-    let accessible = lab.machines.iter().filter(|machine| {
+    let accessible = lab.systems().filter(|machine| {
         declared(lab, machine)["learner-access"] != false
             && machine.key.is_some()
             && !is_device(lab, machine)
@@ -378,6 +385,7 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
              \x20 IdentitiesOnly yes\n\
              \x20 UserKnownHostsFile \"{known}\"\n\
              \x20 StrictHostKeyChecking yes\n\
+             \x20 ConnectTimeout 60\n\
              \x20 ServerAliveInterval 15\n\
              \x20 LogLevel ERROR\n\
              \x20 ProxyCommand {proxy}\n",
