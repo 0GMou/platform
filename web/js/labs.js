@@ -37,7 +37,7 @@ export function stage(place, now) {
   return h(
     "div",
     { class: "stack tight grow", "data-place": place, role: "status" },
-    h("div", { class: "row" }, icon("running"), text),
+    h("div", { class: "row" }, icon("running"), h("span", { title: text }, text)),
     now?.percent != null && bar(now.percent, 100, text),
   );
 }
@@ -53,7 +53,7 @@ export function working(view, canCancel = true) {
     event.target.disabled = true;
     attempt(() => post("cancel", { place: view.place }));
   };
-  return h("div", { class: "message row over" }, stage(view.place, view.stage), canCancel && button(t("cancel"), cancel));
+  return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && button(t("cancel"), cancel));
 }
 
 export function lastProblem(view) {
@@ -128,7 +128,7 @@ export function powers(lab) {
   const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
   const someOn = lab.machines.some(isOn);
   return [
-    !lab.machines.every(isOn) && change("on", "labs.start", "main"),
+    !lab.machines.every(isOn) && !(disabled && someOn) && change("on", "labs.start", "main"),
     someOn && change("saved", "labs.save"),
     someOn && change("restart", "labs.restart"),
     someOn && change("off", "labs.stop"),
@@ -155,7 +155,7 @@ export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(ma
 
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
-  const canEnter = lab.machines.some(isOpen);
+  const canEnter = lab.machines.some(({ access }) => access);
   const enter = (machine) => {
     if (isOpen(machine)) return tool("copy", t("labs.copy", { name: machine.id }), (event) => copy(machine.access, event));
     return canEnter && !machine.access && h("span", { class: "small soft" }, t("labs.closed"));
@@ -175,16 +175,16 @@ export function whole(machine, { networks, machines }) {
     t("labs.processors", { count: machine.processors }),
     machine.internet && t("labs.internet"),
   ];
-  const addresses = networks.map(({ id }) => machine.addresses[id] && [t("labs.network", { name: id }), h("code", {}, machine.addresses[id])]);
+  const addresses = networks.map(({ id }) => [t("labs.network", { name: id }), machine.addresses[id] ? h("code", {}, machine.addresses[id]) : h("span", { class: "soft" }, t("labs.network.none"))]);
   const state = tag(t(`power.${machine.power}`), POWERS[machine.power], machine.power === "moving" ? "running" : undefined);
-  // When some can be entered, the others say that they cannot in the same place.
-  const closed = machines.some(isOpen) && !machine.access;
+  // Every machine has the same lines, so that nothing is moved when they are turned on or off.
+  const way = machine.access ? "labs.access" : "labs.access.none";
+  const enter = isOpen(machine) ? command(machine) : h("p", { class: "command closed small soft" }, t(machine.access ? "labs.access.off" : "labs.closed"));
   return card(
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
-    addresses.some(Boolean) && facts(addresses),
-    isOpen(machine) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t("labs.access")), command(machine)),
-    closed && h("p", { class: "command closed small soft last" }, t("labs.closed")),
+    addresses.length > 0 && facts(addresses),
+    machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter),
   );
 }
 

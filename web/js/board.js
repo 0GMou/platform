@@ -4,24 +4,33 @@
 // Columns that a piece takes at least, by its class. Those that grow can take more.
 const WIDTHS = { wide: 2, whole: 3 };
 
-// Pieces that would end this close, in pixels, end together. So little space is not seen inside them.
-const CLOSE = 46;
+// Pixels that a piece can grow to end together with others, or each of its lines if it is a list. So
+// little space is not seen.
+const CLOSE = 8;
+const LOOSE = 6;
 // Lines that are always seen of a list that shows as many as there is room for.
 const LEAST = 3;
 // How many ways to place the pieces are followed at the same time.
 const WAYS = 200;
 
+// Column and width of each piece while the screen is the same. What happens in it only changes how high
+// they are, so none goes to another column.
+const kept = new Map();
+
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
 
-function lay(board) {
+function lay(board, position) {
   const pieces = [...board.children];
   const style = getComputedStyle(board);
   const columns = Number(style.getPropertyValue("--columns"));
   board.classList.toggle("laid", columns > 1 && !pieces.some((piece) => piece.classList.contains("long")));
   const lists = pieces.map((piece) => [...piece.querySelectorAll(".some > li")]);
   for (const item of lists.flat()) item.hidden = false;
-  for (const piece of [board, ...pieces]) piece.style.cssText = "";
+  for (const piece of pieces) piece.style.cssText = "";
+  board.style.height = "";
   if (!board.classList.contains("laid")) return;
+  // Without any height, the window would go back to its beginning.
+  board.style.height = `${board.scrollHeight}px`;
 
   const gap = parseFloat(style.rowGap);
   const column = (board.clientWidth + gap) / columns;
@@ -32,7 +41,9 @@ function lay(board) {
     for (const [piece] of fitting) piece.style.width = widthOf(across);
     for (const [piece, index] of fitting) options[index].push(...heights(piece, lists[index]).map((one) => ({ ...one, across })));
   }
-  const { places } = best(options, columns, gap);
+  const names = pieces.map((piece) => piece.querySelector("h2, h3")?.textContent).join("\n");
+  const last = kept.get(`${position} ${columns}`);
+  const { places } = best(last?.names === names ? asBefore(options, last.places) : options, columns, gap);
   places.forEach(({ left, top, across, height, natural, hidden }, index) => {
     const { style } = pieces[index];
     style.width = widthOf(across);
@@ -41,7 +52,17 @@ function lay(board) {
     if (height > natural) style.minHeight = `${height}px`;
     for (const item of lists[index].slice(lists[index].length - hidden)) item.hidden = true;
   });
+  // Until its font has arrived, no height is the good one.
+  if (document.fonts.status === "loaded") kept.set(`${position} ${columns}`, { names, places });
   board.style.height = `${Math.max(0, ...places.map(({ top, height }) => top + height))}px`;
+}
+
+// Only with the column and the width that each piece already had.
+function asBefore(options, places) {
+  return options.map((sizes, index) => {
+    const { left, across } = places[index];
+    return sizes.filter((size) => size.across === across).map((size) => ({ ...size, left }));
+  });
 }
 
 function canTake({ classList }, across, columns) {
@@ -49,12 +70,14 @@ function canTake({ classList }, across, columns) {
   return across === Math.min(least, columns) || (across > least && classList.contains("grows"));
 }
 
-// How high a piece is with each number of lines that it can hide.
+// How high a piece is with each number of lines that it can hide, and how much it can grow.
 function heights(piece, items) {
   const natural = Math.ceil(piece.getBoundingClientRect().height);
   const sizes = items.map((item) => item.getBoundingClientRect().height);
+  const lines = piece.querySelectorAll(":scope > .lines > li").length;
   return range(0, Math.max(0, items.length - LEAST) + 1).map((hidden) => ({
     hidden,
+    slack: Math.max(CLOSE, LOOSE * (lines - hidden)),
     natural: Math.ceil(natural - sizes.slice(sizes.length - hidden).reduce((sum, size) => sum + size, 0)),
   }));
 }
@@ -63,9 +86,9 @@ function heights(piece, items) {
 function best(options, columns, gap) {
   let ways = [{ places: [], ends: range(0, columns).map(() => 0), last: [], cost: 0 }];
   options.forEach((sizes, index) => {
-    const lefts = (across) => (index ? range(0, columns - across + 1) : [0]);
+    const lefts = ({ left, across }) => (left !== undefined ? [left] : index ? range(0, columns - across + 1) : [0]);
     ways = ways
-      .flatMap((way) => sizes.flatMap((size) => lefts(size.across).map((left) => put(way, { ...size, left }, sizes[0].across, gap))))
+      .flatMap((way) => sizes.flatMap((size) => lefts(size).map((left) => put(way, { ...size, left }, sizes[0].across, gap))))
       .sort((one, other) => total(one) - total(other))
       .slice(0, WAYS);
   });
@@ -105,7 +128,7 @@ function bringTogether(way) {
     ends.forEach((own, column) => {
       const lack = end - own;
       const place = places[last[column]];
-      if (lack <= 0 || lack > CLOSE || !place || place.height + lack > place.natural + CLOSE) return;
+      if (lack <= 0 || !place || place.height + lack > place.natural + place.slack) return;
       const all = range(place.left, place.left + place.across);
       if (all.some((other) => last[other] !== last[column])) return;
       places[last[column]] = { ...place, height: place.height + lack };
@@ -119,10 +142,12 @@ const boards = () => document.querySelectorAll("main .board");
 // Fonts, pictures and what is being done change how high a piece is without drawing the screen again.
 const observer = new ResizeObserver(() => requestAnimationFrame(() => boards().forEach(lay)));
 
-export function layOut() {
+// `moved` says that it is another screen.
+export function layOut({ moved = false } = {}) {
+  if (moved) kept.clear();
   observer.disconnect();
-  boards().forEach((board) => {
-    lay(board);
+  boards().forEach((board, position) => {
+    lay(board, position);
     for (const element of [board, ...board.children]) observer.observe(element);
   });
 }

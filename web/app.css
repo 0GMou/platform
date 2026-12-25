@@ -152,7 +152,15 @@ main { container-type: inline-size; display: grid; gap: var(--gap); align-conten
 /* With something above the columns, they end before too, so that nothing is moved without need. */
 main:has(> header) { --sight: calc(100vh - var(--top) - 104px); }
 main:focus { outline: none; }
+main > header { min-height: 38px; }
 main header.spread > .grow { flex-basis: min(100%, 320px); }
+/* What is being done takes the place of the buttons, so that nothing is moved. */
+.working { flex: 1; flex-wrap: nowrap; min-height: 38px; }
+.working .row { flex-wrap: nowrap; }
+.working .row > span { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.working .bar { height: 4px; }
+.note > .working { font-size: 13px; }
+main > header > .row:has(.working) { flex: 0 1 380px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }
 .trail a { text-decoration: none; }
@@ -384,6 +392,10 @@ option { background: var(--plate); }
 /* Lists and tables */
 
 .lines > li + li { border-top: 1px solid var(--line); }
+/* When its card is higher, each line takes a part. */
+.card.flush > .lines { display: grid; flex: 1 0 auto; }
+.card.flush > .lines, .lines > li { grid-template-columns: minmax(0, 1fr); }
+.lines > li:not(.line) { display: grid; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 56px; padding: 9px 20px; text-decoration: none; transition: background-color 0.15s; }
 .line > .grow { flex: 1 1 60%; display: grid; gap: 2px; }
 .line:has(> .button, > select, > .segments) > .grow { flex-basis: 200px; }
@@ -534,7 +546,7 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 .brief .line { flex-wrap: nowrap; min-height: 47px; padding-block: 4px; line-height: 1.35; }
 .brief .line > .grow { flex: 1; gap: 0; }
 .brief .line > :not(.grow) { flex: none; }
-.brief :is(.name, .grow > .small) { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.brief .name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .enter { gap: 8px; }
 
 /* What each module has, one next to another when there is room for it. */

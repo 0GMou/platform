@@ -27,9 +27,10 @@ export async function show({ key, exam: id }) {
     section,
     trail: [[item.certification, `/certifications/${key}`], [t("module.exam"), section]],
     title: rules.title,
-    text: `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`,
+    text: about(rules),
+    actions: item.busy && preparing(item),
     live: LIVE,
-    notice: item.busy ? preparing(item) : lastProblem(item),
+    notice: !item.busy && lastProblem(item),
     content: [
       card(
         { title: t(rules.instructions ? "exam.instructions" : "exam.parts"), image: "exam", size: "grows" },
@@ -48,6 +49,8 @@ export async function show({ key, exam: id }) {
     side: [begin(item, key), past(item)],
   };
 }
+
+const about = (rules) => `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`;
 
 // Once it begins to open its first exercise, there is nothing to cancel.
 function preparing(item) {
@@ -154,12 +157,15 @@ export function of(attempt) {
   if (["preparing", "ready"].includes(phase)) return show({ key: certification, exam });
   const section = `/certifications/${certification}/exam`;
   const views = { running, paused, grading, done };
+  // Only with them there is something that takes time, and it is told at the same height as this text.
+  const hasLabs = attempt.items?.some(({ kind }) => kind === "exercise");
   return {
     certification,
     section,
     trail: [[t("module.exam"), section]],
     title: attempt.title,
-    text: attempt.finished && `${date(attempt.handed)} · ${t("version", { version: attempt.version })}`,
+    text: attempt.finished ? `${date(attempt.handed)} · ${t("version", { version: attempt.version })}` : hasLabs && about(attempt.rules),
+    actions: attempt.busy && working(attempt, false),
     live: LIVE,
     ...views[phase](attempt),
   };
@@ -223,7 +229,7 @@ function running(attempt) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    notice: [busy ? working(attempt, false) : lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
+    notice: [!busy && lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
     content: (isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       card(
@@ -336,7 +342,7 @@ function paused(attempt) {
   };
   const finish = () => confirm(t("exam.finish"), t("exam.finish.question"), t("exam.finish"), act("finish"));
   return {
-    notice: busy ? working(attempt, false) : lastProblem(attempt),
+    notice: !busy && lastProblem(attempt),
     content: card(
       { title: t("exam.paused"), image: "exam" },
       h("span", { class: "clock" }, time(left)),
@@ -354,7 +360,7 @@ function grading(attempt) {
       await draw();
     });
   return {
-    notice: attempt.busy ? working(attempt, false) : lastProblem(attempt),
+    notice: !attempt.busy && lastProblem(attempt),
     content: card({ title: t("exam.handed"), image: "exam" }, h("p", {}, t("exam.grading")), button(t("exam.grade-again"), again, "main", { disabled: attempt.busy })),
   };
 }
