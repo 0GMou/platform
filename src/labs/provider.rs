@@ -176,6 +176,14 @@ pub trait Provider: Send + Sync {
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
+    /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk.
+    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+        Err(Error::new(Code::NotSupported, machine.name))
+    }
+    /// What a machine that is on writes in its serial port. It ends when it is turned off.
+    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// Everything whose name starts like this.
     fn list(&self, prefix: &str) -> Result<Inventory>;
 
@@ -324,6 +332,20 @@ pub struct NewMachine<'a> {
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,
     pub nested: bool,
+}
+
+/// A machine that only exists while a system is installed. It has no card, so what the certification
+/// answers cannot reach anything.
+pub struct Installer<'a> {
+    pub name: &'a str,
+    pub folder: &'a Path,
+    /// The disc of the learner, which is only read.
+    pub disc: &'a Path,
+    /// The disc with the answers.
+    pub seed: &'a Path,
+    pub memory_mib: u64,
+    pub processors: u64,
+    pub disk_gib: u64,
 }
 
 pub struct NewCard<'a> {

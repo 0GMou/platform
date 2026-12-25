@@ -63,16 +63,22 @@ fn changed_catalog(folder: &Path, changes: &[(&str, &str, &str)]) -> PathBuf {
     fs::copy(mocks().join("catalog.toml"), catalog.join("catalog.toml")).unwrap();
     for (file, from, to) in changes {
         let file = catalog.join("certifications").join(file);
-        let content = fs::read_to_string(&file).unwrap();
-        assert!(content.contains(from), "{from}");
-        fs::write(file, content.replace(from, to)).unwrap();
+        // Without anything to change, it goes at the end.
+        let content = match from.is_empty() {
+            true => fs::read_to_string(&file).unwrap_or_default() + to,
+            false => fs::read_to_string(&file).unwrap().replace(from, to),
+        };
+        assert!(content.contains(to), "{from}");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
     }
     let index = standard::catalog::read(&catalog).index;
     fs::write(catalog.join(INDEX), index.expect("a valid catalog")).unwrap();
     catalog
 }
 
-/// A disk of the learner, to do the same tests with another system.
+/// A disk of the learner, or the installer of a system of the Red Hat family, to do the same tests with
+/// another system.
 fn own_disk() -> Option<PathBuf> {
     env::var_os("TEST_DISK").map(PathBuf::from)
 }
@@ -88,6 +94,29 @@ const LARGE: [(&str, &str, &str); 4] = [
         MUCH,
     ),
 ];
+/// How the system of that installer is installed.
+const INSTALLED: [(&str, &str, &str); 5] = [
+    (
+        "single-server/certification.toml",
+        "standard = \"0.2\"",
+        "standard = \"0.3\"",
+    ),
+    ("single-server/images/debian.toml", "", SOURCE),
+    ("single-server/files/system.ks", "", ANSWERS),
+    ("small-network/images/debian.toml", "", SOURCE),
+    ("small-network/files/system.ks", "", ANSWERS),
+];
+const SOURCE: &str = r#"
+[[sources]]
+kind = "learner"
+id = "installer"
+providers = ["hyper-v", "kvm"]
+url = "https://example.com/"
+format = "iso"
+instructions = "Download it."
+installation = { kickstart = "files/system.ks" }
+"#;
+const ANSWERS: &str = include_str!("system.ks");
 const LITTLE: &str = "minimum = 512, ideal = 1024";
 const MUCH: &str = "minimum = 2048, ideal = 2048";
 
@@ -99,8 +128,10 @@ impl Bench {
     fn open_with(folder: &Path, catalog: &Path, certification: &str) -> Self {
         let larger;
         let catalog = match own_disk() {
-            Some(_) if *catalog == mocks() => {
-                larger = changed_catalog(folder, &LARGE);
+            Some(disk) if *catalog == mocks() => {
+                let is_installer = disk.extension().is_some_and(|kind| kind == "iso");
+                let more: &[_] = if is_installer { &INSTALLED } else { &[] };
+                larger = changed_catalog(folder, &[&LARGE, more].concat());
                 &larger
             }
             _ => catalog,

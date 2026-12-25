@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::computer;
-use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
+use super::provider::{Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
@@ -404,6 +404,30 @@ impl Kvm {
     }
 }
 
+fn newest_model() -> Result<String> {
+    let models = run(EMULATOR, &["-machine", "help"])?;
+    let model = model(&models).ok_or_else(|| failed(EMULATOR, "no pc-q35"))?;
+    Ok(model.to_string())
+}
+
+/// Number of a machine in the internal channel. The first ones are reserved, and the last half too in
+/// some systems.
+fn new_number() -> u32 {
+    (u32::from_le_bytes(random_bytes()) >> 1).max(1024)
+}
+
+fn create_disk(path: &str, size_gib: u64) -> Result<()> {
+    let size = format!("{size_gib}G");
+    run(DISK_TOOL, &["create", "-q", "-f", "qcow2", path, &size]).map(drop)
+}
+
+/// What the firmware of a machine remembers, which begins as its template.
+fn write_settings(template: &firmware::File, path: &str) -> Result<()> {
+    let (from, format) = (text(&template.path)?, &template.format);
+    let arguments = ["convert", "-f", format, "-O", "qcow2", from, path];
+    run(DISK_TOOL, &arguments).map(drop)
+}
+
 /// Someone has to know that a process ends, or it would stay as one that does nothing.
 fn reap(mut process: Child) {
     thread::spawn(move || process.wait());
@@ -508,14 +532,14 @@ impl Provider for Kvm {
         _: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("qcow2");
-        let is_new = disk.extension().is_some_and(|kind| kind == "vhdx");
-        let source = match is_new {
-            true => json!({ "driver": "vhdx", "file": { "driver": "file", "filename": disk } }),
+        let file = json!({ "driver": "file", "filename": disk });
+        let source = match disk.extension().and_then(|kind| kind.to_str()) {
+            Some(kind @ ("vhdx" | "qcow2")) => json!({ "driver": kind, "file": file }),
             // Without this, it would deduce the size from the geometry of an old disk.
-            false => json!({
+            _ => json!({
                 "driver": "vpc",
                 "force_size_calc": "current_size",
-                "file": { "driver": "file", "filename": disk },
+                "file": file,
             }),
         };
         let source = format!("json:{source}");
@@ -541,14 +565,12 @@ impl Provider for Kvm {
     }
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
-        let models = run(EMULATOR, &["-machine", "help"])?;
-        let model = model(&models).ok_or_else(|| failed(EMULATOR, "no pc-q35"))?;
+        let model = newest_model()?;
         let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
         let machine = Machine {
             name: new.name.to_string(),
-            // The first ones are reserved, and the last half too in some systems.
-            number: (u32::from_le_bytes(random_bytes()) >> 1).max(1024),
-            model: model.to_string(),
+            number: new_number(),
+            model,
             firmware: firmware.code,
             memory_mib: new.memory_mib,
             memory_limit_mib: new.memory_limit_mib,
@@ -565,6 +587,7 @@ impl Provider for Kvm {
                 .collect(),
             internet: new.internet.map(str::to_string),
             disc: Some(new.seed.to_path_buf()),
+            installer: None,
             points: Vec::new(),
             resume: None,
             stale: Vec::new(),
@@ -580,13 +603,9 @@ impl Provider for Kvm {
                 .and_then(|number| number.parse::<usize>().ok())
                 .and_then(|number| new.extra_disks_gib.get(number.checked_sub(1)?));
             if name == "settings" {
-                let template = text(&firmware.settings.path)?;
-                let format = &firmware.settings.format;
-                let arguments = ["convert", "-f", format, "-O", "qcow2", template, path];
-                run(DISK_TOOL, &arguments)?;
+                write_settings(&firmware.settings, path)?;
             } else if let Some(size) = extra {
-                let size = format!("{size}G");
-                run(DISK_TOOL, &["create", "-q", "-f", "qcow2", path, &size])?;
+                create_disk(path, *size)?;
             } else {
                 let size = (new.disk_gib * 1024 * 1024 * 1024).max(base_size);
                 let base = text(new.base)?;
@@ -598,6 +617,43 @@ impl Provider for Kvm {
             }
         }
         Ok(machine.number.to_string())
+    }
+
+    fn create_installer(&self, new: &Installer) -> Result<PathBuf> {
+        let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
+        let machine = Machine {
+            name: new.name.to_string(),
+            number: new_number(),
+            model: newest_model()?,
+            firmware: firmware.code,
+            memory_mib: new.memory_mib,
+            memory_limit_mib: new.memory_mib,
+            processors: new.processors,
+            nested: false,
+            extra_disks: 0,
+            cards: Vec::new(),
+            internet: None,
+            disc: Some(new.seed.to_path_buf()),
+            installer: Some(new.disc.to_path_buf()),
+            points: Vec::new(),
+            resume: None,
+            stale: Vec::new(),
+            frozen: false,
+        };
+        machine.save(new.folder)?;
+        let disk = new.folder.join(machine.file("disk.qcow2"));
+        create_disk(text(&disk)?, new.disk_gib)?;
+        let settings = new.folder.join(machine.file("settings.qcow2"));
+        write_settings(&firmware.settings, text(&settings)?)?;
+        Ok(disk)
+    }
+
+    fn listen(&self, machine: &str) -> Result<Box<dyn Read + Send>> {
+        let (folder, machine) = self.find(machine)?;
+        let stream = open_socket(&folder, &machine.file("serial"));
+        Ok(Box::new(
+            stream.map_err(|error| failed(&machine.name, error))?,
+        ))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

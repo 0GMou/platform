@@ -404,7 +404,8 @@ impl App {
     /// A certification with the disks that the learner has chosen for it.
     pub fn content(&self, key: &str, language: &str) -> Result<Content> {
         let mut content = self.declared_content(key, language)?;
-        own::put_in(&self.store, key, &mut content.resolved)?;
+        let folder = install::folder(&self.paths, key, &content.installed.current);
+        own::put_in(&self.store, key, &folder, &mut content.resolved)?;
         Ok(content)
     }
 

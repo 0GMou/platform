@@ -32,14 +32,14 @@ function one(image) {
 
 // What an image of a certification is made from: a download, or a disk of the learner.
 function source(image) {
-  const { own, needed, admitted, url, instructions } = image;
+  const { own, needed, admitted, installs, url, instructions } = image;
   const address = `own-images/${image.certification}/${image.id}`;
   const help = h(
     "div",
     { class: "stack tight small" },
     instructions && rich(instructions),
     url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
-    h("p", { class: "soft" }, t("own.kinds")),
+    h("p", { class: "soft" }, t("own.kinds"), " ", t(installs ? "own.iso" : "own.no-iso")),
     admitted.length > 0 && h("p", { class: "soft" }, t("own.admitted", { names: admitted.join(", ") })),
   );
   const choose = () => chooseDisk(t("own.choose"), help, (path) => put(address, { path }));
