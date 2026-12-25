@@ -350,11 +350,15 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
         };
         ("internet".to_string(), settings)
     });
-    let cards: serde_json::Map<_, _> = private.chain(internet).collect();
-    match cards.is_empty() {
-        true => json!({ "config": "disabled" }),
-        false => json!({ "version": 2, "ethernets": cards }),
+    let mut cards: serde_json::Map<_, _> = private.chain(internet).collect();
+    if cards.is_empty() {
+        // Without settings, some systems wait two minutes for a network that does not exist. This card
+        // does not exist either, but nobody waits for it.
+        let mut nobody = card("020000000000", &[]);
+        nobody["dhcp4"] = json!(false);
+        cards.insert("none".into(), nobody);
     }
+    json!({ "version": 2, "ethernets": cards })
 }
 
 /// Settings with which the terminal of the learner enters each machine.
