@@ -23,6 +23,7 @@
 
 Revisión de seguridad, instaladores y kit de autor completo.
 
+- **Oracle Cloud:** los ejercicios con máquinas, en tu cuenta, en procesadores Arm y solo con lo que tiene gratis. Lo que no cabe no se crea. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
 - **Instalador de Windows:** cierra la versión anterior guardando sus laboratorios, prepara Hyper-V si quieres y avisa antes de desinstalar si quedan laboratorios.
 - **Instalador de Linux:** para tu usuario, sin ser administrador.
 - **Microsoft Store:** el mismo programa en su paquete. Ninguno de los tres se ha publicado todavía.

@@ -23,6 +23,7 @@
 
 Security review, installers and a complete author kit.
 
+- **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
 - **Installer of Windows:** it closes the previous version saving its labs, prepares Hyper-V if you want, and warns before uninstalling if there are labs left.
 - **Installer of Linux:** for your user, without being administrator.
 - **Microsoft Store:** the same program in its package. None of the three has been published yet.

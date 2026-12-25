@@ -741,6 +741,7 @@ impl App {
 
     fn save_exam(&self, id: i64) -> Result<()> {
         for lab in self.exam_labs(id)? {
+            self.hold_access(&lab, &self.machines_on(&lab)?)?;
             self.save_machines(&lab)?;
         }
         Ok(())
