@@ -12,6 +12,8 @@ use crate::paths::now;
 use crate::store::Store;
 
 const KEPT: usize = 200;
+/// Characters of a line of the record. Some come from a machine, which could say anything.
+const LINE_LIMIT: usize = 64 * 1024;
 
 /// Pages that are listening.
 #[derive(Default)]
@@ -98,6 +100,8 @@ impl Task {
 
     /// Adds a line of technical detail.
     pub fn log(&self, line: &str) {
+        let end = line.char_indices().nth(LINE_LIMIT);
+        let line = &line[..end.map_or(line.len(), |(end, _)| end)];
         // Losing a line of the record is no reason to stop the operation.
         let _ = self.store.lock().execute(
             "UPDATE activity SET log = log || ? || char(10) WHERE id = ?",
