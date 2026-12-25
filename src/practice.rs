@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{OptionalExtension, Row};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use standard::certification::{list, strings};
 
 use crate::engine::random::Random;
 use crate::engine::{questions, variables};
 use crate::error::{Code, Error, Result};
 use crate::library::Content;
-use crate::markdown::render;
+use crate::markdown::{asset, render};
 use crate::paths::{now, random_bytes};
 use crate::store::Store;
 
@@ -221,18 +221,31 @@ pub fn question_view(question: &Value, certification: &str, closed: Option<Close
             item["text"] = html(&item["text"]);
         }
     }
+    if let Some(image) = view["image"].as_str() {
+        view["image"] = json!(asset(image, certification));
+    }
     if let Some(choices) = view.get_mut("choices") {
         *choices = list(choices).iter().map(&html).collect();
     }
     if let Some(Closed { answer, fraction }) = closed {
         let (points, maximum) = questions::points(question, fraction);
+        let options = list(&question["options"]).iter();
+        let explained = options.filter(|option| option["explanation"].is_string());
+        let explanations = explained.filter_map(|option| {
+            Some((
+                option["id"].as_str()?.to_string(),
+                html(&option["explanation"]),
+            ))
+        });
         view["result"] = json!({
             "answer": answer,
             "fraction": fraction,
             "points": points,
             "maximum": maximum,
             "right": questions::right_answer(question),
+            "gaps": questions::right_gaps(question, answer),
             "explanation": html(&question["explanation"]),
+            "explanations": explanations.collect::<Map<_, _>>(),
         });
     }
     view

@@ -1,7 +1,7 @@
 // How each kind of question is answered, and how its correction is seen.
 
 import { h, icon, lamp, plain, rich, tag } from "./dom.js";
-import { t } from "./i18n.js";
+import { number as written, t } from "./i18n.js";
 
 export function resultOf(item) {
   const { fraction } = item.result;
@@ -15,7 +15,9 @@ export function toneOf(item) {
   return { passed: "good", partial: "notice", failed: "bad", blank: "" }[resultOf(item)];
 }
 
+// A text with gaps is where they are answered, so it is not said before.
 export function statement(item) {
+  if (item.gaps) return null;
   const element = rich(item.text);
   element.classList.add("statement");
   return element;
@@ -25,12 +27,13 @@ export function feedback(item) {
   const { right, explanation } = item.result;
   const { points, maximum } = item.result;
   const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
-  const accepted = item.kind === "text" && resultOf(item) !== "passed";
+  const answers = { text: () => right.join(", "), number: () => [written(right), item.unit].filter(Boolean).join(" ") }[item.kind];
+  const accepted = answers && resultOf(item) !== "passed";
   return h(
     "div",
     { class: `message stack tight ${toneOf(item)}`, role: "status" },
     h("div", { class: "row spread" }, h("strong", {}, tag(t(`question.${resultOf(item)}`), toneOf(item))), h("span", { class: "small" }, worth)),
-    accepted && h("p", {}, t("question.accepted", { answers: right.join(", ") })),
+    accepted && h("p", {}, t("question.accepted", { answers: answers() })),
     explanation && rich(explanation),
   );
 }
@@ -49,6 +52,9 @@ const KINDS = {
   order,
   match,
   text,
+  number,
+  gaps,
+  hotspot,
 };
 
 function options(item, result, type) {
@@ -65,7 +71,7 @@ function options(item, result, type) {
       "label",
       { class: `choice ${tone || ""}` },
       h("input", properties),
-      rich(option.text),
+      result?.explanations[option.id] ? h("div", { class: "grow stack tight" }, rich(option.text), explained(result.explanations[option.id])) : rich(option.text),
       chosen && h("span", { class: "small" }, t("question.text")),
       tone && lamp(tone),
     );
@@ -78,6 +84,12 @@ function options(item, result, type) {
   );
   const marked = () => [...element.querySelectorAll("input:checked")].map((input) => input.value);
   return { element, value: () => (type === "radio" ? (marked()[0] ?? null) : marked()) };
+}
+
+function explained(html) {
+  const element = rich(html);
+  element.classList.add("small", "soft");
+  return element;
 }
 
 function order(item, result) {
@@ -169,15 +181,79 @@ function match(item, result) {
 }
 
 function text(item, result) {
-  const properties = {
-    class: "input",
-    type: "text",
-    autocomplete: "off",
-    spellcheck: "false",
-    "aria-label": t("question.text"),
-    disabled: Boolean(result),
-  };
-  const element = h("input", properties);
+  const element = field({ class: "input" }, t("question.text"), result);
   element.value = (result ? result.answer : item.given) ?? "";
   return { element, value: () => element.value };
+}
+
+function field(properties, name, result) {
+  return h("input", { type: "text", autocomplete: "off", spellcheck: "false", "aria-label": name, disabled: Boolean(result), ...properties });
+}
+
+function number(item, result) {
+  const input = field({ class: "input", inputmode: "decimal" }, t("question.number"), result);
+  input.value = (result ? result.answer : item.given) ?? "";
+  const element = h("label", { class: "row number" }, input, item.unit && h("span", {}, item.unit));
+  return { element, value: () => input.value };
+}
+
+const GAP = /\{\{gap\.([^{}]*)\}\}/;
+
+// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file.
+function gaps(item, result) {
+  const element = rich(item.text);
+  element.classList.add("statement", "gaps");
+  const known = new Map(item.gaps.map((gap) => [gap.id, gap]));
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  let position = 0;
+  for (const node of texts) {
+    // The odd parts are the names of the gaps.
+    const parts = node.data.split(new RegExp(GAP, "g"));
+    if (parts.length === 1) continue;
+    node.replaceWith(...parts.map((part, index) => (index % 2 && known.has(part) ? gap(known.get(part), ++position, item, result) : part)));
+  }
+  const fields = () => [...element.querySelectorAll("[name]")].filter((one) => one.value !== "");
+  return { element, value: () => Object.fromEntries(fields().map((one) => [one.name, one.value])) };
+}
+
+function gap({ id, choices }, position, item, result) {
+  const name = t("question.gap", { position });
+  if (result) {
+    const given = result.answer?.[id];
+    const isRight = result.gaps[id];
+    return h("span", { class: `gap ${isRight ? "good" : "bad"}` }, isRight ? given : [given && h("del", {}, given), h("strong", {}, result.right[id][0])], lamp(isRight ? "good" : "bad"));
+  }
+  const given = item.given?.[id] ?? "";
+  if (choices) {
+    const list = choices.map((choice) => h("option", { value: choice, selected: choice === given }, choice));
+    return h("select", { class: "gap", name: id, "aria-label": name }, h("option", { value: "" }, "…"), list);
+  }
+  const input = field({ class: "gap", name: id }, name);
+  input.value = given;
+  return input;
+}
+
+// Its areas are always marked, so that they can also be chosen without seeing the image.
+function hotspot(item, result) {
+  const name = `question-${names++}`;
+  const given = (result ? result.answer : item.given) ?? [];
+  const areas = item.areas.map((area) => {
+    const chosen = given.includes(area.id);
+    const isRight = result?.right.includes(area.id);
+    const tone = result && (isRight ? "good" : chosen ? "bad" : "");
+    const input = h("input", { type: item.several ? "checkbox" : "radio", name, value: area.id, checked: chosen, disabled: Boolean(result), "aria-label": area.title });
+    const element = h("label", { class: `area ${tone || ""}`, title: area.title }, input, tone && lamp(tone));
+    const { x, y, width, height } = area;
+    Object.assign(element.style, { left: `${x}%`, top: `${y}%`, width: `${width}%`, height: `${height}%` });
+    return element;
+  });
+  const element = h(
+    "fieldset",
+    { class: "choices", "aria-label": t("question.hotspot") },
+    item.several && !result && h("p", { class: "soft" }, t("question.multiple")),
+    h("div", { class: "hotspot" }, h("img", { src: item.image, alt: "" }), areas),
+  );
+  return { element, value: () => [...element.querySelectorAll("input:checked")].map((input) => input.value) };
 }

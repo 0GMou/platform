@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 
 /// `certification` is the key used in the addresses of its lessons and images.
 pub fn render(text: &str, certification: &str) -> String {
@@ -17,7 +17,7 @@ pub fn render(text: &str, certification: &str) -> String {
                 id,
             }) => Event::Start(Tag::Image {
                 link_type,
-                dest_url: image(&dest_url, certification),
+                dest_url: asset(&dest_url, certification).into(),
                 title,
                 id,
             }),
@@ -57,10 +57,11 @@ fn link<'a>(url: &str, certification: &str) -> Event<'a> {
     Event::InlineHtml(html.into())
 }
 
-fn image<'a>(url: &str, certification: &str) -> CowStr<'a> {
-    match url.starts_with("assets/") {
-        true => format!("/content/{certification}/{url}").into(),
-        false => "".into(),
+/// Address of something of the folder `assets/`. Anything else has none.
+pub fn asset(path: &str, certification: &str) -> String {
+    match path.starts_with("assets/") {
+        true => format!("/content/{certification}/{path}"),
+        false => String::new(),
     }
 }
 

@@ -281,7 +281,7 @@ function places({ items, position, total }, canGo, visit) {
   return h("div", { class: "stack" }, bar(seen, total, label), h("nav", { class: "dots", "aria-label": t("exam.parts") }, items.map(one)));
 }
 
-const isBlank = (value) => value === null || value === "" || (typeof value === "object" && !Object.keys(value).length);
+const isBlank = (value) => value === null || value === "" || (typeof value === "object" && Object.values(value).every(isBlank));
 
 function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
