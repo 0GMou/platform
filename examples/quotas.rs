@@ -1,14 +1,13 @@
 //! Only reads. Says what the account uses and which quotas apply to the part of the labs, with the
 //! connection that the application has saved. It fails unless every quota is there.
-//! Copy to `tests/quotas.rs` and run `cargo test --test quotas -- --nocapture`. Do not commit it.
+//! `ROOT=<folder of the data> cargo run --example quotas`.
 
 use platform::connections::Connections;
 use platform::oci::signature::Signer;
 use platform::oci::{IDENTITIES, LIMITS, Oci};
 use platform::paths::{Paths, default_root};
 
-#[test]
-fn the_quotas_are_there() {
+fn main() {
     let root = std::env::var("ROOT").map(Into::into).ok().or_else(default_root);
     let paths = Paths::create(&root.unwrap()).unwrap();
     let known = Connections::new(&paths, Box::new(platform::system::keys::Own));
@@ -34,6 +33,9 @@ fn the_quotas_are_there() {
         let found = oci.all(LIMITS, "/limitDefinitions", &fields).unwrap();
         let Some(limit) = found.iter().find(|one| one["name"] == name) else {
             println!("{name}: this account does not have it");
+            if most > 0.0 {
+                wrong.push(name.into());
+            }
             continue;
         };
         let mut parts = vec![None];
