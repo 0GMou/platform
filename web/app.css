@@ -159,8 +159,9 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 .working .row { flex-wrap: nowrap; }
 .working .row > span { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 .working .bar { height: 4px; }
-.note > .working { font-size: 13px; }
-main > header > .row:has(.working) { flex: 0 1 380px; }
+.note > .working { font-size: 13px; line-height: 1.15; }
+.note > .working .row > span { white-space: normal; }
+main > header > .row:has(.working) { flex: 0 1 440px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }
 .trail a { text-decoration: none; }
@@ -284,6 +285,8 @@ a.card:hover, .card:not(.flush):has(.whole:hover) { border-color: var(--edge); b
 .button.big { min-height: 44px; padding-inline: 28px; font-size: 15px; }
 .button.square { flex: none; width: 38px; padding: 0; }
 .button:disabled { opacity: 0.45; pointer-events: none; }
+/* What has been asked for is not on the screen yet. What is quick does not make them blink. */
+main[aria-busy] button.button { opacity: 0.45; transition: opacity 0s 0.15s; }
 
 .field { display: grid; gap: 6px; }
 .field > .input { width: 100%; }

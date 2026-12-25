@@ -5,7 +5,7 @@ import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
-import { attempt, confirm, dialog, problem, toast } from "./ui.js";
+import { attempt, confirm, dialog, problem, quietly, toast } from "./ui.js";
 
 const POWERS = { on: "good", off: "", saved: "notice", moving: "", missing: "bad", silent: "bad" };
 
@@ -53,7 +53,7 @@ export function updateStage({ place, name, percent }) {
 export function working(view, canCancel = true) {
   const cancel = (event) => {
     event.target.disabled = true;
-    attempt(() => post("cancel", { place: view.place }));
+    quietly(() => post("cancel", { place: view.place }));
   };
   return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && button(t("cancel"), cancel));
 }

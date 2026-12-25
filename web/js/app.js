@@ -48,6 +48,9 @@ export let state;
 let shown = {};
 let drawn;
 let drawing = 0;
+// The last drawing that was asked for, and whether one that has not ended goes to another screen.
+let latest;
+let isMoving = false;
 
 export function go(path) {
   history.pushState(null, "", path);
@@ -57,8 +60,21 @@ export function go(path) {
 // Draws the current screen. A view gives its title and what goes around it, what has gone wrong in
 // it, its content, what goes at its side, the part of the menu to which it belongs and what makes it
 // change.
-export async function draw({ moved = false } = {}) {
-  const turn = ++drawing;
+export function draw({ moved = false } = {}) {
+  isMoving ||= moved;
+  latest = paint(++drawing);
+  return latest;
+}
+
+// Runs something that changes what is on the screen, and ends when the screen shows it.
+export async function drawAfter(work) {
+  const turn = drawing;
+  const result = await work();
+  await (turn === drawing ? draw() : latest);
+  return result;
+}
+
+async function paint(turn) {
   const path = location.pathname;
   drawn = path;
   const [view, parameters] = find(path);
@@ -71,7 +87,9 @@ export async function draw({ moved = false } = {}) {
     result = { title: t("error.title"), content: problem(failure) };
   }
   // Another screen has been asked for while this one was loading.
-  if (turn !== drawing) return;
+  if (turn !== drawing) return latest;
+  const moved = isMoving;
+  isMoving = false;
   if (moved) openMenu(false);
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
