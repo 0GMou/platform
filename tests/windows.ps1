@@ -114,7 +114,7 @@ Expect 'the disk is written' (-not (Ask @{ do = 'sync' }).error)
 $task = @'
 $program = [Reflection.Assembly]::LoadFile('FOLDER\agent.exe')
 $hidden = [Reflection.BindingFlags]'Static, NonPublic'
-$do = ($program.GetTypes() | Where-Object { $_.GetMethod('Do', $hidden) }).GetMethod('Do', $hidden)
+$do = $program.GetType('Agent').GetMethod('Do', $hidden)
 $json = New-Object Web.Script.Serialization.JavaScriptSerializer
 $kind = [Collections.Generic.Dictionary[string, object]]
 Get-Content 'DISC\asked' | ForEach-Object {
