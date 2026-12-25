@@ -21,6 +21,7 @@ use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Graded, Phase, choice};
 use crate::library::Content;
+use crate::paths::now;
 
 /// How often it is looked at whether the time has ended.
 const TICK: Duration = Duration::from_millis(250);
@@ -455,7 +456,8 @@ impl App {
         }
         visit(&app)?;
         self.operate_exam("exam-task", &attempt, move |app, work| match &task {
-            Some(task) => app.open_task(id, task, work),
+            Some(task) => app.without_clock(id, || app.open_task(id, task, work)),
+            // The learner goes on with a question meanwhile.
             None => app.leave_task(id, None, work),
         })
     }
@@ -550,9 +552,39 @@ impl App {
                 attempt.state.restores += 1;
                 Ok(())
             })?;
-            app.events.changed("exam");
-            let (mut lab, task) = app.task(id, &exercise)?;
-            app.enter_task(&mut lab, &task, &task.start, work)
+            app.without_clock(id, || {
+                let (mut lab, task) = app.task(id, &exercise)?;
+                app.enter_task(&mut lab, &task, &task.start, work)
+            })
+        })
+    }
+
+    /// Does something that the learner has to wait for, with the clock stopped.
+    fn without_clock(&self, id: i64, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let change = |work: fn(&mut Attempt) -> Result<()>| {
+            let changed = exam::change(&self.store, id, work);
+            self.events.changed("exam");
+            changed
+        };
+        change(Attempt::hold)?;
+        let result = work();
+        change(|attempt| {
+            attempt.keep_holding();
+            attempt.let_go();
+            Ok(())
+        })?;
+        result
+    }
+
+    /// Keeps the clock stopped while something is still using the labs of the exam.
+    fn hold_clock(&self, id: i64, place: &str) -> Result<()> {
+        let is_working = self.is_reserved(place);
+        exam::change(&self.store, id, |attempt| {
+            match is_working {
+                true => attempt.keep_holding(),
+                false => attempt.let_go(),
+            }
+            Ok(())
         })
     }
 
@@ -608,7 +640,11 @@ impl App {
     /// Hands the exam in when the time ends, and shows the clock meanwhile.
     fn watch_exam(self: &Arc<Self>, id: i64) {
         self.events.changed("exam");
-        if let Ok(own) = exam::read(&self.store, id)
+        let own = exam::read(&self.store, id).ok();
+        let place = own
+            .as_ref()
+            .map(|own| exam_place(&own.certification, &own.exam));
+        if let Some(own) = own
             && own.content["timer"] == "floating"
         {
             let title = own.content["title"].as_str().unwrap_or(&own.exam);
@@ -626,7 +662,12 @@ impl App {
         thread::spawn(move || {
             while !app.closing.load(Ordering::Relaxed) {
                 match exam::clock(&app.store, id) {
-                    Ok(Some(clock)) if clock.is_running() => {}
+                    Ok(Some(clock)) if clock.is_running() => {
+                        // Written each second, in case the application is killed.
+                        if clock.held.is_some_and(|held| held < now()) {
+                            let _ = app.hold_clock(id, place.as_deref().unwrap_or_default());
+                        }
+                    }
                     Ok(Some(clock)) if clock.phase == Phase::Running => {
                         let _ = app.hand_in(id);
                         break;
@@ -804,6 +845,11 @@ impl App {
                 _ => !has_exercises || !labs.is_empty(),
             };
             if is_usable {
+                // It was killed while it got the machines ready.
+                exam::change(&self.store, open.id, |attempt| {
+                    attempt.let_go();
+                    Ok(())
+                })?;
                 break;
             }
             exam::forget(&self.store, open.id)?;

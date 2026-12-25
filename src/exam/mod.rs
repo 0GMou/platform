@@ -22,6 +22,8 @@ use crate::store::Store;
 use score::Points;
 
 const KIND: &str = "exam";
+/// What is said of a task whose machines are not ready yet.
+const HEADING: [&str; 4] = ["kind", "id", "title", "section"];
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,6 +49,9 @@ pub struct State {
     pub deadline: Option<i64>,
     /// Seconds that were left when the clock stopped.
     pub left: Option<i64>,
+    /// The clock is stopped because the application is getting the machines ready. This is the last
+    /// moment in which it was known to be doing it.
+    pub held: Option<i64>,
     /// Moment in which it was handed in.
     pub handed: Option<i64>,
     /// Item being shown.
@@ -79,6 +84,7 @@ pub struct Clock {
     pub phase: Phase,
     pub deadline: Option<i64>,
     pub left: Option<i64>,
+    pub held: Option<i64>,
 }
 
 impl Clock {
@@ -160,6 +166,7 @@ pub fn clock(store: &Store, id: i64) -> Result<Option<Clock>> {
         phase: state.phase,
         deadline: state.deadline,
         left: state.left,
+        held: state.held,
     }))
 }
 
@@ -311,13 +318,37 @@ impl Attempt {
     }
 
     pub fn pause(&mut self) -> Result<()> {
-        self.check_running()?;
         if self.content["pausable"] != true {
             return Err(Error::new(Code::InvalidRequest, "pausable"));
         }
-        self.state.left = self.state.deadline.take().map(|deadline| deadline - now());
+        if self.state.held.is_none() {
+            self.hold()?;
+        }
+        self.state.held = None;
         self.state.phase = Phase::Paused;
         Ok(())
+    }
+
+    /// Stops the clock while the application gets the machines ready. Meanwhile, the learner can do
+    /// nothing but hand it in.
+    pub fn hold(&mut self) -> Result<()> {
+        self.check_running()?;
+        self.state.left = self.state.deadline.take().map(|deadline| deadline - now());
+        self.state.held = Some(now());
+        Ok(())
+    }
+
+    /// The application is still getting them ready.
+    pub fn keep_holding(&mut self) {
+        self.state.held = self.state.held.map(|_| now());
+    }
+
+    /// The clock goes on from the last moment in which the application was known to be working. If it
+    /// was killed, everything after that counts.
+    pub fn let_go(&mut self) {
+        if let Some(held) = self.state.held.take() {
+            self.state.deadline = self.state.left.take().map(|left| held + left);
+        }
     }
 
     pub fn resume(&mut self) -> Result<()> {
@@ -370,6 +401,7 @@ impl Attempt {
         let end = self.state.deadline.take().unwrap_or(i64::MAX);
         self.state.handed = Some(now().min(end));
         self.state.left = None;
+        self.state.held = None;
         self.state.phase = Phase::Grading;
         true
     }
@@ -483,7 +515,13 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         Phase::Running => {
             view["position"] = json!(state.place);
             view["items"] = attempt.overview();
+            view["held"] = json!(state.held.is_some());
             view["item"] = attempt.item(state.place);
+            if state.held.is_some() {
+                // Reading it with the clock stopped would be time that the exam does not give.
+                let item = view["item"].as_object_mut().into_iter();
+                item.for_each(|item| item.retain(|name, _| HEADING.contains(&name.as_str())));
+            }
         }
         Phase::Done => view["result"] = attempt.result(),
         _ => {}

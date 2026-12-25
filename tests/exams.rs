@@ -424,6 +424,66 @@ fn a_pause_stops_the_clock_and_the_machines() {
 }
 
 #[test]
+fn the_clock_stops_while_the_machines_are_made_ready() {
+    let sitting = sit("exam-held", "single-server", "accounts", &[]);
+    let (app, bench) = (sitting.app(), &sitting.bench);
+    let look = || app.exam_attempt(sitting.id).unwrap();
+    let is_closed = || bench.fake.state().machine("").inside.is_closed;
+    sitting.begin();
+    assert!(!is_closed());
+    for restart in [false, true] {
+        sitting.leave_seconds(600);
+        // The machine takes a while to answer.
+        bench.fake.state().silent = true;
+        match restart {
+            false => app.visit_exam(sitting.id, 1).unwrap(),
+            true => app.restart_task(sitting.id).unwrap(),
+        }
+        wait_until(|| look()["held"] == true);
+        thread::sleep(Duration::from_secs(3));
+        let view = look();
+        assert_eq!(
+            (&view["phase"], &view["busy"]),
+            (&json!("running"), &json!(true))
+        );
+        assert!(
+            view["deadline"].is_null() && (599..=600).contains(&view["left"].as_i64().unwrap())
+        );
+        assert!(app.has_exam_running());
+        // There is nothing to gain meanwhile.
+        assert!(view["item"]["title"].is_string() && view["item"]["statement"].is_null());
+        assert!(app.visit_exam(sitting.id, 0).is_err() && app.pause_exam(sitting.id).is_err());
+        bench.fake.state().silent = false;
+        let view = sitting.running();
+        let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+        assert!((597..=600).contains(&left), "{left}");
+        assert!(view["left"].is_null() && view["held"] == false);
+        assert!(view["item"]["statement"].is_string());
+        assert!(!is_closed());
+    }
+
+    // Closing the application is not a way of stopping the clock, and neither is killing it.
+    bench.fake.state().silent = true;
+    app.visit_exam(sitting.id, 2).unwrap();
+    wait_until(|| look()["held"] == true);
+    app.stop_labs().unwrap();
+    bench.fake.state().silent = false;
+    assert!(look()["deadline"].is_i64());
+    wait_until(|| !app.has_exam_running());
+    let killed = platform::paths::now() - 100;
+    exam::change(&app.store, sitting.id, |attempt| {
+        attempt.state.deadline = None;
+        attempt.state.left = Some(600);
+        attempt.state.held = Some(killed);
+        Ok(())
+    })
+    .unwrap();
+    let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+    let view = again.exam_attempt(sitting.id).unwrap();
+    assert_eq!(view["deadline"], killed + 600);
+}
+
+#[test]
 fn an_exam_survives_a_sudden_end_of_the_application() {
     let sitting = sit("exam-recovery", "single-server", "accounts", &[]);
     sitting.begin();

@@ -11,13 +11,18 @@ export function time(seconds) {
   return `${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
 }
 
-// Goes down until a moment. Reading it aloud every second would not let the learner work.
-export function clock(until) {
-  return update(h("span", { class: "clock", role: "timer", "aria-live": "off", "data-until": `${until}` }));
+// Goes down until a moment or, without it, shows what was left when it stopped. Reading it aloud every
+// second would not let the learner work.
+export function clock({ deadline, left }) {
+  const element = h("span", { class: "clock", role: "timer", "aria-live": "off", "data-until": deadline });
+  return deadline == null ? show(element, left) : update(element);
 }
 
 function update(element) {
-  const left = Math.max(0, Math.ceil(Number(element.dataset.until) - Date.now() / 1000));
+  return show(element, Math.max(0, Math.ceil(Number(element.dataset.until) - Date.now() / 1000)));
+}
+
+function show(element, left) {
   element.textContent = time(left);
   element.classList.toggle("late", left <= HURRY);
   return element;

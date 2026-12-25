@@ -121,7 +121,7 @@ function happening() {
   const isOwn = location.pathname === `/attempts/${exam?.id}`;
   return [
     // Its own screen shows the time at its side, if it has room for it.
-    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam.deadline) : exam.title, isOwn && "own"),
+    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : exam.title, isOwn && "own"),
     count > 0 && chip("/activity", "running", t("menu.running", { count })),
     labs.length === 1 && chip(`/labs/${labs[0].id}`, "labs", labs[0].title),
     labs.length > 1 && chip("/labs", "labs", t("menu.labs-on", { count: labs.length })),

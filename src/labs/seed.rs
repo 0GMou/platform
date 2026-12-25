@@ -36,6 +36,21 @@ pub fn close_access() -> String {
     )
 }
 
+/// Command that does not let the learner enter for a moment, nor stay if they already have. If nobody
+/// opens it again, it does it by itself, unless it has been closed for good.
+pub fn hold_access() -> String {
+    let name = name();
+    let socket = format!("{name}-access.socket");
+    format!(
+        "systemctl stop {socket} '{name}-access@*.service'; \
+         (sleep 60; systemctl --quiet is-enabled {socket} && systemctl start {socket}) > /dev/null 2>&1 &"
+    )
+}
+
+pub fn give_access() -> String {
+    format!("systemctl start {}-access.socket", name())
+}
+
 /// Keys of a lab, in the format of SSH.
 pub struct Keys {
     /// The one with which the learner enters.

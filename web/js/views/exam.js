@@ -230,11 +230,11 @@ function running(attempt) {
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
     notice: [!busy && lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
-    content: (isTask ? inExercise : inQuestion)(attempt, steps),
+    content: (attempt.held ? waiting : isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       card(
         { title: t("exam.time"), image: "exam", side: rules.pausable && button(t("exam.pause.now"), () => run(act("pause")), "small", { disabled: busy }) },
-        clock(attempt.deadline),
+        clock(attempt),
         internet(attempt),
         places(attempt, free && !busy, visit),
         !isLast && button(t("exam.finish"), finish),
@@ -311,6 +311,11 @@ function inQuestion(attempt, steps) {
       steps,
     ),
   );
+}
+
+// The clock is stopped, so there is nothing to read yet.
+function waiting({ item }, steps) {
+  return card({ title: item.title, image: "theory", side: item.section, size: "wide" }, h("p", { class: "soft" }, t("exam.waiting")), steps);
 }
 
 function inExercise({ item, position, total }, steps) {

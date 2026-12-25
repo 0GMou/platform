@@ -1155,8 +1155,19 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     let read = read_notice(&lab);
     let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
     assert_ne!(bench.learner_in(&view, 1, &copy), "");
+    // While the clock is stopped, nobody can work in the machines.
+    bench.app.visit_exam(exam.id, 1).unwrap();
+    let is_held = || bench.app.exam_attempt(exam.id).unwrap()["held"] == true;
+    let mut tries = 0;
+    while bench.app.is_busy() {
+        let before = is_held();
+        let inside = bench.learner_in(&view, 1, "sleep 2; echo inside");
+        assert!(!before || !is_held() || inside.is_empty());
+        tries += usize::from(before);
+    }
+    assert!(tries > 0);
     // Going back to the start of an exercise only loses what was done in it.
-    let view = exam.visit(1);
+    let view = exam.look();
     bench.learner_in(&view, 1, "sudo systemctl disable --now web");
     bench.app.restart_task(exam.id).unwrap();
     let view = exam.look();
