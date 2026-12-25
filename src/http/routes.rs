@@ -155,6 +155,7 @@ impl Server {
                 done(progress::set_read(&app.store, key, lesson, read)?)
             }
             ("POST", ["certifications", key, "sets", set]) => {
+                exam::refuse_open(&app.store, Some(key))?;
                 let content = app.content(key, language)?;
                 json!({ "id": practice::start(&app.store, &content, set)? })
             }
@@ -193,23 +194,7 @@ impl Server {
                 true => exercise::view(&app.store, number(id)?)?,
                 false => practice::view(&app.store, number(id)?)?,
             },
-            ("POST", ["attempts", id, "hint"]) => {
-                exercise::hint(&app.store, number(id)?)?;
-                exercise::view(&app.store, number(id)?)?
-            }
-            ("POST", ["attempts", id, "answers"]) => {
-                let (id, body) = (number(id)?, body()?);
-                let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
-                practice::answer(&app.store, id, position as usize, &body["answer"])?;
-                practice::view(&app.store, id)?
-            }
-            ("POST", ["attempts", id, "finish"]) => {
-                practice::finish(&app.store, number(id)?)?;
-                practice::view(&app.store, number(id)?)?
-            }
-            ("POST", ["attempts", id, "repeat"]) => {
-                json!({ "id": practice::repeat(&app.store, number(id)?)? })
-            }
+            ("POST", ["attempts", id, action]) => self.practice(number(id)?, action, &body)?,
             ("GET", ["progress"]) => app.progress(language)?,
 
             ("GET", ["backup"]) => backup::export(&app.store)?,
@@ -225,6 +210,27 @@ impl Server {
             _ => return Err(Error::new(Code::NotFound, path.join("/"))),
         };
         Ok(Response::json(&result))
+    }
+
+    /// What can be done with an attempt of practice, of questions or of an exercise.
+    fn practice(&self, id: i64, action: &str, body: &dyn Fn() -> Result<Value>) -> Result<Value> {
+        let store = &self.app.store;
+        exam::refuse_practice(store, id)?;
+        match action {
+            "hint" => {
+                exercise::hint(store, id)?;
+                return exercise::view(store, id);
+            }
+            "answers" => {
+                let body = body()?;
+                let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
+                practice::answer(store, id, position as usize, &body["answer"])?;
+            }
+            "finish" => practice::finish(store, id)?,
+            "repeat" => return Ok(json!({ "id": practice::repeat(store, id)? })),
+            _ => return Err(Error::new(Code::NotFound, action)),
+        }
+        practice::view(store, id)
     }
 
     /// What can be done with an attempt of a mock exam. It always answers how it is left.

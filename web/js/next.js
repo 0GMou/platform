@@ -8,14 +8,15 @@ import { isPending } from "./modules/practice.js";
 export function stepsOf(certification, labs) {
   const address = `/certifications/${certification.key}`;
   const all = (name) => certification.blocks.flatMap((block) => block[name]);
-  const lab = labs.find((lab) => lab.certification === certification.key && lab.current && !lab.current.done);
+  const lab = labs.find((lab) => lab.certification === certification.key && !lab.exam && lab.current && !lab.current.done);
   const lesson = all("lessons").find((lesson) => !lesson.read);
   const set = all("sets").find((set) => !set.open && set.questions.some((state) => state === "new" || state === "failed"));
   const exercise = all("exercises").find((item) => isPending(item) && !item.problems.length && item.id !== lab?.current.exercise);
   const step = (module, href, title, text, started = false) => ({ module, href, title, text, started });
   const exam = certification.exams.find((exam) => exam.open);
+  // Until it ends, nothing else can be practised.
+  if (exam) return [step("exam", `/attempts/${exam.open}`, exam.title, t("next.exam"), true)];
   return [
-    exam && step("exam", `/attempts/${exam.open}`, exam.title, t("next.exam"), true),
     lab && step("practice", `${address}/exercises/${lab.current.exercise}`, lab.current.title, t("next.exercise"), true),
     ...all("sets").filter((set) => set.open).map((set) => step("tests", `/attempts/${set.open.id}`, set.title, t("next.test"), true)),
     lesson && step("theory", `${address}/lessons/${lesson.id}`, lesson.title, t("next.lesson")),

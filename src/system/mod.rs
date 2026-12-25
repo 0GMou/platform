@@ -19,8 +19,8 @@ pub trait Cut: Send + Sync {
 
 pub trait Desktop: Send + Sync {
     fn has_timer(&self) -> bool;
-    /// Shows a clock above every window until it has nothing to tell.
-    fn show_timer(&self, clock: Clock);
+    /// Shows a clock above every window until it has nothing to tell. The title is only read aloud.
+    fn show_timer(&self, title: String, clock: Clock);
 
     fn can_cut(&self) -> bool;
     /// Leaves the whole computer without internet. The learner has to allow it.
@@ -36,8 +36,8 @@ impl Desktop for Own {
         true
     }
 
-    fn show_timer(&self, clock: Clock) {
-        std::thread::spawn(move || timer::show(clock));
+    fn show_timer(&self, title: String, clock: Clock) {
+        std::thread::spawn(move || timer::show(&title, clock));
     }
 
     fn can_cut(&self) -> bool {
@@ -55,7 +55,7 @@ impl Desktop for Own {
         false
     }
 
-    fn show_timer(&self, _: Clock) {}
+    fn show_timer(&self, _: String, _: Clock) {}
 
     fn can_cut(&self) -> bool {
         false

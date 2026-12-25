@@ -115,7 +115,7 @@ impl App {
     // Exercises.
 
     /// Prepares an exercise, with everything it needs before. `attempt` asks for the values of
-    /// another attempt.
+    /// another attempt. An exam of the same certification has to end first.
     pub fn open_exercise(
         self: &Arc<Self>,
         key: &str,
@@ -123,6 +123,7 @@ impl App {
         language: &str,
         attempt: Option<i64>,
     ) -> Result<()> {
+        exam::refuse_open(&self.store, Some(key))?;
         let content = self.content(key, language)?;
         let scenario = content.resolved["exercises"][id]["scenario"].as_str();
         let scenario = scenario.map(str::to_string);

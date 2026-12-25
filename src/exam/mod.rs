@@ -135,6 +135,19 @@ pub fn refuse_open(store: &Store, certification: Option<&str>) -> Result<()> {
     }
 }
 
+/// Fails for an attempt of practice while there is an exam of its certification: it could give away
+/// the answers.
+pub fn refuse_practice(store: &Store, attempt: i64) -> Result<()> {
+    let sql = "SELECT certification FROM attempts WHERE id = ?";
+    let connection = store.lock();
+    let found = connection.query_row(sql, [attempt], |row| row.get::<_, String>(0));
+    drop(connection);
+    match found.optional()? {
+        Some(certification) => refuse_open(store, Some(&certification)),
+        None => Err(Error::new(Code::NotFound, attempt)),
+    }
+}
+
 pub fn clock(store: &Store, id: i64) -> Result<Option<Clock>> {
     let connection = store.lock();
     let sql = "SELECT result FROM attempts WHERE id = ? AND kind = ? AND finished_at IS NULL";
