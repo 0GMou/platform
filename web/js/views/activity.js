@@ -1,8 +1,9 @@
 // Record of what the application does in the background.
 
 import { get } from "../api.js";
-import { card, h, table, tag } from "../dom.js";
+import { card, h, icon, lamp, line, lines, table, tag } from "../dom.js";
 import { date, duration, t } from "../i18n.js";
+import { OPERATIONS } from "../labs.js";
 import { empty, fold } from "../ui.js";
 
 const STATES = { running: ["", "running"], done: ["good"], failed: ["bad"] };
@@ -13,14 +14,26 @@ export async function show() {
     title: t("menu.activity"),
     text: t("activity.help"),
     live: ["activity"],
-    content: tasks.length ? record(tasks) : empty("activity", t("activity.empty")),
+    content: tasks.length ? card({ flush: true, size: "long" }, record(tasks)) : empty("activity", t("activity.empty")),
   };
 }
 
-export function record(tasks) {
+function record(tasks) {
   const names = [t("activity.what"), t("labs.state"), t("activity.started"), t("activity.duration")];
-  return card({ flush: true }, table(names, tasks.map(row)));
+  return table(names, tasks.map(row));
 }
+
+// The last operations, in one piece of another screen.
+export function lately(tasks, most = 4) {
+  const one = ({ kind, subject, state, started }) =>
+    line({ image: state === "running" ? icon("running") : lamp(STATES[state][0], t(`activity.state.${state}`)), title: t(`activity.${kind}`, { subject }), text: date(started) });
+  return card(
+    { title: t("menu.activity"), image: "activity", side: tasks.length > 0 && h("a", { href: "/activity" }, t("see-all")), flush: true, size: "grows" },
+    tasks.length ? lines(tasks.slice(0, most).map(one), "brief") : h("p", { class: "note soft" }, t("activity.empty")),
+  );
+}
+
+export const latelyInLabs = (tasks) => lately(tasks.filter(({ kind }) => OPERATIONS.includes(kind)));
 
 function row(task) {
   return [

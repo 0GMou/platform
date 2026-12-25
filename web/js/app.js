@@ -1,6 +1,7 @@
 // Shows the screen of each address and keeps it up to date.
 
 import { get } from "./api.js";
+import { layOut } from "./board.js";
 import { bar, h, icon, redraw } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
@@ -49,8 +50,9 @@ export function go(path) {
   return draw({ moved: true });
 }
 
-// Draws the current screen. A view gives its title and what goes around it, its content, what goes
-// at its side, the part of the menu to which it belongs and what makes it change.
+// Draws the current screen. A view gives its title and what goes around it, what is happening now in
+// it, its content, what goes at its side, the part of the menu to which it belongs and what makes it
+// change.
 export async function draw({ moved = false } = {}) {
   const turn = ++drawing;
   const path = location.pathname;
@@ -69,10 +71,11 @@ export async function draw({ moved = false } = {}) {
   if (moved) openMenu(false);
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
-  const { side } = result;
-  const content = h("div", { class: "stack" }, result.content);
+  const { notice, side } = result;
+  const content = h("div", { class: "board" }, result.content);
   const read = side ? main.querySelector(".side")?.scrollTop : 0;
-  redraw(main, header(result), side ? h("div", { class: "thirds" }, content, h("aside", { class: "side stack" }, side)) : content);
+  redraw(main, header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
+  layOut();
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {
     if (read) main.querySelector(".side").scrollTop = read;

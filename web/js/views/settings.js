@@ -11,7 +11,7 @@ export async function show() {
   return {
     title: t("menu.settings"),
     live: ["library", "settings"],
-    content: h("div", { class: "tiles mixed" }, general(), labs(), updates(), backups(copies), about()),
+    content: [general(), labs(), updates(), backups(copies), about()],
   };
 }
 
@@ -111,7 +111,7 @@ function about() {
   ];
   const outside = { target: "_blank", rel: "noopener noreferrer" };
   return card(
-    { title: t("settings.about"), image: "about" },
+    { title: t("settings.about"), image: "about", size: "grows" },
     facts(list),
     h(
       "p",

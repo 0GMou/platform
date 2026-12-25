@@ -1,9 +1,12 @@
 import { draw } from "../app.js";
-import { h, icon, line, lines, segments, tag } from "../dom.js";
+import { icon, line, lines, segments, tag } from "../dom.js";
 import { t } from "../i18n.js";
 import { blocks } from "./blocks.js";
 
 export const name = "practice";
+
+// How its attempts are told from the others.
+export const kind = "exercise";
 
 const STATES = { new: "", failed: "bad", passed: "good", changed: "notice" };
 
@@ -15,7 +18,7 @@ export const tally = ({ exercises }) => [exercises.filter(isPassed).length, exer
 const FILTERS = { all: () => true, pending: isPending, passed: isPassed };
 let filter = "all";
 
-export function filters() {
+function filters() {
   const options = Object.keys(FILTERS).map((value) => [value, t(`exercise.filter.${value}`)]);
   const choose = (value) => {
     filter = value;
@@ -25,11 +28,21 @@ export function filters() {
 }
 
 export function show(certification) {
-  const found = blocks(certification, name, tally, (block) => {
+  const items = (block) => {
     const exercises = block.exercises.filter(FILTERS[filter]);
-    return exercises.length > 0 && lines(exercises.map((exercise) => one(certification, exercise)));
-  });
-  return found.length ? found : h("p", { class: "card soft" }, t("exercise.filter.none"));
+    return exercises.length > 0 && exercisesOf(certification, exercises);
+  };
+  return blocks(certification, name, tally, items, filters());
+}
+
+export function exercisesOf(certification, exercises, current) {
+  return lines(
+    exercises.map((exercise) => {
+      const element = one(certification, exercise);
+      if (exercise.id === current) element.setAttribute("aria-current", "page");
+      return element;
+    }),
+  );
 }
 
 function one(certification, { id, title, minutes, state, problems }) {

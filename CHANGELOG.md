@@ -18,7 +18,8 @@ Complete mock exams, from beginning to end.
 The interface is tidier:
 
 - **Menu:** always in sight, without folding. It changes from one certification to another.
-- **Screens:** the title is in the top bar, and all follow the same grid: three equal columns, the same gap between boxes, and those next to each other begin at the same height. Each box is as tall as its content asks. The home and the summary of each certification show the next thing to do, with its button.
+- **Screens:** the title is in the top bar, and all follow the same rule: a grid of three squares in each row, where two rows fill the window. Each box takes whole squares, so those of a row begin and end together. The order is always the same: what to do now, the content, and the data to look up. The home and the summary of each certification show the next thing to do, with its button.
+- **Labs:** each one shows a drawing of its networks, with the machines that each one joins, and how much memory and disk all of them use.
 - **Look:** rounder corners, on and off switches, and no scroll bar in sight. What goes on fades at the edge.
 
 Fixed:

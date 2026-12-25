@@ -4,7 +4,8 @@ import { get, put } from "../api.js";
 import { draw, go } from "../app.js";
 import { button, card, h, rich, tag } from "../dom.js";
 import { t } from "../i18n.js";
-import { lessonsOf } from "../modules/theory.js";
+import { overview } from "../modules/blocks.js";
+import * as theory from "../modules/theory.js";
 import { attempt } from "../ui.js";
 
 export async function show({ key, lesson: id }) {
@@ -34,7 +35,7 @@ export async function show({ key, lesson: id }) {
     marks: [lesson.minutes && tag(t("minutes", { count: lesson.minutes })), lesson.read && tag(t("lesson.read"), "good")],
     content: h(
       "div",
-      { class: "card reading" },
+      { class: "card reading long" },
       h("article", { lang: lesson.language }, !lesson["has-title"] && h("h1", {}, lesson.title), rich(lesson.html)),
       h("nav", { class: "pager", "aria-label": t("module.theory") }, [
         other("previous", lesson.previous),
@@ -42,7 +43,7 @@ export async function show({ key, lesson: id }) {
         other("next", lesson.next),
       ]),
     ),
-    side: card({ title: block.title, image: "theory", flush: true }, lessonsOf(certification, block, id)),
+    side: [card({ title: block.title, image: "theory", flush: true }, theory.lessonsOf(certification, block, id)), overview(certification, theory, [])],
   };
 }
 

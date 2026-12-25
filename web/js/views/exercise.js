@@ -5,11 +5,14 @@ import { draw, go } from "../app.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
 import { breaches, helps, objectives, recorded, score, statement } from "../exercise.js";
-import { controls, lastProblem, machines, signature, working } from "../labs.js";
+import { lastProblem, signature, toUse, working } from "../labs.js";
+import { overview } from "../modules/blocks.js";
+import * as practice from "../modules/practice.js";
 import { attempt as run, confirm } from "../ui.js";
+import { attemptsOf, lastAttempts } from "./progress.js";
 
 export async function show({ key, exercise: id }) {
-  const item = await get(`certifications/${key}/exercises/${id}`);
+  const [item, certification] = await Promise.all([get(`certifications/${key}/exercises/${id}`), get(`certifications/${key}`)]);
   const { lab, attempt } = item;
   const section = `/certifications/${key}/practice`;
   const start = () => post(`certifications/${key}/exercises/${id}`, {});
@@ -25,15 +28,15 @@ export async function show({ key, exercise: id }) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    ...(attempt ? doing(item, key, start) : before(item, start)),
+    ...(attempt ? doing(item, key, start) : await before(item, start, certification)),
   };
 }
 
 // Without a lab there are no values yet, so the statement cannot be shown.
-function before(item, start) {
+async function before(item, start, certification) {
   if (item.problems.length) {
     const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
-    return { content: h("div", { class: "message notice stack tight" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons)) };
+    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons)) };
   }
   const { needs, plan, lab } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
@@ -49,20 +52,21 @@ function before(item, start) {
   ].filter(Boolean);
   const loses = plan?.abandons || plan?.again;
   const ask = () => confirm(t("exercise.start"), warnings.join(" "), t("exercise.start"), start);
+  const attempts = (await attemptsOf(certification.key)).filter(({ exercise }) => exercise === item.id);
+  const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
   return {
+    notice: item.busy ? working(item) : lastProblem(item),
     content: [
-      item.busy ? working(item) : lastProblem(item),
-      h(
-        "div",
-        { class: "tiles mixed" },
-        card(
-          { title: t("lab.title"), image: "labs" },
-          h("p", {}, t(lab ? "exercise.uses-lab" : "exercise.makes-lab")),
-          !lab && facts(costs),
-          warnings.map((text) => h("p", { class: "message" }, text)),
-          !item.busy && button(t("exercise.start"), loses ? ask : () => run(start), "main big"),
-        ),
+      card(
+        { title: t("lab.title"), image: "labs" },
+        h("p", {}, t(lab ? "exercise.uses-lab" : "exercise.makes-lab")),
+        !lab && facts(costs),
+        warnings.map((text) => h("p", { class: "message" }, text)),
+        button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
+      card({ title: block.title, image: "practice", flush: true, size: "wide" }, practice.exercisesOf(certification, block.exercises, item.id)),
+      overview(certification, practice, []),
+      lastAttempts(attempts, "grows"),
     ],
   };
 }
@@ -70,16 +74,9 @@ function before(item, start) {
 function doing(item, key, start) {
   const { attempt, lab, busy } = item;
   return {
-    content: [statement(attempt), objectives(attempt), helps(attempt, hint(attempt))],
-    side: [
-      busy ? working(item) : lastProblem(item),
-      own(item, key, start),
-      card(
-        { title: t("lab.machines"), image: "labs", side: h("a", { href: `/labs/${lab.id}` }, t("lab.title")) },
-        machines(lab),
-        controls(lab),
-      ),
-    ],
+    notice: busy ? working(item) : lastProblem(item),
+    content: [statement(attempt, { more: helps(attempt, hint(attempt)) }), objectives(attempt, notes(attempt))],
+    side: [own(item, key, start), toUse(lab)],
   };
 }
 
@@ -99,12 +96,15 @@ function own({ attempt, lab, next, busy }, key, start) {
     { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
     graded ? score(attempt) : h("p", { class: "soft" }, t("exercise.help")),
     attempt.breaches?.length > 0 && breaches(attempt.breaches),
-    attempt.records && recorded(),
-    !finished && attempt.reboot && h("p", { class: "small soft" }, t("exercise.reboots")),
     !finished && button(t("exercise.check"), grade, "main", extra),
     next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),
     button(t("exercise.restart"), again, "", extra),
   );
+}
+
+function notes({ records, reboot, finished }) {
+  const reboots = reboot && !finished;
+  return (records || reboots) && h("div", { class: "note stack last" }, records && recorded(), reboots && h("p", { class: "small soft" }, t("exercise.reboots")));
 }
 
 function hint(attempt) {

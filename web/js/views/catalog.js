@@ -15,7 +15,7 @@ export async function show() {
     text: t("catalog.help"),
     live: ["library"],
     actions: [catalogs.length > 0 && button(t("catalog.refresh"), refresh), button(t("catalog.link"), link, "main")],
-    content: catalogs.length ? catalogs.map(one) : empty("catalog", t("catalog.none")),
+    content: catalogs.length ? h("div", { class: "stack long" }, catalogs.map(one)) : empty("catalog", t("catalog.none")),
   };
 }
 
@@ -27,7 +27,7 @@ function one(catalog) {
       t("catalog.unlink"),
       () => remove(`catalogs/${catalog.key}`),
     );
-  const cards = catalog.certifications.map((item) => h("li", { class: "card pictured" }, card(item, catalog)));
+  const cards = catalog.certifications.map((item) => h("section", { class: "card pictured" }, card(item, catalog)));
   const about = [catalog.title && catalog.address, catalog.refreshed && t("catalog.refreshed", { date: date(catalog.refreshed) })];
   return section(
     catalog.title ?? catalog.address,
@@ -39,7 +39,7 @@ function one(catalog) {
       h("p", { class: "small soft address" }, about.filter(Boolean).join(" · ")),
     ),
     catalog.problem && h("p", { class: "message notice" }, t(`error.${catalog.problem}`)),
-    cards.length ? h("ul", { class: "tiles" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
+    cards.length ? h("div", { class: "board" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
   );
 }
 

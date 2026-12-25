@@ -1,43 +1,42 @@
 // What the learner was doing, and what is happening in this computer.
 
 import { get } from "../api.js";
-import { card, h, line, lines, section } from "../dom.js";
+import { card, h, line, lines } from "../dom.js";
 import { t } from "../i18n.js";
 import { summary } from "../labs.js";
-import { hero, stepLine, stepsOf } from "../next.js";
+import { following, hero, stepsOf } from "../next.js";
 import { currentOf } from "../shell.js";
 import { empty } from "../ui.js";
-import { record } from "./activity.js";
+import { lately } from "./activity.js";
 import { shelf } from "./library.js";
 
-// Operations of the record, and steps after the first one, that fit here.
-const LAST = 5;
-const STEPS = 3;
+// Certifications and labs that fit here. All of them have their own screen.
+const SHELF = 3;
+const LABS = 4;
 
 export async function show() {
   const [items, { labs }, tasks] = await Promise.all([get("certifications"), get("labs"), get("activity")]);
   const current = currentOf(items);
   const certification = current && (await get(`certifications/${current.key}`));
-  const all = (href) => h("a", { href }, t("see-all"));
-  const systems = card(
-    { title: t("menu.labs"), image: "labs", side: all("/labs"), flush: true },
-    labs.length ? lines(labs.map((lab) => line({ href: `/labs/${lab.id}`, ...summary(lab) }))) : h("p", { class: "note soft" }, t("labs.empty")),
-  );
+  const steps = certification && stepsOf(certification, labs);
   return {
     title: t("menu.home"),
     live: ["library", "labs", "activity"],
-    content: [
-      !items.length && empty("library", t("library.empty"), h("a", { class: "button main", href: "/catalog" }, t("library.open-catalog"))),
-      certification ? h("div", { class: "thirds" }, goOn(certification, labs), systems) : labs.length > 0 && systems,
-      items.length > 0 && section(t("menu.library"), all("/certifications"), shelf(items)),
-      tasks.length > 0 && section(t("menu.activity"), all("/activity"), record(tasks.slice(0, LAST))),
-    ],
+    content: items.length
+      ? [certification && goOn(certification, steps), machines(labs), shelf(items.slice(0, SHELF)), certification && following(steps), lately(tasks)]
+      : empty("library", t("library.empty"), h("a", { class: "button main", href: "/catalog" }, t("library.open-catalog"))),
   };
 }
 
-function goOn(certification, labs) {
-  const steps = stepsOf(certification, labs);
+function goOn(certification, steps) {
   const title = h("h2", {}, h("a", { href: `/certifications/${certification.key}` }, t("home.go-on", { name: certification.title })));
-  const more = steps.slice(1, 1 + STEPS);
-  return h("div", { class: "stack" }, hero(certification, steps, title), more.length > 0 && card({ flush: true }, lines(more.map(stepLine))));
+  return hero(certification, steps, title);
+}
+
+function machines(labs) {
+  const shown = labs.slice(0, LABS).map((lab) => line({ href: `/labs/${lab.id}`, ...summary(lab) }));
+  return card(
+    { title: t("menu.labs"), image: "labs", side: labs.length > 0 && h("a", { href: "/labs" }, t("see-all")), flush: true },
+    shown.length ? lines(shown, "brief") : h("p", { class: "note soft" }, t("labs.empty")),
+  );
 }
