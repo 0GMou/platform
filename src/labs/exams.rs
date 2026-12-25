@@ -185,7 +185,6 @@ impl App {
         let asked = self.operate("exam-prepare", place, title, move |app, work| {
             let prepared = app.prepare_exam(&content, &started, work);
             if prepared.is_err() {
-                work.stage("delete");
                 app.discard(attempt, work)?;
             }
             prepared
@@ -314,7 +313,6 @@ impl App {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_exam("exam-discard", &attempt, move |app, work| {
-            work.stage("delete");
             app.discard(id, work)
         })
     }
@@ -322,7 +320,7 @@ impl App {
     fn discard(&self, id: i64, work: &Work) -> Result<()> {
         for lab in self.exam_labs(id)? {
             // If something is left, the next start deletes it.
-            if let Err(left) = self.destroy_lab(&lab) {
+            if let Err(left) = self.destroy_lab(&lab, work) {
                 work.log(&left.to_string());
             }
         }
@@ -781,8 +779,7 @@ impl App {
                     Ok(())
                 })?;
             }
-            work.stage("delete");
-            self.destroy_lab(&lab)?;
+            self.destroy_lab(&lab, work)?;
         }
         self.finish_exam(id)
     }

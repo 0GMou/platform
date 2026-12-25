@@ -176,8 +176,7 @@ impl App {
             let fits = support::problems_in(&content.resolved, declared, self.provider_of(found)?);
             let fits = declared.is_null() || fits.is_empty();
             if !found.complete || !same || !fits || again()? {
-                work.stage("delete");
-                self.close_lab(found)?;
+                self.close_lab(found, work)?;
                 lab = None;
             }
         }
@@ -779,14 +778,11 @@ impl App {
         {
             return Err(Error::new(Code::ExamOpen, id));
         }
-        self.operate_lab("lab-delete", id, |app, lab, work| {
-            work.stage("delete");
-            app.close_lab(lab)
-        })
+        self.operate_lab("lab-delete", id, |app, lab, work| app.close_lab(lab, work))
     }
 
-    pub(super) fn close_lab(&self, lab: &Lab) -> Result<()> {
-        self.destroy_lab(lab)?;
+    pub(super) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
+        self.destroy_lab(lab, work)?;
         match &lab.current {
             Some(current) if lab.exam.is_none() => exercise::leave(&self.store, current.attempt),
             _ => Ok(()),

@@ -728,7 +728,9 @@ fn a_complete_lab_survives_a_forced_close() {
                         "{wait:6} ms, {name} during {stage}: lab {}",
                         !view["lab"].is_null()
                     );
-                    if name == "delete" {
+                    // Closed before it began, the lab is as it was.
+                    let is_deleted = stage == "delete" || view["lab"].is_null();
+                    if name == "delete" && is_deleted {
                         assert_eq!(view["lab"], Value::Null);
                         assert_eq!(files_left(&folder), 0);
                         assert_eq!(computer::states(&folder), "");

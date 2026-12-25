@@ -52,9 +52,8 @@ impl App {
         lab.save(&self.paths)?;
         let made = self.make_lab(content, &mut lab, provider, work);
         if let Err(error) = made {
-            work.stage("delete");
             // If something is left, the record stays and it is deleted in the next start.
-            if let Err(left) = self.destroy_lab(&lab) {
+            if let Err(left) = self.destroy_lab(&lab, work) {
                 work.log(&left.to_string());
             }
             return Err(error);
@@ -303,7 +302,7 @@ impl App {
     }
 
     /// Deletes everything that the record of a lab says, and at the end the record.
-    pub(super) fn destroy_lab(&self, lab: &Lab) -> Result<()> {
+    pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let start = Instant::now();
@@ -329,6 +328,8 @@ impl App {
         let mut halfway = lab.clone();
         halfway.complete = false;
         halfway.save(&self.paths)?;
+        // Said when it is certain, even if the application is closed by force now.
+        work.stage("delete");
         loop {
             let result = remove().and_then(|()| {
                 turns -= 1;
