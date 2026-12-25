@@ -360,8 +360,15 @@ impl Account for Amazon {
         let cloud = Aws::new(key, &cloud.region, settings["endpoint"].as_str());
         let wanted = named(properties, name).to_string();
         let asked = json!({ "TypeName": kind, "DesiredState": wanted });
-        let mut answer = when_known(|| cloud.tell(RESOURCES, "CreateResource", &asked))?;
-        let event = finish(&cloud, answer["ProgressEvent"].take())?;
+        let event = when_known(|| {
+            let mut answer = cloud.tell(RESOURCES, "CreateResource", &asked)?;
+            let event = finish(&cloud, answer["ProgressEvent"].take())?;
+            // It can also be known once it has been admitted.
+            match event["ErrorCode"] == "AccessDenied" {
+                true => Err(Error::new(Code::NoCloudPermission, kind)),
+                false => Ok(event),
+            }
+        })?;
         match event["Identifier"].as_str() {
             Some(id) if event["OperationStatus"] == "SUCCESS" => Ok(id.to_string()),
             _ => Err(failure(&event, kind, name)),
