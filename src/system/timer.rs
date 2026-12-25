@@ -57,10 +57,11 @@ thread_local! {
 /// Where the learner left the last one.
 static CORNER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
-pub fn show(clock: Clock) {
+pub fn show(title: &str, clock: Clock) {
     let Some(left) = clock() else { return };
     SHOWN.set(Some(Shown { clock, left }));
     let class = w!("ExamTimer");
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     // SAFETY: the window belongs to this thread, which attends to it until it is destroyed, and every
     // pointer is to a value that lives until its call ends.
     unsafe {
@@ -76,7 +77,7 @@ pub fn show(clock: Clock) {
         let window = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("Exam"),
+            title.as_ptr(),
             WS_POPUP,
             0,
             0,
