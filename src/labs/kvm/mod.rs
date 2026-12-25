@@ -141,8 +141,17 @@ impl Kvm {
         found.ok_or_else(|| Error::new(Code::MissingMachine, name))
     }
 
+    /// Some machines, to do something with them. One that has a process and still has to go on was
+    /// being turned on by an application that was killed, so it has not changed yet: it starts again.
     fn find_all(&self, names: &[&str]) -> Result<Vec<(PathBuf, Machine)>> {
-        names.iter().map(|name| self.find(name)).collect()
+        let machines = names.iter().map(|name| self.find(name));
+        let machines = machines.collect::<Result<Vec<_>>>()?;
+        for (folder, machine) in &machines {
+            if machine.resume.is_some() {
+                Self::cut(folder, machine)?;
+            }
+        }
+        Ok(machines)
     }
 
     /// Changes the record of a machine, as it is now.
@@ -589,8 +598,8 @@ impl Provider for Kvm {
         let machines = self.machines(prefix)?.into_iter();
         let machines = machines.map(|(folder, machine)| Found {
             power: match (machine.process(&folder), &machine.resume) {
-                (Some(_), _) if machine.frozen => Power::Moving,
-                (Some(_), _) => Power::On,
+                (Some(_), None) if !machine.frozen => Power::On,
+                (Some(_), _) => Power::Moving,
                 (None, Some(_)) => Power::Saved,
                 (None, None) => Power::Off,
             },
@@ -611,6 +620,7 @@ impl Provider for Kvm {
         let mut networks = Vec::new();
         for (folder, machine) in &mut machines {
             networks.push(self.carry_networks(folder)?);
+            self.change(folder, machine, |machine| machine.frozen = true)?;
             let mut control = match machine.process(folder) {
                 Some(_) => Self::control(folder, machine)?,
                 None => self.launch_saved(folder, machine)?,
@@ -625,10 +635,7 @@ impl Provider for Kvm {
                 }
             }
             // From here on, what is in the disk is newer than what was kept.
-            self.change(folder, machine, |machine| {
-                machine.frozen = true;
-                machine.resume = None;
-            })?;
+            self.change(folder, machine, |machine| machine.resume = None)?;
         }
         self.unfreeze(&mut machines)?;
         for (folder, machine) in &mut machines {

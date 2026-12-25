@@ -68,15 +68,20 @@ impl Control {
     }
 
     pub fn ask(&mut self, order: &str, arguments: Value) -> Result<Value> {
-        let line = json!({ "execute": order, "arguments": arguments });
+        let id = crate::paths::unique();
+        let line = json!({ "execute": order, "arguments": arguments, "id": id });
         let sent = self
             .stream
             .get_mut()
             .write_all(format!("{line}\n").as_bytes());
         sent.map_err(|error| Error::new(Code::Hypervisor, format!("{order}: {error}")))?;
         loop {
-            // What happens meanwhile also arrives here, and is not an answer.
+            // What happens meanwhile also arrives here, and the answer to what an application that was
+            // killed had asked.
             let mut answer = self.read()?;
+            if answer["id"] != *id {
+                continue;
+            }
             if let Some(error) = answer["error"]["desc"].as_str() {
                 return Err(Error::new(Code::Hypervisor, format!("{order}: {error}")));
             }
