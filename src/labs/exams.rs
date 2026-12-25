@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use super::guest::Guest;
 use super::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
@@ -20,6 +20,7 @@ use crate::app::App;
 use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Graded, Phase, choice};
+use crate::exercise;
 use crate::library::Content;
 use crate::paths::now;
 
@@ -311,6 +312,10 @@ impl App {
                 self.provider_of(lab)?.cut_internet(&connected)?;
             }
         }
+        let consoles = group.clone();
+        let consoles = consoles.flat_map(|id| strings(&lab.exercise(id)["console"]));
+        // They start when the learner is in front of them.
+        self.leave_consoles(lab, &consoles.collect(), work)?;
         lab.current = Some(Current {
             exercise: group
                 .clone()
@@ -791,13 +796,14 @@ impl App {
             .collect();
         for mut lab in self.exam_labs(id)? {
             let is_shared = lab.sitting()?.shared;
-            let restarts = |lab: &Lab, id: &str| reboot || lab.exercise(id)["reboot"] == true;
+            let restarts = |lab: &Lab, id: &str| reboot || exercise::restarts(lab.exercise(id));
             let mut tasks = lab.sitting()?.tasks.clone();
             if is_shared {
                 // Graded in the same machines, which are restarted once, when it is needed.
                 tasks.sort_by_key(|task| restarts(&lab, &task.exercise));
             }
             // The machines that do not answer, and whether they have been restarted.
+            let mut held = Vec::new();
             let mut woken: Option<(BTreeMap<String, String>, bool)> = None;
             for task in tasks {
                 let position = positions[task.exercise.as_str()];
@@ -810,9 +816,21 @@ impl App {
                     Some(woken) => woken,
                     None => {
                         self.go_to_task(&mut lab, &task, end, work)?;
-                        let silent = self.wake(&lab, work)?;
+                        // Those of the task before, which can be the same.
+                        held.clear();
+                        held = self.hold_consoles(&lab)?;
+                        work.stage("start");
+                        // Those of a console can be in any moment of their start.
+                        let is_restarted = !lab.consoles().is_empty();
+                        let silent = match is_restarted {
+                            true => {
+                                self.start_machines(&lab, work)?;
+                                self.restart_machines(&lab, work)?
+                            }
+                            false => self.wake(&lab, work)?,
+                        };
                         self.close_access(&lab, work);
-                        (silent, false)
+                        (silent, is_restarted)
                     }
                 };
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
@@ -838,34 +856,10 @@ impl App {
                     Ok(())
                 })?;
             }
+            drop(held);
             self.destroy_lab(&lab, work)?;
         }
         self.finish_exam(id)
-    }
-
-    /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
-    /// that is a result, and not a failure. Returns those, and why.
-    fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
-        work.stage("start");
-        let started = self.start_machines(lab, work)?;
-        let folder = lab.folder(&self.paths);
-        let mut silent = BTreeMap::new();
-        for machine in &lab.machines {
-            match Guest::new(self.provider_of(lab)?, lab, machine, &folder).wait(work, None) {
-                Err(error) if error.code == Code::NoAnswer => {
-                    silent.insert(machine.id.clone(), error.detail);
-                }
-                result => result?,
-            }
-        }
-        let answers = |name: &String| {
-            lab.machines
-                .iter()
-                .any(|one| one.name == *name && !silent.contains_key(&one.id))
-        };
-        let started: Vec<_> = started.into_iter().filter(answers).collect();
-        self.wait_links(lab, &started, work)?;
-        Ok(silent)
     }
 
     /// The learner has nothing more to do in the machines.

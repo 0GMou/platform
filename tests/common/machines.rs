@@ -35,6 +35,7 @@ pub struct Inside {
     pub record: Option<Vec<[String; 2]>>,
     /// The learner cannot enter anymore.
     pub is_closed: bool,
+    pub passwords: BTreeMap<String, String>,
 }
 
 impl Inside {
@@ -46,11 +47,26 @@ impl Inside {
             self.files.insert(path.trim().into(), text.into());
             return 0;
         }
+        if let Some(entry) = command.strip_suffix(" | chpasswd") {
+            let entry = entry.trim_start_matches("echo ").trim_matches(['\'', '"']);
+            let (user, password) = entry.split_once(':').unwrap();
+            self.passwords.insert(user.into(), password.into());
+            return 0;
+        }
         let words: Vec<&str> = command.split_whitespace().collect();
         match words[..] {
+            ["systemctl", "enable", ..] if command.contains("-access") => {
+                self.is_closed = false;
+                0
+            }
             ["systemctl", "enable", "--now", service] => {
                 let name = service.trim_end_matches(".service");
                 i64::from(!self.services.insert(name.into()))
+            }
+            ["findmnt", "--verify", ..] => i64::from(self.is_broken()),
+            ["sed", "-i", .., "/etc/fstab"] => {
+                self.files.remove("/etc/fstab");
+                0
             }
             ["getent", "hosts", name] => i64::from(!self.hosts().contains(name)),
             ["groupadd", name] => i64::from(!self.groups.insert(name.into())),
@@ -77,6 +93,11 @@ impl Inside {
         }
     }
 
+    /// Whether it waits in its start for a disk that it does not have.
+    pub fn is_broken(&self) -> bool {
+        self.files.contains_key("/etc/fstab")
+    }
+
     pub fn hosts(&self) -> &str {
         self.files.get("/etc/hosts").map_or("", String::as_str)
     }
@@ -84,6 +105,9 @@ impl Inside {
     pub fn answer(&mut self, request: &Value) -> Value {
         let text = |name: &str| request[name].as_str().unwrap_or_default();
         match text("do") {
+            "run" if text("command").starts_with("journalctl") => {
+                json!({ "code": 0, "output": "the first start", "errors": "" })
+            }
             "run" => {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
@@ -115,6 +139,10 @@ impl Inside {
                 Some((number, groups)) => {
                     json!({ "exists": true, "uid": number, "groups": groups })
                 }
+                None if text("name") == "root" => {
+                    let password = self.passwords.get("root").map(String::as_str);
+                    json!({ "exists": true, "password": password == Some(text("password")) })
+                }
                 None => json!({ "exists": false }),
             },
             "file" if self.files.contains_key(text("path")) => {
@@ -144,11 +172,22 @@ pub struct Made {
     pub least_mib: u64,
     pub has_internet: bool,
     pub is_offline: bool,
-    /// It does not come back when it is restarted.
-    pub breaks: bool,
+    /// Its next starts do not get to the end, as many as this.
+    pub hangs: u64,
+    /// Nothing answers inside until it is turned off and on.
+    pub is_mute: bool,
     pub starts: u64,
     pub inside: Inside,
-    pub points: BTreeMap<String, Inside>,
+    /// What was inside in each point, and whether it was off.
+    pub points: BTreeMap<String, (Inside, bool)>,
+}
+
+impl Made {
+    fn begin(&mut self) {
+        self.starts += 1;
+        self.is_mute = self.hangs > 0 || self.inside.is_broken();
+        self.hangs = self.hangs.saturating_sub(1);
+    }
 }
 
 #[derive(Default)]
@@ -157,7 +196,10 @@ pub struct State {
     pub networks: BTreeSet<String>,
     /// The machines start, but nothing answers inside.
     pub silent: bool,
+    /// How many of the next new machines do not answer in their first start.
+    pub mute: u64,
     pub without_internet: bool,
+    pub without_console: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// They are containers, and not whole computers.
@@ -215,6 +257,14 @@ impl Fake {
     /// Something that the learner does in the only machine.
     pub fn learner(&self, command: &str) {
         self.learner_in("", command);
+    }
+
+    /// Something that the learner does in the console of the only machine, wherever its start is.
+    pub fn at_console(&self, command: &str) {
+        let mut state = self.state();
+        let machine = state.machine("");
+        assert_eq!(machine.power, Power::On);
+        assert_eq!(machine.inside.run(command), 0, "{command}");
     }
 
     pub fn learner_in(&self, machine: &str, command: &str) {
@@ -331,6 +381,8 @@ impl Provider for Fake {
             assert!(state.networks.contains(card.network));
         }
         let id = format!("id of {}", machine.name);
+        let is_mute = state.mute > 0;
+        state.mute = state.mute.saturating_sub(1);
         let made = Made {
             id: id.clone(),
             power: Power::Off,
@@ -338,7 +390,8 @@ impl Provider for Fake {
             least_mib: u64::MAX,
             has_internet: machine.internet.is_some(),
             is_offline: false,
-            breaks: false,
+            hangs: u64::from(is_mute),
+            is_mute: false,
             starts: 0,
             inside: Inside::default(),
             points: BTreeMap::new(),
@@ -378,7 +431,7 @@ impl Provider for Fake {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);
                 if made.power == Power::Off {
-                    made.starts += 1;
+                    made.begin();
                 }
                 made.power = Power::On;
                 made.least_mib = made.least_mib.min(made.memory_mib);
@@ -425,7 +478,9 @@ impl Provider for Fake {
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
             self.change(machine, |made| {
-                made.points.insert(point.into(), made.inside.clone());
+                let is_off = made.power == Power::Off;
+                made.points
+                    .insert(point.into(), (made.inside.clone(), is_off));
             })?;
         }
         Ok(())
@@ -434,8 +489,9 @@ impl Provider for Fake {
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
             self.change(machine, |made| {
-                made.inside = made.points[point].clone();
-                made.power = Power::Saved;
+                let (inside, is_off) = made.points[point].clone();
+                made.inside = inside;
+                made.power = if is_off { Power::Off } else { Power::Saved };
             })?;
         }
         Ok(())
@@ -472,7 +528,7 @@ impl Provider for Fake {
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         match found {
-            Some((name, _)) if !state.silent => Ok(Box::new(Line {
+            Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),
                 machine: name.clone(),
                 asked: Vec::new(),
@@ -480,6 +536,14 @@ impl Provider for Fake {
             })),
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
+    }
+
+    fn first_start(&self) -> Option<Duration> {
+        Some(Duration::from_secs(2))
+    }
+
+    fn has_console(&self) -> bool {
+        !self.state().without_console
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
@@ -540,12 +604,6 @@ impl Read for Line {
                     let unused = made.memory_mib.saturating_sub(used);
                     return json!({ "code": 0, "output": unused.to_string() });
                 }
-                if command.contains("reboot") {
-                    if made.breaks {
-                        return Value::Null;
-                    }
-                    made.starts += 1;
-                }
                 if command.contains("poweroff") {
                     made.power = Power::Off;
                 }
@@ -557,9 +615,6 @@ impl Read for Line {
                 }
             });
             let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;
-            if answer.is_null() {
-                return Err(io::Error::other("it does not answer"));
-            }
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)
@@ -621,6 +676,7 @@ pub struct Bench {
 }
 
 pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
+pub const START: &str = "broken-start";
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 
 /// With that of a single server.
@@ -633,7 +689,9 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    catalog.publish(IMAGE, "https://cloud.debian.org", "https://127.0.0.1:1");
+    for image in [IMAGE, "certifications/broken-start/images/debian.toml"] {
+        catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
+    }
     for (file, from, to) in changes {
         catalog.publish(file, from, to);
     }

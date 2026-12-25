@@ -316,6 +316,7 @@
   "reason.reboot": "The machine did not start again",
   "reason.running": "Running",
   "reason.script": "Check",
+  "reason.password": "Password",
   "reason.shell": "Shell",
   "reason.target": "Target of the link",
   "reason.type": "Type",
@@ -737,5 +738,11 @@
   "stage.simulator": "Turning on Cisco Modeling Labs",
   "activity.simulator-install": "Install {subject}",
   "error.no-cml-files": "A file of Cisco is missing in that folder, or it cannot be read.",
-  "error.failed-simulator": "The installation of Cisco Modeling Labs has failed."
+  "error.failed-simulator": "The installation of Cisco Modeling Labs has failed.",
+  "labs.console": "There is only its console. Open a terminal on this computer and run:",
+  "labs.console.copy": "Copy the console of {name}",
+  "labs.console.help": "Copy the console and paste it in a terminal. Then turn the machine off and on to see how it starts.",
+  "labs.console.power": "Turn {name} off and on",
+  "activity.machine-restart": "Turn off and on a machine of {subject}",
+  "unsupported.console": "It needs the console of a machine, and only this computer or a server with virtual machines has it."
 }

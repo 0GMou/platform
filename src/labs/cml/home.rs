@@ -20,7 +20,7 @@ use crate::client::behind::{self, Door};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::install::{Installed, Version};
-use crate::labs::guest::Guest;
+use crate::labs::guest::{self, Guest};
 use crate::labs::lab::{self, Lab, Machine};
 use crate::labs::provider::{Inventory, Kind, Power, Provider};
 use crate::labs::{SIMULATOR_PORT, Work};
@@ -213,7 +213,7 @@ impl App {
         let mut lab = self.describe_lab(&content, SCENARIO, None, &**computer)?;
         lab.save(&self.paths)?;
         let made = self
-            .make_lab(&content, &mut lab, &**computer, work)
+            .make_lab(&content, &mut lab, &**computer, guest::START_LIMIT, work)
             .and_then(|()| {
                 // It is not whole yet, whatever happens to the application now.
                 lab.complete = false;

@@ -7,6 +7,7 @@
 - **Oracle Cloud:** los ejercicios con máquinas, en tu cuenta, en procesadores Arm y solo con lo que tiene gratis. Lo que no cabe no se crea. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
 - **Equipos de red:** laboratorios con routers y conmutadores de Cisco, en tu Cisco Modeling Labs, que la aplicación puede instalar en este equipo a partir de lo que descargas de Cisco. Se entra por su consola, y por ella los configura y corrige la aplicación. El formato sirve también para los de otras marcas. Todavía no se ha probado en uno real, solo con algo que se comporta como él.
 - **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Una ISO de instalación no es un disco, y la aplicación lo dice. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
+- **Máquinas que no arrancan:** ejercicios de recuperar una contraseña perdida o reparar un arranque, en los que solo tienes la consola de la máquina, en tu propio terminal. En práctica y en simulacros, con Hyper-V, KVM y Proxmox. Si ya tenías conectado un servidor Proxmox, vuelve a ejecutar su script.
 - **Formato 0.3:** sigue leyendo las certificaciones escritas para la 0.2.
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio.
@@ -54,10 +55,12 @@ Laboratorios en Linux, y contenedores.
 - **Varios entornos a la vez:** cada ejercicio va al primero que puede hacerlo y su laboratorio se queda ahí. Si uno deja de responder, los laboratorios de los demás siguen funcionando.
 - **Simulacros en Linux:** también se puede cortar internet en todo el equipo. El reloj sigue estando solo en la página.
 - **Reloj de los simulacros:** se detiene mientras la aplicación prepara las máquinas al cambiar de tarea o al volver a su inicio.
+- **Arranques que no terminan:** muy de vez en cuando, el sistema de una máquina no llega a responder al encenderla. En vez de fallar a los cinco minutos, se apaga y se enciende otra vez, sin perder nada de su disco; si es nueva, se vuelve a crear el laboratorio. Lo que dijo la máquina queda en la actividad.
 
 Correcciones en Hyper-V:
 
 - **Red:** al encender un laboratorio o volver a un punto, las máquinas se quedaban sin red durante unos segundos cuando ya se podía usar. Ahora no está listo, ni empieza el reloj de un simulacro, hasta que la red funciona. Tarda unos segundos más.
+- **Reinicios:** a veces Hyper-V tarda minutos en devolver una máquina que se reinicia, o no la devuelve nunca. Ahora la aplicación la apaga y la enciende.
 - **Laboratorios de la 0.5:** un ejercicio que ya estaba empezado perdía los puntos de los programas usados, que entonces no se registraban. Ahora no cuentan en la nota.
 
 Los laboratorios de la 0.6 siguen funcionando.

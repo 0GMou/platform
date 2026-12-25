@@ -150,10 +150,18 @@ pub fn enter(root: &Path, environment: &str, machine: &str) -> Result<()> {
         && terminal.is_own
     {
         // Its window would close before anyone could read it.
-        terminal.show(format!("\r\n{error}\r\n").as_bytes())?;
+        terminal.show(format!("\r\n{}\r\n", said(error)).as_bytes())?;
         while !terminal.keys.recv().is_ok_and(|keys| !keys.is_empty()) {}
     }
     entered
+}
+
+/// An error as the learner reads it in a terminal, without its code when it is already explained.
+pub fn said(error: &Error) -> String {
+    match error.code {
+        Code::Busy => error.detail.clone(),
+        _ => error.to_string(),
+    }
 }
 
 /// The learner in front of a console.

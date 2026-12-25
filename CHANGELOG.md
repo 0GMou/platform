@@ -7,6 +7,7 @@
 - **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
 - **Network devices:** labs with routers and switches of Cisco, in your Cisco Modeling Labs, which the application can install on this computer from what you download from Cisco. You enter by their console, and the application configures and checks them by it. The format is ready for those of other brands. It has not been tested in a real one yet, only against something that behaves like it.
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. An installation ISO is not a disk, and the application says it. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
+- **Machines that do not start:** exercises to recover a lost password or to repair a start, in which you only have the console of the machine, in your own terminal. In practice and in mock exams, with Hyper-V, KVM and Proxmox. If you already had a Proxmox server connected, run its script again.
 - **Format 0.3:** it still reads the certifications written for 0.2.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise.
@@ -54,10 +55,12 @@ Labs on Linux, and containers.
 - **Several environments at once:** each exercise goes to the first one that can do it, and its lab stays there. If one stops answering, the labs of the others go on working.
 - **Mock exams on Linux:** internet can also be cut in the whole computer. The clock is still only in the page.
 - **Clock of the mock exams:** it stops while the application gets the machines ready, when going to another task or back to its start.
+- **Starts that do not end:** now and then, the system of a machine does not get to answer when it is turned on. Instead of failing after five minutes, it is turned off and on again, without losing anything of its disk; if it is new, the lab is made again. What the machine said stays in the activity.
 
 Fixed in Hyper-V:
 
 - **Network:** when turning on a lab or going back to a point, the machines had no network for some seconds when they could already be used. Now it is not ready, and the clock of a mock exam does not begin, until the network works. It takes some seconds more.
+- **Restarts:** sometimes Hyper-V takes minutes to bring back a machine that restarts, or never does it. The application turns it off and on instead.
 - **Labs of 0.5:** an exercise that had already been started lost the points of the programs used, which were not recorded then. Now they do not count for the score.
 
 The labs of 0.6 still work.

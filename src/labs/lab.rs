@@ -283,6 +283,27 @@ impl Lab {
         &self.content["exercises"][id]
     }
 
+    /// Whether some exercise gives the learner the console of a machine.
+    pub fn may_use_console(&self, machine: &str) -> bool {
+        let exercises = self.content["exercises"].as_object().into_iter().flatten();
+        let mut consoles = exercises.flat_map(|(_, exercise)| strings(&exercise["console"]));
+        consoles.any(|id| id == machine)
+    }
+
+    /// Machines of which the learner only has the console now, by their identifiers. Their system may
+    /// not start, so nobody waits for them to answer.
+    pub fn consoles(&self) -> BTreeSet<String> {
+        let Some(current) = &self.current else {
+            return BTreeSet::new();
+        };
+        let shared = self.exam.iter().filter(|sitting| sitting.shared);
+        let shared = shared.flat_map(|sitting| &sitting.tasks);
+        let exercises = shared.map(|task| &task.exercise).chain([&current.exercise]);
+        let pending = exercises.filter(|id| !self.done.contains(id));
+        let consoles = pending.flat_map(|id| strings(&self.exercise(id)["console"]));
+        consoles.map(str::to_string).collect()
+    }
+
     /// Name of the reservation of its scenario, or of its exam. There is only one lab for practising
     /// each scenario.
     pub fn place(&self) -> String {

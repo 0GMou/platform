@@ -26,6 +26,7 @@ export const OPERATIONS = [
   "lab-save",
   "lab-stop",
   "lab-restart",
+  "machine-restart",
   "lab-delete",
   "lab-forget",
   "point-add",
@@ -180,20 +181,29 @@ export function inAccount(lab, size) {
   );
 }
 
+// Turns off and on one of which there is only its console.
+function pressPower(lab, { id }) {
+  const press = () => attempt(() => post(`labs/${lab.id}/machines/${id}/restart`));
+  return tool("close", t("labs.console.power", { name: id }), press, { disabled: lab.busy });
+}
+
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
   if (lab.space) return inAccount(lab);
   // One that is still being made in the account.
   if (!lab.machines.length) return null;
   const canEnter = lab.machines.some(({ access }) => access);
+  const hasConsole = lab.machines.some((machine) => machine.console);
   const enter = (machine) => {
     const { id, access, power } = machine;
+    if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
     if (access) return tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled: !isOn(machine) });
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
   };
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
     canEnter && h("p", { class: "note thin small soft" }, t("labs.copy.help")),
+    hasConsole && h("p", { class: "note thin small soft" }, t("labs.console.help")),
     machines(lab, enter),
     controls(lab, ...more),
   );
@@ -207,7 +217,8 @@ export function address(machine, network) {
 }
 
 // A machine, with everything that there is to say of it.
-export function whole(machine, { networks, machines }) {
+export function whole(machine, lab) {
+  const { networks, machines } = lab;
   const about = [
     bytes(machine["memory-mib"] * MIB),
     t("labs.processors", { count: machine.processors }),
@@ -222,7 +233,8 @@ export function whole(machine, { networks, machines }) {
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
-    machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter),
+    machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t("labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter),
   );
 }
 
@@ -256,8 +268,8 @@ async function copy(text, event) {
   }
 }
 
-function command({ access }) {
-  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)));
+function command({ access }, ...more) {
+  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)), more);
 }
 
 export function points(lab, size) {

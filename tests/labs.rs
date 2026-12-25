@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    Bench, Fake, IMAGE, Inside, SERVER, bench, bench_with, reopen, reopen_with,
+    Bench, Fake, IMAGE, Inside, SERVER, START, bench, bench_with, reopen, reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -231,6 +231,136 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
 }
 
 #[test]
+fn a_new_machine_that_does_not_answer_is_made_again() {
+    let bench = bench("mute");
+    bench.fake.state().mute = 1;
+    let view = bench.open("create-user");
+    let lab = &view["lab"];
+    assert_eq!(
+        (&lab["complete"], &view["problem"]),
+        (&json!(true), &Value::Null)
+    );
+    let labs = bench.app.labs().unwrap()["labs"].clone();
+    assert_eq!(labs.as_array().unwrap().len(), 1);
+    assert_eq!(bench.fake.state().machines.len(), 1);
+    // It says that it happened, and what the machine said of that start.
+    let last = activity::list(&bench.app.store).unwrap().remove(0);
+    let log = last["log"].as_str().unwrap();
+    assert!(
+        log.contains("the first start") && log.contains("id of"),
+        "{log}"
+    );
+
+    // The machines of the learner are never made again.
+    let id = lab["id"].clone();
+    bench.app.change_power(id.as_str().unwrap(), "off").unwrap();
+    wait(&bench.app);
+    bench.fake.state().silent = true;
+    bench.app.change_power(id.as_str().unwrap(), "on").unwrap();
+    thread::sleep(Duration::from_secs(3));
+    bench.fake.state().silent = false;
+    wait(&bench.app);
+    assert_eq!(bench.app.labs().unwrap()["labs"][0]["id"], id);
+}
+
+#[test]
+fn a_start_that_does_not_end_is_tried_once_more_without_losing_anything() {
+    let bench = bench_with("hangs", "small-network", &[]);
+    bench.open("publish-notice");
+    let log = || activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
+    bench
+        .fake
+        .learner_in("-web", "systemctl enable --now web.service");
+
+    // By itself, when restarting to grade.
+    bench.fake.state().machine("-web").hangs = 1;
+    let passed = bench.grade("publish-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    assert!(log().contains("turned off and on") && log().contains("the first start"));
+
+    // Because of what the learner has done: it does not come back the second time either.
+    bench.fake.state().machine("-web").hangs = 2;
+    let lost = bench.grade("publish-notice");
+    let reason = &lost["objectives"][0]["result"]["reasons"][0];
+    assert_eq!(reason["property"], "reboot", "{lost}");
+    bench.fake.state().machine("-web").is_mute = false;
+
+    // Also when turning it on. One that was saved keeps its memory, whatever happens.
+    let lab = bench.app.labs().unwrap()["labs"][0]["id"].clone();
+    let power = |wanted: &str| {
+        bench
+            .app
+            .change_power(lab.as_str().unwrap(), wanted)
+            .unwrap();
+        wait(&bench.app);
+        assert!(bench.exercise("publish-notice")["problem"].is_null());
+    };
+    power("off");
+    bench.fake.state().machine("-web").hangs = 1;
+    power("on");
+    assert!(log().contains("turned off and on"));
+    power("saved");
+    let starts = bench.fake.state().machine("-web").starts;
+    bench.fake.state().silent = true;
+    bench.app.change_power(lab.as_str().unwrap(), "on").unwrap();
+    thread::sleep(Duration::from_secs(3));
+    bench.fake.state().silent = false;
+    wait(&bench.app);
+    assert_eq!(bench.fake.state().machine("-web").starts, starts);
+}
+
+#[test]
+fn a_start_is_repaired_with_only_the_console() {
+    let bench = bench_with("console", START, &[]);
+    let machine = |view: &Value| view["lab"]["machines"][0].clone();
+    let view = bench.open("recover-root");
+    let key = bench.app.lab(&bench.lab()).unwrap().values["keys"]["key"].clone();
+    let shown = machine(&view);
+    // Nobody enters in another way.
+    assert!(shown["console"].as_str().unwrap().contains("--console"));
+    assert!(shown["access"].is_null(), "{shown}");
+    assert_eq!(shown["power"], "on");
+    assert!(bench.fake.state().machine("").inside.is_closed);
+    assert_eq!(bench.grade("recover-root")["points"], 0.0);
+
+    // The button of the machine, in the middle of what it was doing.
+    let starts = bench.fake.state().machine("").starts;
+    let press = |id: &str| bench.app.press_power(&bench.lab(), id);
+    press("server").unwrap();
+    assert!(bench.exercise("recover-root")["problem"].is_null());
+    assert_eq!(bench.fake.state().machine("").starts, starts + 1);
+    assert_eq!(press("other").unwrap_err().code, Code::InvalidRequest);
+
+    // Once it is repaired, it is a machine as any other.
+    bench
+        .fake
+        .at_console(&format!("echo 'root:{key}' | chpasswd"));
+    let passed = bench.grade("recover-root");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    assert!(!bench.fake.state().machine("").inside.is_closed);
+    let shown = machine(&bench.exercise("recover-root"));
+    assert!(shown["console"].is_null() && shown["access"].is_string());
+    assert_eq!(press("server").unwrap_err().code, Code::InvalidRequest);
+
+    // One that does not start is what the exercise leaves, and is not a failure of the application.
+    bench.open("repair-mounts");
+    assert!(bench.fake.state().machine("").is_mute);
+    let failed = bench.grade("repair-mounts");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    bench.fake.at_console("sed -i '/archive/d' /etc/fstab");
+    let passed = bench.grade("repair-mounts");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+
+    let other = bench_with("no-console", START, &[]);
+    other.fake.state().without_console = true;
+    let view = other
+        .app
+        .exercise(&other.key, "recover-root", "es")
+        .unwrap();
+    assert_eq!(view["problems"], json!(["console"]));
+}
+
+#[test]
 fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
     let bench = bench("recovery");
     bench.open("create-user");
@@ -400,14 +530,18 @@ fn several_machines_are_prepared_restored_and_graded_together() {
 
     // It restarts all of them, and what is lost is only what needs the one that does not come back.
     bench.open("publish-notice");
-    bench.fake.state().machine("-web").breaks = true;
+    bench.fake.state().machine("-web").hangs = 9;
     let lost = bench.grade("publish-notice");
     let reason = &lost["objectives"][0]["result"]["reasons"][0];
     assert_eq!(
         (&lost["points"], &reason["property"]),
         (&json!(0.0), &json!("reboot"))
     );
-    bench.fake.state().machine("-web").breaks = false;
+    {
+        let mut state = bench.fake.state();
+        let web = state.machine("-web");
+        (web.hangs, web.is_mute) = (0, false);
+    }
     bench
         .fake
         .learner_in("-web", "systemctl enable --now web.service");
@@ -598,7 +732,7 @@ fn a_point_that_was_interrupted_is_forgotten() {
         .state()
         .machine("")
         .points
-        .insert("halfway".into(), Inside::default());
+        .insert("halfway".into(), (Inside::default(), false));
     assert_eq!(bench.labs()[0]["points"].as_array().unwrap().len(), 1);
     bench.grade("create-user");
     assert!(

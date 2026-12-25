@@ -31,7 +31,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | Hyper-V | Windows, except the Home edition | Those below |
 | KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
 | Containers | Windows and Linux | Podman or Docker |
-| Proxmox | Any | A server with Proxmox VE 9 or later |
+| Proxmox | Any | A server with Proxmox VE 9 or later. From 9.1 for the exercises with only a console |
 | Cisco Modeling Labs | Any | Yours, version 2.11 or later, or the one that the application installs in Hyper-V or KVM. The free edition is enough. Only for network devices |
 | Oracle Cloud | Any | An account. Only what is free in it is used, with Arm machines |
 | AWS | Any | An account. Amazon charges you for what the labs use |
@@ -57,6 +57,8 @@ Several labs can be on at the same time:
 - **Network:** each lab has its own networks, apart from the others. If the certification asks for internet, its machines go out without seeing other labs, this computer or your network. In Hyper-V they do it through its `Default Switch` network, and in KVM through the application itself. No NAT network and no firewall is created or changed.
 
 Some exercises also check which programs you use. Only then, and telling you before, the machines write down those that you run, with everything that you write after their name. That record does not leave the lab and is deleted with it.
+
+Some exercises leave a machine that does not start, or that nobody can enter. In them you only have its **console**: what its screen would show from the moment it is turned on, with the menu of the start, in your own terminal and with the command that the page gives you. There are consoles in Hyper-V, KVM and Proxmox.
 
 A **container** starts in a moment and takes very little, but it is not a whole machine:
 

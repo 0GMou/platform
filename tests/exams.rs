@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{Bench, bench_with, reopen};
+use common::machines::{Bench, START, bench_with, reopen};
 use common::wait;
 use platform::activity;
 use platform::app::App;
@@ -221,6 +221,37 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
     let history = exam::history(&app.store, &bench.key).unwrap();
     assert_eq!(history[0]["passed"], true);
     assert!(app.answer_exam(sitting.id, 0, &json!("late")).is_err());
+}
+
+#[test]
+fn an_exam_can_be_about_machines_that_do_not_start() {
+    let sitting = sit("exam-console", START, "start", &[]);
+    let fake = &sitting.bench.fake;
+    let app = sitting.app();
+    sitting.begin();
+    // They come in any order.
+    let mut positions = [0, 1];
+    if sitting.visit(0)["task"] == "repair-mounts" {
+        positions.reverse();
+    }
+    let [root, mounts] = positions;
+
+    // One is left as it was, in a start that does not end.
+    assert_eq!(sitting.visit(mounts)["task"], "repair-mounts");
+    assert!(fake.state().machine("").is_mute);
+    app.press_power(&sitting.bench.lab(), "server").unwrap();
+    sitting.running();
+    let view = sitting.visit(root);
+    let machine = &view["lab"]["machines"][0];
+    assert!(machine["console"].is_string() && machine["access"].is_null());
+    assert_eq!(machine["power"], "on");
+    fake.at_console(&format!("echo 'root:{}' | chpasswd", sitting.value("key")));
+
+    let result = sitting.finish();
+    let points = |position: usize| result["items"][position]["points"].as_f64();
+    assert_eq!(points(root), Some(2.0), "{result}");
+    assert_eq!(points(mounts), Some(0.0), "{result}");
+    sitting.bench.assert_nothing_left();
 }
 
 #[test]
@@ -439,7 +470,7 @@ fn a_machine_that_does_not_start_again_is_a_result() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
     let sitting = sit("exam-broken", "small-network", "network", &[tasks]);
     sitting.begin();
-    sitting.bench.fake.state().machine("-web").breaks = true;
+    sitting.bench.fake.state().machine("-web").hangs = 9;
     sitting.finish();
     let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
     let reason = &attempt.state.results[&0].result["objectives"][0]["reasons"][0];

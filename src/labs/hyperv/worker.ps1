@@ -14,6 +14,15 @@ function Read-Steadily($read) {
     }
 }
 function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $name } }
+# It is refused while the machine goes from one state to another.
+function Stop-Machine($name) {
+    for ($left = 60; ; $left--) {
+        $machine = Find-Machine $name
+        if ($machine.State -eq 'Off') { return }
+        try { Stop-VM -VM $machine -TurnOff -Force; return } catch { if ($left -le 0 -or -not $machine) { throw } }
+        Start-Sleep -Seconds 1
+    }
+}
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
 function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
 
@@ -146,7 +155,7 @@ $orders = @{
         foreach ($machine in $machines) { Save-VM -VM $machine }
     }
     resize = { Set-VMMemory -VM (Find-Machine $order.name) -StartupBytes ($order.memory_mib * 1MB) }
-    'cut-power' = { $machine = Find-Machine $order.name; if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
+    'cut-power' = { Stop-Machine $order.name }
     eject = { Read-Steadily { Get-VM | Where-Object Name -ceq $order.name | Get-VMDvdDrive } | Set-VMDvdDrive -Path $null }
     'add-point' = {
         $machines = @(Find-Machines)
@@ -160,7 +169,7 @@ $orders = @{
     }
     'restore-point' = {
         $machines = @(Find-Machines)
-        foreach ($machine in $machines) { if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force } }
+        foreach ($machine in $machines) { Stop-Machine $machine.Name }
         foreach ($machine in $machines) {
             $point = Find-Point $machine.Name
             if (-not $point) { throw 'The point does not exist.' }
