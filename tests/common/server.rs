@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
@@ -73,10 +73,13 @@ pub fn open(folder: &Path) -> Arc<App> {
 }
 
 fn machines() -> Vec<Value> {
+    let start = Instant::now();
     loop {
         match SERVER.ask("GET", "qemu", &[("full", "1")]) {
-            // Another test was deleting one while the server looked at them.
-            Err(error) if is_gone(&error) => thread::sleep(Duration::from_millis(200)),
+            // The application was deleting another one while the server looked at them.
+            Err(error) if is_gone(&error) && start.elapsed() < Duration::from_secs(30) => {
+                thread::sleep(Duration::from_millis(200));
+            }
             found => return found.unwrap().as_array().unwrap().clone(),
         }
     }
