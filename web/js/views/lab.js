@@ -27,7 +27,7 @@ export async function show({ id }) {
     content: isWhole && [
       lab.machines.map((machine) => whole(machine, lab)),
       !lab.exam && points(lab, "grows"),
-      lab.networks.length > 0 && networks(lab),
+      lab.machines.length > 1 && networks(lab),
       about(lab),
     ],
   };

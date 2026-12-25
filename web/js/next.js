@@ -1,6 +1,6 @@
 // What the learner can go on with in a certification: first what is started, and then what is new.
 
-import { bar, card, h, icon, line, lines, picture, tag } from "./dom.js";
+import { bar, h, icon, line, lines, picture, tag } from "./dom.js";
 import { percent, t } from "./i18n.js";
 import { isPending } from "./modules/practice.js";
 
@@ -25,14 +25,11 @@ export function stepsOf(certification, labs) {
   ].filter(Boolean);
 }
 
+// Steps that are told after the first one.
+const MORE = 3;
+
 function stepLine({ module, href, title, text, started }) {
   return line({ href, image: icon(module), title, text, side: started && tag(t("progress.open"), "notice") });
-}
-
-// What comes after the first step.
-export function following(steps, most = 4) {
-  const more = steps.slice(1, 1 + most);
-  return card({ title: t("next.title"), image: "next", flush: true }, more.length ? lines(more.map(stepLine), "brief") : h("p", { class: "note soft" }, t("next.none")));
 }
 
 // One step, with the button to do it.
@@ -46,8 +43,8 @@ export function lead({ module, href, title, text, started }) {
   );
 }
 
-// A certification with its first step. `about` says what it is.
-export function hero(certification, [first], about) {
+// A certification with its first step, and those that come after it. `about` says what it is.
+export function hero(certification, [first, ...others], about) {
   const { image, done, total } = certification;
   const text = t("progress.percent", { percent: percent(done, total) });
   return h(
@@ -60,6 +57,7 @@ export function hero(certification, [first], about) {
       about,
       total > 0 && h("div", { class: "stack tight" }, h("span", { class: "small soft" }, text), bar(done, total, t("menu.progress"))),
       first ? lead(first) : h("p", { class: "soft" }, t("next.none")),
+      others.length > 0 && lines(others.slice(0, MORE).map(stepLine), "brief"),
     ),
   );
 }

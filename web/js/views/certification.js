@@ -6,7 +6,7 @@ import { bar, button, card, facts, h, icon, line, lines, table, tag } from "../d
 import { language, languageName, t } from "../i18n.js";
 import { byBlock, overview, progress, sum } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
-import { following, hero, stepsOf } from "../next.js";
+import { hero, stepsOf } from "../next.js";
 import { attempt, confirm } from "../ui.js";
 import * as exam from "./exam.js";
 import { attemptsOf, lastAttempts } from "./progress.js";
@@ -48,9 +48,8 @@ async function summary(item, modules, steps) {
     content: [
       hero(item, steps, h("p", {}, item.description)),
       blocks.length > 0 && card({ title: t("menu.progress"), image: "progress" }, wholeOf(item)),
-      following(steps),
       // With only one, it would say the same as all of it.
-      counted.length > 1 && card({ title: t("module.content"), image: "summary", flush: true }, lines(counted.map((module) => part(item, module)))),
+      counted.length > 1 && card({ title: t("module.content"), image: "summary", flush: true, size: "grows" }, lines(counted.map((module) => part(item, module)), "parts")),
       lastAttempts(await attemptsOf(item.key), "grows"),
     ],
   };

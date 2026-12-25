@@ -5,7 +5,7 @@ import { get, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { clock, time } from "../clock.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, recorded, repeating, statement as task } from "../exercise.js";
+import { breaches, limits, objectives, paper, recorded, repeating, statement as task } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { passMark } from "../modules/exam.js";
@@ -126,13 +126,14 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
 }
 
 function past({ attempts }) {
+  if (!attempts.length) return null;
   const one = ({ id, finished, points, maximum, passed }) =>
     line({
       href: `/attempts/${id}`,
       title: date(finished),
       side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: number(points), maximum: number(maximum) }), passed ? "good" : "bad"),
     });
-  return card({ title: t("exam.past"), image: "progress", flush: true }, attempts.length ? lines(attempts.map(one)) : h("p", { class: "note soft" }, t("progress.no-attempts")));
+  return card({ title: t("exam.past"), image: "progress", flush: true }, lines(attempts.map(one)));
 }
 
 function material(rules) {
@@ -307,10 +308,10 @@ function inQuestion(attempt, steps) {
 }
 
 function inExercise({ item, position, total }, steps) {
-  return [
+  return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
     objectives(item, h("div", { class: "note stack last" }, item.reboot && h("p", { class: "small soft" }, t("exercise.reboots")), steps)),
-  ];
+  );
 }
 
 // Only some exams limit how many times.

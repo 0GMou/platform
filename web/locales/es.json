@@ -139,7 +139,6 @@
   "settings.language": "Idioma",
   "settings.language.help": "Las certificaciones se muestran en este idioma cuando lo tienen.",
   "settings.language.browser": "El del navegador",
-  "settings.updates": "Actualizaciones",
   "settings.updates.automatic": "Actualizar las certificaciones automáticamente",
   "settings.updates.help": "Se comprueban al abrir la aplicación. Antes de cada una se guarda una copia de tus datos, y puedes volver a la versión anterior.",
   "settings.backup": "Copia de seguridad",
@@ -362,7 +361,6 @@
   "done.theory": "lecciones leídas",
   "done.tests": "preguntas superadas",
   "done.practice": "ejercicios superados",
-  "next.title": "Siguientes pasos",
   "next.lesson": "Lección",
   "next.test": "Test",
   "next.exercise": "Ejercicio",
@@ -510,7 +508,6 @@
   "progress.certification": "Certificación",
   "progress.attempts": "Intentos",
   "library.more": "Disponibles en tus catálogos",
-  "library.no-more": "Ya tienes todas las de tus catálogos.",
   "question.pending": "Por responder",
   "test.once-more": "Volver a hacerlo",
   "progress.done": "completados"

@@ -4,7 +4,7 @@ import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, recorded, score, statement } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -64,7 +64,7 @@ async function before(item, start, certification) {
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
-      card({ title: block.title, image: "practice", flush: true, size: "wide" }, practice.exercisesOf(certification, block.exercises, item.id)),
+      card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
     ],
@@ -75,7 +75,7 @@ function doing(item, key, start) {
   const { attempt, lab, busy } = item;
   return {
     notice: busy ? working(item) : lastProblem(item),
-    content: [statement(attempt, { more: helps(attempt, hint(attempt)) }), objectives(attempt, notes(attempt))],
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt)) }), objectives(attempt, notes(attempt))),
     side: [own(item, key, start), toUse(lab)],
   };
 }
