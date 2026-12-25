@@ -15,8 +15,7 @@ try {
         # Its programs also run as whoever enters.
         icacls.exe "$folder\ssh" /grant '*S-1-5-11:(OI)(CI)RX' | Out-Null
         foreach ($name in 'host_key', 'authorized_keys', 'sshd_config') { [IO.File]::WriteAllBytes("$folder\$name", [IO.File]::ReadAllBytes("$PSScriptRoot\$name")) }
-        New-Item 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
-        Set-ItemProperty 'HKLM:\SOFTWARE\OpenSSH' DefaultShell "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"
+        [Microsoft.Win32.Registry]::SetValue('HKEY_LOCAL_MACHINE\SOFTWARE\OpenSSH', 'DefaultShell', "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe")
         New-Item "$env:ProgramData\ssh" -ItemType Directory -Force | Out-Null
     }
     $compiler = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -25,8 +24,7 @@ try {
     New-Service '@name@-agent' "$folder\agent.exe" -DisplayName '@name@' -StartupType Automatic | Out-Null
     sc.exe failure '@name@-agent' reset= 0 actions= restart/1000 | Out-Null
     # The first session does not stop to ask what the learner thinks of the privacy.
-    New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
-    Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' DisablePrivacyExperience 1
+    [Microsoft.Win32.Registry]::SetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\OOBE', 'DisablePrivacyExperience', 1)
 } catch {
     Set-Content "$folder\start.log" ($_ | Out-String)
 }

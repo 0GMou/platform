@@ -7,8 +7,8 @@ function Say($text) { $port.WriteLine($text) }
 Say 'installation: begun'
 try {
     # Its disk would be encrypted by itself, and then no copy could start.
-    New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' -Force | Out-Null
-    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' PreventDeviceEncryption 1
+    # Creating the key with New-Item -Force would empty the one that some systems already have.
+    [Microsoft.Win32.Registry]::SetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\BitLocker', 'PreventDeviceEncryption', 1)
     powercfg.exe /hibernate off
     # Kept only for this: the disc is not there while the system is sealed.
     $answers = "$env:windir\Temp\generalize.xml"

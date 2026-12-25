@@ -16,11 +16,12 @@ if (-not $settings.admin) {
 }
 
 # A network without a way out is not of the street: Windows would close everything in it.
-$unknown = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures\010103000F0000F0010000000F0000F0C967A3643C3AD745950DA7859209176EF5B87C875FA20DF21951640E807D7C24'
-New-Item $unknown -Force | Out-Null
-Set-ItemProperty $unknown Category 1
+$unknown = 'HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures\010103000F0000F0010000000F0000F0C967A3643C3AD745950DA7859209176EF5B87C875FA20DF21951640E807D7C24'
+[Microsoft.Win32.Registry]::SetValue($unknown, 'Category', 1)
 # Nor does it ask what each one is.
-New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff' -Force | Out-Null
+[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff') | Out-Null
+# They were off so that the first start did not look for updates.
+Get-NetAdapter | Where-Object Status -eq 'Disabled' | Enable-NetAdapter
 foreach ($card in $settings.cards) {
     # They can take a while to appear.
     while (-not ($found = Get-NetAdapter | Where-Object { $_.MacAddress.Replace('-', '') -eq $card.hardware })) { Start-Sleep 1 }
@@ -34,20 +35,10 @@ foreach ($card in $settings.cards) {
 powercfg.exe /change monitor-timeout-ac 0
 powercfg.exe /change standby-timeout-ac 0
 # It would restart the machine in the middle of an exercise.
-$updates = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
-New-Item $updates -Force | Out-Null
-Set-ItemProperty $updates NoAutoUpdate 1
+$updates = 'HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+[Microsoft.Win32.Registry]::SetValue($updates, 'NoAutoUpdate', 1)
 
 # The disk of the machine can be larger than that of the image.
 $size = Get-PartitionSupportedSize -DriveLetter C
 if ((Get-Partition -DriveLetter C).Size -lt $size.SizeMax) { Resize-Partition -DriveLetter C -Size $size.SizeMax }
-
-# When an evaluation ends, which depends on whether it has been activated. The others have no end.
-$license = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
-$end = $null
-if ($license.ProductKeyChannel -like '*EVAL*') {
-    if ($license.EvaluationEndDate.Year -gt 2000) { $end = $license.EvaluationEndDate }
-    elseif ($license.GracePeriodRemaining) { $end = (Get-Date).AddMinutes($license.GracePeriodRemaining) }
-}
-if ($end) { ([DateTimeOffset]$end).ToUnixTimeSeconds() }
 exit 0

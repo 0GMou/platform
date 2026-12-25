@@ -523,6 +523,7 @@
   "labs.screen": "Open the desktop",
   "labs.screen.of": "Open the desktop of {name}",
   "labs.expires": "The system works until",
+  "labs.expired": "It has ended or is not activated: it can turn itself off every hour",
   "labs.enter.help": "Open the desktop, or copy the access and paste it in a terminal.",
   "labs.copy.help": "Copy the access and paste it in a terminal.",
   "labs.usage": "Use of the computer",

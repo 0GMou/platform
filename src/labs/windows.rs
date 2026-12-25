@@ -28,6 +28,7 @@ const START_SCRIPT: &str = include_str!("../../guest/windows/start.ps1");
 const AGENT: &str = include_str!("../../guest/windows/agent.cs");
 /// It is sent when the machine already answers.
 pub const SETTLE: &str = include_str!("../../guest/windows/settle.ps1");
+pub const LICENSE: &str = include_str!("../../guest/windows/license.ps1");
 
 /// Name that Windows looks for in the root of every disc.
 const ANSWERS: &str = "Autounattend.xml";

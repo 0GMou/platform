@@ -150,6 +150,9 @@ Expect 'the record has the programs and the orders' ($programs -contains 'New-Lo
 $env:SETTINGS = @{ learner = 'learner'; admin = $false; cards = @() } | ConvertTo-Json
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$guest\settle.ps1"
 Expect 'the machine is left as asked' ($LASTEXITCODE -eq 0)
+$env:INTERNET = 'no'
+$said = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$guest\license.ps1"
+Expect 'it says when it ends, or nothing' ($LASTEXITCODE -eq 0 -and "$said" -match '^\d*$')
 Get-CimInstance SoftwareLicensingProduct -Filter 'PartialProductKey IS NOT NULL' | Format-List Name, ProductKeyChannel, LicenseStatus, GracePeriodRemaining, EvaluationEndDate
 Expect 'the learner is not an administrator' (-not (Get-LocalGroupMember -SID S-1-5-32-544 | Where-Object Name -like '*\learner'))
 if (Test-Path "$folder\agent.log") { Get-Content "$folder\agent.log" }

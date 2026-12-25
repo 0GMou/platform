@@ -205,25 +205,23 @@ impl<'a> Guest<'a> {
         self.provider.kind() == Kind::Container
     }
 
-    /// Waits until the first configuration has ended, and prevents it from happening again. Tells
-    /// when the system stops working, if it says so.
-    pub fn settle(&self) -> Result<Option<i64>> {
+    /// Waits until the first configuration has ended, and prevents it from happening again.
+    pub fn settle(&self) -> Result<()> {
         if self.is_container() {
             let declared = super::seed::declared(self.lab, self.machine);
             let is_admin = declared["learner-admin"] != false;
             let command = container::welcome(&self.machine.learner, is_admin);
             let request = json!({ "do": "run", "command": command, "timeout": 60 });
-            self.expect_success("learner", &self.ask(&request, &[])?)?;
-            return Ok(None);
+            return self.expect_success("learner", &self.ask(&request, &[])?);
         }
         if self.is_windows() {
+            // It has started with the hour of this computer as if it were in another place.
+            self.set_clock()?;
             let settings = windows::settings(self.lab, self.machine).to_string();
             let request =
                 json!({ "do": "script", "timeout": 900, "environment": { "SETTINGS": settings } });
             let facts = self.ask(&request, windows::SETTLE.as_bytes())?;
-            self.expect_success("unattend", &facts)?;
-            let said = facts["output"].as_str().unwrap_or_default();
-            return Ok(said.trim().parse().ok());
+            return self.expect_success("unattend", &facts);
         }
         let command = "cloud-init status --wait --long; code=$?; \
                        touch /etc/cloud/cloud-init.disabled; sync; [ $code -ne 1 ]";
@@ -231,8 +229,27 @@ impl<'a> Guest<'a> {
             &json!({ "do": "run", "command": command, "timeout": 300 }),
             &[],
         )?;
-        self.expect_success("cloud-init", &facts)?;
-        Ok(None)
+        self.expect_success("cloud-init", &facts)
+    }
+
+    /// When its system stops working, if it says so. It can already have happened.
+    pub fn expiry(&self, work: &Work) -> Result<Option<i64>> {
+        if !self.is_windows() {
+            return Ok(None);
+        }
+        let internet = match self.machine.internet.is_some() {
+            true => "yes",
+            false => "no",
+        };
+        let request =
+            json!({ "do": "script", "timeout": 300, "environment": { "INTERNET": internet } });
+        let facts = self.ask(&request, windows::LICENSE.as_bytes())?;
+        self.expect_success("license", &facts)?;
+        let said = |name: &str| facts[name].as_str().unwrap_or_default().trim().to_string();
+        if !said("errors").is_empty() {
+            work.log(&said("errors"));
+        }
+        Ok(said("output").parse().ok())
     }
 
     /// Whether it can record the programs that the learner uses. The machines of old versions cannot.

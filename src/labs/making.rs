@@ -304,10 +304,11 @@ impl App {
                 return Err(error);
             }
             work.stage("configure");
-            let expires = guest.settle()?;
+            guest.settle()?;
             if machine.internet.is_some() {
                 guest.wait_internet()?;
             }
+            let expires = guest.expiry(work)?;
             if is_computer {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
