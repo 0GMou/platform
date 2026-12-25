@@ -47,6 +47,9 @@ impl Drop for Worker {
     }
 }
 
+/// The window that Windows has for the machines.
+const SCREENS: &str = "vmconnect.exe";
+
 pub fn system_program(path: &str) -> PathBuf {
     let system = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     Path::new(&system).join("System32").join(path)
@@ -222,12 +225,13 @@ impl Provider for HyperV {
     }
 
     fn has_screens(&self) -> bool {
-        true
+        // It comes with the tools of Hyper-V, which can be left out when it is turned on.
+        system_program(SCREENS).is_file()
     }
 
     fn show_screen(&self, machine: &str) -> Result<()> {
-        // It is the window that Windows has for this, and it goes on when the application is closed.
-        Command::new(system_program("vmconnect.exe"))
+        // It goes on when the application is closed.
+        Command::new(system_program(SCREENS))
             .args(["localhost", machine])
             .spawn()
             .map(drop)
