@@ -20,6 +20,8 @@ pub use terminal::*;
 pub const ENVIRONMENT: &str = "aws";
 /// What they had in their memory is lost.
 pub const SAVED: &str = "Off";
+/// Whether what is running goes on where it was.
+pub const KEEPS_MEMORY: bool = false;
 pub const SHARES_INTERNET: bool = true;
 
 const REGION: &str = "eu-west-1";
@@ -48,7 +50,11 @@ pub fn open(folder: &Path) -> Arc<App> {
     let paths = Paths::create(folder).unwrap();
     let amazon = Amazon::with_program(&paths, connections.clone(), program);
     let environments = Environments::new(vec![Arc::new(amazon)]);
-    App::open_with(folder, environments, connections, Box::new(Own)).unwrap()
+    let app = App::open_with(folder, environments, connections, Box::new(Own)).unwrap();
+    // The program that is opened by itself has also the environments of this computer.
+    let preferred = json!({ "environment": NAME });
+    app.change_settings(&preferred).unwrap();
+    app
 }
 
 /// Those that exist, with their names.

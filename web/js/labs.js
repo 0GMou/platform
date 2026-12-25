@@ -2,6 +2,7 @@
 
 import { post, remove } from "./api.js";
 import { state } from "./app.js";
+import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, toast } from "./ui.js";
@@ -26,6 +27,7 @@ export const OPERATIONS = [
   "lab-stop",
   "lab-restart",
   "lab-delete",
+  "lab-forget",
   "point-add",
   "point-restore",
   "point-remove",
@@ -93,7 +95,9 @@ export function memoryOf(lab) {
 }
 
 // Text and tone of how all of it is.
-function conditionOf({ machines: all }) {
+function conditionOf({ machines: all, space }) {
+  if (space) return space.unclear.length ? [t("account.state.unclear"), "notice"] : [t("account.state", { count: space.own.length }), space.own.length ? "good" : ""];
+  if (!all.length) return [t("labs.power.missing"), "bad"];
   const [{ power }] = all;
   if (all.every((machine) => machine.power === power)) return [t(`labs.power.${power}`), POWERS[power]];
   return [t("labs.some-on", { on: all.filter(isOn).length, total: all.length }), "notice"];
@@ -104,13 +108,17 @@ export function stateOf(lab) {
 }
 
 export function aboutOf(lab) {
-  return [lab["certification-title"], t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · ");
+  const memory = lab.machines.length > 0 && t("labs.memory", { amount: bytes(memoryOf(lab)) });
+  return [lab["certification-title"], lab.remote && nameOf(lab.environment), memory, rate([lab])].filter(Boolean).join(" · ");
 }
+
+// Of one that this computer did not know, there is only its name.
+export const titleOf = (lab) => lab.title ?? t("lost.lab");
 
 // A lab in one line.
 export function summary(lab) {
   const [text, tone] = conditionOf(lab);
-  return { image: lab.busy ? icon("running") : lamp(tone, text), title: lab.title, text: lab["certification-title"] };
+  return { image: lab.busy ? icon("running") : lamp(tone, text), title: titleOf(lab), text: [lab["certification-title"], rate([lab])].filter(Boolean).join(" · ") };
 }
 
 export function current(lab) {
@@ -153,8 +161,18 @@ export function machines(lab, side) {
 
 export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(machine["memory-mib"] * MIB));
 
+// The account, for the labs that happen in it.
+export function inAccount(lab, size) {
+  return card(
+    { title: t("account.title", { name: nameOf(lab.environment) }), image: "connections", flush: true, size },
+    h("div", { class: "note stack tight" }, h("p", { class: "small soft" }, t("account.help")), entrance(lab)),
+    resources(lab),
+  );
+}
+
 // The machines with how to enter, for the screens where they are used.
 export function toUse(lab, ...more) {
+  if (lab.space) return inAccount(lab);
   const canEnter = lab.machines.some(({ access }) => access);
   const enter = (machine) => {
     if (isOpen(machine)) return tool("copy", t("labs.copy", { name: machine.id }), (event) => copy(machine.access, event));
@@ -191,7 +209,8 @@ export function whole(machine, { networks, machines }) {
 // What the labs take of this computer.
 export function usage({ labs, images }, size) {
   const sum = (list) => bytes(list.reduce((total, value) => total + value, 0));
-  const on = labs.filter((lab) => lab.machines.some(isOn));
+  const on = labs.filter((lab) => !lab.remote && lab.machines.some(isOn));
+  const cost = rate(labs);
   return card(
     { title: t("labs.usage"), image: "progress", size },
     facts([
@@ -199,6 +218,7 @@ export function usage({ labs, images }, size) {
       [t("labs.usage.labs"), sum(labs.map((lab) => lab.size))],
       [t("labs.usage.images"), sum(images.map((image) => image.size))],
       [t("settings.reserve"), bytes(state.settings["memory-reserve-mib"] * MIB)],
+      cost && [t("cost.now"), cost],
     ]),
     h("a", { class: "button", href: "/settings" }, t("menu.settings")),
   );
@@ -264,5 +284,13 @@ function askPoint(lab) {
 }
 
 export function askDelete(lab) {
-  confirm(t("labs.delete"), t("labs.delete.question", { name: lab.title }), t("labs.delete"), () => remove(`labs/${lab.id}`), "danger");
+  const question = lab.space ? deleted(lab) : t("labs.delete.question", { name: titleOf(lab) });
+  confirm(t("labs.delete"), question, t("labs.delete"), () => remove(`labs/${lab.id}`), "danger");
+}
+
+// What can be done with one that could not be deleted. It is also tried again without asking.
+export function leftovers(lab) {
+  if (lab.complete || lab.busy) return [];
+  const forget = () => confirm(t("labs.forget"), t("labs.forget.question", { name: nameOf(lab.environment) }), t("labs.forget"), () => post(`labs/${lab.id}/forget`), "danger");
+  return [button(t("labs.delete-again"), () => attempt(() => remove(`labs/${lab.id}`)), "main"), lab.remote && !lab.exam && button(t("labs.forget"), forget, "danger")];
 }

@@ -2,6 +2,7 @@
 
 import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
+import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
 import { breaches, helps, objectives, paper, recorded, score, statement } from "../exercise.js";
@@ -16,6 +17,8 @@ export async function show({ key, exercise: id }) {
   const { lab, attempt } = item;
   const section = `/certifications/${key}/practice`;
   const start = () => post(`certifications/${key}/exercises/${id}`, {});
+  const accept = () => run(() => post(`certifications/${key}/exercises/${id}`, { "accepts-cost": true, attempt: item.problem.facts.attempt }));
+  const cost = needsPrice(item) && card({ title: t("cost.title"), image: "notice", size: "grows" }, price(item, accept));
   return {
     certification: key,
     section,
@@ -24,18 +27,18 @@ export async function show({ key, exercise: id }) {
     text: item.scenario,
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     actions: item.busy && working(item),
-    notice: !item.busy && lastProblem(item),
+    notice: cost ? attempt && cost : !item.busy && lastProblem(item),
     live: ["labs"],
     watch: lab && {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    ...(attempt ? doing(item, key, start) : await before(item, start, certification)),
+    ...(attempt ? doing(item, key, start) : await before(item, start, certification, cost)),
   };
 }
 
 // Without a lab there are no values yet, so the statement cannot be shown.
-async function before(item, start, certification) {
+async function before(item, start, certification, cost) {
   if (item.problems.length) {
     const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
     return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons)) };
@@ -43,8 +46,9 @@ async function before(item, start, certification) {
   const { needs, plan, lab } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
-    [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-    [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
+    item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
+    needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
+    needs["disk-mib"] > 0 && [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
     needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
   ];
   const warnings = [
@@ -58,7 +62,7 @@ async function before(item, start, certification) {
   const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
   return {
     content: [
-      card(
+      cost || card(
         { title: t("lab.title"), image: "labs" },
         h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
         !lab?.complete && facts(costs),
@@ -84,7 +88,7 @@ function doing(item, key, start) {
 function own({ attempt, lab, next, busy }, key, start) {
   const extra = { disabled: busy };
   const grade = () => run(() => post(`labs/${lab.id}/grade`));
-  const again = () => confirm(t("exercise.restart"), t("exercise.restart.question"), t("exercise.restart"), start);
+  const again = () => confirm(t("exercise.restart"), lab.space ? deleted(lab) : t("exercise.restart.question"), t("exercise.restart"), start);
   // The lab goes on as it is, so the next one starts at once.
   const open = () =>
     run(async () => {
@@ -94,7 +98,7 @@ function own({ attempt, lab, next, busy }, key, start) {
   const { finished, graded } = attempt;
   return card(
     { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
-    graded ? score(attempt) : h("p", { class: "soft" }, t("exercise.help")),
+    graded ? score(attempt) : h("p", { class: "soft" }, t(lab.space ? "exercise.help.account" : "exercise.help")),
     attempt.breaches?.length > 0 && breaches(attempt.breaches),
     !finished && button(t("exercise.check"), grade, "main", extra),
     next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),

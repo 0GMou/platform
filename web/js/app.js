@@ -11,6 +11,8 @@ import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
 import * as certification from "./views/certification.js";
+import * as connection from "./views/connection.js";
+import * as connections from "./views/connections.js";
 import * as exercise from "./views/exercise.js";
 import * as exam from "./views/exam.js";
 import * as home from "./views/home.js";
@@ -33,6 +35,8 @@ const ROUTES = [
   [/^\/progress$/, progress],
   [/^\/labs$/, labs],
   [/^\/labs\/(?<id>[\w-]+)$/, lab],
+  [/^\/connections$/, connections],
+  [/^\/connections\/(?<name>[\w:-]+)$/, connection],
   [/^\/systems$/, systems],
   [/^\/activity$/, activity],
   [/^\/catalog$/, catalog],

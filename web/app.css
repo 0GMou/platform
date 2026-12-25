@@ -285,6 +285,11 @@ a.card:hover, .card:not(.flush):has(.whole:hover) { border-color: var(--edge); b
 .button.square { flex: none; width: 38px; padding: 0; }
 .button:disabled { opacity: 0.45; pointer-events: none; }
 
+.field { display: grid; gap: 6px; }
+.field > .input { width: 100%; }
+.steps { display: grid; gap: 10px; padding-inline-start: 20px; list-style: decimal; }
+.steps > li::marker { color: var(--soft); font-weight: 600; }
+
 .input, select {
   min-height: 38px;
   max-width: 100%;

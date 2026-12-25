@@ -189,6 +189,7 @@ impl Server {
 
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
+            ("POST", ["labs", id, "forget"]) => done(app.forget_lab(id)?),
             ("POST", ["labs", id, "power"]) => {
                 done(app.change_power(id, text(&body()?, "power")?)?)
             }

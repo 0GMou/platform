@@ -24,6 +24,8 @@ pub use terminal::*;
 
 pub const ENVIRONMENT: &str = "proxmox";
 pub const SAVED: &str = "Saved";
+/// Whether what is running goes on where it was.
+pub const KEEPS_MEMORY: bool = true;
 /// All the machines go to the internet by the same network, where each one has its address.
 pub const SHARES_INTERNET: bool = true;
 
@@ -63,6 +65,9 @@ pub fn open(folder: &Path) -> Arc<App> {
     let environments = Environments::new(vec![Arc::new(proxmox)]);
     let app = App::open_with(folder, environments, connections, Box::new(Own)).unwrap();
     app.connect(proxmox::NAME, &WRITTEN).unwrap();
+    // The program that is opened by itself has also the environments of this computer.
+    let preferred = json!({ "environment": proxmox::NAME });
+    app.change_settings(&preferred).unwrap();
     app
 }
 

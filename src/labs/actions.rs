@@ -150,7 +150,15 @@ impl App {
         let subject = title.as_str().unwrap_or(id).to_string();
         let (id, place) = (id.to_string(), place(key, &scenario));
         self.operate("exercise", place, subject, move |app, work| {
-            app.prepare_exercise(&content, &scenario, &id, values, accepts_cost, work)
+            let prepared =
+                app.prepare_exercise(&content, &scenario, &id, values, accepts_cost, work);
+            prepared.map_err(|mut error| {
+                // To ask for the same once the learner accepts.
+                if error.code == Code::CostNotAccepted {
+                    error.facts["attempt"] = json!(attempt);
+                }
+                error
+            })
         })
     }
 
@@ -165,7 +173,10 @@ impl App {
     ) -> Result<()> {
         let mut lab = self.lab_of(&content.key, scenario)?;
         let mut values = values;
+        let mut accepts_cost = accepts_cost;
         if let Some(found) = &mut lab {
+            // What the same one costs is already known.
+            accepts_cost |= self.is_paid(found);
             let same = values.as_ref().is_none_or(|values| *values == found.values);
             if found.complete && same {
                 self.settle_lab(found)?;
@@ -735,6 +746,22 @@ impl App {
         })
     }
 
+    /// Forgets a lab without deleting what is left of it in a server that is no longer there. The
+    /// learner has to have asked for it to be deleted before.
+    pub fn forget_lab(self: &Arc<Self>, id: &str) -> Result<()> {
+        let lab = self.lab(id)?;
+        if lab.complete || lab.exam.is_some() || !self.is_remote(&lab) {
+            return Err(Error::new(Code::InvalidRequest, id));
+        }
+        self.operate_lab("lab-forget", id, |app, lab, _| {
+            lab.remove_files(&app.paths)?;
+            match &lab.current {
+                Some(current) => exercise::leave(&app.store, current.attempt),
+                None => Ok(()),
+            }
+        })
+    }
+
     pub(super) fn close_lab(&self, lab: &Lab) -> Result<()> {
         self.destroy_lab(lab)?;
         match &lab.current {
@@ -770,7 +797,8 @@ impl App {
         labs.retain(|lab| {
             // Nobody would be looking at what is made.
             sealed.push(self.seal_space(lab));
-            let is_saved = saves || lab.exam.is_some();
+            // Nor does what is paid stay on without anyone.
+            let is_saved = saves || lab.exam.is_some() || self.is_paid(lab);
             if !is_saved {
                 self.hold(lab);
             }
@@ -814,6 +842,10 @@ impl App {
             })
         });
         Ok(used.collect())
+    }
+
+    fn is_paid(&self, lab: &Lab) -> bool {
+        self.provider_of(lab).is_ok_and(Provider::is_paid)
     }
 
     pub(super) fn provider_of(&self, lab: &Lab) -> Result<&dyn Provider> {
@@ -900,6 +932,10 @@ impl App {
             ("cost", json!(lab.cost)),
             ("space", self.space_view(lab)),
             ("environment", json!(lab.environment)),
+            (
+                "remote",
+                json!(provider.is_some_and(|provider| provider.is_remote())),
+            ),
             ("done", lab.done.iter().map(|id| title(id)).collect()),
             (
                 "current",
@@ -973,6 +1009,9 @@ impl App {
             false => Inventory::default(),
         };
         let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
+        let preferred = &self.settings()?["environment"];
+        let place_of_lab = self.environments.in_order(resolved, declared, preferred);
+        let place_of_lab = place_of_lab.first().filter(|first| first.is_remote());
         let mut view = self.operation(&place, &inventory);
         for (name, value) in [
             ("id", json!(id)),
@@ -994,6 +1033,8 @@ impl App {
                 "lab",
                 json!(lab.as_ref().map(|lab| self.lab_view(lab, &inventory))),
             ),
+            // Only if it is another computer, which is where the learner would not expect it.
+            ("environment", json!(place_of_lab.map(|first| first.name()))),
             ("plan", plan),
             (
                 "next",

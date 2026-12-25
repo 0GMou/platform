@@ -292,9 +292,14 @@ fn the_life_of_a_lab() {
     let boot = |view: &Value| bench.learner(view, "cat /proc/sys/kernel/random/boot_id");
     bench.learner(&view, "echo one > note; sync");
     let running = boot(&view);
-    assert_eq!(power("saved"), "saved");
+    let saved = if computer::KEEPS_MEMORY {
+        "saved"
+    } else {
+        "off"
+    };
+    assert_eq!(power("saved"), saved);
     assert_eq!(power("on"), "on");
-    assert_eq!(boot(&view), running);
+    assert_eq!(boot(&view) == running, computer::KEEPS_MEMORY);
     assert_eq!(power("off"), "off");
     assert_eq!(power("on"), "on");
     let again = boot(&view);
@@ -307,7 +312,7 @@ fn the_life_of_a_lab() {
     bench.enter_from_every_terminal(&view);
     let settings = folder.join("labs").join(&id).join("ssh");
     fs::write(&settings, "Host other\n").unwrap();
-    assert_eq!(power("saved"), "saved");
+    assert_eq!(power("saved"), saved);
     assert_eq!(power("on"), "on");
     bench.enter_from_every_terminal(&view);
 
@@ -331,7 +336,7 @@ fn the_life_of_a_lab() {
 
     // Off after being saved, it does not lose anything either.
     bench.learner(&view, "echo three > note");
-    assert_eq!(power("saved"), "saved");
+    assert_eq!(power("saved"), saved);
     assert_eq!(power("off"), "off");
     assert_eq!(power("on"), "on");
     assert_eq!(bench.learner(&view, "cat note"), "three");
@@ -384,7 +389,7 @@ fn the_life_of_a_lab() {
     for wait in [500, 2500, 5000, 9000] {
         bench
             .app
-            .open_exercise(&bench.certification, "create-user", "es", None, false)
+            .open_exercise(&bench.certification, "create-user", "es", None, true)
             .unwrap();
         thread::sleep(Duration::from_millis(wait));
         let labs = bench.labs();
@@ -452,6 +457,9 @@ const SEVERAL: [(&str, &str, &str); 3] = [
 ];
 
 /// A certification and one of its exercises.
+/// The learner has seen what it costs.
+const OPEN: &str = r#"{"accepts-cost":true}"#;
+
 fn target(folder: &Path, several: bool) -> (Bench, String) {
     let (bench, exercise) = match several {
         true => {
@@ -512,6 +520,10 @@ impl Program {
         stream.read_to_string(&mut answer).unwrap();
         let body = answer.split_once("\r\n\r\n").unwrap().1;
         serde_json::from_str(body).unwrap_or_else(|_| panic!("{answer}"))
+    }
+
+    fn open_exercise(&self) {
+        self.send("POST", &self.exercise, OPEN);
     }
 
     fn wait(&self) {
@@ -581,7 +593,7 @@ fn a_forced_close_leaves_nothing() {
 
 fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     let mut program = Program::start(folder, exercise);
-    program.ask("POST", &program.exercise);
+    program.open_exercise();
     while files_left(folder) == 0 {
         thread::sleep(Duration::from_millis(10));
     }
@@ -663,7 +675,7 @@ fn a_complete_lab_survives_a_forced_close() {
                     let mut program = Program::start(&folder, exercise);
                     program.wait();
                     if program.view()["attempt"].is_null() {
-                        program.ask("POST", &program.exercise);
+                        program.open_exercise();
                         program.wait();
                     }
                     let lab = program.view()["lab"].clone();
@@ -676,7 +688,7 @@ fn a_complete_lab_survives_a_forced_close() {
                         point = points[0]["id"].as_str().unwrap().to_string();
                     }
                     let (method, path, body) = match name {
-                        "again" => ("POST", program.exercise.clone(), "{}"),
+                        "again" => ("POST", program.exercise.clone(), OPEN),
                         "point" => ("POST", format!("{lab}/points"), r#"{"title":"One"}"#),
                         "restore" => ("POST", format!("{lab}/points/{point}"), "{}"),
                         "stop" => ("POST", format!("{lab}/power"), r#"{"power":"off"}"#),
@@ -708,7 +720,7 @@ fn a_complete_lab_survives_a_forced_close() {
                             assert!(view["problem"].is_null(), "{}", view["problem"]);
                             assert_eq!(view["attempt"]["points"], 0.0);
                         }
-                        program.ask("POST", &program.exercise);
+                        program.open_exercise();
                         program.wait();
                         let view = program.view();
                         assert!(view["problem"].is_null(), "{}", view["problem"]);
@@ -796,15 +808,20 @@ fn several_machines_stay_together() {
         .restore_point(&id, point.as_str().unwrap())
         .unwrap();
     bench.wait();
-    goes_on("restored");
-    assert_eq!(boots(&view), before);
+    let is_as_it_was = |what: &str| match computer::KEEPS_MEMORY {
+        true => {
+            goes_on(what);
+            assert_eq!(boots(&view), before);
+        }
+        false => assert_eq!(counted(), 0, "{what}"),
+    };
+    is_as_it_was("restored");
     assert_eq!(bench.grade("copy-notice")["points"], 0.0);
     for power in ["saved", "on"] {
         bench.app.change_power(&id, power).unwrap();
         bench.wait();
     }
-    goes_on("saved");
-    assert_eq!(boots(&view), before);
+    is_as_it_was("saved");
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
 }
@@ -966,7 +983,7 @@ fn two_labs_live_together() {
     bench.app.change_settings(&reserve).unwrap();
     bench
         .app
-        .open_exercise(&bench.certification, "mount-disk", "es", None, false)
+        .open_exercise(&bench.certification, "mount-disk", "es", None, true)
         .unwrap();
     bench.wait();
     let view = bench

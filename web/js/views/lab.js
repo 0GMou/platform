@@ -1,9 +1,10 @@
 // A lab: its machines and networks, and everything that can be done with it.
 
 import { get } from "../api.js";
+import { costs, nameOf } from "../costs.js";
 import { button, card, facts, h } from "../dom.js";
 import { bytes, date, t } from "../i18n.js";
-import { askDelete, current, lastProblem, memoryOf, points, powers, signature, stateOf, whole, working } from "../labs.js";
+import { askDelete, current, inAccount, lastProblem, leftovers, memoryOf, points, powers, signature, stateOf, titleOf, whole, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show({ id }) {
@@ -18,15 +19,16 @@ export async function show({ id }) {
   const isWhole = lab.complete || !lab.busy;
   return {
     ...place,
-    title: lab.title,
-    text: `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
+    title: titleOf(lab),
+    text: lab.version && `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
     marks: isWhole && stateOf(lab),
-    actions: lab.busy ? working(lab) : powers(lab),
+    actions: lab.busy ? working(lab) : lab.complete ? powers(lab) : leftovers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
     notice: !lab.busy && lastProblem(lab),
     content: isWhole && [
-      lab.machines.map((machine) => whole(machine, lab)),
-      !lab.exam && points(lab, "grows"),
+      lab.space && inAccount(lab, "wide"),
+      lab.version && lab.machines.map((machine) => whole(machine, lab)),
+      !lab.exam && !lab.space && lab.complete && points(lab, "grows"),
       lab.machines.length > 1 && networks(lab),
       about(lab),
     ],
@@ -37,13 +39,15 @@ function about(lab) {
   return card(
     { title: t("module.about"), image: "about" },
     facts([
-      [t("lab.memory"), bytes(memoryOf(lab))],
+      lab.remote && [t("connections.where"), nameOf(lab.environment)],
+      lab.machines.length > 0 && [t("lab.memory"), bytes(memoryOf(lab))],
       [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],
       lab.current && [t("next.exercise"), lab.current.title],
     ]),
+    costs(lab),
     current(lab),
-    !lab.exam && button(t("labs.delete"), () => askDelete(lab), "danger", { disabled: lab.busy }),
+    !lab.exam && lab.complete && button(t("labs.delete"), () => askDelete(lab), "danger", { disabled: lab.busy }),
   );
 }
 

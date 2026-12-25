@@ -69,24 +69,33 @@ impl Environments {
             .filter(|provider| support::problems_in(resolved, exercise, *provider).is_empty())
     }
 
-    /// The first one that can do an exercise and is ready. If none is, it says what the preferred one
-    /// needs.
-    /// The one that the learner prefers goes before, and one that is paid is never chosen without that
-    /// if another one could do it.
-    pub fn choose(
+    /// The same, from the one that is tried first. The one that the learner prefers goes before, and one
+    /// that is paid is not there without that if another one could do it.
+    pub fn in_order(
         &self,
         resolved: &Value,
         exercise: &Value,
         preferred: &Value,
-    ) -> Result<&dyn Provider> {
+    ) -> Vec<&dyn Provider> {
         let mut suitable: Vec<_> = self.suitable(resolved, exercise).collect();
         suitable.sort_by_key(|provider| *preferred != provider.name());
         let is_first = |provider: &&dyn Provider| *preferred == provider.name();
         if suitable.iter().any(|provider| !provider.is_paid()) {
             suitable.retain(|provider| !provider.is_paid() || is_first(provider));
         }
+        suitable
+    }
+
+    /// The first one that can do an exercise and is ready. If none is, it says what the preferred one
+    /// needs.
+    pub fn choose(
+        &self,
+        resolved: &Value,
+        exercise: &Value,
+        preferred: &Value,
+    ) -> Result<&dyn Provider> {
         let mut first = None;
-        for provider in suitable {
+        for provider in self.in_order(resolved, exercise, preferred) {
             match provider.check() {
                 Ok(()) => return Ok(provider),
                 Err(error) => first = first.or(Some(error)),
