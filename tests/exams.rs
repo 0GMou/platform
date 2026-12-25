@@ -439,7 +439,7 @@ fn a_machine_that_does_not_start_again_is_a_result() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
     let sitting = sit("exam-broken", "small-network", "network", &[tasks]);
     sitting.begin();
-    sitting.bench.fake.state().machine("-web").breaks = true;
+    sitting.bench.fake.state().machine("-web").hangs = 9;
     sitting.finish();
     let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
     let reason = &attempt.state.results[&0].result["objectives"][0]["reasons"][0];
@@ -539,6 +539,24 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     let view = again.exam_attempt(sitting.id).unwrap();
     assert_eq!(view["deadline"], killed + 600);
+}
+
+#[test]
+fn no_machine_stays_open_while_another_one_is_waited_for() {
+    let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
+    let sitting = sit("exam-open", "small-network", "network", &[tasks]);
+    let fake = &sitting.bench.fake;
+    let is_closed = || fake.state().machine("-web").inside.is_closed;
+    sitting.begin();
+    fake.state().machine("-client").is_mute = true;
+    sitting.app().visit_exam(sitting.id, 1).unwrap();
+    wait_until(is_closed);
+    // It was already frozen like that, so it is not open either when it goes on.
+    let points = fake.state().machine("-web").points.clone();
+    assert!(points.values().all(|point| point.is_closed));
+    fake.state().machine("-client").is_mute = false;
+    sitting.running();
+    assert!(!is_closed());
 }
 
 #[test]

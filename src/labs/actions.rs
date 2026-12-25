@@ -25,6 +25,8 @@ use crate::paths::{now, unique};
 use crate::{exam, exercise};
 
 const STOP_LIMIT: Duration = Duration::from_secs(90);
+/// Windows ends what it was installing before it stops, and cutting its power then would break it.
+const WINDOWS_STOP_LIMIT: Duration = Duration::from_secs(15 * 60);
 pub(super) const PAUSE: Duration = Duration::from_millis(500);
 /// Operations after which there is more memory free.
 const FREEING: [&str; 3] = ["lab-save", "lab-stop", "lab-delete"];
@@ -536,11 +538,42 @@ impl App {
         Ok(self.provider_of(lab)?.list(&lab.prefix())?.machines)
     }
 
+    pub(super) fn machines_on(&self, lab: &Lab) -> Result<Vec<Machine>> {
+        let found = self.found(lab)?;
+        let is_on = |machine: &&Machine| {
+            let is_it = |found: &Found| found.name == machine.name && found.power == Power::On;
+            found.iter().any(is_it)
+        };
+        Ok(lab.machines.iter().filter(is_on).cloned().collect())
+    }
+
+    /// Before the machines of an exam are frozen. When they go on, the clock is stopped until all of
+    /// them are ready, and nobody can enter before. If the learner has broken what this needs, that is
+    /// not a failure.
+    pub(super) fn hold_access(&self, lab: &Lab, machines: &[Machine]) -> Result<()> {
+        let provider = self.provider_of(lab)?;
+        let folder = lab.folder(&self.paths);
+        in_each(machines, |machine| {
+            if seed::declared(lab, machine)["learner-access"] != false {
+                let _ = Guest::new(provider, lab, machine, &folder).hold_access();
+            }
+            Ok(())
+        })
+    }
+
+    /// Names of the machines that will start from nothing.
+    pub(super) fn off(&self, lab: &Lab) -> Result<Vec<String>> {
+        let found = self.found(lab)?.into_iter();
+        let off = found.filter(|found| found.power == Power::Off);
+        Ok(off.map(|found| found.name).collect())
+    }
+
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(super) fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
+        let off = self.off(lab)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,
             Err(error) => {
@@ -560,9 +593,10 @@ impl App {
                 && started.contains(&machine.name)
                 && seed::declared(lab, machine)["learner-access"] != false
         };
-        for machine in &lab.machines {
+        // All at once: one that waited for its turn would be open meanwhile.
+        in_each(&lab.machines, |machine| {
             let guest = Guest::new(provider, lab, machine, &folder);
-            guest.wait(work, None)?;
+            guest.wait_on(work, off.contains(&machine.name))?;
             if is_held(machine) {
                 let _ = guest.hold_access();
             }
@@ -570,7 +604,8 @@ impl App {
                 // What it does with the time also depends on what the learner has done with it.
                 let _ = guest.set_clock();
             }
-        }
+            Ok(())
+        })?;
         self.wait_links(lab, &started, work)?;
         for machine in &lab.machines {
             if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
@@ -578,10 +613,12 @@ impl App {
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
         }
-        for machine in lab.machines.iter().filter(|machine| is_held(machine)) {
-            let _ = Guest::new(provider, lab, machine, &folder).give_access();
-        }
-        Ok(())
+        in_each(&lab.machines, |machine| {
+            if is_held(machine) {
+                let _ = Guest::new(provider, lab, machine, &folder).give_access();
+            }
+            Ok(())
+        })
     }
 
     /// Waits until the network of the machines that have been turned on is steady, for the environments
@@ -610,11 +647,43 @@ impl App {
         Ok(())
     }
 
+    /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
+    /// that is a result, and not a failure. Returns those, and why.
+    pub(super) fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
+        let off = self.off(lab)?;
+        let started = self.start_machines(lab, work)?;
+        let folder = lab.folder(&self.paths);
+        let mut silent = BTreeMap::new();
+        for machine in &lab.machines {
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            match guest.wait_on(work, off.contains(&machine.name)) {
+                Err(error) if error.code == Code::NoAnswer => {
+                    silent.insert(machine.id.clone(), error.detail);
+                }
+                result => result?,
+            }
+        }
+        let answers = |name: &String| {
+            lab.machines
+                .iter()
+                .any(|one| one.name == *name && !silent.contains_key(&one.id))
+        };
+        let started: Vec<_> = started.into_iter().filter(answers).collect();
+        self.wait_links(lab, &started, work)?;
+        Ok(silent)
+    }
+
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
     fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
         work.stage("restart");
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        // Hyper-V sometimes takes minutes to bring back a machine that restarts by itself, or never does
+        // it. In a cloud, turning it off is slower and changes its address.
+        if provider.first_start().is_some() {
+            self.stop_machines(lab)?;
+            return self.wake(lab, work);
+        }
         let guests = lab.machines.iter();
         let guests = guests.map(|machine| (machine, Guest::new(provider, lab, machine, &folder)));
         let guests: Vec<_> = guests.collect();
@@ -648,6 +717,11 @@ impl App {
             self.turn_on(lab, work)?;
         }
         work.stage("stop");
+        self.stop_machines(lab)?;
+        self.provider_of(lab)?.rest(&lab.prefix())
+    }
+
+    fn stop_machines(&self, lab: &Lab) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         for machine in &lab.machines {
@@ -661,10 +735,15 @@ impl App {
                 .filter(|machine| machine.power != Power::Off)
                 .collect();
             if left.is_empty() {
-                return provider.rest(&lab.prefix());
+                return Ok(());
             }
             for machine in left {
-                if start.elapsed() > STOP_LIMIT {
+                let own = lab.machines.iter().find(|own| own.name == machine.name);
+                let limit = match own.is_some_and(|own| windows::is(lab, own)) {
+                    true => WINDOWS_STOP_LIMIT,
+                    false => STOP_LIMIT,
+                };
+                if start.elapsed() > limit {
                     provider.cut_power(&machine.name)?;
                 }
             }
@@ -715,12 +794,10 @@ impl App {
         work.stage("point");
         let folder = lab.folder(&self.paths);
         let provider = self.provider_of(lab)?;
-        let found = self.found(lab)?;
-        let is_on = |machine: &&Machine| {
-            let is_it = |found: &Found| found.name == machine.name && found.power == Power::On;
-            found.iter().any(is_it)
-        };
-        let on: Vec<_> = lab.machines.iter().filter(is_on).cloned().collect();
+        let on = self.machines_on(lab)?;
+        if lab.exam.is_some() {
+            self.hold_access(lab, &on)?;
+        }
         for machine in &on {
             // One that does not answer can also be saved as it is.
             if let Err(error) = Guest::new(provider, lab, machine, &folder).sync() {
@@ -1220,6 +1297,21 @@ impl App {
         });
         views.collect()
     }
+}
+
+/// Does the same in some machines at once, and fails if one of them fails.
+fn in_each(machines: &[Machine], work: impl Fn(&Machine) -> Result<()> + Sync) -> Result<()> {
+    thread::scope(|scope| {
+        let work = &work;
+        let started = machines
+            .iter()
+            .map(|machine| scope.spawn(move || work(machine)));
+        let started: Vec<_> = started.collect();
+        let mut ended = started
+            .into_iter()
+            .map(|one| one.join().expect("it does not panic"));
+        ended.try_for_each(|result| result)
+    })
 }
 
 /// The exercise that goes after another one in its scenario, if the lab can go on with it.

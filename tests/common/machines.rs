@@ -37,6 +37,11 @@ pub struct Inside {
 impl Inside {
     /// Returns the exit code. Of what is written in a file, only the last line stays.
     pub fn run(&mut self, command: &str) -> i64 {
+        // These are looked at first, because they can also have a redirection.
+        if command.contains("-access") {
+            self.is_closed = !command.starts_with("systemctl start");
+            return 0;
+        }
         if let Some((start, path)) = command.rsplit_once('>')
             && let Some(text) = start.split('\'').nth(1)
         {
@@ -61,14 +66,6 @@ impl Inside {
                 self.folders.insert(path.into(), folder);
                 0
             }
-            ["systemctl", "disable", ..] if command.contains("-access") => {
-                self.is_closed = true;
-                0
-            }
-            ["systemctl", action @ ("stop" | "start"), ..] if command.contains("-access") => {
-                self.is_closed = action == "stop";
-                0
-            }
             ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
             _ => 0,
         }
@@ -81,6 +78,9 @@ impl Inside {
     pub fn answer(&mut self, request: &Value) -> Value {
         let text = |name: &str| request[name].as_str().unwrap_or_default();
         match text("do") {
+            "run" if text("command").starts_with("journalctl") => {
+                json!({ "code": 0, "output": "the first start", "errors": "" })
+            }
             "run" => {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
@@ -148,8 +148,10 @@ pub struct Made {
     pub least_mib: u64,
     pub has_internet: bool,
     pub is_offline: bool,
-    /// It does not come back when it is restarted.
-    pub breaks: bool,
+    /// Its next starts do not get to the end, as many as this.
+    pub hangs: u64,
+    /// Nothing answers inside until it is turned off and on.
+    pub is_mute: bool,
     pub starts: u64,
     pub inside: Inside,
     pub points: BTreeMap<String, Inside>,
@@ -164,11 +166,18 @@ impl Made {
             least_mib: u64::MAX,
             has_internet: false,
             is_offline: false,
-            breaks: false,
+            hangs: 0,
+            is_mute: false,
             starts: 0,
             inside: Inside::default(),
             points: BTreeMap::new(),
         }
+    }
+
+    fn begin(&mut self) {
+        self.starts += 1;
+        self.is_mute = self.hangs > 0;
+        self.hangs = self.hangs.saturating_sub(1);
     }
 }
 
@@ -178,6 +187,8 @@ pub struct State {
     pub networks: BTreeSet<String>,
     /// The machines start, but nothing answers inside.
     pub silent: bool,
+    /// How many of the next new machines do not answer in their first start.
+    pub mute: u64,
     pub without_internet: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
@@ -329,6 +340,8 @@ impl Provider for Fake {
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
+        made.hangs = u64::from(state.mute > 0);
+        state.mute = state.mute.saturating_sub(1);
         let id = made.id.clone();
         assert!(state.machines.insert(machine.name.into(), made).is_none());
         Ok(id)
@@ -413,7 +426,7 @@ impl Provider for Fake {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);
                 if made.power == Power::Off {
-                    made.starts += 1;
+                    made.begin();
                 }
                 made.power = Power::On;
                 made.least_mib = made.least_mib.min(made.memory_mib);
@@ -498,7 +511,7 @@ impl Provider for Fake {
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         match found {
-            Some((name, _)) if !state.silent => Ok(Box::new(Line {
+            Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),
                 machine: name.clone(),
                 asked: Vec::new(),
@@ -506,6 +519,10 @@ impl Provider for Fake {
             })),
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
+    }
+
+    fn first_start(&self) -> Option<Duration> {
+        Some(Duration::from_secs(2))
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
@@ -567,16 +584,10 @@ impl Read for Line {
                 }
                 if request["do"] == "power" {
                     match request["how"] == "restart" {
-                        true => made.starts += 1,
+                        true => made.begin(),
                         false => made.power = Power::Off,
                     }
                     return json!({});
-                }
-                if command.contains("reboot") {
-                    if made.breaks {
-                        return Value::Null;
-                    }
-                    made.starts += 1;
                 }
                 if command.contains("poweroff") {
                     made.power = Power::Off;
@@ -589,9 +600,6 @@ impl Read for Line {
                 }
             });
             let answer = answer.map_err(|error| io::Error::other(error.to_string()))?;
-            if answer.is_null() {
-                return Err(io::Error::other("it does not answer"));
-            }
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)

@@ -267,9 +267,17 @@ impl Bench {
     }
 }
 
-/// A test that fails does not leave its machines on, because the others need the memory.
+/// A test that fails does not leave its machines on, because the others need the memory. If the start of
+/// one did not end, what it said stays in the output and in the summary of GitHub.
 impl Drop for Bench {
     fn drop(&mut self) {
+        for done in platform::activity::list(&self.app.store).unwrap_or_default() {
+            let log = done["log"].as_str().unwrap_or_default();
+            let signs = ["it is made again", "it is turned off and on"];
+            if signs.iter().any(|sign| log.contains(sign)) {
+                println!("::warning::The start of a machine did not end\n{log}");
+            }
+        }
         if thread::panicking() {
             let _ = self.app.stop_labs();
         }
@@ -1352,6 +1360,10 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     // While the clock is stopped, nobody can work in the machines.
     bench.app.visit_exam(exam.id, 1).unwrap();
     let is_held = || bench.app.exam_attempt(exam.id).unwrap()["held"] == true;
+    while !is_held() {
+        assert!(bench.app.is_busy());
+        thread::sleep(Duration::from_millis(20));
+    }
     let mut tries = 0;
     while bench.app.is_busy() {
         let before = is_held();
