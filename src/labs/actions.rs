@@ -628,6 +628,29 @@ impl App {
         Ok(self.provider_of(lab)?.list(&lab.prefix())?.machines)
     }
 
+    pub(super) fn machines_on(&self, lab: &Lab) -> Result<Vec<Machine>> {
+        let found = self.found(lab)?;
+        let is_on = |machine: &&Machine| {
+            let is_it = |found: &Found| found.name == machine.name && found.power == Power::On;
+            found.iter().any(is_it)
+        };
+        Ok(lab.machines.iter().filter(is_on).cloned().collect())
+    }
+
+    /// Before the machines of an exam are frozen. When they go on, the clock is stopped until all of
+    /// them are ready, and nobody can enter before. If the learner has broken what this needs, that is
+    /// not a failure.
+    pub(super) fn hold_access(&self, lab: &Lab, machines: &[Machine]) -> Result<()> {
+        let provider = self.provider_of(lab)?;
+        let folder = lab.folder(&self.paths);
+        in_each(machines, |machine| {
+            if seed::declared(lab, machine)["learner-access"] != false {
+                let _ = Guest::new(provider, lab, machine, &folder).hold_access();
+            }
+            Ok(())
+        })
+    }
+
     /// Names of the machines that will start from nothing.
     pub(super) fn off(&self, lab: &Lab) -> Result<Vec<String>> {
         let found = self.found(lab)?.into_iter();
@@ -657,13 +680,14 @@ impl App {
         // broken what it needs, that is not a failure.
         let consoles = lab.consoles();
         let answers = |machine: &&Machine| !consoles.contains(&machine.id);
-        let answering = || lab.machines.iter().filter(answers);
+        let answering: Vec<_> = lab.machines.iter().filter(answers).cloned().collect();
         let is_held = |machine: &Machine| {
             lab.exam.is_some()
                 && started.contains(&machine.name)
                 && seed::declared(lab, machine)["learner-access"] != false
         };
-        for machine in answering() {
+        // All at once: one that waited for its turn would be open meanwhile.
+        in_each(&answering, |machine| {
             let guest = Guest::new(provider, lab, machine, &folder);
             guest.wait_on(work, off.contains(&machine.name))?;
             if is_held(machine) {
@@ -673,20 +697,23 @@ impl App {
                 // What it does with the time also depends on what the learner has done with it.
                 let _ = guest.set_clock();
             }
-        }
-        let ready = |name: &String| answering().any(|machine| machine.name == *name);
-        let ready: Vec<_> = started.iter().filter(|name| ready(name)).cloned().collect();
+            Ok(())
+        })?;
+        let ready = |name: &&String| answering.iter().any(|machine| machine.name == **name);
+        let ready: Vec<_> = started.iter().filter(ready).cloned().collect();
         self.wait_links(lab, &ready, work)?;
-        for machine in answering() {
+        for machine in &answering {
             if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
                 // The learner may have changed its network. That is not a failure.
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
         }
-        for machine in answering().filter(|machine| is_held(machine)) {
-            let _ = Guest::new(provider, lab, machine, &folder).give_access();
-        }
-        Ok(())
+        in_each(&answering, |machine| {
+            if is_held(machine) {
+                let _ = Guest::new(provider, lab, machine, &folder).give_access();
+            }
+            Ok(())
+        })
     }
 
     /// Waits until the network of the machines that have been turned on is steady, for the environments
@@ -897,21 +924,18 @@ impl App {
     ) -> Result<String> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
-        let mut found = self.found(lab)?;
+        let mut on = self.machines_on(lab)?;
         // What a device has can only be asked to it, so it cannot be off.
         let is_forgetful = |machine: &Machine| is_forgetful(provider, lab, machine);
-        let is_off = |found: &Found| found.power != Power::On;
-        let was_off = lab.machines.iter().any(is_forgetful) && found.iter().any(is_off);
+        let was_off = lab.machines.iter().any(is_forgetful) && on.len() < lab.machines.len();
         if was_off {
             self.turn_on(lab, work)?;
-            found = self.found(lab)?;
+            on = self.machines_on(lab)?;
         }
         work.stage("point");
-        let is_on = |machine: &&Machine| {
-            let is_it = |found: &Found| found.name == machine.name && found.power == Power::On;
-            found.iter().any(is_it)
-        };
-        let on: Vec<_> = lab.machines.iter().filter(is_on).cloned().collect();
+        if lab.exam.is_some() {
+            self.hold_access(lab, &on)?;
+        }
         for machine in &on {
             // One that does not answer can also be saved as it is.
             match Guest::new(provider, lab, machine, &folder).sync() {
@@ -1439,6 +1463,21 @@ impl App {
         });
         views.collect()
     }
+}
+
+/// Does the same in some machines at once, and fails if one of them fails.
+fn in_each(machines: &[Machine], work: impl Fn(&Machine) -> Result<()> + Sync) -> Result<()> {
+    thread::scope(|scope| {
+        let work = &work;
+        let started = machines
+            .iter()
+            .map(|machine| scope.spawn(move || work(machine)));
+        let started: Vec<_> = started.collect();
+        let mut ended = started
+            .into_iter()
+            .map(|one| one.join().expect("it does not panic"));
+        ended.try_for_each(|result| result)
+    })
 }
 
 /// The exercise that goes after another one in its scenario, if the lab can go on with it.
