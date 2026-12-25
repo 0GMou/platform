@@ -71,7 +71,9 @@ Some exercises happen in your own account of AWS: you make in it what they ask f
 
 In the cloud, a machine that is saved keeps its files but not what was running, so there are no mock exams in it.
 
-**Not tested in a real account yet:** what is asked to AWS has only been tested against something that behaves like it, with real virtual machines behind it. Until it is, look in the console of AWS that nothing is left.
+**Not tested in a physical server yet:** Proxmox VE has only been tested in a server made for the tests, inside a container. If something does not work in yours, open an issue.
+
+**AWS, not tested in a real account yet:** what is asked to AWS has only been tested against something that behaves like it, with real virtual machines behind it. Until it is, look in the console of AWS that nothing is left.
 
 This version cannot do exercises with Windows machines: each one says why.
 
