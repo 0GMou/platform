@@ -1257,7 +1257,8 @@ fn a_start_is_repaired_from_its_console() {
 
     let view = bench.open_exercise("repair-mounts");
     let mut screen = Screen::open(&bench, &view);
-    screen.wait("password for maintenance", None);
+    // The rest of the message is not the same in all the versions.
+    screen.wait("Control-D", None);
     let password = bench.app.lab(&id).unwrap().values["keys"]["key"].clone();
     screen.press(&format!("{password}\n"));
     screen.wait("entered", Some("echo en''tered\n"));
