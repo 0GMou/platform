@@ -6,7 +6,7 @@ import { clock } from "./clock.js";
 import { h, icon, redraw, tool } from "./dom.js";
 import { t } from "./i18n.js";
 import { modulesOf } from "./modules/index.js";
-import { attempt, confirm } from "./ui.js";
+import { confirm, quietly } from "./ui.js";
 
 // Name and address of each screen of the menu, by groups.
 const GROUPS = [
@@ -44,7 +44,7 @@ export function moveTo({ section, certification, heading }) {
 // It is seen at once, and the application keeps it for the next time.
 function remember(name, value) {
   state.settings[name] = value;
-  attempt(() => patch("settings", { [name]: value }));
+  quietly(() => patch("settings", { [name]: value }));
 }
 
 // The last certification opened, or the first one.

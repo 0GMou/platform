@@ -1,5 +1,6 @@
 // Dialogs and messages that several screens share.
 
+import { drawAfter } from "./app.js";
 import { button, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
 
@@ -26,8 +27,31 @@ export function confirm(title, text, action, work, tone = "main") {
   ]);
 }
 
-// Runs something that the learner has asked for, and says so if it fails.
+// Runs something that the learner has asked for, and says so if it fails. Until the screen shows it,
+// no other button of the screen works.
 export async function attempt(work) {
+  const main = document.querySelector("main");
+  asked += 1;
+  main.ariaBusy = "true";
+  await quietly(() => drawAfter(work));
+  asked -= 1;
+  if (!asked) main.ariaBusy = null;
+}
+
+let asked = 0;
+
+document.addEventListener(
+  "click",
+  (event) => {
+    if (!asked || !event.target.closest?.("main button")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  },
+  true,
+);
+
+// The same without stopping anything, for what is changed while the learner goes on.
+export async function quietly(work) {
   try {
     return await work();
   } catch (failure) {
