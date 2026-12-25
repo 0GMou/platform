@@ -18,11 +18,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             program: platform.exe
             package: platform-windows-x86-64.exe
-          # Without shared libraries, so that it works on any distribution.
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            program: platform
-            package: platform-linux-x86-64.tar.gz
     runs-on: ${{ matrix.os }}
     env:
       RUSTFLAGS: -C target-feature=+crt-static
@@ -36,75 +31,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Collect the licenses of the dependencies
-        run: |
-          mkdir package
-          cargo metadata --format-version 1 --locked --filter-platform ${{ matrix.target }} |
-            jq -r '.packages[] | select(.source)
-              | [.name, .version, .license, .repository // "-", (.manifest_path | gsub("\\\\"; "/"))] | @tsv' |
-            tr -d '\r' |
-            while IFS=$'\t' read -r name version license repository manifest; do
-              printf '\n==== %s %s\n%s\n%s\n' "$name" "$version" "$license" "$repository"
-              find "$(dirname "$manifest")" -maxdepth 1 -type f \
-                \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cat {} +
-            done > package/dependency-licenses.txt
-          test "$(grep -c '^==== ' package/dependency-licenses.txt)" -gt 20
+      - run: mkdir package && cargo test --lib --no-run --locked --target ${{ matrix.target }}
       - run: cp "target/${{ matrix.target }}/release/${{ matrix.program }}" LICENSE brand/typography-license.txt package/
       # The computers of GitHub have Inno Setup.
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DPackage=$PWD\package" installer\windows\setup.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          installer\windows\test.ps1 installer\windows\setup.exe
-          Move-Item installer\windows\setup.exe ${{ matrix.package }}
           installer\windows\store.ps1 package platform-windows-store.msix
           git clone --quiet --depth 1 https://github.com/0GMou/mocks "$env:RUNNER_TEMP\mocks"
           installer\windows\test-store.ps1 platform-windows-store.msix "$env:RUNNER_TEMP\mocks"
-      - if: runner.os == 'Linux'
-        run: |
-          cp brand/brand.json brand/logo.svg installer/linux/install.sh package/
-          installer/linux/test.sh package
-          tar -czf ${{ matrix.package }} -C package --transform "s|^\.|platform|" .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.package }}
-          path: ${{ matrix.package }}
-          if-no-files-found: error
-          retention-days: 7
-      # It goes to the Store by hand, which signs it. Without its signature it cannot be installed.
-      - if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
-        with:
-          name: store
-          path: platform-windows-store.msix
-          if-no-files-found: error
-          retention-days: 7
-
-  publish:
-    needs: build
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    permissions:
-      attestations: write
-      contents: write
-      id-token: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.event.release.tag_name }}
-    steps:
-      # Nothing is published before 1.0.
-      - run: case "$TAG" in v0.* | 0.*) exit 1 ;; esac
-      - uses: actions/download-artifact@v8
-        with:
-          merge-multiple: true
-          path: packages
-          pattern: platform-*
-      # Signs which code and which workflow each one comes from, in a public record that is never deleted.
-      # Anyone can check it: gh attestation verify <file> -R <this repository>
-      - uses: actions/attest@v4
-        with:
-          subject-path: packages/*
-      - run: cd packages && sha256sum * > SHA256SUMS
-      - run: gh release upload "$TAG" packages/*

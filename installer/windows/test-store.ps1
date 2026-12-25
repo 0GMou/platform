@@ -45,9 +45,12 @@ Assert $family 'it is installed'
 $program = "$env:LOCALAPPDATA\Microsoft\WindowsApps\$family\$($brand.identifier).exe"
 Assert (Test-Path $program) 'it can be called by its name'
 
+$reading = "$Catalog\certifications\reading-room\exams\general.toml"
+Set-Content $reading (@('timer = "floating"') + (Get-Content $reading))
 $run = Start-Process $program '--no-browser' -PassThru
 $address = Wait-For { Get-Content "$data\address" -ErrorAction Ignore } 'it opens, and its data can be seen from outside'
-Assert (-not (Test-Path "$env:LOCALAPPDATA\$($brand.identifier)")) 'nothing is among the data of the applications'
+$hidden = "$env:LOCALAPPDATA\Packages\$family\LocalCache\Local\$($brand.identifier)"
+Assert (-not (Test-Path $hidden)) 'Windows has not hidden its data from other programs'
 
 $base = $address.Split('/?')[0]
 $null = Invoke-WebRequest $address -SessionVariable session
@@ -78,6 +81,24 @@ $null = Wait-For {
 } 'the exercise is graded' 300
 Write-Host 'Right: an exercise is graded in Hyper-V'
 
+
+# One-off checks.
+$test = (Get-ChildItem target\x86_64-pc-windows-msvc\debug -Recurse -Filter 'platform-*.exe' | Select-Object -First 1).FullName
+Write-Host "Test program: $test"
+Set-Content C:\keys.cmd "`"$test`" the_system_keeps_a_key --ignored > C:\Users\Public\keys.txt 2>&1`r`necho exit %errorlevel% >> C:\Users\Public\keys.txt"
+powershell -NoProfile -Command "Invoke-CommandInDesktopPackage -PackageFamilyName '$family' -AppId App -Command cmd.exe -Args '/c C:\keys.cmd'"
+$null = Wait-For { (Get-Content C:\Users\Public\keys.txt -Raw -ErrorAction Ignore) -match 'exit' } 'the test of the keys ends'
+Get-Content C:\Users\Public\keys.txt
+$reading = ((Ask GET 'catalogs').certifications | Where-Object { $_.id -eq 'reading-room' }).key
+Ask POST "certifications/$reading/install"
+$null = Wait-For { try { Ask GET "certifications/$reading/exams/general" } catch {} } 'the exam is there'
+$exam = (Ask POST "certifications/$reading/exams/general" @{}).id
+Ask POST "attempts/$exam/start" @{} | ConvertTo-Json -Depth 3 -Compress
+Add-Type -Namespace Own -Name Window -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr window, int index);'
+$clock = Wait-For { $found = [Own.Window]::FindWindow('ExamTimer', [NullString]::Value); if ($found -ne [IntPtr]::Zero) { $found } } 'the clock floats'
+Assert ([Own.Window]::IsWindowVisible($clock)) 'the clock is seen'
+Assert ([Own.Window]::GetWindowLong($clock, -20) -band 8) 'the clock is over the other windows'
+Ask DELETE "attempts/$exam" | Out-Null
 Ask POST 'erase'
 Assert ($run.WaitForExit(300000)) 'everything is erased'
 $null = Wait-For { -not (Test-Path $data) } 'its folder is deleted'
