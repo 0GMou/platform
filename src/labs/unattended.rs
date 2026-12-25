@@ -35,6 +35,8 @@ const FAILED: &str = "installation: failed";
 /// Longest time until the installer reads the answers. Before that, it can check its whole disc.
 const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+/// Longest time saying nothing new once it has begun. Now and then one stops halfway forever.
+const LIMIT_OF_SILENCE: Duration = Duration::from_secs(20 * 60);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(1);
 /// What is kept of what the machine says, which could have no end.
@@ -108,10 +110,17 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
     let lines = read_lines(port);
     let mut state = State::default();
     let mut looked = Instant::now();
+    // It repeats which package it is with.
+    let mut said = (Instant::now(), String::new());
     loop {
         work.check()?;
         match lines.recv_timeout(PAUSE) {
-            Ok(line) => state.hear(&line, work),
+            Ok(line) => {
+                state.hear(&line, work);
+                if line != said.1 {
+                    said = (Instant::now(), line);
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             // It is being turned off.
             Err(RecvTimeoutError::Disconnected) => thread::sleep(PAUSE / 4),
@@ -128,6 +137,14 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
         }
         if !state.has_begun && start.elapsed() > LIMIT_TO_BEGIN {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
+        }
+        if state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
+            let detail = format!(
+                "nothing new in {} min\n{}",
+                LIMIT_OF_SILENCE.as_secs() / 60,
+                said.1
+            );
+            return Err(Error::new(Code::FailedInstallation, detail));
         }
         if start.elapsed() > LIMIT {
             let detail = format!("more than {} min", LIMIT.as_secs() / 60);
