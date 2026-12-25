@@ -140,6 +140,8 @@ impl Server {
                 done(())
             }
 
+            ("POST", ["erase"]) => done(app.start_erasing()?),
+
             ("GET", ["catalogs"]) => app.catalogs(language)?,
             ("POST", ["catalogs"]) => done(app.link(text(&body()?, "address")?)?),
             ("POST", ["catalogs", "refresh"]) => done(app.refresh()?),

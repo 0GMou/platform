@@ -5,7 +5,7 @@ use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, ExitCode, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -22,6 +22,8 @@ Usage: platform [options]
   --folder <path>   Where to keep everything. By default, the folder of the system.
   --port <number>   Port of this computer to use. By default, any free one.
   --no-browser      Print the address instead of opening it, and keep running without pages.
+  --close           Close the application that is open, as its button does, and wait until it ends.
+  --erase           Delete everything that it has made: labs, images, keys, progress and backups.
   --help            Show this help.
   --version         Show the version.
 ";
@@ -39,6 +41,10 @@ const GUARD_PAUSES: (Duration, Duration) = (Duration::from_secs(15), Duration::f
 const GUARD: &str = "--guard";
 /// Where the last guard says what it is doing, or how it ended.
 const GUARD_RECORD: &str = "guard";
+/// File with which another run asks the open one to close.
+const CLOSE_REQUEST: &str = "close";
+/// Where a failure is said when there is no page.
+const FAILURE: &str = "failure.txt";
 /// What the guard hears when everything has ended well.
 const GOODBYE: &[u8] = b"bye";
 
@@ -47,7 +53,17 @@ struct Options {
     folder: Option<PathBuf>,
     port: u16,
     no_browser: bool,
-    guard: bool,
+    task: Task,
+}
+
+/// What this run is for.
+#[derive(Default)]
+enum Task {
+    #[default]
+    Open,
+    Guard,
+    Close,
+    Erase,
 }
 
 fn main() -> ExitCode {
@@ -85,20 +101,26 @@ fn main() -> ExitCode {
         eprintln!("There is no folder for the data. Use --folder.");
         return ExitCode::FAILURE;
     };
-    if options.guard {
-        // Nobody is looking, so it writes down how it ended. What it could not do is done in the next
-        // start.
-        let end = guard(&root).unwrap_or_else(|error| error.to_string());
-        let _ = fs::write(root.join(GUARD_RECORD), end);
-        return ExitCode::SUCCESS;
-    }
-    match run(&root, &options) {
+    let done = match options.task {
+        Task::Open => run(&root, &options).inspect_err(|error| {
+            if !options.no_browser {
+                show_failure(&root, error);
+            }
+        }),
+        Task::Guard => {
+            // Nobody is looking, so it writes down how it ended. What it could not do is done in the
+            // next start.
+            let end = guard(&root).unwrap_or_else(|error| error.to_string());
+            let _ = fs::write(root.join(GUARD_RECORD), end);
+            Ok(())
+        }
+        Task::Close => close(&root).map(drop),
+        Task::Erase => erase(&root),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
-            if !options.no_browser {
-                show_failure(&root, &error);
-            }
             ExitCode::FAILURE
         }
     }
@@ -161,7 +183,9 @@ fn read_options(
                 options.port = value()?.parse().map_err(|_| "The port is not a number.")?;
             }
             "--no-browser" => options.no_browser = true,
-            GUARD => options.guard = true,
+            "--close" => options.task = Task::Close,
+            "--erase" => options.task = Task::Erase,
+            GUARD => options.task = Task::Guard,
             "--help" => {
                 print!("{HELP}");
                 return Ok(None);
@@ -203,6 +227,7 @@ fn run(root: &Path, options: &Options) -> Result<()> {
         }
     };
     let _ = fs::remove_file(&address_file);
+    let _ = fs::remove_file(root.join(CLOSE_REQUEST));
 
     let app = App::open(root)?;
     let listener = http::bind(options.port)?;
@@ -231,7 +256,55 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     {
         let _ = guard.write_all(GOODBYE);
     }
+    if app.is_erased.load(Ordering::Relaxed) {
+        // This run has the files open until it ends.
+        start_again(root, "--erase")?;
+    }
     result
+}
+
+/// Ends the run that is open, if there is one, and keeps the folder.
+fn close(root: &Path) -> Result<Option<File>> {
+    // Creating the folder would leave something in a computer where it was never opened.
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    let request = root.join(CLOSE_REQUEST);
+    let start = Instant::now();
+    loop {
+        if let Some(lock) = lock(root)? {
+            let _ = fs::remove_file(request);
+            return Ok(Some(lock));
+        }
+        if start.elapsed() > HANDOVER {
+            return Err(Error::new(Code::Busy, root.display()));
+        }
+        // A run that is starting deletes it.
+        fs::write(&request, "")?;
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Deletes all that the application has made, and nothing else that the folder has.
+fn erase(root: &Path) -> Result<()> {
+    let Some(lock) = close(root)? else {
+        return Ok(());
+    };
+    let app = App::open(root)?;
+    app.erase()?;
+    let folders = app.paths.clone();
+    // The files of the data are open until then.
+    drop(app);
+    for folder in folders.all() {
+        paths::remove_folder(folder)?;
+    }
+    drop(lock);
+    for file in ["address", GUARD_RECORD, FAILURE, "lock"] {
+        let _ = fs::remove_file(root.join(file));
+    }
+    // It stays if there is something of the learner in it.
+    let _ = fs::remove_dir(root);
+    Ok(())
 }
 
 /// Keeps the folder for this run, unless another one has it. The system releases it even if the
@@ -257,14 +330,19 @@ fn answers(address: &str) -> bool {
 /// Starts a process that only waits. If this one is killed, it deletes what was halfway and saves the
 /// machines that are on.
 fn start_guard(root: &Path) -> Option<ChildStdin> {
-    let mut command = Command::new(env::current_exe().ok()?);
+    start_again(root, GUARD).ok()?.stdin.take()
+}
+
+/// Starts another run with the same folder, which goes on when this one ends.
+fn start_again(root: &Path, option: &str) -> Result<Child> {
+    let mut command = Command::new(env::current_exe()?);
     command
-        .args([GUARD, "--folder"])
+        .args([option, "--folder"])
         .arg(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command.spawn().ok()?.stdin.take()
+    Ok(command.spawn()?)
 }
 
 /// Returns how it ended.
@@ -336,7 +414,8 @@ fn guard(root: &Path) -> Result<String> {
 fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> {
     let mut guard = None;
     let mut last_seen = Instant::now();
-    while !app.closing.load(Ordering::Relaxed) {
+    let request = root.join(CLOSE_REQUEST);
+    while !app.closing.load(Ordering::Relaxed) && !request.exists() {
         thread::sleep(Duration::from_millis(200));
         if without_pages || app.is_busy() || app.events.are_listened() || app.has_exam_running() {
             last_seen = Instant::now();
@@ -376,7 +455,7 @@ fn open(target: &str) {
 
 /// Without a page or a console, a file is the only way to say what has happened.
 fn show_failure(root: &Path, error: &Error) {
-    let file = root.join("failure.txt");
+    let file = root.join(FAILURE);
     if fs::write(&file, format!("{error}\r\n")).is_ok() {
         open(&file.to_string_lossy());
     }

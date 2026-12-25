@@ -25,7 +25,7 @@ use crate::paths::{now, unique};
 use crate::{exam, exercise};
 
 const STOP_LIMIT: Duration = Duration::from_secs(90);
-const PAUSE: Duration = Duration::from_millis(500);
+pub(super) const PAUSE: Duration = Duration::from_millis(500);
 /// Operations after which there is more memory free.
 const FREEING: [&str; 3] = ["lab-save", "lab-stop", "lab-delete"];
 

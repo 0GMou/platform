@@ -40,6 +40,10 @@ impl Connections {
         self.all().remove(name)
     }
 
+    pub fn names(&self) -> Vec<String> {
+        self.all().into_keys().collect()
+    }
+
     pub fn key(&self, name: &str) -> Result<Secret> {
         let mut keys = self
             .keys

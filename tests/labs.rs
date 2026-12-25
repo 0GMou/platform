@@ -205,6 +205,29 @@ fn what_fails_leaves_nothing() {
 }
 
 #[test]
+fn erasing_leaves_no_labs_and_no_images() {
+    let bench = bench("erase");
+    bench.open("create-user");
+    assert!(!bench.fake.names().is_empty());
+    bench.app.erase().unwrap();
+    bench.assert_nothing_left();
+    assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+}
+
+#[test]
+fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
+    let bench = bench("erase-fails");
+    bench.open("create-user");
+    bench.fake.state().is_unreachable = true;
+    let failed = bench.app.erase().unwrap_err();
+    assert_eq!(failed.code, Code::LabsExist);
+    assert_ne!(bench.app.labs().unwrap()["images"], json!([]));
+    bench.fake.state().is_unreachable = false;
+    bench.app.erase().unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
 fn an_address_can_only_be_one_of_its_network() {
     // It goes in orders that run in the computer of the learner.
     for (name, value) in [("order", "10.0.0.5; true"), ("outside", "203.0.113.5")] {

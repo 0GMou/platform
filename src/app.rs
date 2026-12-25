@@ -65,6 +65,8 @@ pub struct App {
     /// Clocks that are running.
     pub(crate) exam_runs: AtomicUsize,
     pub closing: AtomicBool,
+    /// Whether the learner has deleted everything, so its folder goes after the application closes.
+    pub is_erased: AtomicBool,
 }
 
 const EVERYTHING: &str = "";
@@ -123,6 +125,7 @@ impl App {
             cut: Mutex::default(),
             exam_runs: AtomicUsize::new(0),
             closing: AtomicBool::new(false),
+            is_erased: AtomicBool::new(false),
         });
         activity::recover(&app.store)?;
         install::sweep(&app.paths)?;

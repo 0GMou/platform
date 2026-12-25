@@ -7,6 +7,7 @@ mod computer;
 pub mod container;
 pub mod disk;
 pub mod environments;
+mod erase;
 mod exams;
 pub mod guest;
 #[cfg(windows)]

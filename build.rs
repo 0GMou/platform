@@ -1,8 +1,11 @@
-//! Puts the files of the interface and of the brand inside the program.
+//! Puts the files of the interface and of the brand inside the program, and what Windows shows of it.
 
 use std::fmt::Write;
 use std::path::Path;
 use std::{env, fs};
+
+use serde_json::Value;
+use winresource::WindowsResource;
 
 const FOLDERS: [&str; 2] = ["brand", "web"];
 
@@ -16,6 +19,23 @@ fn main() {
     list.push_str("];\n");
     let target = Path::new(&env::var("OUT_DIR").unwrap()).join("embedded.rs");
     fs::write(target, list).unwrap();
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|system| system == "windows") {
+        describe();
+    }
+}
+
+/// The icon, and the name and version that Windows says when it asks for a permission.
+fn describe() {
+    let brand: Value = serde_json::from_slice(&fs::read("brand/brand.json").unwrap()).unwrap();
+    let name = brand["name"].as_str().unwrap();
+    WindowsResource::new()
+        .set_icon("brand/logo.ico")
+        .set("ProductName", name)
+        .set("FileDescription", name)
+        // The installer reads it from here.
+        .set("InternalName", brand["identifier"].as_str().unwrap())
+        .compile()
+        .unwrap();
 }
 
 fn add(folder: &Path, prefix: &str, list: &mut String) {

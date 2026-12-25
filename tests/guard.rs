@@ -100,3 +100,36 @@ fn opening_it_again_does_not_lead_to_the_killed_run() {
     assert!(address.starts_with("http://127.0.0.1:"), "{address}");
     assert_ne!(address.trim(), OLD);
 }
+
+fn is_done(folder: &Path, option: &str) -> bool {
+    run(folder, option).wait().unwrap().success()
+}
+
+#[test]
+fn another_run_can_close_the_open_one() {
+    let folder = workspace("close");
+    // Without anything open there is nothing to do.
+    assert!(is_done(&folder, "--close"));
+    let mut program = run(&folder, "--no-browser");
+    let mut address = String::new();
+    let mut output = BufReader::new(program.stdout.take().unwrap());
+    output.read_line(&mut address).unwrap();
+    assert!(is_done(&folder, "--close"));
+    assert!(program.wait().unwrap().success());
+    assert!(!folder.join("close").exists() && !folder.join("address").exists());
+}
+
+#[test]
+fn erasing_deletes_what_the_application_made_and_nothing_else() {
+    let folder = workspace("erase");
+    let own = folder.join("of the learner");
+    fs::write(&own, "").unwrap();
+    assert!(is_done(&folder, "--erase"));
+    let left: Vec<_> = fs::read_dir(&folder).unwrap().flatten().collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    fs::remove_file(own).unwrap();
+    assert!(is_done(&folder, "--erase"));
+    assert!(!folder.exists());
+    assert!(is_done(&folder, "--erase"));
+    assert!(!folder.exists());
+}

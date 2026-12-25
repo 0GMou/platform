@@ -37,21 +37,25 @@ impl Paths {
             images: root.join("images"),
             cache: root.join("cache"),
         };
-        for folder in [
-            &paths.data,
-            &paths.backups,
-            &paths.certifications,
-            &paths.staging,
-            &paths.labs,
-            &paths.images,
-            &paths.cache,
-        ] {
+        for folder in paths.all() {
             fs::create_dir_all(folder)?;
             // What the learner does is only for them, and the keys of the machines are there.
             #[cfg(unix)]
             fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         }
         Ok(paths)
+    }
+
+    pub fn all(&self) -> [&Path; 7] {
+        [
+            &self.data,
+            &self.backups,
+            &self.certifications,
+            &self.staging,
+            &self.labs,
+            &self.images,
+            &self.cache,
+        ]
     }
 }
 

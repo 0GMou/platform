@@ -161,6 +161,8 @@ pub struct State {
     pub is_container: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
+    /// It cannot be reached to delete anything.
+    pub is_unreachable: bool,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
     /// What each machine uses of its own.
@@ -407,6 +409,9 @@ impl Provider for Fake {
     }
 
     fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
+        if self.state().is_unreachable {
+            return Err(Error::new(Code::Unreachable, machine));
+        }
         self.state().machines.remove(machine);
         Ok(())
     }

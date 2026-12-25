@@ -1,4 +1,4 @@
-// Language, updates, copies of the data and information about the application.
+// Language, updates, copies of the data, information about the application and how to delete everything.
 
 import { get, patch, post } from "../api.js";
 import { state } from "../app.js";
@@ -11,7 +11,7 @@ export async function show() {
   return {
     title: t("menu.settings"),
     live: ["library", "settings"],
-    content: [general(), labs(), backups(copies), about()],
+    content: [general(), labs(), backups(copies), about(), erase()],
   };
 }
 
@@ -120,4 +120,9 @@ function about() {
       h("a", { href: "/brand/typography-license.txt", ...outside }, t("settings.typography")),
     ),
   );
+}
+
+function erase() {
+  const ask = () => confirm(t("erase"), t("erase.question"), t("erase"), () => post("erase"), "danger");
+  return card({ title: t("erase"), image: "remove" }, h("p", { class: "small soft" }, t("erase.help")), button(t("erase"), ask, "danger"));
 }
