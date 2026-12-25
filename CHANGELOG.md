@@ -5,7 +5,7 @@
 ## Unreleased
 
 - **Oracle Cloud:** the exercises with machines, in your account, on Arm processors and only with what it has for free. What does not fit in it is not made. It has not been tested in a real account yet, only against something that behaves like it.
-- **Your own images:** in “Systems” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. An installation ISO is not a disk, and the application says it. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
+- **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. An installation ISO is not a disk, and the application says it. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Format 0.3:** it still reads the certifications written for 0.2.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise. The key of the application needs one more permission, `cloudformation:CreateResource`: the policy that you have to copy is in “Servers and cloud”.

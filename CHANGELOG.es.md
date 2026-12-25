@@ -5,7 +5,7 @@
 ## Sin publicar
 
 - **Oracle Cloud:** los ejercicios con máquinas, en tu cuenta, en procesadores Arm y solo con lo que tiene gratis. Lo que no cabe no se crea. Todavía no se ha probado en una cuenta real, solo con algo que se comporta como ella.
-- **Tus propias imágenes:** en «Sistemas» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Una ISO de instalación no es un disco, y la aplicación lo dice. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
+- **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Una ISO de instalación no es un disco, y la aplicación lo dice. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
 - **Formato 0.3:** sigue leyendo las certificaciones escritas para la 0.2.
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio. La clave de la aplicación necesita un permiso más, `cloudformation:CreateResource`: la política que hay que copiar está en «Servidores y nube».
