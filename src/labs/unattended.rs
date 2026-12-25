@@ -32,8 +32,15 @@ const OWN_ANSWERS: &str = include_str!("../../guest/install.ks");
 const BEGUN: &str = "installation: begun";
 const DONE: &str = "installation: done";
 const FAILED: &str = "installation: failed";
+/// What begins the text that is left in the disk by whoever has no port to say it, which ends with the one of
+/// a failure. It is one of the first things in it.
+const LEFT: &[u8] = b"installation: said";
+const LEFT_LIMIT: u64 = 512 * 1024 * 1024;
+const LONGEST_LEFT: usize = 16 * 1024;
 /// Longest time until the installer reads the answers. Before that, it can check its whole disc.
 const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
+/// It says nothing until its files are in the disk.
+const WINDOWS_LIMIT_TO_BEGIN: Duration = Duration::from_secs(45 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 const TIME_FOR_KEYS: Duration = Duration::from_secs(12);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
@@ -94,7 +101,18 @@ pub fn install(
     let disk = provider.create_installer(&machine)?;
     work.app
         .start_alone(provider, &name, machine.memory_mib, work)?;
-    follow(provider, &machine, work)?;
+    if let Err(error) = follow(provider, &machine, work) {
+        let left = match is_windows && error.code == Code::IgnoredAnswers {
+            true => said_in(&disk)?,
+            false => None,
+        };
+        let Some(left) = left else {
+            return Err(error);
+        };
+        work.log(&left);
+        let last = left.lines().last().unwrap_or_default();
+        return Err(Error::new(Code::FailedInstallation, last));
+    }
 
     work.stage("import");
     let base = provider.import(&disk, target, &mut |done, total| {
@@ -122,6 +140,10 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
         }
     };
     let lines = read_lines(port);
+    let limit_to_begin = match machine.is_windows {
+        true => WINDOWS_LIMIT_TO_BEGIN,
+        false => LIMIT_TO_BEGIN,
+    };
     let mut state = State::default();
     let mut looked = Instant::now();
     loop {
@@ -147,7 +169,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
         if found.is_none_or(|machine| machine.power == Power::Off) {
             break;
         }
-        if !state.has_begun && start.elapsed() > LIMIT_TO_BEGIN {
+        if !state.has_begun && start.elapsed() > limit_to_begin {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
         }
         if start.elapsed() > LIMIT {
@@ -163,6 +185,29 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
         (_, true) => Ok(()),
         (true, false) => Err(Error::new(Code::FailedInstallation, state.last)),
         (false, false) => Err(Error::new(Code::IgnoredAnswers, state.last)),
+    }
+}
+
+/// The text that is left in a disk, whatever the format is, because a short file is never in pieces.
+fn said_in(disk: &Path) -> Result<Option<String>> {
+    let mut disk = fs::File::open(disk)?.take(LEFT_LIMIT);
+    let mut content = Vec::new();
+    loop {
+        let read = disk.by_ref().take(1 << 20).read_to_end(&mut content)?;
+        let place = content
+            .windows(LEFT.len())
+            .position(|part| part == LEFT)
+            .filter(|place| read == 0 || content.len() - place >= LONGEST_LEFT);
+        if let Some(place) = place {
+            let text = &content[place + LEFT.len()..];
+            let text = String::from_utf8_lossy(&text[..text.len().min(LONGEST_LEFT)]);
+            return Ok(text.split_once(FAILED).map(|(text, _)| text.trim().into()));
+        }
+        if read == 0 {
+            return Ok(None);
+        }
+        // It can be between two parts.
+        content.drain(..content.len().saturating_sub(LONGEST_LEFT));
     }
 }
 
@@ -245,6 +290,25 @@ mod tests {
         assert_eq!(packages(&lines[2]), Some((3, 12)));
         assert_eq!(packages("one (more)"), None);
         assert_eq!(lines.len(), 7);
+    }
+
+    #[test]
+    fn what_is_left_in_a_disk_is_found() {
+        let disk = std::env::temp_dir().join(format!("said-{}", crate::paths::unique()));
+        let text = b"installation: said\r\nThe disc is not in es-ES\r\ninstallation: failed\r\n";
+        for (before, after) in [(0, 0), ((1 << 20) - 9, 1 << 21), (3 << 20, 5)] {
+            let content = [&vec![0; before][..], text, &vec![0; after]].concat();
+            fs::write(&disk, content).unwrap();
+            let found = said_in(&disk).unwrap();
+            assert_eq!(
+                found.as_deref(),
+                Some("The disc is not in es-ES"),
+                "{before}"
+            );
+        }
+        fs::write(&disk, vec![0; 3 << 20]).unwrap();
+        assert_eq!(said_in(&disk).unwrap(), None);
+        fs::remove_file(disk).unwrap();
     }
 
     #[test]

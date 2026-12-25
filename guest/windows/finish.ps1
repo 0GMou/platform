@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $port = New-Object IO.Ports.SerialPort 'COM1'
 $port.Open()
 function Say($text) { $port.WriteLine($text) }
+Say 'installation: begun'
 try {
     # Its disk would be encrypted by itself, and then no copy could start.
     New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' -Force | Out-Null

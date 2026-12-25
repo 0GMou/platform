@@ -291,7 +291,6 @@ mod tests {
              \"Windows Server 2025 Standard (Desktop Experience)\" \
              \"Windows 11 Pro Evaluation\" \"Windows 11 Pro\") do"
         ));
-        assert!(command.contains(">COM1\r\n"));
         // What it is told is part of a command.
         for wrong in ["", "x\" & del", "%PATH%", "a\nb"] {
             assert!(

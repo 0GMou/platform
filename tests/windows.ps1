@@ -25,10 +25,19 @@ foreach ($name in 'Windows Trial Home', 'Windows Trial Pro (Desktop Experience)'
     dism.exe /Quiet /Capture-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name"
     if ($LASTEXITCODE) { dism.exe /Quiet /Append-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name" }
 }
-$command = (Get-Content "$guest\install.cmd" -Raw) -split '(?m)^if not defined edition goto'
-$choice = $command[0].Replace('>COM1', '').Replace('@editions@', '"Windows Trial Pro Evaluation (Desktop Experience)" "Windows Trial Pro (Desktop Experience)" "Windows Trial Home"')
-Set-Content "$disc\choice.cmd" ($choice + 'echo [%edition%]')
-Expect 'the edition is the first one that the disc has' ((cmd.exe /c "$disc\choice.cmd") -contains '[Windows Trial Pro (Desktop Experience)]')
+$command = Get-Content "$guest\install.cmd" -Raw
+# Only the choice: neither the disk nor the end.
+$command = $command -replace '(?m)^diskpart.*', '' -replace '(?m)^dism .*/Index:.*(\r?\n)', "echo [%found%]`$1exit /b`$1"
+$command = $command.Replace('S:\said.txt', "$disc\said.txt").Replace('X:\', "$disc\").Replace('wpeutil shutdown', 'exit /b')
+function Choose($editions) {
+    Set-Content "$disc\choice.cmd" $command.Replace('@editions@', $editions)
+    cmd.exe /c "$disc\choice.cmd"
+}
+Expect 'the edition is the first one that the disc has' ((Choose '"Windows Trial Pro Evaluation (Desktop Experience)" "Windows Trial Pro (Desktop Experience)" "Windows Trial Home"') -contains '[2]')
+Choose '"Windows Trial Education"' | Out-Null
+$said = Get-Content "$disc\said.txt" -Raw
+Write-Host $said
+Expect 'what is wrong is said' ($said -match 'Trial Home' -and $said -match 'does not have' -and $said -match 'installation: failed')
 
 New-LocalUser learner -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
 Add-LocalGroupMember -SID S-1-5-32-544 -Member learner
