@@ -1,6 +1,7 @@
 //! The serial port of a machine in the terminal of the learner, where its start is seen and changed.
 //! Only one can have it open at once, so the application takes it from the learner when it needs it.
 
+use std::collections::VecDeque;
 use std::fs::{File, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -27,6 +28,8 @@ pub const OPTION: &str = "--console";
 const LEAVE: u8 = 0x1d;
 /// Longest time that a key waits to be sent.
 const TURN: Duration = Duration::from_millis(20);
+/// Longest time that a key waits for the machine to be silent.
+const KEY_LIMIT: Duration = Duration::from_millis(200);
 /// How often it looks at whether the application needs the console, and whether it can be opened.
 const LOOK: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(1);
@@ -228,27 +231,35 @@ impl Visit {
         let folder = self.lab.folder(&self.paths);
         let mut chunk = [0; 16 * 1024];
         let mut looked = Instant::now();
+        // The menu of the start loses what arrives while it draws, so each key waits until the machine
+        // has nothing more to say about the one before.
+        let mut written = VecDeque::new();
+        let mut sent = Instant::now();
+        let mut is_silent = true;
         loop {
             loop {
                 match terminal.keys.try_recv() {
                     Ok(keys) if keys.contains(&LEAVE) => return Ok(false),
-                    Ok(keys) => {
-                        if stream
-                            .write_all(&keys)
-                            .and_then(|()| stream.flush())
-                            .is_err()
-                        {
-                            return Ok(true);
-                        }
-                    }
+                    Ok(keys) => written.extend(keys),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return Ok(false),
                 }
             }
+            if !written.is_empty() && (is_silent || sent.elapsed() > KEY_LIMIT) {
+                let key: Vec<u8> = written.drain(..first_key(&written)).collect();
+                if stream
+                    .write_all(&key)
+                    .and_then(|()| stream.flush())
+                    .is_err()
+                {
+                    return Ok(true);
+                }
+                (sent, is_silent) = (Instant::now(), false);
+            }
             match stream.read(&mut chunk) {
                 Ok(0) => return Ok(true),
                 Ok(size) => terminal.show(&chunk[..size])?,
-                Err(error) if is_silence(&error) => {}
+                Err(error) if is_silence(&error) => is_silent = true,
                 Err(_) => return Ok(true),
             }
             if looked.elapsed() > LOOK {
@@ -259,6 +270,17 @@ impl Visit {
             }
         }
     }
+}
+
+/// Size of the first key of what has been written. Those that are not a character are several bytes that
+/// begin with Escape, and have to arrive together.
+fn first_key(written: &VecDeque<u8>) -> usize {
+    const ESCAPE: u8 = 0x1b;
+    if written.front() != Some(&ESCAPE) {
+        return written.len().min(1);
+    }
+    let rest = written.iter().skip(1);
+    1 + rest.take(7).take_while(|byte| **byte != ESCAPE).count()
 }
 
 /// Whether nothing has arrived yet, and it can be read again.
@@ -299,6 +321,16 @@ fn text(language: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_is_never_divided() {
+        let mut written = VecDeque::from(b"a\x1b[A\x1b[21~\x1b".to_vec());
+        let mut keys = Vec::new();
+        while !written.is_empty() {
+            keys.push(written.drain(..first_key(&written)).collect::<Vec<_>>());
+        }
+        assert_eq!(keys, [&b"a"[..], b"\x1b[A", b"\x1b[21~", b"\x1b"]);
+    }
 
     #[test]
     fn the_application_takes_the_console_from_the_learner() {
