@@ -200,12 +200,15 @@ pub struct Capacity {
 
 /// What a machine takes from its environment.
 #[derive(Clone, Copy, Debug)]
-pub struct Needs {
+pub struct Needs<'a> {
+    /// The image, as the environment calls it.
+    pub image: &'a str,
     pub memory_mib: u64,
     pub processors: u64,
     /// In networks of its lab.
     pub cards: u64,
     pub disk_gib: u64,
+    pub extra_disks_gib: u64,
 }
 
 /// In dollars, before taxes. What goes in and out to the internet is not here, because nobody knows it

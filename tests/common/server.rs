@@ -3,7 +3,7 @@
 
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::{Arc, LazyLock};
 use std::{env, fs};
 
@@ -18,8 +18,11 @@ use platform::system::Own;
 use platform::system::keys::Secret;
 use serde_json::{Value, json};
 
+#[path = "terminal.rs"]
+mod terminal;
+pub use terminal::*;
+
 pub const ENVIRONMENT: &str = "proxmox";
-pub const SSH: &str = "ssh";
 pub const SAVED: &str = "Saved";
 /// All the machines go to the internet by the same network, where each one has its address.
 pub const SHARES_INTERNET: bool = true;
@@ -61,15 +64,6 @@ pub fn open(folder: &Path) -> Arc<App> {
     let app = App::open_with(folder, environments, connections, Box::new(Own)).unwrap();
     app.connect(proxmox::NAME, &WRITTEN).unwrap();
     app
-}
-
-pub fn in_every_terminal(command: &str) -> Vec<(&'static str, Command)> {
-    let terminals = ["sh", "bash"].map(|terminal| {
-        let mut program = Command::new(terminal);
-        program.args(["-c", command]);
-        (terminal, program)
-    });
-    terminals.into()
 }
 
 fn machines() -> Vec<Value> {
@@ -142,19 +136,4 @@ pub fn hidden() -> Vec<(String, u16)> {
         ("172.29.0.1".into(), 8006),
         (own.unwrap().into(), port),
     ]
-}
-
-/// The machines are not even in this computer.
-pub fn kill_all(program: &Child) {
-    let mut found = vec![program.id().to_string()];
-    let mut next = 0;
-    while let Some(number) = found.get(next) {
-        let own = Command::new("ps")
-            .args(["-o", "pid=", "--ppid", number])
-            .output();
-        let own = String::from_utf8(own.unwrap().stdout).unwrap();
-        found.extend(own.split_whitespace().map(str::to_string));
-        next += 1;
-    }
-    Command::new("kill").arg("-9").args(found).output().unwrap();
 }

@@ -64,7 +64,13 @@ fn address() -> Item<'static> {
 pub struct Prices(Mutex<BTreeMap<(String, String), f64>>);
 
 impl Prices {
-    pub fn of(&self, cloud: &Aws, machines: &[Needs]) -> Result<Cost> {
+    /// `least` says the smallest disk that an image admits.
+    pub fn of(
+        &self,
+        cloud: &Aws,
+        machines: &[Needs],
+        least: impl Fn(&str) -> Result<u64>,
+    ) -> Result<Cost> {
         let disk = self.price(cloud, &disk())?;
         let address = self.price(cloud, &address())?;
         let mut cost = Cost {
@@ -74,7 +80,8 @@ impl Prices {
         };
         for needs in machines {
             let size = Size::for_needs(needs)?;
-            cost.off_month += disk * needs.disk_gib as f64;
+            let gib = needs.disk_gib.max(least(needs.image)?) + needs.extra_disks_gib;
+            cost.off_month += disk * gib as f64;
             cost.on_hour += self.price(cloud, &machine(size.name))? + address;
         }
         cost.on_hour += cost.off_month / HOURS;

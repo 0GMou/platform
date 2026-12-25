@@ -382,11 +382,16 @@ fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<
         .map(|(machine, declared)| {
             let extra = list(&declared["extra-disks"]).iter();
             let extra = extra.filter_map(|disk| disk["size-gib"].as_u64());
+            let image = declared["image"].as_str().unwrap_or_default();
+            let source = images::source_for(&lab.content["images"][image], provider.name());
+            let reference = source.and_then(|source| source["reference"].as_str());
             Needs {
+                image: reference.unwrap_or_default(),
                 memory_mib: machine.memory_mib,
                 processors: machine.processors,
                 cards: machine.cards.len() as u64,
-                disk_gib: declared["disk-gib"].as_u64().unwrap_or_default() + extra.sum::<u64>(),
+                disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
+                extra_disks_gib: extra.sum(),
             }
         });
     let cost = provider.cost(&needs.collect::<Vec<_>>());

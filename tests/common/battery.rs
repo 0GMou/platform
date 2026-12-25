@@ -135,7 +135,7 @@ impl Bench {
     fn repeat(&self, id: &str, attempt: Option<i64>) -> Value {
         self.say(&format!("open {id}"));
         self.app
-            .open_exercise(&self.certification, id, "es", attempt, false)
+            .open_exercise(&self.certification, id, "es", attempt, true)
             .unwrap();
         self.wait();
         self.exercise(id)

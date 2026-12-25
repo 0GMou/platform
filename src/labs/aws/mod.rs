@@ -193,6 +193,26 @@ impl Amazon {
             .collect())
     }
 
+    /// An image, and the size in GiB of its disk: a machine cannot have a smaller one.
+    fn image(cloud: &Aws, reference: &str) -> Result<(Value, u64)> {
+        let invalid = || Error::new(Code::InvalidImage, reference);
+        let (owner, name) = reference.split_once('/').ok_or_else(invalid)?;
+        let fields = [
+            ("Owner.1", owner),
+            ("Filter.1.Name", "name"),
+            ("Filter.1.Value.1", name),
+        ];
+        let mut found = cloud.machines("DescribeImages", &fields)?;
+        let found = found.pointer_mut("/imagesSet/0").map(Value::take);
+        let found = found.unwrap_or_default();
+        let place = &found["rootDeviceName"];
+        let mut disks = list(&found["blockDeviceMapping"]).iter();
+        let disk = disks.find(|disk| disk["deviceName"] == *place);
+        let size = disk.and_then(|disk| disk["ebs"]["volumeSize"].as_str()?.parse().ok());
+        let size = size.ok_or_else(invalid)?;
+        Ok((found, size))
+    }
+
     fn find(cloud: &Aws, name: &str) -> Result<Machine> {
         let found = Self::machines(cloud, name)?.into_iter();
         let found = found.filter(|machine| machine.name == name).next();
@@ -810,7 +830,9 @@ impl Provider for Amazon {
     }
 
     fn cost(&self, machines: &[Needs]) -> Result<Option<Cost>> {
-        self.prices.of(&*self.cloud()?, machines).map(Some)
+        let cloud = self.cloud()?;
+        let least = |image: &str| Ok(Self::image(&cloud, image)?.1);
+        self.prices.of(&cloud, machines, least).map(Some)
     }
 
     fn check(&self) -> Result<()> {
@@ -847,21 +869,17 @@ impl Provider for Amazon {
         target: &Path,
         say: &mut dyn FnMut(&str) -> Result<()>,
     ) -> Result<PathBuf> {
-        let invalid = || Error::new(Code::InvalidImage, reference);
-        let (owner, name) = reference.split_once('/').ok_or_else(invalid)?;
-        let fields = [
-            ("Owner.1", owner),
-            ("Filter.1.Name", "name"),
-            ("Filter.1.Value.1", name),
-        ];
         let cloud = self.cloud()?;
-        let found = cloud.machines("DescribeImages", &fields)?;
-        let found = &found["imagesSet"][0];
-        let image = id(&found["imageId"]).map_err(|_| invalid())?;
+        let (found, least) = Self::image(&cloud, reference)?;
+        let image = id(&found["imageId"])?;
         say(&image)?;
         let target = target.with_extension(RECORD);
-        let kept =
-            json!({ "region": cloud.region, "image": image, "place": found["rootDeviceName"] });
+        let kept = json!({
+            "region": cloud.region,
+            "image": image,
+            "place": found["rootDeviceName"],
+            "least": least,
+        });
         fs::write(&target, kept.to_string())?;
         Ok(target)
     }
@@ -950,7 +968,8 @@ impl Provider for Amazon {
             let letter = (b'f' + index as u8) as char;
             (format!("/dev/sd{letter}"), *size)
         });
-        let disks = std::iter::once((text("place"), new.disk_gib)).chain(extra);
+        let first_disk = new.disk_gib.max(base["least"].as_u64().unwrap_or(0));
+        let disks = std::iter::once((text("place"), first_disk)).chain(extra);
         for (index, (place, size)) in disks.enumerate() {
             let name = |rest: &str| format!("BlockDeviceMapping.{}.{rest}", index + 1);
             add(name("DeviceName"), &place);
