@@ -41,4 +41,13 @@ Set-ItemProperty $updates NoAutoUpdate 1
 # The disk of the machine can be larger than that of the image.
 $size = Get-PartitionSupportedSize -DriveLetter C
 if ((Get-Partition -DriveLetter C).Size -lt $size.SizeMax) { Resize-Partition -DriveLetter C -Size $size.SizeMax }
+
+# When an evaluation ends, which depends on whether it has been activated. The others have no end.
+$license = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
+$end = $null
+if ($license.ProductKeyChannel -like '*EVAL*') {
+    if ($license.EvaluationEndDate.Year -gt 2000) { $end = $license.EvaluationEndDate }
+    elseif ($license.GracePeriodRemaining) { $end = (Get-Date).AddMinutes($license.GracePeriodRemaining) }
+}
+if ($end) { ([DateTimeOffset]$end).ToUnixTimeSeconds() }
 exit 0

@@ -885,7 +885,7 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
         // Each edition, once, in the same place, and someone has to press a key for its disc to start.
         assert_eq!((state.answers.len(), state.keys.len()), (2, 1));
         let answers = &state.answers[0];
-        assert!(answers.contains("<Value>Windows ") && !answers.contains("@edition@"));
+        assert!(answers.contains("in (\"Windows ") && !answers.contains("@editions@"));
         // The first start, and the one that its preparation asks for.
         for machine in ["dc1", "desk"] {
             assert_eq!(state.machine(machine).starts, 2, "{machine}");
@@ -898,8 +898,7 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
     assert_eq!(machines[1]["password"], password);
     assert_eq!(machines[0]["screen"], true);
     let lab = bench.labs()[0].clone();
-    let lasts = lab["expires"].as_i64().unwrap() - lab["created"].as_i64().unwrap();
-    assert_eq!(lasts, 90 * 24 * 60 * 60);
+    assert_eq!(lab["expires"], 2_000_000_000);
 
     let id = bench.lab();
     bench.app.show_screen(&id, "desk").unwrap();

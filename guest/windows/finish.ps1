@@ -21,6 +21,9 @@ try {
         Get-Content "$sysprep\Panther\setuperr.log" -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Say $_ }
         throw "It has not been sealed: $state"
     }
+    # A new machine would read these ones instead of those of its disc.
+    Remove-Item "$env:windir\Panther\unattend*.xml", "$env:windir\Panther\Unattend\*.xml", $answers -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty 'HKLM:\SYSTEM\Setup' UnattendFile -ErrorAction SilentlyContinue
     Say 'installation: done'
 } catch {
     Say $_.Exception.Message

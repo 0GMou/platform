@@ -17,6 +17,19 @@ foreach ($file in Get-ChildItem $guest -Filter *.ps1) {
 }
 foreach ($file in Get-ChildItem $guest -Filter *.xml) { Expect "$($file.Name) is well written" ([xml](Get-Content $file.FullName -Raw)) }
 
+# Which system of the disc is installed, up to where the disk would be changed.
+$sources = New-Item 'C:\sources' -ItemType Directory -Force
+$content = New-Item "$env:TEMP\content" -ItemType Directory -Force
+Set-Content "$content\a.txt" 'a'
+foreach ($name in 'Windows Trial Home', 'Windows Trial Pro (Desktop Experience)') {
+    dism.exe /Quiet /Capture-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name"
+    if ($LASTEXITCODE) { dism.exe /Quiet /Append-Image "/ImageFile:$sources\install.wim" "/CaptureDir:$content" "/Name:$name" }
+}
+$command = (Get-Content "$guest\install.cmd" -Raw) -split '(?m)^if not defined edition goto'
+$choice = $command[0].Replace('>COM1', '').Replace('@editions@', '"Windows Trial Pro Evaluation (Desktop Experience)" "Windows Trial Pro (Desktop Experience)" "Windows Trial Home"')
+Set-Content "$disc\choice.cmd" ($choice + 'echo [%edition%]')
+Expect 'the edition is the first one that the disc has' ((cmd.exe /c "$disc\choice.cmd") -contains '[Windows Trial Pro (Desktop Experience)]')
+
 New-LocalUser learner -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
 Add-LocalGroupMember -SID S-1-5-32-544 -Member learner
 ssh-keygen -q -t ed25519 -N '""' -f "$disc\host_key"
@@ -129,6 +142,7 @@ Expect 'the record has the programs and the orders' ($programs -contains 'New-Lo
 $env:SETTINGS = @{ learner = 'learner'; admin = $false; cards = @() } | ConvertTo-Json
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$guest\settle.ps1"
 Expect 'the machine is left as asked' ($LASTEXITCODE -eq 0)
+Get-CimInstance SoftwareLicensingProduct -Filter 'PartialProductKey IS NOT NULL' | Format-List Name, ProductKeyChannel, LicenseStatus, GracePeriodRemaining, EvaluationEndDate
 Expect 'the learner is not an administrator' (-not (Get-LocalGroupMember -SID S-1-5-32-544 | Where-Object Name -like '*\learner'))
 if (Test-Path "$folder\agent.log") { Get-Content "$folder\agent.log" }
 Write-Host "Failures: $failures"

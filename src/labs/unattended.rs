@@ -65,7 +65,7 @@ pub fn install(
     let folder = lab.folder(&work.app.paths);
     let seed = folder.join(format!("{name}.iso"));
     let installation = &source["installation"];
-    let is_windows = installation["edition"].is_string();
+    let is_windows = installation["editions"].is_array();
     let written = match is_windows {
         true => windows::installer(installation)?,
         false => {

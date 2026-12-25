@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the installer of Windows asks. It ends in the mode for whoever prepares an image, without any
-     user, and there finish.ps1 leaves it ready to be copied. -->
+<!-- What the disc of Windows reads when it starts, where install.cmd takes its place, and the system that it
+     has put when it starts for the first time. This one stays in the mode for whoever prepares an image,
+     without any user, and there finish.ps1 leaves it ready to be copied. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -17,33 +18,6 @@
           <Path>cmd /c for %d in (C D E F G H I J) do if exist %d:\install.cmd call %d:\install.cmd</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
-      <DiskConfiguration>
-        <Disk wcm:action="add">
-          <DiskID>0</DiskID>
-          <WillWipeDisk>true</WillWipeDisk>
-          <CreatePartitions>
-            <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition>
-            <CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition>
-            <!-- The last one, so that a machine can have a larger disk. -->
-            <CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
-          </CreatePartitions>
-          <ModifyPartitions>
-            <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format></ModifyPartition>
-            <ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID></ModifyPartition>
-            <ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Letter>C</Letter></ModifyPartition>
-          </ModifyPartitions>
-        </Disk>
-      </DiskConfiguration>
-      <ImageInstall>
-        <OSImage>
-          <InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/NAME</Key><Value>@edition@</Value></MetaData></InstallFrom>
-          <InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo>
-        </OSImage>
-      </ImageInstall>
-      <UserData>
-        <AcceptEula>true</AcceptEula>
-        <ProductKey><WillShowUI>Never</WillShowUI></ProductKey>
-      </UserData>
     </component>
   </settings>
   <settings pass="oobeSystem">

@@ -1255,10 +1255,14 @@ fn explain(reason: checks::Reason, check: &Value) -> Value {
     reason
 }
 
-/// When the first system that has an end stops working.
+/// When the first system that has an end stops working. Those with Windows say it themselves.
 fn expiry(lab: &Lab) -> Option<i64> {
     const DAY: i64 = 24 * 60 * 60;
     let images = lab.content["images"].as_object()?.values();
-    let days = images.filter_map(|image| image["license"]["expires-days"].as_i64());
-    Some(lab.created + days.min()? * DAY)
+    let declared = images
+        .filter(|image| !windows::is_system(image))
+        .filter_map(|image| image["license"]["expires-days"].as_i64())
+        .map(|days| lab.created + days * DAY);
+    let said = lab.machines.iter().filter_map(|machine| machine.expires);
+    declared.chain(said).min()
 }

@@ -278,11 +278,12 @@ impl App {
 
         work.stage("start");
         self.start_machines(lab, work)?;
-        for machine in &lab.machines {
+        for index in 0..lab.machines.len() {
+            let machine = &lab.machines[index];
             let guest = Guest::new(provider, lab, machine, &folder);
             guest.wait(work, None)?;
             work.stage("configure");
-            guest.settle()?;
+            let expires = guest.settle()?;
             if machine.internet.is_some() {
                 guest.wait_internet()?;
             }
@@ -290,6 +291,7 @@ impl App {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
+            lab.machines[index].expires = expires;
         }
         work.stage("prepare");
         self.prepare_ground(lab, work)?;
@@ -537,6 +539,7 @@ fn describe_machines(
                 &lab.content["images"][machine["image"].as_str().unwrap_or_default()],
             )
             .then(|| password.clone()),
+            expires: None,
             // It receives more when it starts, if there is more.
             memory_mib: room::even(number(&machine["memory-mib"]["minimum"])),
             // What is not needed would be paid for, or would be missing in another lab.

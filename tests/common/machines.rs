@@ -85,7 +85,8 @@ impl Inside {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
             }
-            "script" => json!({ "code": 0, "output": "", "errors": "" }),
+            // That of Windows says when it ends.
+            "script" => json!({ "code": 0, "output": "2000000000\r\n", "errors": "" }),
             // Only the machines with Windows are asked for this one.
             "access" => {
                 self.is_closed = request["state"] != "open";

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use super::lab::{Lab, Machine};
 use super::provider::Provider;
@@ -20,6 +20,7 @@ use crate::paths::{Paths, hexadecimal, patiently, unique};
 
 const INSTALL: &str = include_str!("../../guest/windows/install.xml");
 const INSTALL_COMMAND: &str = include_str!("../../guest/windows/install.cmd");
+const DISK: &str = include_str!("../../guest/windows/disk.txt");
 const FINISH: &str = include_str!("../../guest/windows/finish.ps1");
 const GENERALIZE: &str = include_str!("../../guest/windows/generalize.xml");
 const START: &str = include_str!("../../guest/windows/start.xml");
@@ -62,23 +63,42 @@ pub fn is(lab: &Lab, machine: &Machine) -> bool {
 
 /// The files with which the installer works alone, and with which it leaves the system ready.
 pub fn installer(installation: &Value) -> Result<Vec<(&'static str, String)>> {
-    let edition = installation["edition"].as_str().unwrap_or_default();
-    // It goes in a command.
-    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || " ().,-".contains(letter);
-    if edition.is_empty() || !edition.chars().all(is_plain) {
-        return Err(Error::new(Code::InvalidCertification, edition));
-    }
+    let editions: Vec<_> = strings(&installation["editions"]).collect();
     let language = language_of(installation);
-    let fill = |text: &str| {
-        text.replace("@edition@", edition)
-            .replace("@language@", &escape(language))
-    };
+    // They go in a command.
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || " ().,-".contains(letter);
+    let is_right = |text: &str| !text.is_empty() && text.chars().all(is_plain);
+    if editions.is_empty()
+        || !editions
+            .iter()
+            .chain([&language])
+            .all(|text| is_right(text))
+    {
+        return Err(Error::new(Code::InvalidCertification, editions.join(", ")));
+    }
+    let names = editions.into_iter().flat_map(names_of);
+    let names: Vec<_> = names.map(|name| format!("\"{name}\"")).collect();
+    let answers = INSTALL.replace("@language@", language);
+    let command = INSTALL_COMMAND
+        .replace("@editions@", &names.join(" "))
+        .replace("@language@", language);
     Ok(vec![
-        (ANSWERS, fill(INSTALL)),
-        ("install.cmd", fill(INSTALL_COMMAND).replace('\n', "\r\n")),
+        (ANSWERS, answers.clone()),
+        (LATER_ANSWERS, answers),
+        ("install.cmd", command.replace('\n', "\r\n")),
+        ("disk.txt", DISK.replace('\n', "\r\n")),
         ("finish.ps1", FINISH.into()),
         ("generalize.xml", GENERALIZE.into()),
     ])
+}
+
+/// How the complete edition and the one to evaluate it are called. For the exercises they are the same.
+fn names_of(edition: &str) -> [String; 2] {
+    const MARK: &str = " Evaluation";
+    let complete = edition.replace(MARK, "");
+    let place = complete.find(" (").unwrap_or(complete.len());
+    let (start, end) = complete.split_at(place);
+    [format!("{start}{MARK}{end}"), complete.clone()]
 }
 
 fn language_of(installation: &Value) -> &str {
@@ -251,21 +271,33 @@ mod tests {
 
     #[test]
     fn the_installer_answers_with_what_the_certification_asks_for() {
-        let edition = "Windows Server 2025 Standard Evaluation (Desktop Experience)";
-        let files = installer(&json!({ "edition": edition, "language": "es-ES" })).unwrap();
+        let editions = [
+            "Windows Server 2025 Standard (Desktop Experience)",
+            "Windows 11 Pro",
+        ];
+        let files = installer(&json!({ "editions": editions, "language": "es-ES" })).unwrap();
         for (name, content) in &files {
             assert!(
-                !content.contains("@edition@") && !content.contains("@language@"),
+                !content.contains("@editions@") && !content.contains("@language@"),
                 "{name}"
             );
         }
-        assert!(files[0].1.contains(&format!("<Value>{edition}</Value>")));
         assert!(files[0].1.contains("<UILanguage>es-ES</UILanguage>"));
-        assert!(files[1].1.contains(&format!("/Name:\"{edition}\"")));
-        assert!(files[1].1.lines().count() > 5 && files[1].1.contains(">COM1\r\n"));
+        let command = files.iter().find(|(name, _)| *name == "install.cmd");
+        let command = &command.unwrap().1;
+        // Either the complete one or the one to evaluate it.
+        assert!(command.contains(
+            "in (\"Windows Server 2025 Standard Evaluation (Desktop Experience)\" \
+             \"Windows Server 2025 Standard (Desktop Experience)\" \
+             \"Windows 11 Pro Evaluation\" \"Windows 11 Pro\") do"
+        ));
+        assert!(command.contains(">COM1\r\n"));
         // What it is told is part of a command.
         for wrong in ["", "x\" & del", "%PATH%", "a\nb"] {
-            assert!(installer(&json!({ "edition": wrong })).is_err(), "{wrong}");
+            assert!(
+                installer(&json!({ "editions": [wrong] })).is_err(),
+                "{wrong}"
+            );
         }
     }
 
