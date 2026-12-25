@@ -32,6 +32,8 @@ pub struct Inside {
     pub record: Option<Vec<[String; 2]>>,
     /// The learner cannot enter anymore.
     pub is_closed: bool,
+    /// When its system says that it stops working, if it is not when they all do.
+    pub end: Option<i64>,
 }
 
 impl Inside {
@@ -86,7 +88,10 @@ impl Inside {
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
             }
             // That of Windows says when it ends.
-            "script" => json!({ "code": 0, "output": "2000000000\r\n", "errors": "" }),
+            "script" => {
+                let end = self.end.unwrap_or(2_000_000_000);
+                json!({ "code": 0, "output": format!("{end}\r\n"), "errors": "" })
+            }
             // Only the machines with Windows are asked for this one.
             "access" => {
                 self.is_closed = request["state"] != "open";

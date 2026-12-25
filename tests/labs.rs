@@ -996,12 +996,21 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
         let lab = bench.labs()[0].clone();
         assert!(lab["problem"].is_null(), "{power}: {}", lab["problem"]);
     }
+    // It is asked again in each start, because it can have been activated.
+    bench.fake.state().machine("desk").inside.end = Some(1_900_000_000);
+    for power in ["off", "on"] {
+        bench.app.change_power(&id, power).unwrap();
+        wait(&bench.app);
+    }
+    assert_eq!(bench.labs()[0]["expires"], 1_900_000_000);
     let point = bench.labs()[0]["points"][0]["id"].clone();
     bench
         .app
         .restore_point(&id, point.as_str().unwrap())
         .unwrap();
-    assert!(bench.labs()[0]["problem"].is_null());
+    let lab = bench.labs()[0].clone();
+    assert!(lab["problem"].is_null());
+    assert_eq!(lab["expires"], 2_000_000_000);
     bench.grade("create-account");
     bench.app.delete_lab(&id).unwrap();
     bench.assert_nothing_left();

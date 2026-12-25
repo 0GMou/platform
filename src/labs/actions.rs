@@ -200,7 +200,7 @@ impl App {
             Some(lab) => lab,
             None => self.create_lab(content, id, values, None, accepts_cost, work)?,
         };
-        self.turn_on(&lab, work)?;
+        self.turn_on(&mut lab, work)?;
         let plan = order::plan(&lab.content["exercises"], &lab.done, id)?;
         if self.provider_of(&lab)?.has_few_points() {
             // The one of the exercise that has just ended leaves its place to the new ones.
@@ -569,7 +569,7 @@ impl App {
     }
 
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
-    pub(super) fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
+    pub(super) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
@@ -618,7 +618,30 @@ impl App {
                 let _ = Guest::new(provider, lab, machine, &folder).give_access();
             }
             Ok(())
-        })
+        })?;
+        self.renew_expiry(lab, &started)
+    }
+
+    /// An evaluation can have been activated since the last time, or be again as it was in a point.
+    fn renew_expiry(&self, lab: &mut Lab, started: &[String]) -> Result<()> {
+        let folder = lab.folder(&self.paths);
+        let mut has_changed = false;
+        for index in 0..lab.machines.len() {
+            let machine = &lab.machines[index];
+            if machine.expires.is_none() || !started.contains(&machine.name) {
+                continue;
+            }
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            // The learner may have broken what it needs.
+            if let Ok(expires) = guest.expiry() {
+                has_changed |= expires != machine.expires;
+                lab.machines[index].expires = expires;
+            }
+        }
+        match has_changed {
+            true => lab.save(&self.paths),
+            false => Ok(()),
+        }
     }
 
     /// Waits until the network of the machines that have been turned on is steady, for the environments
@@ -710,7 +733,7 @@ impl App {
     }
 
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
-    pub(super) fn turn_off(&self, lab: &Lab, work: &Work) -> Result<()> {
+    pub(super) fn turn_off(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         let found = self.found(lab)?;
         // Without what is in its memory, a saved machine would lose what it had not written yet.
         if found.iter().any(|machine| machine.power == Power::Saved) {

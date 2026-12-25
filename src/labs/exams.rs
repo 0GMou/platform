@@ -240,7 +240,7 @@ impl App {
                     work.stage("restore");
                     self.go_back(&mut lab, &clean)?;
                     lab.unsettled = Some(clean.clone());
-                    self.turn_on(&lab, work)?;
+                    self.turn_on(&mut lab, work)?;
                 }
                 self.prepare_tasks(&mut lab, group, attempt, is_limited, work)?;
             }
@@ -662,8 +662,8 @@ impl App {
         };
         match current {
             None => resume(),
-            Some(lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
-                app.turn_on(&lab, work)?;
+            Some(mut lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
+                app.turn_on(&mut lab, work)?;
                 resume()
             }),
         }

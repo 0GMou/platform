@@ -233,23 +233,15 @@ impl<'a> Guest<'a> {
     }
 
     /// When its system stops working, if it says so. It can already have happened.
-    pub fn expiry(&self, work: &Work) -> Result<Option<i64>> {
+    pub fn expiry(&self) -> Result<Option<i64>> {
         if !self.is_windows() {
             return Ok(None);
         }
-        let internet = match self.machine.internet.is_some() {
-            true => "yes",
-            false => "no",
-        };
-        let request =
-            json!({ "do": "script", "timeout": 300, "environment": { "INTERNET": internet } });
+        let request = json!({ "do": "script", "timeout": 60 });
         let facts = self.ask(&request, windows::LICENSE.as_bytes())?;
         self.expect_success("license", &facts)?;
-        let said = |name: &str| facts[name].as_str().unwrap_or_default().trim().to_string();
-        if !said("errors").is_empty() {
-            work.log(&said("errors"));
-        }
-        Ok(said("output").parse().ok())
+        let said = facts["output"].as_str().unwrap_or_default();
+        Ok(said.trim().parse().ok())
     }
 
     /// Whether it can record the programs that the learner uses. The machines of old versions cannot.

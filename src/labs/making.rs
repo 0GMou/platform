@@ -308,7 +308,7 @@ impl App {
             if machine.internet.is_some() {
                 guest.wait_internet()?;
             }
-            let expires = guest.expiry(work)?;
+            let expires = guest.expiry()?;
             if is_computer {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
