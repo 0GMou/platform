@@ -1,7 +1,7 @@
 // Pieces of a lab that several screens share.
 
 import { post, remove } from "./api.js";
-import { bar, button, card, facts, h, icon, line, lines, tag, tool } from "./dom.js";
+import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
 import { bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, toast } from "./ui.js";
 
@@ -91,21 +91,25 @@ export function memoryOf(lab) {
   return lab.machines.reduce((sum, machine) => sum + machine["memory-mib"], 0) * MIB;
 }
 
-export function stateOf(lab) {
-  const { machines: all } = lab;
+// Text and tone of how all of it is.
+function conditionOf({ machines: all }) {
   const [{ power }] = all;
-  if (all.every((machine) => machine.power === power)) return tag(t(`labs.power.${power}`), POWERS[power]);
-  return tag(t("labs.some-on", { on: all.filter(isOn).length, total: all.length }), "notice");
+  if (all.every((machine) => machine.power === power)) return [t(`labs.power.${power}`), POWERS[power]];
+  return [t("labs.some-on", { on: all.filter(isOn).length, total: all.length }), "notice"];
+}
+
+export function stateOf(lab) {
+  return lab.busy ? tag(t("activity.state.running"), "", "running") : tag(...conditionOf(lab));
+}
+
+export function aboutOf(lab) {
+  return [lab["certification-title"], t("labs.machines", { count: lab.machines.length }), t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · ");
 }
 
 // A lab in one line.
 export function summary(lab) {
-  return {
-    image: icon("labs"),
-    title: lab.title,
-    text: [lab["certification-title"], t("labs.machines", { count: lab.machines.length }), t("labs.memory", { amount: bytes(memoryOf(lab)) })].join(" · "),
-    side: lab.busy ? tag(t("activity.state.running"), "", "running") : stateOf(lab),
-  };
+  const [text, tone] = conditionOf(lab);
+  return { image: lab.busy ? icon("running") : lamp(tone, text), title: lab.title, text: aboutOf(lab) };
 }
 
 export function current(lab) {
@@ -127,6 +131,13 @@ export function powers(lab) {
     someOn && change("restart", "labs.restart"),
     someOn && change("off", "labs.stop"),
   ];
+}
+
+// The machines, only with how they are.
+export function inside(lab) {
+  const one = ({ id, power, "memory-mib": memory }) =>
+    h("li", { class: "row" }, lamp(POWERS[power], t(`power.${power}`)), h("span", { class: "grow name" }, id), h("span", { class: "small soft" }, bytes(memory * MIB)));
+  return h("ul", { class: "machines small" }, lab.machines.map(one));
 }
 
 // The machines, their addresses and how to enter.

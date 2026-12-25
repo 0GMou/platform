@@ -2,7 +2,7 @@
 
 import { get, patch, post } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, line, lines } from "../dom.js";
+import { button, card, facts, h, line, lines, segments, toggle } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
 import { attempt, confirm, fold } from "../ui.js";
 
@@ -11,68 +11,61 @@ export async function show() {
   return {
     title: t("menu.settings"),
     live: ["library", "settings"],
-    content: h("div", { class: "halves" }, [
-      h("div", { class: "stack" }, language(), theme(), updates()),
-      h("div", { class: "stack" }, labs(), backups(copies), about()),
-    ]),
+    content: h(
+      "div",
+      { class: "stack" },
+      h("div", { class: "halves" }, h("div", { class: "stack" }, general(), updates()), h("div", { class: "stack" }, labs(), about())),
+      backups(copies),
+    ),
   };
 }
 
 const change = (name, value) => attempt(() => patch("settings", { [name]: value }));
 
-// One of a few values of a setting, each with its text.
-function choices(name, values, legend) {
-  const options = values.map(([value, text]) => {
-    const properties = {
-      type: "radio",
-      name,
-      id: `${name}-${value}`,
-      checked: state.settings[name] === value,
-      onchange: () => change(name, value),
-    };
-    return h("label", { class: "choice" }, h("input", properties), h("span", {}, text));
-  });
-  return h("fieldset", { class: "choices", "aria-label": legend }, options);
+// A name at one side, and what changes it at the other.
+function choice(id, title, control, text) {
+  return line({ title: h("label", { for: id }, title), text, side: control });
 }
 
-function theme() {
-  const values = [["dark", t("theme.dark")], ["light", t("theme.light")]];
-  return card({ title: t("settings.theme"), image: "light" }, choices("theme", values, t("settings.theme")));
-}
-
-function language() {
+function general() {
   const current = state.settings.language;
   const options = [
     h("option", { value: "", selected: !current }, t("settings.language.browser")),
     state.languages.map((tag) => h("option", { value: tag, selected: tag === current }, languageName(tag))),
   ];
-  const onchange = (event) => change("language", event.target.value || null);
-  const select = h("select", { id: "language", onchange }, options);
-  return card({ title: t("settings.language"), image: "language" }, h("label", { for: "language", class: "soft" }, t("settings.language.help")), h("div", {}, select));
-}
-
-function updates() {
-  const properties = {
-    type: "checkbox",
-    id: "automatic-updates",
-    checked: state.settings["automatic-updates"],
-    onchange: (event) => change("automatic-updates", event.target.checked),
-  };
+  const select = h("select", { id: "language", onchange: (event) => change("language", event.target.value || null) }, options);
+  const themes = ["dark", "light"].map((name) => [name, t(`theme.${name}`)]);
   return card(
-    { title: t("settings.updates"), image: "catalog" },
-    h("label", { class: "choice" }, h("input", properties), h("span", {}, t("settings.updates.automatic"))),
-    h("p", { class: "small soft" }, t("settings.updates.help")),
+    { title: t("settings.general"), image: "settings", flush: true },
+    lines([
+      choice("language", t("settings.language"), select, t("settings.language.help")),
+      line({ title: t("settings.theme"), side: segments(t("settings.theme"), themes, state.settings.theme, (value) => change("theme", value)) }),
+    ]),
   );
 }
 
+function updates() {
+  const automatic = toggle({
+    id: "automatic-updates",
+    title: t("settings.updates.automatic"),
+    text: t("settings.updates.help"),
+    checked: state.settings["automatic-updates"],
+    onchange: (event) => change("automatic-updates", event.target.checked),
+  });
+  return card({ title: t("settings.updates"), image: "catalog", flush: true }, lines([automatic]));
+}
+
 function labs() {
-  const values = ["save", "keep"].map((value) => [value, t(`settings.labs.${value}`)]);
+  const keep = toggle({
+    id: "labs-on-close",
+    title: t("settings.labs.keep"),
+    text: t("settings.labs.save"),
+    checked: state.settings["labs-on-close"] === "keep",
+    onchange: (event) => change("labs-on-close", event.target.checked ? "keep" : "save"),
+  });
   return card(
-    { title: t("menu.labs"), image: "labs" },
-    h("p", { class: "soft" }, t("settings.labs")),
-    choices("labs-on-close", values, t("settings.labs")),
-    h("label", { for: "reserve", class: "soft" }, t("settings.reserve")),
-    h("div", {}, reserve()),
+    { title: t("menu.labs"), image: "labs", flush: true },
+    lines([keep, choice("reserve", t("settings.reserve"), reserve(), t("settings.reserve.help"))]),
   );
 }
 
@@ -107,8 +100,12 @@ function backups(copies) {
   );
   return card(
     { title: t("settings.backup"), image: "systems" },
-    h("p", { class: "soft" }, t("backup.help")),
-    h("div", { class: "row" }, button(t("backup.export"), save), button(t("backup.import"), () => input.click()), input),
+    h(
+      "div",
+      { class: "row spread" },
+      h("p", { class: "soft aside" }, t("backup.help")),
+      h("div", { class: "row" }, button(t("backup.export"), save), button(t("backup.import"), () => input.click()), input),
+    ),
     copies.length > 0 && fold("backups", {}, t("backup.automatic", { count: copies.length }), lines(rows)),
   );
 }

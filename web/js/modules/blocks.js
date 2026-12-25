@@ -1,7 +1,8 @@
 // List of items by block, common to several modules.
 
-import { h, rich, tag } from "../dom.js";
-import { t } from "../i18n.js";
+import { card, h, rich, ring, tag } from "../dom.js";
+import { percent, t } from "../i18n.js";
+import { lead } from "../next.js";
 import { fold } from "../ui.js";
 
 // `tally` says how many things of a block are done, and how many there are. `items` shows them, or
@@ -22,6 +23,23 @@ export function blocks(certification, name, tally, items) {
         shown,
       ),
     );
+}
+
+// How a whole module goes, and its next step.
+export function overview(certification, { name, tally, filters }, steps) {
+  const [done, total] = sum(certification.blocks.map(tally));
+  const step = steps.find(({ module }) => module === name);
+  return card(
+    { title: t("menu.progress"), image: "progress" },
+    h(
+      "div",
+      { class: "row score" },
+      ring(done, total, percent(done, total)),
+      h("div", { class: "grow" }, h("p", { class: "name" }, t("progress.of", { done, total })), h("p", { class: "small soft" }, t(`done.${name}`))),
+    ),
+    step && lead(step),
+    filters?.(),
+  );
 }
 
 // Adds what several tallies say.

@@ -1,5 +1,5 @@
 import { draw } from "../app.js";
-import { h, segments, tag } from "../dom.js";
+import { h, icon, line, lines, segments, tag } from "../dom.js";
 import { t } from "../i18n.js";
 import { blocks } from "./blocks.js";
 
@@ -15,34 +15,30 @@ export const tally = ({ exercises }) => [exercises.filter(isPassed).length, exer
 const FILTERS = { all: () => true, pending: isPending, passed: isPassed };
 let filter = "all";
 
-export function show(certification) {
+export function filters() {
   const options = Object.keys(FILTERS).map((value) => [value, t(`exercise.filter.${value}`)]);
   const choose = (value) => {
     filter = value;
     draw();
   };
-  const cards = (block) => {
-    const found = block.exercises.filter(FILTERS[filter]);
-    return found.length > 0 && h("ul", { class: "cards inside" }, found.map((exercise) => h("li", {}, card(certification, exercise))));
-  };
-  const found = blocks(certification, name, tally, cards);
-  return [
-    segments(t("module.practice"), options, filter, choose),
-    found.length ? found : h("p", { class: "soft" }, t("exercise.filter.none")),
-  ];
+  return segments(t("module.practice"), options, filter, choose);
 }
 
-function card(certification, { id, title, minutes, state, problems }) {
+export function show(certification) {
+  const found = blocks(certification, name, tally, (block) => {
+    const exercises = block.exercises.filter(FILTERS[filter]);
+    return exercises.length > 0 && lines(exercises.map((exercise) => one(certification, exercise)));
+  });
+  return found.length ? found : h("p", { class: "card soft" }, t("exercise.filter.none"));
+}
+
+function one(certification, { id, title, minutes, state, problems }) {
   const missing = problems.length > 0 && state === "new";
-  return h(
-    "a",
-    { class: "card", href: `/certifications/${certification.key}/exercises/${id}` },
-    h("h3", {}, title),
-    h(
-      "div",
-      { class: "row spread" },
-      missing ? tag(t("exercise.state.unsupported"), "notice") : tag(t(`exercise.state.${state}`), STATES[state]),
-      minutes && h("span", { class: "small soft" }, t("minutes", { count: minutes })),
-    ),
-  );
+  return line({
+    href: `/certifications/${certification.key}/exercises/${id}`,
+    image: icon(name),
+    title,
+    text: minutes && t("minutes", { count: minutes }),
+    side: missing ? tag(t("exercise.state.unsupported"), "notice") : tag(t(`exercise.state.${state}`), STATES[state]),
+  });
 }

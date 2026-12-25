@@ -27,7 +27,7 @@ function one(catalog) {
       t("catalog.unlink"),
       () => remove(`catalogs/${catalog.key}`),
     );
-  const cards = catalog.certifications.map((item) => h("li", { class: "card" }, card(item, catalog)));
+  const cards = catalog.certifications.map((item) => h("li", { class: "card beside-picture" }, card(item, catalog)));
   const about = [catalog.title && catalog.address, catalog.refreshed && t("catalog.refreshed", { date: date(catalog.refreshed) })];
   return section(
     catalog.title ?? catalog.address,
@@ -47,10 +47,18 @@ function card(item, catalog) {
   const names = modulesOf(item.modules ?? []).map((module) => t(`module.${module.name}`));
   return [
     item.image ? h("img", { class: "picture", src: item.image, alt: "" }) : h("div", { class: "picture" }),
-    h("h3", {}, item.title),
-    h("p", {}, item.description),
-    h("p", { class: "small soft" }, [t("version", { version: item.version }), ...names].join(" · ")),
-    h("div", { class: "row last" }, actions(item, catalog)),
+    h(
+      "div",
+      { class: "stack" },
+      h(
+        "div",
+        { class: "stack tight" },
+        h("h3", {}, item.title),
+        h("p", { class: "small soft" }, [t("version", { version: item.version }), ...names].join(" · ")),
+      ),
+      h("p", { class: "small" }, item.description),
+      h("div", { class: "row last" }, actions(item, catalog)),
+    ),
   ];
 }
 

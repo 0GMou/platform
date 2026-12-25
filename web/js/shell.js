@@ -16,9 +16,11 @@ const GROUPS = [
   ["administration", [["catalog", "/catalog"], ["settings", "/settings"]]],
 ];
 
-const menu = h("nav", { class: "menu", id: "menu" });
-const top = h("div", { class: "top" });
-export const main = h("main", { tabindex: "-1" });
+// The groups stay when the menu is drawn again, and with them how far they have been moved.
+const [brand, groups, foot] = ["brand", "groups", "foot"].map((name) => h("div", { class: name }));
+const menu = h("nav", { class: "menu", id: "menu" }, brand, groups, foot);
+const top = h("header", { class: "top" });
+export const main = h("main", { tabindex: "-1", "aria-labelledby": "place" });
 export const shell = h("div", { class: "shell" }, menu, h("div", { class: "work" }, top, main));
 
 // What the menu and the bar tell, wherever the learner is.
@@ -30,9 +32,9 @@ export function tell(news) {
   drawShell();
 }
 
-// `section` is the address of the menu to which the screen belongs.
-export function moveTo(section, certification) {
-  place = { section, certification };
+// `section` is the address of the menu to which the screen belongs. `heading` is what the bar says of it.
+export function moveTo({ section, certification, heading }) {
+  place = { section, heading };
   if (certification && certification !== state.settings["current-certification"]) {
     remember("current-certification", certification);
   }
@@ -53,14 +55,11 @@ export function currentOf(certifications) {
 
 export function drawShell() {
   document.documentElement.style.colorScheme = state.settings.theme;
-  shell.classList.toggle("folded", state.settings["menu-folded"]);
   menu.setAttribute("aria-label", t("menu"));
-  redraw(menu, brand(), GROUPS.map(group), foot());
-  redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "menu", "aria-expanded": `${isOpen()}` }), chooser(), h("span", { class: "grow" }), happening(), theme());
-}
-
-function brand() {
-  return h("a", { class: "brand", href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name));
+  redraw(brand, h("a", { href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
+  redraw(groups, GROUPS.map(group));
+  redraw(foot, h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close")));
+  redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "menu", "aria-expanded": `${isOpen()}` }), place.heading, happening(), theme());
 }
 
 function group([name, items]) {
@@ -74,9 +73,9 @@ function group([name, items]) {
 function link(image, text, address, count) {
   return h(
     "a",
-    { href: address, title: text, "aria-current": address === place.section ? "page" : null },
+    { href: address, "aria-current": address === place.section ? "page" : null },
     icon(image),
-    h("span", {}, text),
+    text,
     count > 0 && h("span", { class: "count" }, `${count}`),
   );
 }
@@ -89,26 +88,20 @@ function opened() {
   return h(
     "div",
     { class: "opened" },
-    h("a", { class: "name", href: address }, item.title),
+    chooser(item),
     link("summary", t("module.summary"), address),
     modulesOf(item.modules).map(({ name }) => link(name, t(`module.${name}`), `${address}/${name}`)),
     link("about", t("module.about"), `${address}/about`),
   );
 }
 
-function foot() {
-  const folded = state.settings["menu-folded"];
-  const fold = () => {
-    remember("menu-folded", !folded);
-    drawShell();
-  };
-  const action = (image, text, onclick, extra) => h("button", { type: "button", title: text, onclick, ...extra }, icon(image), h("span", {}, text));
-  return h(
-    "div",
-    { class: "group foot" },
-    action("close", t("close"), closeApplication),
-    action(folded ? "go" : "fold", t(folded ? "menu.unfold" : "menu.fold"), fold, { id: "fold", class: "wide" }),
-  );
+// To go from one certification to another.
+function chooser(current) {
+  const items = known.certifications.filter((item) => !item.problem);
+  if (items.length < 2) return h("p", { class: "name" }, current.title);
+  const onchange = (event) => go(`/certifications/${event.target.value}`);
+  const options = items.map((item) => h("option", { value: item.key, selected: item === current }, item.title));
+  return h("select", { id: "certification", "aria-label": t("menu.library"), onchange }, options);
 }
 
 function closeApplication() {
@@ -116,15 +109,6 @@ function closeApplication() {
   // Its time does not stop.
   const goesOn = exam?.phase === "running" && !exam.pausable;
   confirm(t("close"), t(goesOn ? "close.question.exam" : "close.question"), t("close"), () => post("close"));
-}
-
-// To go from one certification to another, inside any of them.
-function chooser() {
-  const items = known.certifications.filter((item) => !item.problem);
-  if (!place.certification || items.length < 2) return null;
-  const onchange = (event) => go(`/certifications/${event.target.value}`);
-  const options = items.map((item) => h("option", { value: item.key, selected: item.key === place.certification }, item.title));
-  return h("select", { id: "certification", "aria-label": t("menu.library"), onchange }, options);
 }
 
 const running = () => known.tasks.filter((task) => task.state === "running");

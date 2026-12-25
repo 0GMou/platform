@@ -25,11 +25,10 @@ use crate::{backup, exam, exercise, install, practice, progress};
 
 const DATA: &str = "data.sqlite";
 /// Settings with their initial values, as JSON.
-const SETTINGS: [(&str, &str); 7] = [
+const SETTINGS: [(&str, &str); 6] = [
     // Null follows the browser.
     ("language", "null"),
     ("theme", r#""dark""#),
-    ("menu-folded", "false"),
     // The last one opened, which the menu keeps at hand.
     ("current-certification", "null"),
     ("automatic-updates", "false"),
@@ -246,7 +245,7 @@ impl App {
                 "language" => value.is_null() || languages().any(|language| value == language),
                 "theme" => value == "dark" || value == "light",
                 "current-certification" => value.is_null() || value.is_string(),
-                "automatic-updates" | "menu-folded" => value.is_boolean(),
+                "automatic-updates" => value.is_boolean(),
                 "labs-on-close" => value == "save" || value == "keep",
                 "memory-reserve-mib" => value.is_u64(),
                 _ => false,

@@ -15,6 +15,12 @@ Simulacros de examen completos, de principio a fin.
 - **Procedimiento:** los ejercicios pueden comprobar qué programas has usado, y limitar algunos. Se avisa antes, y el registro se borra con el laboratorio.
 - **Repetir:** otro simulacro, o el mismo con las mismas preguntas y datos.
 
+La interfaz está más ordenada:
+
+- **Menú:** siempre a la vista, sin plegarse. Desde él se cambia de una certificación a otra.
+- **Pantallas:** el título está en la barra de arriba, y cada una aprovecha todo el ancho. El inicio y el resumen de cada certificación muestran lo siguiente que hacer, con su botón.
+- **Aspecto:** esquinas más redondeadas, interruptores de encendido y apagado, y ninguna barra de desplazamiento a la vista. Lo que continúa se difumina en el borde.
+
 ## 0.5.0
 
 Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez.

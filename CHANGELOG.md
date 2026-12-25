@@ -15,6 +15,12 @@ Complete mock exams, from beginning to end.
 - **Procedure:** the exercises can check which programs you have used, and limit some of them. You are told before, and the record is deleted with the lab.
 - **Repeating:** another mock exam, or the same one with the same questions and values.
 
+The interface is tidier:
+
+- **Menu:** always in sight, without folding. It changes from one certification to another.
+- **Screens:** the title is in the top bar, and each one uses all the width. The home and the summary of each certification show the next thing to do, with its button.
+- **Look:** rounder corners, on and off switches, and no scroll bar in sight. What goes on fades at the edge.
+
 ## 0.5.0
 
 Complete labs: several machines and networks, and several labs at the same time.
