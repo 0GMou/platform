@@ -47,7 +47,7 @@ impl App {
         Ok(json!([
             view(proxmox::NAME, scripts),
             view(cml::NAME, json!({})),
-            view(oci::NAME, oci::scripts()?),
+            view(oci::NAME, oci::texts()?),
             view(aws::NAME, json!({ "policy": policy })),
         ]))
     }

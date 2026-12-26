@@ -41,11 +41,12 @@ fn secret() -> &'static Secret {
     static KEY: OnceLock<Secret> = OnceLock::new();
     KEY.get_or_init(|| {
         let (secret, public) = make_key().unwrap();
-        let asked = json!({ "who": WHO, "public": public, "place": PLACE });
+        let policy = super::common::copied("policy");
+        let asked = json!({ "who": WHO, "public": public, "place": PLACE, "policy": policy });
         let agent = ureq::Agent::new_with_defaults();
         let address = format!("{}/test/keys", endpoint());
         agent.post(address).send(asked.to_string()).unwrap();
-        let asked = json!({ "place": PLACE, "statements": super::common::quotas() });
+        let asked = json!({ "place": PLACE, "statements": super::common::copied("quotas") });
         let address = format!("{}/test/quotas", endpoint());
         agent.post(address).send(asked.to_string()).unwrap();
         secret

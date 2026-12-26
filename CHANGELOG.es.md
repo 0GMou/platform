@@ -38,7 +38,8 @@ Corregido tras probar los laboratorios en cuentas reales de AWS y Oracle Cloud:
 - **AWS, encender:** una máquina podía encenderse sin dirección, o no encontrarse recién creada.
 - **AWS, puntos:** guardar dos puntos seguidos fallaba, y un disco borrado mientras se copiaba seguía horas en la cuenta.
 - **Oracle Cloud, puntos:** un laboratorio con un segundo disco no podía volver a un punto, ni volver a empezar un ejercicio si habías guardado uno propio.
-- **Oracle Cloud, apagar:** una máquina que se apaga sola se recupera cuando hace falta. El script de la cuenta también limita toda la región, así que ejecútalo otra vez si ya la habías conectado.
+- **Oracle Cloud, apagar:** una máquina que se apaga sola se recupera cuando hace falta. Las cuotas de la cuenta también limitan toda la región, así que cópialas otra vez si ya la habías conectado.
+- **Conectar Oracle Cloud:** se copia y se pega en su web, como en AWS, sin ejecutar ningún script. Los pasos están en «Servidores y nube» y, si falta algo, la aplicación dice cuál revisar.
 
 Una certificación ya instalada que no cumpla los límites nuevos aparece con sus errores.
 

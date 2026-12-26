@@ -41,7 +41,7 @@ function inside({ name, labs, home }) {
 function known(one) {
   if (one.settings.lab) return inside(one);
   const { name, settings, labs, texts } = one;
-  const forget = () => confirm(t("connection.forget"), t(`connection.${name}.forget`), t("connection.forget"), () => remove(`connections/${name}`), "danger");
+  const forget = () => confirm(t("connection.forget"), t(`connection.${name}.forget`, { name: texts.place }), t("connection.forget"), () => remove(`connections/${name}`), "danger");
   const list = [
     settings.address && [t("connection.address"), settings.address],
     settings.user && [t("connection.user"), settings.user],
@@ -56,7 +56,7 @@ function known(one) {
     facts(list),
     later(`check ${name}`, () => get(`connections/${name}`), works),
     later(`lost ${name}`, () => get(`connections/${name}/lost`), (found) => lost(name, found), () => null),
-    texts.policy && fold(`policy ${name}`, {}, t("connection.policy"), h("p", { class: "small soft" }, t("connection.policy.again")), copying(t("connection.policy.copy"), texts.policy)),
+    name === "cloud:aws" && fold(`policy ${name}`, {}, t("connection.policy"), h("p", { class: "small soft" }, t("connection.policy.again")), copying(t("connection.policy.copy"), texts.policy)),
     texts.remove && fold(`remove ${name}`, {}, t("connection.undo"), h("p", { class: "small soft" }, t(`connection.${name}.undo`)), copying(t("connection.script.copy"), texts.remove)),
     h("div", { class: "buttons last" }, h("a", { class: "button", href: addressOf(one) }, t("connection.change")), button(t("connection.forget"), forget, "danger", { disabled: labs > 0 })),
   );
@@ -71,13 +71,13 @@ function lost(name, found) {
   return [h("div", { class: "message notice stack tight" }, h("strong", {}, t("lost.title")), h("p", { class: "small" }, t("lost.help"))), lines(found.map(row))];
 }
 
-export function copying(text, content) {
+export function copying(text, content, look = "") {
   const copy = () =>
     quietly(async () => {
       await navigator.clipboard.writeText(content);
       toast(t("labs.copied"));
     });
-  return button(text, copy);
+  return button(text, copy, look);
 }
 
 // What a certification asks for, because only the learner has it.
