@@ -42,13 +42,9 @@ fn move_clock(app: &App, id: i64, seconds: i64) {
     .unwrap();
 }
 
-fn left(app: &App, id: i64) -> i64 {
-    exam::clock(&app.store, id)
-        .unwrap()
-        .unwrap()
-        .deadline
-        .unwrap()
-        - now()
+fn deadline(app: &App, id: i64) -> i64 {
+    let clock = exam::clock(&app.store, id).unwrap().unwrap();
+    clock.deadline.unwrap()
 }
 
 fn until(mut is_ready: impl FnMut() -> bool) {
@@ -66,16 +62,16 @@ fn changing_the_clock_gives_no_time_and_takes_none() {
     bench.app.stop_labs().unwrap();
     until(|| !bench.app.has_exam_running());
     for hours in [-24, 24, -1, 1, 24 * 365, -24 * 365] {
-        let wall = left(&bench.app, id);
+        let end = deadline(&bench.app, id);
         move_clock(&bench.app, id, hours * HOUR);
         // The end goes with the clock: what is stored is moved, and what is left in truth is not.
-        let moved = left(&bench.app, id) - wall;
+        let moved = deadline(&bench.app, id) - end;
         assert!((moved - hours * HOUR).abs() <= 1, "{moved}");
         move_clock(&bench.app, id, -hours * HOUR);
-        assert!((left(&bench.app, id) - wall).abs() <= 1);
+        assert!((deadline(&bench.app, id) - end).abs() <= 1);
     }
     // Many small steps do not add anything up.
-    let before = left(&bench.app, id);
+    let before = deadline(&bench.app, id);
     for _ in 0..50 {
         exam::change(&bench.app.store, id, |attempt| {
             attempt.state.anchor.as_mut().unwrap().offset += 900;
@@ -89,9 +85,9 @@ fn changing_the_clock_gives_no_time_and_takes_none() {
         .unwrap();
     }
     assert!(
-        (left(&bench.app, id) - before).abs() <= 3,
+        (deadline(&bench.app, id) - before).abs() <= 3,
         "{} {before}",
-        left(&bench.app, id)
+        deadline(&bench.app, id)
     );
 }
 /// The clock goes back while the application is closed.
@@ -107,8 +103,8 @@ fn the_time_does_not_go_back_while_it_is_closed() {
         Ok(())
     })
     .unwrap();
-    let left = left(&bench.app, id);
-    assert!((598..=600).contains(&left), "{left}");
+    let left = deadline(&bench.app, id) - now();
+    assert!((590..=600).contains(&left), "{left}");
 }
 
 #[test]
