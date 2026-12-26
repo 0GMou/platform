@@ -34,7 +34,9 @@ impl Proxmox {
         }
         // Another computer can have labs in the same server.
         for machine in Self::machines(server, &mark())? {
-            let settings = Self::settings(server, &machine)?;
+            let Some(settings) = Self::settings_if_any(server, &machine)? else {
+                continue;
+            };
             let cards = settings.as_object().into_iter().flatten();
             let parts = cards
                 .filter(|(name, _)| name.starts_with("net"))

@@ -202,6 +202,29 @@ impl Proxmox {
         server.ask("GET", &machine.path("config"), &[("current", "1")])
     }
 
+    /// Those of a machine of anyone, who could be deleting it. Then the key can no longer see it.
+    pub(super) fn settings_if_any(server: &Server, machine: &Machine) -> Result<Option<Value>> {
+        let start = Instant::now();
+        loop {
+            let error = match Self::settings(server, machine) {
+                Ok(settings) => return Ok(Some(settings)),
+                Err(error) => error,
+            };
+            if error.code != Code::NoProxmoxPermission && !is_gone(&error) {
+                return Err(error);
+            }
+            let now = Self::machines(server, &machine.name)?;
+            if !now.iter().any(|now| now.number == machine.number) {
+                return Ok(None);
+            }
+            // The list can take a moment to know it.
+            if start.elapsed() > LIST_LIMIT {
+                return Err(error);
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
     /// Plugs or unplugs the card that goes to the internet.
     pub(super) fn connect_outside(server: &Server, machine: &Machine, on: bool) -> Result<()> {
         let settings = Self::settings(server, machine)?;
@@ -276,7 +299,12 @@ impl Proxmox {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
+    use crate::client::Trust;
+    use crate::system::keys::Secret;
     use serde_json::json;
 
     #[test]
@@ -309,6 +337,60 @@ mod tests {
         ] {
             assert_eq!(power(&facts), wanted, "{facts}");
         }
+    }
+
+    /// A server that answers this to each request, in order: a part of its path, the status and the data.
+    fn server(answers: Vec<(&'static str, u16, Value)>) -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let storage = json!([{ "storage": server::name(), "active": 1 }]);
+        let door = [
+            ("/nodes", 200, json!([{ "node": "one" }])),
+            ("/storage", 200, storage),
+        ];
+        thread::spawn(move || {
+            for (path, status, data) in door.into_iter().chain(answers) {
+                let mut stream = BufReader::new(listener.accept().unwrap().0);
+                let head = stream.by_ref().lines().map(|line| line.unwrap());
+                let head: Vec<_> = head.take_while(|line| !line.is_empty()).collect();
+                assert!(head[0].contains(path), "{head:?}");
+                let body = json!({ "data": data }).to_string();
+                let size = body.len();
+                let head = format!("HTTP/1.1 {status} -\r\nConnection: close");
+                write!(
+                    stream.get_mut(),
+                    "{head}\r\nContent-Length: {size}\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let address = server::Address {
+            url,
+            token: String::new(),
+            trust: Trust::System,
+        };
+        Server::enter(address, Secret::new("")).unwrap()
+    }
+
+    #[test]
+    fn a_machine_that_someone_deletes_meanwhile_is_not_a_failure() {
+        let machine = json!({ "vmid": 100, "name": "one", "status": "stopped" });
+        let other = json!({ "vmid": 101, "name": "one-more", "status": "stopped" });
+        let server = server(vec![
+            ("/qemu?", 200, json!([machine])),
+            ("/qemu/100/config", 403, Value::Null),
+            // The list still has it for a moment.
+            ("/qemu?", 200, json!([machine, other])),
+            ("/qemu/100/config", 403, Value::Null),
+            ("/qemu?", 200, json!([other])),
+            ("/qemu/100/config", 200, json!({ "net0": "tag=7" })),
+            ("/qemu/100/config", 500, Value::Null),
+        ]);
+        let found = Proxmox::machines(&server, "one").unwrap().remove(0);
+        let ask = || Proxmox::settings_if_any(&server, &found);
+        assert!(ask().unwrap().is_none());
+        assert_eq!(ask().unwrap().unwrap()["net0"], "tag=7");
+        assert_eq!(ask().unwrap_err().code, Code::Hypervisor);
     }
 
     #[test]

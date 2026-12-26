@@ -51,6 +51,7 @@ Fixed after closing it, unplugging it and filling its disk in the worst moments:
 - **Opening it again:** closing it by force while a mock exam was being graded, or restoring a damaged backup, could leave it unable to open.
 - **Power cuts:** a certification that had just been installed could be left empty, and the machines of a lab without anyone to delete them.
 - **Damaged files:** the machines of a lab whose record cannot be read are found and deleted. A damaged backup is rejected before changing anything.
+- **Proxmox:** making a lab failed, as if the key had no permission, if another one was being deleted in the same server at that moment.
 - **Entering after a forced close:** if the application was killed while a mock exam changed task, its machines did not let you in for up to a minute, or until they were restarted in the case of network devices. Now they open when it starts again.
 - **Clock of the computer:** changing it during a mock exam neither gives nor takes time.
 - **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again.

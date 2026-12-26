@@ -51,6 +51,7 @@ Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
 - **Volver a abrirla:** cerrarla a la fuerza mientras se corregía un simulacro, o restaurar una copia dañada, podía dejarla sin poder abrirse.
 - **Apagones:** una certificación recién instalada podía quedar vacía, y las máquinas de un laboratorio sin nadie que las borrara.
 - **Archivos dañados:** las máquinas de un laboratorio cuyo registro no se puede leer se encuentran y se borran. Una copia dañada se rechaza antes de cambiar nada.
+- **Proxmox:** crear un laboratorio fallaba, como si la clave no tuviera permiso, si en ese momento se estaba borrando otro en el mismo servidor.
 - **Entrar tras un cierre forzado:** si la aplicación moría mientras un simulacro cambiaba de tarea, sus máquinas no te dejaban entrar durante un minuto como mucho, o hasta reiniciarlas en el caso de los equipos de red. Ahora se abren al volver a iniciarla.
 - **Reloj del equipo:** cambiarlo durante un simulacro no da ni quita tiempo.
 - **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo.
