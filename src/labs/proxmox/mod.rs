@@ -19,8 +19,7 @@ use super::disk::Format;
 use super::lab::{self, mark, written_hardware};
 use super::line::{self, Line};
 use super::provider::{
-    Capacity, Channel, Found, Installer, Inventory, Key, NewMachine, Outside, Power, Provider,
-    Stream,
+    Capacity, Channel, Found, Installer, Inventory, NewMachine, Outside, Power, Provider, Stream,
 };
 use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
@@ -1096,10 +1095,10 @@ impl Provider for Proxmox {
         true
     }
 
-    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
+    fn press_enter(&self, machine: &str) -> Result<()> {
         let server = self.server()?;
         let machine = Self::find(&server, machine)?;
-        server.run("PUT", &machine.path("sendkey"), &[("key", key.name())])
+        server.run("PUT", &machine.path("sendkey"), &[("key", "ret")])
     }
 
     fn has_screens(&self) -> bool {

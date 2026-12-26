@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::lab::Lab;
-use super::provider::{Installer, Key, Power, Provider};
+use super::provider::{Installer, Power, Provider};
 use super::{Work, computer, iso, windows};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
@@ -43,6 +43,9 @@ const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
 const WINDOWS_LIMIT_TO_BEGIN: Duration = Duration::from_secs(45 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 const TIME_FOR_KEYS: Duration = Duration::from_secs(12);
+/// Any of those keys can come too late and open the menu of the disc, which waits there forever.
+const TIME_FOR_MENU: Duration = Duration::from_secs(60);
+const PAUSE_IN_MENU: Duration = Duration::from_secs(10);
 /// Longest time saying nothing new once it has begun. Now and then one stops halfway forever. Windows says
 /// nothing until it ends.
 const LIMIT_OF_SILENCE: Duration = Duration::from_secs(20 * 60);
@@ -141,14 +144,22 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
     };
     let mut state = State::default();
     let mut looked = Instant::now();
+    let mut pressed = Instant::now();
     // It repeats which package it is with.
     let mut said = (Instant::now(), String::new());
     loop {
         work.check()?;
         // Its disc only starts if someone presses a key in the first seconds. When the machine starts
         // again nobody does, so it goes on from its disk.
-        if machine.is_windows && !state.has_begun && start.elapsed() < TIME_FOR_KEYS {
-            provider.press_key(name, Key::Space)?;
+        if machine.is_windows && !state.has_begun {
+            if start.elapsed() < TIME_FOR_KEYS {
+                provider.press_enter(name)?;
+                pressed = Instant::now();
+            } else if start.elapsed() < TIME_FOR_MENU && pressed.elapsed() > PAUSE_IN_MENU {
+                // It can be already off, if something went wrong.
+                let _ = provider.press_enter(name);
+                pressed = Instant::now();
+            }
         }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => {

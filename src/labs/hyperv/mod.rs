@@ -16,7 +16,7 @@ use std::{env, thread};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::provider::{Capacity, Channel, Installer, Inventory, Key, NewMachine, Provider, Stream};
+use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
@@ -226,12 +226,8 @@ impl Provider for HyperV {
         true
     }
 
-    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
-        let key = match key {
-            Key::Space => 32,
-            Key::Enter => 13,
-        };
-        self.tell("press-key", json!({ "name": machine, "key": key }))
+    fn press_enter(&self, machine: &str) -> Result<()> {
+        self.tell("press-enter", json!({ "name": machine }))
     }
 
     fn has_screens(&self) -> bool {

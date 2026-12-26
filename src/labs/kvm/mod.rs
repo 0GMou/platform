@@ -24,9 +24,7 @@ use standard::certification::list;
 
 use super::computer;
 use super::line::{self, Line};
-use super::provider::{
-    Capacity, Found, Installer, Inventory, Key, NewMachine, Power, Provider, Stream,
-};
+use super::provider::{Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
@@ -946,9 +944,9 @@ impl Provider for Kvm {
         false
     }
 
-    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
+    fn press_enter(&self, machine: &str) -> Result<()> {
         let (folder, machine) = self.find(machine)?;
-        let keys = json!([{ "type": "qcode", "data": key.name() }]);
+        let keys = json!([{ "type": "qcode", "data": "ret" }]);
         let mut control = Self::control(&folder, &machine)?;
         control.ask("send-key", json!({ "keys": keys })).map(drop)
     }
