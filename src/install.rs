@@ -15,7 +15,7 @@ use crate::activity::Task;
 use crate::catalog::index::{Entry, File};
 use crate::catalog::source::Source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, digest, patiently, remove_folder, unique, write_whole};
+use crate::paths::{Paths, digest, patiently, remove_folder, unique, write_synced, write_whole};
 
 const STATE: &str = "state.json";
 const DOWNLOADS_AT_ONCE: usize = 6;
@@ -104,7 +104,7 @@ fn download(source: &Source, entry: &Entry, target: &Path, task: &Task) -> Resul
                             }
                             let path = target.join(&file.path);
                             fs::create_dir_all(path.parent().unwrap_or(target))?;
-                            Ok(fs::write(path, content)?)
+                            Ok(write_synced(&path, &content)?)
                         });
                     if let Err(error) = result {
                         // The others stop when there are no more files.

@@ -17,7 +17,11 @@ use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
 use crate::{activity, backup, exam, exercise, install, markdown, practice, progress};
 
-const COOKIE: &str = "session";
+/// The secret, in the address that opens the application.
+const SESSION: &str = "session";
+/// And as a cookie. The browser shares them between all the programs of `127.0.0.1`, whatever their port
+/// is, so it cannot have a name that another one would use.
+const COOKIE: &str = "platform-session";
 const PAGE: &str = "index.html";
 /// The most that the page sends, apart from a copy of the data.
 const CONTENT_LIMIT: u64 = 4 * 1024 * 1024;
@@ -43,7 +47,7 @@ pub struct Server {
 impl Server {
     /// Address that opens the application with permission to use it.
     pub fn entry(&self) -> String {
-        format!("http://127.0.0.1:{}/?{COOKIE}={}", self.port, self.session)
+        format!("http://127.0.0.1:{}/?{SESSION}={}", self.port, self.session)
     }
 
     pub fn respond(&self, request: &Request) -> Response {
@@ -67,7 +71,7 @@ impl Server {
     fn route(&self, request: &Request) -> Result<Response> {
         self.admit(request)?;
         let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
-        if let (true, Some(session)) = (path.is_empty(), request.query(COOKIE)) {
+        if let (true, Some(session)) = (path.is_empty(), request.query(SESSION)) {
             return self.start_session(session);
         }
         // The interface itself has no data, so it can explain that the session is missing.
@@ -93,6 +97,14 @@ impl Server {
         let origin = request.header("origin");
         if changes && origin != Some(&format!("http://{own}")) {
             return refuse("origin");
+        }
+        // Another program of `127.0.0.1` is the same site for the browser, so its pages send the cookie.
+        // They cannot read the answers, but they could use up the connections. Any page can have a link
+        // to this one.
+        let from = request.header("sec-fetch-site").unwrap_or("none");
+        let is_link = request.header("sec-fetch-mode") == Some("navigate");
+        if !matches!(from, "same-origin" | "none") && !(is_link && request.path.is_empty()) {
+            return refuse("site");
         }
         Ok(())
     }
@@ -257,14 +269,23 @@ impl Server {
             (method, ["attempts", id, action @ ..]) if exam::is_one(&app.store, number(id)?)? => {
                 self.exam(method, number(id)?, action, &body)?
             }
-            ("GET", ["attempts", id]) => match exercise::is_one(&app.store, number(id)?)? {
-                true => exercise::view(&app.store, number(id)?)?,
-                false => practice::view(&app.store, number(id)?)?,
-            },
+            ("GET", ["attempts", id]) => {
+                let id = number(id)?;
+                // It can have the answers of what the exam asks.
+                exam::refuse_practice(&app.store, id)?;
+                match exercise::is_one(&app.store, id)? {
+                    true => exercise::view(&app.store, id)?,
+                    false => practice::view(&app.store, id)?,
+                }
+            }
             ("POST", ["attempts", id, action]) => self.practice(number(id)?, action, &body)?,
             ("GET", ["progress"]) => app.progress(language)?,
 
-            ("GET", ["backup"]) => backup::export(&app.store)?,
+            ("GET", ["backup"]) => {
+                // It has the answers of the exam that is open.
+                exam::refuse_open(&app.store, None)?;
+                backup::export(&app.store)?
+            }
             ("POST", ["backup"]) => {
                 let copy = request.content.read(COPY_LIMIT)?;
                 done(app.import(&backup::from_outside(&copy)?)?)
@@ -313,6 +334,10 @@ impl Server {
             Ok(position as usize)
         };
         match (method, action) {
+            // The result of another one can have the same questions.
+            ("GET", []) if exam::clock(&app.store, id)?.is_none() => {
+                exam::refuse_practice(&app.store, id)?;
+            }
             ("GET", []) => {}
             ("DELETE", []) => {
                 app.discard_exam(id)?;

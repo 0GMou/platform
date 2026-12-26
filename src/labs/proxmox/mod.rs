@@ -25,7 +25,7 @@ use super::provider::{
 use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, random_bytes};
+use crate::paths::{Paths, random_bytes, write_synced};
 use crate::system::package;
 use server::{Address, Server, is_gone, name, volume};
 
@@ -572,7 +572,7 @@ impl Proxmox {
         loop {
             let number = Self::next_number(server)?;
             // Written before it exists, there is always a way to find it.
-            fs::write(record, &number)?;
+            write_synced(record, number.as_bytes())?;
             let own = [&[("vmid", number.as_str())], fields].concat();
             tries += 1;
             match server.run("POST", "qemu", &own) {
@@ -747,7 +747,7 @@ impl Provider for Proxmox {
         };
         // The image stays in the server. This only says which one it is.
         let target = target.with_extension(RECORD);
-        fs::write(&target, file)?;
+        write_synced(&target, file.as_bytes())?;
         Ok(target)
     }
 
@@ -790,7 +790,7 @@ impl Provider for Proxmox {
         let chosen = u32::from_le_bytes(random_bytes()) as usize % free.len().max(1);
         let number = free.get(chosen).ok_or(Code::NetworkInUse)?;
         let file = lab::folder_of(&self.labs, name)?.join(format!("{name}.{NETWORK}"));
-        Ok(fs::write(file, number.to_string())?)
+        Ok(write_synced(&file, number.to_string().as_bytes())?)
     }
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {

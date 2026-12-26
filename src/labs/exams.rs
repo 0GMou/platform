@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
@@ -24,10 +24,12 @@ use crate::exercise;
 use crate::library::Content;
 use crate::paths::now;
 
-/// How often it is looked at whether the time has ended.
 /// The longest extra time, which doubles it.
 const MOST_EXTRA: i64 = 100;
+/// How often it is looked at whether the time has ended.
 const TICK: Duration = Duration::from_millis(250);
+/// How often it is written until when the clock has gone on.
+const KEEPING: Duration = Duration::from_secs(30);
 
 impl App {
     // Before.
@@ -397,7 +399,16 @@ impl App {
     /// the exam asks for it.
     /// `extra` is how much longer they need all the times to be, as a percentage.
     pub fn begin_exam(self: &Arc<Self>, id: i64, whole_computer: bool, extra: i64) -> Result<()> {
+        // Two pages cannot begin it at the same time, each one in its way.
+        let _turn = self
+            .exams
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
         let attempt = exam::read(&self.store, id)?;
+        let place = exam_place(&attempt.certification, &attempt.exam);
+        if self.is_reserved(&place) {
+            return Err(Error::new(Code::Busy, place));
+        }
         if !(0..=MOST_EXTRA).contains(&extra) {
             return Err(Error::new(Code::InvalidRequest, extra));
         }
@@ -772,8 +783,22 @@ impl App {
         self.exam_runs.fetch_add(1, Ordering::Relaxed);
         let app = self.clone();
         thread::spawn(move || {
+            let mut end = None;
+            let mut kept = Instant::now();
             while !app.closing.load(Ordering::Relaxed) {
-                match exam::clock(&app.store, id) {
+                let found = exam::clock(&app.store, id);
+                if let Ok(Some(clock)) = &found {
+                    // The page counts by itself, and the clock of the system could have changed.
+                    if end.replace(clock.deadline) != Some(clock.deadline) {
+                        app.events.changed("exam");
+                    }
+                    if kept.elapsed() > KEEPING {
+                        // With this it is known that the time has got here, whatever happens to it.
+                        let _ = exam::change(&app.store, id, |_| Ok(()));
+                        kept = Instant::now();
+                    }
+                }
+                match found {
                     Ok(Some(clock)) if clock.is_running() => {
                         // Written each second, in case the application is killed.
                         if clock.held.is_some_and(|held| held < now()) {
@@ -786,8 +811,10 @@ impl App {
                             attempt.state.beyond > 0 && attempt.next_section().is_some()
                         });
                         if !has_more {
+                            // If it cannot be written now, as with the disk full, it is tried again.
                             let _ = app.hand_in(id);
-                            break;
+                            thread::sleep(TICK);
+                            continue;
                         }
                         // If its lab is busy, it is tried again.
                         let _ = app.leave_section(id);
@@ -965,7 +992,11 @@ impl App {
     /// Forgets the exams that were being prepared, or that have lost their labs.
     pub(crate) fn recover_exams(&self) -> Result<()> {
         while let Some(open) = exam::open(&self.store)? {
-            let attempt = exam::read(&self.store, open.id)?;
+            let Ok(attempt) = exam::read(&self.store, open.id) else {
+                // It is damaged, and nothing could be done with it.
+                exam::forget(&self.store, open.id)?;
+                continue;
+            };
             let mut labs = self.exam_labs(open.id)?;
             labs.retain(|lab| lab.complete);
             let has_exercises = exam::exercises(&attempt.content).next().is_some();
@@ -1016,8 +1047,10 @@ impl App {
     pub(crate) fn pause_on_close(&self) -> Result<()> {
         self.restore_internet();
         if let Some(open) = exam::open(&self.store)? {
-            // One that cannot stop refuses it.
-            let _ = exam::change(&self.store, open.id, Attempt::pause);
+            // One that cannot stop refuses it, and it is only written that the time has got here.
+            if exam::change(&self.store, open.id, Attempt::pause).is_err() {
+                let _ = exam::change(&self.store, open.id, |_| Ok(()));
+            }
         }
         Ok(())
     }

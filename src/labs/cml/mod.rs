@@ -23,7 +23,7 @@ use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, S
 use crate::client::{Fingerprint, Trust, encode};
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, write_whole};
+use crate::paths::{Paths, write_synced, write_whole};
 use crate::system::keys::Secret;
 use server::{Address, Server, Way};
 
@@ -488,7 +488,7 @@ impl Provider for Cml {
         }
         // The image stays in the server. This only says which one it is.
         let target = target.with_extension(RECORD);
-        fs::write(&target, reference)?;
+        write_synced(&target, reference.as_bytes())?;
         Ok(target)
     }
 
@@ -506,7 +506,7 @@ impl Provider for Cml {
         let place = self.ensure(&server, name)?;
         if range.is_empty() {
             let folder = lab::folder_of(&self.labs, name)?;
-            return Ok(fs::write(folder.join(format!("{name}.{CABLE}")), "")?);
+            return Ok(write_synced(&folder.join(format!("{name}.{CABLE}")), b"")?);
         }
         Self::make(&server, &place, name, SWITCH, 1).map(drop)
     }
@@ -534,12 +534,12 @@ impl Provider for Cml {
                 Err(error) => return Err(error.into()),
             };
             match other.as_str() {
-                "" => fs::write(&cable, end)?,
+                "" => write_synced(&cable, end.as_bytes())?,
                 // A cable has two ends.
                 "both" => return Err(Error::new(Code::InvalidCertification, card.network)),
                 other => {
                     Self::join(&server, &place, end, other)?;
-                    fs::write(&cable, "both")?;
+                    write_synced(&cable, b"both")?;
                 }
             }
         }

@@ -25,7 +25,7 @@ use crate::connections::Connections;
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::oci::{CORE, IDENTITIES, Oci, is_missing, is_occupied, nothing};
-use crate::paths::Paths;
+use crate::paths::{Paths, write_synced};
 use crate::system::package;
 pub use access::{scripts, try_settings};
 use free::Amount;
@@ -797,7 +797,7 @@ impl Provider for Oracle {
         let target = target.with_extension(RECORD);
         let least = found["sizeInMBs"].as_u64().unwrap_or(0).div_ceil(1024);
         let kept = json!({ "region": cloud.oci.region, "image": id(&found)?, "least": least });
-        fs::write(&target, kept.to_string())?;
+        write_synced(&target, kept.to_string().as_bytes())?;
         Ok(target)
     }
 
