@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
+use crate::exam;
 use crate::paths::{Paths, key, now, write_whole};
 use crate::store::{Store, VERSION};
 
@@ -24,7 +25,8 @@ const TABLES: [&str; 6] = [
 ];
 
 const KEPT: usize = 10;
-const DAY: i64 = 24 * 60 * 60;
+const HOUR: i64 = 60 * 60;
+const DAY: i64 = 24 * HOUR;
 
 pub fn export(store: &Store) -> Result<Value> {
     let connection = store.lock();
@@ -78,6 +80,28 @@ fn is_own(table: &str, row: &Value) -> bool {
     }
 }
 
+/// Whether the application can read what is written inside a row. What it cannot read would not even let
+/// it open.
+fn is_sound(table: &str, row: &Value) -> bool {
+    let text = |name: &str| row[name].as_str().unwrap_or_default();
+    let inside = |name: &str| serde_json::from_str::<Value>(text(name));
+    match table {
+        "settings" => inside("value").is_ok(),
+        "answers" => inside("answer").is_ok(),
+        "attempts" => {
+            let content = inside("content").unwrap_or_default();
+            let is_titled = content["title"].is_string() || content["title"].is_null();
+            let result = &row["result"];
+            let is_right = match row["kind"] == "exam" {
+                true => exam::is_sound(&content, text("result")),
+                false => result.is_null() || inside("result").is_ok_and(|own| own.is_object()),
+            };
+            content.is_object() && is_titled && is_right
+        }
+        _ => true,
+    }
+}
+
 /// Replaces all the data with that of a copy, or changes nothing if something is wrong.
 pub fn import(store: &Store, backup: &Value) -> Result<()> {
     let version = backup["version"].as_u64().unwrap_or(0) as usize;
@@ -122,7 +146,7 @@ fn replace(connection: &mut Connection, backup: &Value) -> Result<()> {
         let mut insert = transaction.prepare(&sql)?;
         let rows = backup["tables"][table].as_array();
         for row in rows.ok_or_else(|| invalid(&table))? {
-            if !is_own(table, row) {
+            if !is_own(table, row) || !is_sound(table, row) {
                 return Err(invalid(&format!("{table}: {}", row["key"])));
             }
             let cells = columns
@@ -172,8 +196,24 @@ pub fn save(store: &Store, paths: &Paths) -> Result<()> {
     Ok(())
 }
 
+/// Gives a date of now to the copies that were made with the clock ahead of time. Otherwise, there would
+/// be no others until that day came.
+fn bring_back(paths: &Paths) -> Result<()> {
+    // Two copies in the same second are one after the other, so the last ones can be ahead for a moment.
+    let limit = now() + HOUR;
+    let dates = list(paths)?;
+    let (ahead, right): (Vec<_>, Vec<_>) = dates.into_iter().partition(|date| *date > limit);
+    let last = right.first().copied().unwrap_or(0);
+    let first = now().max(last + 1);
+    for (free, date) in (first..).zip(ahead.iter().rev()) {
+        fs::rename(path(paths, *date), path(paths, free))?;
+    }
+    Ok(())
+}
+
 /// Saves a copy if the last one is from another day.
 pub fn save_daily(store: &Store, paths: &Paths) -> Result<()> {
+    bring_back(paths)?;
     match list(paths)?.first() {
         Some(last) if now() - last < DAY => Ok(()),
         _ => save(store, paths),

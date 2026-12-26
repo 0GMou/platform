@@ -146,7 +146,8 @@ impl App {
             }
             app.store.set_setting("started", &json!(now()))?;
         }
-        backup::save_daily(&app.store, &app.paths)?;
+        // With the disk full it is not possible, and the learner has to open it to make room.
+        let _ = backup::save_daily(&app.store, &app.paths);
         app.recover_exams()?;
         app.recover_labs()?;
         Ok(app)
@@ -247,30 +248,34 @@ impl App {
         let mut settings = json!({});
         for (name, initial) in &SETTINGS {
             let value = self.store.setting(name)?;
-            settings[*name] = match value {
-                Value::Null => serde_json::from_str(initial)?,
-                value => value,
+            // A copy of the data can have any.
+            settings[*name] = match value.is_null() || !self.is_setting(name, &value) {
+                true => serde_json::from_str(initial)?,
+                false => value,
             };
         }
         Ok(settings)
     }
 
+    fn is_setting(&self, name: &str, value: &Value) -> bool {
+        match name {
+            "language" => value.is_null() || languages().any(|language| value == language),
+            "theme" => value == "dark" || value == "light",
+            "current-certification" => value.is_null() || value.is_string(),
+            "automatic-updates" => value.is_boolean(),
+            "labs-on-close" => value == "save" || value == "keep",
+            "memory-reserve-mib" => value.is_u64(),
+            "environment" => {
+                let mut names = self.environments.iter().map(|one| one.name());
+                value.is_null() || names.any(|name| value == name)
+            }
+            _ => false,
+        }
+    }
+
     pub fn change_settings(&self, changes: &Value) -> Result<()> {
         for (name, value) in changes.as_object().into_iter().flatten() {
-            let valid = match name.as_str() {
-                "language" => value.is_null() || languages().any(|language| value == language),
-                "theme" => value == "dark" || value == "light",
-                "current-certification" => value.is_null() || value.is_string(),
-                "automatic-updates" => value.is_boolean(),
-                "labs-on-close" => value == "save" || value == "keep",
-                "memory-reserve-mib" => value.is_u64(),
-                "environment" => {
-                    let mut names = self.environments.iter().map(|one| one.name());
-                    value.is_null() || names.any(|name| value == name)
-                }
-                _ => false,
-            };
-            if !valid {
+            if !self.is_setting(name, value) {
                 return Err(Error::new(Code::InvalidRequest, name));
             }
             self.store.set_setting(name, value)?;

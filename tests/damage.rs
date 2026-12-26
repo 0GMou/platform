@@ -1,0 +1,418 @@
+//! The application opens whatever has happened to its files, and whatever a copy of the data has.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use common::machines::{Bench, Desk, Fake, bench, reopen_with};
+use common::{copy, wait};
+use platform::app::App;
+use platform::http::routes::{HEARTBEAT, Server};
+use platform::http::{Body, Request};
+use platform::labs::environments::Environments;
+use platform::{backup, exam};
+use serde_json::{Value, json};
+
+/// What is left of a file, or nothing if it is gone.
+type Damage = fn(&[u8]) -> Option<Vec<u8>>;
+
+fn reopen(folder: &Path, fake: &Fake) -> Arc<App> {
+    reopen_with(
+        folder,
+        Environments::new(vec![Arc::new(fake.clone())]),
+        &Desk::default(),
+    )
+}
+
+fn files(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap().flatten() {
+        match entry.path().is_dir() {
+            true => files(&entry.path(), found),
+            false => found.push(entry.path()),
+        }
+    }
+}
+
+fn said(panic: Box<dyn std::any::Any + Send>) -> String {
+    let text = panic.downcast_ref::<String>().cloned();
+    text.or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
+        .unwrap_or_default()
+}
+
+/// Asks for every screen, as the page does.
+fn look(app: &Arc<App>, key: &str) -> Vec<String> {
+    let server = Server {
+        app: app.clone(),
+        port: 1,
+        session: "s".into(),
+        heartbeat: HEARTBEAT,
+    };
+    let ask = |path: &str| {
+        let request = Request {
+            method: "GET".into(),
+            path: path.split('/').map(str::to_string).collect(),
+            query: vec![("language".into(), "es".into())],
+            headers: vec![
+                ("Host".into(), "127.0.0.1:1".into()),
+                ("Cookie".into(), "platform-session=s".into()),
+            ],
+            content: Vec::new().into(),
+        };
+        let answer = catch_unwind(AssertUnwindSafe(|| server.respond(&request)));
+        match answer {
+            Ok(response) => {
+                let Body::Whole(content) = response.body else {
+                    panic!()
+                };
+                (response.status, String::from_utf8(content).unwrap())
+            }
+            Err(panic) => (0, said(panic)),
+        }
+    };
+    let mut wrong = Vec::new();
+    let mut paths: Vec<String> = [
+        "state",
+        "activity",
+        "catalogs",
+        "certifications",
+        "exam",
+        "connections",
+        "labs",
+        "own-images",
+        "learner-data",
+        "progress",
+        "backup",
+        "backups",
+    ]
+    .iter()
+    .map(|name| format!("api/{name}"))
+    .collect();
+    paths.push(format!("api/certifications/{key}"));
+    paths.push(format!("api/certifications/{key}/exercises/create-group"));
+    paths.push(format!("api/certifications/{key}/exams/accounts"));
+    for id in 1..8 {
+        paths.push(format!("api/attempts/{id}"));
+    }
+    for path in paths {
+        let (status, text) = ask(&path);
+        if ![200, 404, 409].contains(&status) {
+            wrong.push(format!(
+                "{path}: {status} {}",
+                text.chars().take(200).collect::<String>()
+            ));
+        }
+    }
+    wrong
+}
+
+fn used(name: &str) -> Bench {
+    let bench = bench(name);
+    bench.open("create-group");
+    bench.grade("create-group");
+    let app = &bench.app;
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    app.begin_exam(id, false, 0).unwrap();
+    wait(app);
+    bench
+}
+
+#[test]
+fn any_damaged_file() {
+    let bench = used("damage-files");
+    let origin = bench.folder.join("app");
+    let _ = bench
+        .app
+        .store
+        .lock()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    let mut all = Vec::new();
+    files(&origin, &mut all);
+    let mut all: Vec<_> = all
+        .into_iter()
+        .map(|file| file.strip_prefix(&origin).unwrap().to_path_buf())
+        .collect();
+    all.retain(|file| !file.to_string_lossy().ends_with("-shm"));
+    // One file of the content of a certification is as good as any other.
+    let mut seen = 0;
+    all.retain(|file| {
+        let is = file.starts_with("certifications") && file.file_name().unwrap() != "state.json";
+        seen += usize::from(is);
+        !is || seen % 12 == 1
+    });
+    let damages: [(&str, Damage); 6] = [
+        ("empty", |_| Some(Vec::new())),
+        ("half", |old| Some(old[..old.len() / 2].to_vec())),
+        ("noise", |old| {
+            Some(
+                old.iter()
+                    .enumerate()
+                    .map(|(at, byte)| byte ^ (at as u8).wrapping_mul(31))
+                    .collect(),
+            )
+        }),
+        ("null", |_| Some(b"null".to_vec())),
+        ("zeros", |old| Some(vec![0; old.len()])),
+        ("missing", |_| None),
+    ];
+    let cases: Vec<_> = all
+        .iter()
+        .flat_map(|file| damages.iter().map(move |damage| (file, damage)))
+        .collect();
+    let wrong = Mutex::new(BTreeMap::new());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                while let Some((file, (name, damage))) =
+                    cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let case = format!("{} {name}", file.display());
+                    let folder = bench
+                        .folder
+                        .join(format!("case-{}", platform::paths::unique()));
+                    copy(&origin, &folder.join("app"));
+                    let _ = fs::remove_file(folder.join("app/data/data.sqlite-shm"));
+                    let target = folder.join("app").join(file);
+                    match damage(&fs::read(&target).unwrap()) {
+                        Some(content) => fs::write(&target, content).unwrap(),
+                        None => fs::remove_file(&target).unwrap(),
+                    }
+                    let fake = bench.fake.copy();
+                    let done = catch_unwind(AssertUnwindSafe(|| {
+                        let app = reopen(&folder, &fake);
+                        app.go_on_with_exam().unwrap();
+                        let mut wrong = look(&app, &bench.key);
+                        wait(&app);
+                        let labs = platform::labs::lab::all(&app.paths).unwrap();
+                        for name in fake.names() {
+                            if !labs.iter().any(|lab| name.starts_with(&lab.prefix())) {
+                                wrong.push(format!("nobody has {name}"));
+                            }
+                        }
+                        wrong
+                    }));
+                    let found = match done {
+                        Ok(found) if found.is_empty() => None,
+                        Ok(found) => Some(found),
+                        Err(panic) => Some(vec![said(panic)]),
+                    };
+                    if let Some(found) = found {
+                        wrong.lock().unwrap().insert(case, found);
+                    }
+                    let _ = fs::remove_dir_all(&folder);
+                }
+            });
+        }
+    });
+    println!("{} cases", cases.len());
+    let wrong = wrong.into_inner().unwrap();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}: {wrong:#?}",
+        wrong.len(),
+        cases.len()
+    );
+}
+
+#[test]
+fn any_copy_of_the_data() {
+    let bench = used("damage-copies");
+    let app = &bench.app;
+    let copy = backup::export(&app.store).unwrap();
+    let id = exam::open(&app.store).unwrap().unwrap().id;
+    app.hand_in(id).unwrap();
+    while exam::open(&app.store).unwrap().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    for lab in bench.labs() {
+        app.delete_lab(lab["id"].as_str().unwrap()).unwrap();
+    }
+    wait(app);
+    // Every place of the copy, also inside the texts that are JSON.
+    let values = [
+        json!(null),
+        json!(""),
+        json!("x"),
+        json!("{}"),
+        json!("[]"),
+        json!("null"),
+        json!(-1),
+        json!(0),
+        json!(i64::MAX),
+        json!(1e300),
+        json!("ñ".repeat(9)),
+    ];
+    let mut cases = Vec::new();
+    for (table, rows) in copy["tables"].as_object().unwrap() {
+        for (row, cells) in rows.as_array().unwrap().iter().enumerate() {
+            for (name, cell) in cells.as_object().unwrap() {
+                for value in &values {
+                    cases.push((
+                        format!("{table}/{row}/{name}"),
+                        format!("/tables/{table}/{row}/{name}"),
+                        None,
+                        value.clone(),
+                    ));
+                }
+                if let Some(Value::Object(inside)) = cell
+                    .as_str()
+                    .and_then(|text| serde_json::from_str(text).ok())
+                {
+                    for part in inside.keys() {
+                        for value in [
+                            json!(null),
+                            json!("x"),
+                            json!(-1),
+                            json!(i64::MAX),
+                            json!([]),
+                            json!({}),
+                            json!([null]),
+                            json!({"a": 1}),
+                        ] {
+                            cases.push((
+                                format!("{table}/{row}/{name}.{part}"),
+                                format!("/tables/{table}/{row}/{name}"),
+                                Some(part.clone()),
+                                value,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let wrong = Mutex::new(BTreeMap::new());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let refused = std::sync::atomic::AtomicUsize::new(0);
+    let content = bench.folder.join("app");
+    let _ = app
+        .store
+        .lock()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                let folder = bench
+                    .folder
+                    .join(format!("case-{}", platform::paths::unique()));
+                common::copy(&content, &folder.join("app"));
+                let mut app = Some(reopen(&folder, &Fake::default()));
+                while let Some((case, place, part, value)) =
+                    cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let mut copy = copy.clone();
+                    let cell = copy.pointer_mut(place).unwrap();
+                    match part {
+                        None => *cell = value.clone(),
+                        Some(part) => {
+                            let mut inside: Value =
+                                serde_json::from_str(cell.as_str().unwrap()).unwrap();
+                            inside[part] = value.clone();
+                            *cell = json!(inside.to_string());
+                        }
+                    }
+                    let case = format!(
+                        "{case} = {}",
+                        value.to_string().chars().take(12).collect::<String>()
+                    );
+                    let own = app.take().unwrap();
+                    let done = catch_unwind(AssertUnwindSafe(|| {
+                        let mut wrong = Vec::new();
+                        if let Some(open) = exam::open(&own.store).unwrap() {
+                            exam::forget(&own.store, open.id).unwrap();
+                        }
+                        let copy = backup::from_outside(copy.to_string().as_bytes()).unwrap();
+                        match own.import(&copy) {
+                            Ok(()) => {}
+                            Err(error) => {
+                                refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if error.code.status() >= 500 {
+                                    wrong.push(format!("import: {error}"));
+                                }
+                            }
+                        }
+                        wait(&own);
+                        wrong.extend(look(&own, &bench.key));
+                        own.close();
+                        drop(own);
+                        let own = reopen(&folder, &Fake::default());
+                        own.go_on_with_exam().unwrap();
+                        wrong.extend(look(&own, &bench.key));
+                        wrong
+                    }));
+                    let found = match done {
+                        Ok(found) if found.is_empty() => None,
+                        Ok(found) => Some(found),
+                        Err(panic) => Some(vec![format!("PANIC {}", said(panic))]),
+                    };
+                    let is_wrong = found.is_some();
+                    if let Some(found) = found {
+                        wrong.lock().unwrap().insert(case, found);
+                    }
+                    if is_wrong {
+                        let _ = fs::remove_dir_all(&folder);
+                        common::copy(&content, &folder.join("app"));
+                    }
+                    app = Some(reopen(&folder, &Fake::default()));
+                }
+            });
+        }
+    });
+    println!("{} cases, {} refused", cases.len(), refused.into_inner());
+    let wrong = wrong.into_inner().unwrap();
+    let mut kinds = BTreeMap::<String, Vec<String>>::new();
+    for (case, found) in &wrong {
+        let key: String = found[0].chars().take(230).collect();
+        kinds.entry(key).or_default().push(case.clone());
+    }
+    for (kind, cases) in &kinds {
+        println!(
+            "{} × {kind}\n     {}",
+            cases.len(),
+            cases
+                .iter()
+                .take(6)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
+    }
+    assert!(wrong.is_empty(), "{} of {}", wrong.len(), cases.len());
+}
+
+#[test]
+fn copies_from_the_future_do_not_stop_the_daily_ones() {
+    let folder = common::workspace("damage-future");
+    let app = common::open(&folder);
+    let now = platform::paths::now();
+    let year = 365 * 24 * 3600;
+    let only = backup::list(&app.paths).unwrap()[0];
+    let place = |date: i64| app.paths.backups.join(format!("{date}.json"));
+    let content = fs::read_to_string(place(only)).unwrap();
+    fs::remove_file(place(only)).unwrap();
+    // The newest one is the last that was made.
+    for (date, name) in [
+        (now - 5 * 24 * 3600, "old"),
+        (now + year, "first"),
+        (now + 2 * year, "second"),
+    ] {
+        fs::write(
+            place(date),
+            content.replacen('{', &format!("{{\"name\": \"{name}\", "), 1),
+        )
+        .unwrap();
+    }
+    backup::save_daily(&app.store, &app.paths).unwrap();
+    let dates = backup::list(&app.paths).unwrap();
+    let names: Vec<_> = dates
+        .iter()
+        .map(|date| backup::read(&app.paths, *date).unwrap()["name"].clone())
+        .collect();
+    assert_eq!(json!(names), json!(["second", "first", "old"]));
+    assert!(dates[0] - now < 60, "{dates:?} {now}");
+}

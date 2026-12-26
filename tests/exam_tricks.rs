@@ -1,0 +1,315 @@
+//! What a learner could try to get more time or a better score in a mock exam.
+
+mod common;
+
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::machines::{Bench, bench, bench_with};
+use common::wait;
+use platform::app::App;
+use platform::error::Code;
+use platform::exam;
+use platform::http::routes::{HEARTBEAT, Server};
+use platform::http::{Body, Request};
+use platform::paths::now;
+use serde_json::{Value, json};
+
+const HOUR: i64 = 3600;
+
+fn sit(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, i64) {
+    let bench = match changes {
+        [] => bench(name),
+        _ => bench_with(name, "single-server", changes),
+    };
+    let id = bench
+        .app
+        .open_exam(&bench.key, "accounts", "es", None)
+        .unwrap();
+    wait(&bench.app);
+    bench.app.begin_exam(id, false, 0).unwrap();
+    wait(&bench.app);
+    (bench, id)
+}
+
+/// As if someone had moved the clock of the system since the last time that it was looked at.
+fn move_clock(app: &App, id: i64, seconds: i64) {
+    exam::change(&app.store, id, |attempt| {
+        attempt.state.anchor.as_mut().unwrap().offset -= seconds * 1000;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn left(app: &App, id: i64) -> i64 {
+    exam::clock(&app.store, id)
+        .unwrap()
+        .unwrap()
+        .deadline
+        .unwrap()
+        - now()
+}
+
+fn until(mut is_ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is_ready() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn changing_the_clock_gives_no_time_and_takes_none() {
+    let (bench, id) = sit("trick-clock", &[]);
+    for hours in [-24, 24, -1, 1, 24 * 365, -24 * 365] {
+        let wall = left(&bench.app, id);
+        move_clock(&bench.app, id, hours * HOUR);
+        // The end goes with the clock: what is stored is moved, and what is left in truth is not.
+        let moved = left(&bench.app, id) - wall;
+        assert!((moved - hours * HOUR).abs() <= 1, "{moved}");
+        move_clock(&bench.app, id, -hours * HOUR);
+        assert!((left(&bench.app, id) - wall).abs() <= 1);
+    }
+    // Many small steps do not add anything up.
+    let before = left(&bench.app, id);
+    for _ in 0..50 {
+        exam::change(&bench.app.store, id, |attempt| {
+            attempt.state.anchor.as_mut().unwrap().offset += 900;
+            Ok(())
+        })
+        .unwrap();
+        exam::change(&bench.app.store, id, |attempt| {
+            attempt.state.anchor.as_mut().unwrap().offset -= 900;
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert!(
+        (left(&bench.app, id) - before).abs() <= 3,
+        "{} {before}",
+        left(&bench.app, id)
+    );
+}
+/// The clock goes back while the application is closed.
+#[test]
+fn the_time_does_not_go_back_while_it_is_closed() {
+    let (bench, id) = sit("trick-closed", &[]);
+    exam::change(&bench.app.store, id, |attempt| {
+        let anchor = attempt.state.anchor.as_mut().unwrap();
+        anchor.run = "another".into();
+        // Seen for the last time an hour later than now.
+        anchor.seen += HOUR;
+        attempt.state.deadline = Some(now() + HOUR + 600);
+        Ok(())
+    })
+    .unwrap();
+    let left = left(&bench.app, id);
+    assert!((598..=600).contains(&left), "{left}");
+}
+
+#[test]
+fn an_exam_ends_when_the_disk_has_room_again() {
+    let (bench, id) = sit("trick-full", &[]);
+    let app = &bench.app;
+    exam::change(&app.store, id, |attempt| {
+        attempt.state.deadline = Some(now() + 1);
+        Ok(())
+    })
+    .unwrap();
+    app.store
+        .lock()
+        .execute_batch("PRAGMA query_only = 1")
+        .unwrap();
+    thread::sleep(Duration::from_secs(3));
+    assert!(app.has_exam_running());
+    app.store
+        .lock()
+        .execute_batch("PRAGMA query_only = 0")
+        .unwrap();
+    until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(app);
+}
+
+struct Page(Server);
+
+impl Page {
+    fn of(app: &Arc<App>) -> Self {
+        Page(Server {
+            app: app.clone(),
+            port: 1,
+            session: "s".into(),
+            heartbeat: HEARTBEAT,
+        })
+    }
+
+    fn ask(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let response = self.0.respond(&Request {
+            method: method.into(),
+            path: path.split('/').map(str::to_string).collect(),
+            query: vec![("language".into(), "es".into())],
+            headers: [
+                ("Host", "127.0.0.1:1"),
+                ("Origin", "http://127.0.0.1:1"),
+                ("Cookie", "platform-session=s"),
+            ]
+            .map(|(a, b)| (a.into(), b.into()))
+            .to_vec(),
+            content: body.to_string().into_bytes().into(),
+        });
+        let Body::Whole(content) = response.body else {
+            panic!()
+        };
+        (response.status, serde_json::from_slice(&content).unwrap())
+    }
+}
+
+#[test]
+fn the_answers_cannot_be_looked_up_during_the_exam() {
+    let bench = bench("trick-answers");
+    bench.open("create-group");
+    let practice = bench.grade("create-group")["id"].as_i64().unwrap();
+    let app = &bench.app;
+    let sit = || {
+        let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+        wait(app);
+        app.begin_exam(id, false, 0).unwrap();
+        wait(app);
+        id
+    };
+    let first = sit();
+    app.hand_in(first).unwrap();
+    until(|| exam::clock(&app.store, first).unwrap().is_none());
+    wait(app);
+    let page = Page::of(app);
+    let paths = [
+        format!("api/attempts/{practice}"),
+        format!("api/attempts/{first}"),
+        "api/backup".to_string(),
+    ];
+    for path in &paths {
+        assert_eq!(page.ask("GET", path, &Value::Null).0, 200, "{path}");
+    }
+    let second = sit();
+    for path in &paths {
+        assert_eq!(
+            page.ask("GET", path, &Value::Null).1["error"],
+            "exam-open",
+            "{path}"
+        );
+    }
+    let own = page.ask("GET", &format!("api/attempts/{second}"), &Value::Null);
+    assert_eq!((own.0, &own.1["phase"]), (200, &json!("running")));
+    let text = own.1["item"].to_string();
+    assert!(
+        !text.contains("solution") && !text.contains("hints"),
+        "{text}"
+    );
+    // The page of the exercise also has what was corrected in its lab.
+    let exercise = format!("api/certifications/{}/exercises/create-group", bench.key);
+    let shown = page.ask("GET", &exercise, &Value::Null);
+    assert_eq!((shown.0, &shown.1["attempt"]), (200, &Value::Null));
+    let lab = shown.1["lab"]["id"].as_str().unwrap();
+    assert_eq!(app.grade(lab).unwrap_err().code, Code::ExamOpen);
+}
+
+#[test]
+fn beginning_twice_changes_nothing() {
+    let computer = (
+        "certifications/single-server/exams/accounts.toml",
+        "\"lab-offline\"",
+        "\"computer-offline\"",
+    );
+    let bench = bench_with("trick-twice", "single-server", &[computer]);
+    let app = &bench.app;
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    app.begin_exam(id, true, 0).unwrap();
+    // While the first task is being opened.
+    let again = app.begin_exam(id, false, 100);
+    assert!(again.is_err());
+    wait(app);
+    assert!(app.begin_exam(id, false, 100).is_err());
+    let state = exam::read(&app.store, id).unwrap().state;
+    assert!(state.whole_computer && state.extra == 0);
+    assert!(bench.desk.is_cut.load(std::sync::atomic::Ordering::Relaxed));
+    app.hand_in(id).unwrap();
+    assert!(!bench.desk.is_cut.load(std::sync::atomic::Ordering::Relaxed));
+    until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(app);
+}
+
+/// Everything that a page can ask, with anything inside, in each phase.
+#[test]
+fn no_request_breaks_an_exam() {
+    let (bench, id) = sit(
+        "trick-requests",
+        &[(
+            "certifications/single-server/exams/accounts.toml",
+            "feedback = \"full\"",
+            "feedback = \"full\"\nnavigation = \"forward-only\"",
+        )],
+    );
+    let page = Page::of(&bench.app);
+    let odd = [
+        json!(null),
+        json!(-1),
+        json!(0),
+        json!(1),
+        json!(3),
+        json!(u64::MAX),
+        json!(1.5),
+        json!("0"),
+        json!([]),
+        json!({}),
+    ];
+    let mut asked = 0;
+    for action in [
+        "start", "cut", "visit", "answers", "marks", "go-on", "pause", "resume", "review",
+        "nothing", "a/b",
+    ] {
+        for value in &odd {
+            for body in [
+                value.clone(),
+                json!({ "position": value }),
+                json!({ "position": value, "answer": value, "marked": true }),
+                json!({ "checked": value }),
+                json!({ "extra": value, "whole-computer": value }),
+            ] {
+                // Going on for real is what the rest of the tests do.
+                if action == "visit" && body["position"] == 1 {
+                    continue;
+                }
+                let (status, answer) =
+                    page.ask("POST", &format!("api/attempts/{id}/{action}"), &body);
+                assert!(status < 500, "{action} {body}: {status} {answer}");
+                asked += 1;
+            }
+        }
+    }
+    for other in ["-1", "0", "99999", "x", "99999999999999999999"] {
+        for method in ["GET", "POST", "PUT", "DELETE", "PATCH", ""] {
+            for path in [
+                format!("api/attempts/{other}"),
+                format!("api/labs/{other}"),
+                format!("api/images/{other}"),
+                format!("api/certifications/{other}"),
+                format!("api/backups/{other}"),
+                format!("api/connections/{other}"),
+            ] {
+                let (status, answer) = page.ask(method, &path, &json!({}));
+                assert!(status < 500, "{method} {path}: {status} {answer}");
+                asked += 1;
+            }
+        }
+    }
+    println!("{asked} requests");
+    let view = bench.app.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["position"]),
+        (&json!("running"), &json!(0))
+    );
+    bench.app.hand_in(id).unwrap();
+    until(|| exam::clock(&bench.app.store, id).unwrap().is_none());
+    wait(&bench.app);
+}

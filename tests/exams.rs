@@ -817,7 +817,7 @@ fn a_page_can_do_a_whole_exam() {
         let headers = [
             ("host", "127.0.0.1:1"),
             ("origin", "http://127.0.0.1:1"),
-            ("cookie", "session=secret"),
+            ("cookie", "platform-session=secret"),
         ];
         let response = server.respond(&Request {
             method: method.into(),
