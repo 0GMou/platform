@@ -35,6 +35,17 @@ Corregido al probar la aplicación con certificaciones hechas para romperla:
 
 Una certificación ya instalada que no cumpla los límites nuevos aparece con sus errores.
 
+Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
+
+- **Volver a abrirla:** cerrarla a la fuerza mientras se corregía un simulacro, o restaurar una copia dañada, podía dejarla sin poder abrirse.
+- **Apagones:** una certificación recién instalada podía quedar vacía, y las máquinas de un laboratorio sin nadie que las borrara.
+- **Archivos dañados:** las máquinas de un laboratorio cuyo registro no se puede leer se encuentran y se borran. Una copia dañada se rechaza antes de cambiar nada.
+- **Reloj del equipo:** cambiarlo durante un simulacro no da ni quita tiempo.
+- **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo.
+- **Simulacros:** mientras hay uno abierto no se pueden consultar las respuestas de lo que practicaste de su certificación. Empezarlo dos veces a la vez ya no devuelve internet.
+- **Copias de seguridad:** con el reloj mal durante un tiempo, dejaban de hacerse las diarias.
+- **Otros programas:** un servidor web tuyo en este mismo equipo podía cerrar la sesión de la aplicación en el navegador.
+
 ## 0.9.0
 
 Revisión de seguridad, instaladores y kit de autor completo.

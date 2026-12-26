@@ -20,7 +20,7 @@ use super::computer;
 use super::lab::host;
 use super::provider::{Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, write_whole};
+use crate::paths::{Paths, write_synced, write_whole};
 use engine::Engine;
 pub use inside::{UNUSED_MEMORY, welcome};
 
@@ -306,7 +306,7 @@ impl Provider for Containers {
         self.engine()?.pull(reference, say)?;
         // The image stays in the engine. This only says which one it is.
         let target = target.with_extension(RECORD);
-        fs::write(&target, reference)?;
+        write_synced(&target, reference.as_bytes())?;
         Ok(target)
     }
 
@@ -346,7 +346,7 @@ impl Provider for Containers {
         container.save(machine.folder)?;
         let hosts = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n127.0.1.1\t";
         let hosts = format!("{hosts}{}\n", machine.host);
-        fs::write(container.hosts(machine.folder), hosts)?;
+        write_synced(&container.hosts(machine.folder), hosts.as_bytes())?;
         if container.has_internet {
             engine.create_outside(&container.outside())?;
         }

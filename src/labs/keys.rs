@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use super::seed::Keys;
 use crate::error::{Code, Error, Result};
+use crate::paths::write_synced;
 
 /// Makes the keys of a lab in its folder: the learner's one, and that of its machines, which only
 /// leaves here its public part.
@@ -17,7 +18,10 @@ pub fn create(folder: &Path) -> Result<Keys> {
     let machine = fs::read_to_string(&host)?;
     fs::remove_file(&host)?;
     fs::remove_file(host.with_extension("pub"))?;
-    fs::write(folder.join("known_hosts"), format!("lab {public}\n"))?;
+    write_synced(
+        &folder.join("known_hosts"),
+        format!("lab {public}\n").as_bytes(),
+    )?;
     Ok(Keys { learner, machine })
 }
 
@@ -37,6 +41,8 @@ fn make(file: &Path) -> Result<String> {
     if !output.status.success() {
         return Err(missing(&String::from_utf8_lossy(&output.stderr)));
     }
+    // Without it nobody enters the machines, not even after a power cut.
+    fs::File::options().write(true).open(file)?.sync_all()?;
     let public = fs::read_to_string(file.with_extension("pub"))?;
     Ok(public.trim().to_string())
 }

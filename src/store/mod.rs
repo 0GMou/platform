@@ -75,7 +75,8 @@ impl Store {
         let mut query = connection.prepare_cached("SELECT value FROM settings WHERE name = ?")?;
         let mut rows = query.query([name])?;
         Ok(match rows.next()? {
-            Some(row) => serde_json::from_str(&row.get::<_, String>(0)?)?,
+            // One that cannot be read goes back to its initial value.
+            Some(row) => serde_json::from_str(&row.get::<_, String>(0)?).unwrap_or_default(),
             None => Value::Null,
         })
     }

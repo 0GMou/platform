@@ -248,6 +248,15 @@ pub fn bind(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port))
 }
 
+/// One of the connections that there can be at once. It is given back however it ends.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Answers requests until the program ends.
 pub fn serve(
     listener: TcpListener,
@@ -255,7 +264,12 @@ pub fn serve(
 ) {
     let respond = Arc::new(respond);
     let connections = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming().flatten() {
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else {
+            // There are too many files open, and asking again at once would only take the processor.
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        };
         if !is_from_the_learner(&stream) {
             continue;
         }
@@ -263,11 +277,11 @@ pub fn serve(
             continue;
         }
         connections.fetch_add(1, Ordering::Relaxed);
-        let (respond, connections) = (respond.clone(), connections.clone());
+        let (respond, place) = (respond.clone(), Place(connections.clone()));
         thread::spawn(move || {
+            let _place = place;
             // The page may have closed: there is nobody to tell.
             let _ = attend(stream, &*respond);
-            connections.fetch_sub(1, Ordering::Relaxed);
         });
     }
 }

@@ -35,6 +35,17 @@ Fixed after trying the application with certifications made to break it:
 
 A certification that is already installed and does not respect the new limits is shown with its mistakes.
 
+Fixed after closing it, unplugging it and filling its disk in the worst moments:
+
+- **Opening it again:** closing it by force while a mock exam was being graded, or restoring a damaged backup, could leave it unable to open.
+- **Power cuts:** a certification that had just been installed could be left empty, and the machines of a lab without anyone to delete them.
+- **Damaged files:** the machines of a lab whose record cannot be read are found and deleted. A damaged backup is rejected before changing anything.
+- **Clock of the computer:** changing it during a mock exam neither gives nor takes time.
+- **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again.
+- **Mock exams:** while one is open, the answers of what you practised in its certification cannot be looked up. Starting it twice at once no longer brings the internet back.
+- **Backups:** with the clock wrong for a while, the daily ones stopped being made.
+- **Other programs:** a web server of yours in this same computer could close the session of the application in your browser.
+
 ## 0.9.0
 
 Security review, installers and a complete author kit.

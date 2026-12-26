@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::{File, TryLockError};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
@@ -235,7 +235,6 @@ fn read_options(
 }
 
 fn run(root: &Path, options: &Options) -> Result<()> {
-    fs::create_dir_all(root)?;
     let show = |address: &str| match options.no_browser {
         true => println!("{address}"),
         false => open(address),
@@ -243,6 +242,8 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     let address_file = root.join("address");
     let start = Instant::now();
     let _lock = loop {
+        // Another run can be deleting it.
+        fs::create_dir_all(root)?;
         if let Some(lock) = lock(root)? {
             break lock;
         }
@@ -300,13 +301,14 @@ fn run(root: &Path, options: &Options) -> Result<()> {
 
 /// Ends the run that is open, if there is one, and keeps the folder.
 fn close(root: &Path) -> Result<Option<File>> {
-    // Creating the folder would leave something in a computer where it was never opened.
-    if !root.is_dir() {
-        return Ok(None);
-    }
     let request = root.join(CLOSE_REQUEST);
     let start = Instant::now();
     loop {
+        // Creating the folder would leave something in a computer where it was never opened, or where
+        // another run has just deleted it.
+        if !root.is_dir() {
+            return Ok(None);
+        }
         if let Some(lock) = lock(root)? {
             let _ = fs::remove_file(request);
             return Ok(Some(lock));
@@ -315,8 +317,10 @@ fn close(root: &Path) -> Result<Option<File>> {
             return Err(Error::new(Code::Busy, root.display()));
         }
         // A run that is starting deletes it.
-        fs::write(&request, "")?;
-        thread::sleep(Duration::from_millis(100));
+        match fs::write(&request, "") {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
@@ -359,12 +363,32 @@ fn erase(root: &Path) -> Result<()> {
 /// Keeps the folder for this run, unless another one has it. The system releases it even if the
 /// application is killed.
 fn lock(root: &Path) -> Result<Option<File>> {
-    let file = File::create(root.join("lock"))?;
+    let path = root.join("lock");
+    let file = match File::create(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
     match file.try_lock() {
+        // The run that had it could have deleted the file, and then another one can have the new one.
+        Ok(()) if !is_same(&file, &path) => Ok(None),
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error.into()),
     }
+}
+
+/// Whether an open file is still the one of a path. Windows does not delete it while it is open.
+#[cfg(unix)]
+fn is_same(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let facts = |data: fs::Metadata| (data.dev(), data.ino());
+    let own = file.metadata().map(facts).ok();
+    own.is_some() && own == fs::metadata(path).map(facts).ok()
+}
+
+#[cfg(not(unix))]
+fn is_same(_: &File, _: &Path) -> bool {
+    true
 }
 
 /// Whether there is someone at the address of a run.
