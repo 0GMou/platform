@@ -592,13 +592,18 @@ def main(image, folder, port="5000"):
         return action == "DescribeInstances" and bool(hidden.get(region)) and hidden[region].pop(0)
 
     def is_unfinished(environment, fields):
+        """Whether it deletes a copy that is being made, or the disk from which it is made."""
         from moto.ec2.models import ec2_backends
 
-        if fields["Action"] != ["DeleteSnapshot"]:
+        names = {"DeleteSnapshot": "SnapshotId", "DeleteVolume": "VolumeId", "TerminateInstances": "InstanceId.1"}
+        name = names.get(fields["Action"][0])
+        if name is None:
             return False
         region = environment.get("HTTP_AUTHORIZATION", "//").split("/")[2]
-        copy = ec2_backends["123456789012"][region].snapshots.get(fields["SnapshotId"][0])
-        return copy is not None and copy.status == "pending"
+        copies = list(ec2_backends["123456789012"][region].snapshots.values())
+        pending = [copy for copy in copies if copy.status == "pending"]
+        machine = lambda copy: copy.volume.attachment and copy.volume.attachment.instance.id
+        return any(fields[name][0] in (copy.id, copy.volume.id, machine(copy)) for copy in pending)
 
     # When the disks of each machine were last copied.
     copied = {}
@@ -644,7 +649,7 @@ def main(image, folder, port="5000"):
                 start("200 OK", [("Content-Type", "text/xml")])
                 return [b"<DescribeInstancesResponse><reservationSet/></DescribeInstancesResponse>"]
             if is_unfinished(environment, fields):
-                # The cloud admits it, but then it takes hours to delete its disk.
+                # The cloud admits it, but then the disk stays in the account for hours.
                 print("WRONG", fields, flush=True)
                 return refuse(start, "UnfinishedCopy", "The copy has not ended.")
             if is_too_often(fields):
