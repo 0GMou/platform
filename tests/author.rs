@@ -161,6 +161,14 @@ fn all_the_exercises_of_a_folder_are_tried() {
     bench.assert_nothing_left();
     let (result, _) = run("single-server/none");
     assert_eq!(result.unwrap_err().code, Code::NotFound);
+    // What cannot be tried here is not a mistake of the author.
+    let (result, said) = run("network-devices");
+    assert!(result.unwrap(), "{said:?}");
+    assert!(
+        said[0].starts_with("skipped   network-devices/"),
+        "{said:?}"
+    );
+    assert_eq!(said.last().unwrap(), "0 tried, 0 failed");
 
     let file = format!("{EXERCISES}/create-group.toml");
     let right = "run = \"groupadd {{var.team}}\"";
