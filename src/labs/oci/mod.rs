@@ -624,7 +624,19 @@ impl Cloud {
             },
         });
         let path = format!("{MACHINE}/{own}");
-        insist(|| self.oci.put(&path, &body), is_occupied)?;
+        let is_admitted = || -> Result<bool> {
+            let links = self.links(FIRST_DISK_LINK, machine)?;
+            Ok(links.iter().any(|link| link["bootVolumeId"] == new))
+        };
+        // The answer can be lost once it is admitted, and then asking for it again is refused.
+        let change = || match is_admitted()? {
+            true => Ok(()),
+            false => match self.oci.put(&path, &body) {
+                Err(error) if !is_admitted()? => Err(error),
+                _ => Ok(()),
+            },
+        };
+        insist(change, is_occupied)?;
         until(|| {
             let links = self.links(FIRST_DISK_LINK, machine)?;
             let is_new = |link: &Value| link["bootVolumeId"] == new && state(link) == "ATTACHED";

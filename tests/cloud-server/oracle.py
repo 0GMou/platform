@@ -207,7 +207,7 @@ class Oracle:
         self.lock = threading.RLock()
         self.things, self.keys, self.once = {}, {}, {}
         self.others, self.full, self.used, self.charged = {}, {}, {}, []
-        self.accounts, self.quotas, self.asked = {}, {}, 0
+        self.accounts, self.quotas, self.asked, self.changed = {}, {}, 0, set()
 
     def all(self, kind, **wanted):
         found = [one for one in self.things.values() if one.kind == kind and not one.is_gone]
@@ -1097,8 +1097,11 @@ class Door(http.server.BaseHTTPRequestHandler):
                 asked = json.loads(body) if body else None
                 found = oracle.answer(headers["authorization"], method, path, query, asked, headers.get("opc-retry-token"))
                 oracle.move()
-                if oracle.asked % 37 == 0:
-                    # It is done, and nobody knows it.
+                # It is done, and nobody knows it. Without a token it can be asked for again.
+                is_first_change = method == "PUT" and "/instances/" in path and path not in oracle.changed
+                if is_first_change:
+                    oracle.changed.add(path)
+                if is_first_change or oracle.asked % 37 == 0:
                     raise Refused(500, "InternalServerError", "Internal server error")
             except Refused as refused:
                 if refused.status == 400:
