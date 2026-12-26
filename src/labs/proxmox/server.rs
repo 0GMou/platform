@@ -28,9 +28,11 @@ const LAST_PAUSE: Duration = Duration::from_secs(1);
 /// the machine is on again before that, nothing else can be done with it for half a minute.
 const CLEANING: Duration = Duration::from_secs(3);
 const BUSY_LIMIT: Duration = Duration::from_secs(2 * 60);
-/// The server cuts whoever says nothing for five seconds, and that is enough for a slow disk, its own or
-/// that of the computer, in the middle of a large file.
-const UPLOADS: usize = 3;
+/// The server cuts an upload in which it reads nothing for five seconds, as happens when its disk cannot
+/// keep up with the network. Each time it is sent again at half the speed.
+const UPLOADS: usize = 5;
+/// In bytes per second, below which it is not the disk that cannot keep up.
+const SLOWEST_UPLOAD: f64 = 1e7;
 
 /// Where it is and how to enter, as the learner writes it.
 #[derive(Clone)]
@@ -314,21 +316,30 @@ impl Server {
     ) -> Result<()> {
         let start = Instant::now();
         let mut cuts = 0;
+        let mut speed = f64::INFINITY;
         loop {
-            let mut has_begun = false;
-            let sent = self.send_file(kind, file, content, |done| {
-                has_begun = true;
+            let mut begun = Instant::now();
+            let mut sent = 0;
+            let result = self.send_file(kind, file, content, |done| {
+                if done == 0 {
+                    begun = Instant::now();
+                }
+                sent = done;
+                let due = Duration::from_secs_f64(done as f64 / speed);
+                thread::sleep(due.saturating_sub(begun.elapsed()));
                 say(done)
             });
-            match sent {
+            match result {
                 Err(error) if is_busy(&error) && start.elapsed() < BUSY_LIMIT => {}
                 Err(error)
                     if error.code == Code::Unreachable
-                        && has_begun
+                        && sent > 0
                         && cuts + 1 < UPLOADS
                         && start.elapsed() < UPLOAD_LIMIT =>
                 {
                     cuts += 1;
+                    let half = sent as f64 / begun.elapsed().as_secs_f64() / 2.0;
+                    speed = half.max(SLOWEST_UPLOAD);
                 }
                 done => return done,
             }
