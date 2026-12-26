@@ -254,21 +254,7 @@ impl Way {
         admit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let stream = self.reach(machine, port, admit)?;
-        let mut sending = stream.try_clone()?;
-        thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut sending);
-            let _ = sending.shutdown(Shutdown::Write);
-        });
-        let (mut stream, mut output) = (stream, io::stdout().lock());
-        let mut chunk = vec![0; 64 * 1024];
-        loop {
-            match stream.read(&mut chunk)? {
-                0 => return Ok(()),
-                size => output
-                    .write_all(&chunk[..size])
-                    .and_then(|()| output.flush())?,
-            }
-        }
+        Ok(join(stream, io::stdin(), &mut io::stdout().lock())?)
     }
 
     /// Command that does it.
@@ -381,5 +367,58 @@ impl Drop for Conversation {
             .unwrap_or_else(|broken| broken.into_inner());
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+/// Sends what is read to a connection, and writes what arrives, until the other end closes it.
+fn join(
+    stream: TcpStream,
+    mut input: impl Read + Send + 'static,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    // Both share it. In Windows, a copy of a connection that has just been opened may not admit being
+    // closed, and the machine would wait forever for more.
+    let stream = Arc::new(stream);
+    let sending = stream.clone();
+    thread::spawn(move || {
+        let _ = io::copy(&mut input, &mut &*sending);
+        let _ = sending.shutdown(Shutdown::Write);
+    });
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match (&*stream).read(&mut chunk)? {
+            0 => return Ok(()),
+            size => output
+                .write_all(&chunk[..size])
+                .and_then(|()| output.flush())?,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn the_machine_knows_that_the_learner_has_finished() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for connection in listener.incoming() {
+                let mut connection = connection.unwrap();
+                let mut received = Vec::new();
+                connection.read_to_end(&mut received).unwrap();
+                connection.write_all(&received).unwrap();
+            }
+        });
+        // It only failed in some of them.
+        for _ in 0..500 {
+            let stream = TcpStream::connect_timeout(&address, PATIENCE_TO_CONNECT).unwrap();
+            stream.set_read_timeout(Some(PATIENCE_TO_CONNECT)).unwrap();
+            let mut output = Vec::new();
+            join(stream, &b"one"[..], &mut output).unwrap();
+            assert_eq!(output, b"one");
+        }
     }
 }

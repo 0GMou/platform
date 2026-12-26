@@ -58,6 +58,14 @@ Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
 - **Copias de seguridad:** con el reloj mal durante un tiempo, dejaban de hacerse las diarias.
 - **Otros programas:** un servidor web tuyo en este mismo equipo podía cerrar la sesión de la aplicación en el navegador.
 
+Corregido tras revisar los fallos conocidos de las librerías:
+
+- **Subir a Proxmox:** si el archivo se acortaba mientras se enviaba, la subida no terminaba nunca.
+- **Conexiones lentas:** con IPv6 mal configurado, o si Windows no podía consultar si un certificado está revocado, un catálogo o una imagen podían parecer fuera de línea.
+- **Terminal de una máquina en la nube:** en Windows podía quedarse abierto al terminar.
+- **Copias de seguridad:** algunas notas con decimales volvían con una diferencia mínima.
+- **Imágenes:** un TAR que acaba antes que su disco se rechaza, en vez de dar un disco incompleto.
+
 ## 0.9.0
 
 Revisión de seguridad, instaladores y kit de autor completo.

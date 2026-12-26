@@ -362,6 +362,16 @@ fn a_backup_recovers_everything_on_another_computer() {
 }
 
 #[test]
+fn a_copy_keeps_every_decimal() {
+    for total in 1..=100 {
+        let fractions: Vec<f64> = (0..=total).map(|part| part as f64 / total as f64).collect();
+        let copy = json!({ "tables": { "answers": fractions } });
+        let read = backup::from_outside(copy.to_string().as_bytes()).unwrap();
+        assert_eq!(read["tables"]["answers"], copy["tables"]["answers"]);
+    }
+}
+
+#[test]
 fn an_interrupted_run_is_repaired() {
     let (app, catalog, folder) = start("interrupted");
     let key = catalog.key(THEORY);

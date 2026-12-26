@@ -1,5 +1,6 @@
 //! Folders of the application, and the few operations with files that several parts share.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
 use std::sync::LazyLock;
@@ -137,6 +138,34 @@ pub fn patiently<T>(operation: impl Fn() -> io::Result<T>) -> io::Result<T> {
                 wait *= 2;
             }
             result => return result,
+        }
+    }
+}
+
+/// Reads exactly a size. Something that ends before is an error, and not a shorter content.
+pub struct Whole<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: Read> Whole<R> {
+    pub fn new(inner: R, size: u64) -> Self {
+        Whole { inner, left: size }
+    }
+}
+
+impl<R: Read> Read for Whole<R> {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        let most = target.len().min(self.left.try_into().unwrap_or(usize::MAX));
+        if most == 0 {
+            return Ok(0);
+        }
+        match self.inner.read(&mut target[..most])? {
+            0 => Err(io::ErrorKind::UnexpectedEof.into()),
+            size => {
+                self.left -= size as u64;
+                Ok(size)
+            }
         }
     }
 }

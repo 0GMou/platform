@@ -9,6 +9,7 @@ use flate2::read::{DeflateDecoder, MultiGzDecoder};
 use xz::XzReader;
 
 use crate::error::{Code, Error, Result};
+use crate::paths::Whole;
 
 const MIB: u64 = 1024 * 1024;
 /// Largest disk of the VHD format.
@@ -53,12 +54,15 @@ fn from_tar<T>(source: impl Read, read: impl FnOnce(&mut dyn Read) -> Result<T>)
         let mut entry = entry?;
         if entry.header().entry_type().is_file() || entry.header().entry_type().is_gnu_sparse() {
             // The library does not put the holes of this kind in their place, and does not say it either.
-            for extension in entry.pax_extensions()?.into_iter().flatten() {
-                if extension?.key_bytes().starts_with(b"GNU.sparse.") {
+            // It also takes a value with several lines for something wrong, which does not matter here.
+            for extension in entry.pax_extensions()?.into_iter().flatten().flatten() {
+                if extension.key_bytes().starts_with(b"GNU.sparse.") {
                     return Err(invalid("a TAR of the POSIX format with holes"));
                 }
             }
-            return read(&mut entry);
+            // Nor does it say that the file ends before the disk.
+            let size = entry.size();
+            return read(&mut Whole::new(entry, size));
         }
     }
     Err(invalid("empty archive"))
@@ -668,9 +672,9 @@ mod tests {
 
     #[test]
     fn a_tar_whose_holes_would_be_lost_is_rejected() {
-        let unpacked = |key: &str| {
+        let unpacked = |key: &str, value: &[u8]| {
             let mut archive = tar::Builder::new(Vec::new());
-            archive.append_pax_extensions([(key, &b"1"[..])]).unwrap();
+            archive.append_pax_extensions([(key, value)]).unwrap();
             let mut header = tar::Header::new_ustar();
             header.set_size(4);
             archive
@@ -679,8 +683,28 @@ mod tests {
             let archive = archive.into_inner().unwrap();
             from_tar(&archive[..], |disk| Ok(io::read_to_string(disk)?))
         };
-        assert_eq!(unpacked("comment").unwrap(), "disk");
-        assert!(unpacked("GNU.sparse.major").is_err());
+        assert_eq!(unpacked("comment", b"1").unwrap(), "disk");
+        assert_eq!(unpacked("comment", b"1\n2\n").unwrap(), "disk");
+        assert!(unpacked("GNU.sparse.major", b"1").is_err());
+    }
+
+    #[test]
+    fn a_tar_that_ends_before_its_disk_is_rejected() {
+        let mut archive = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1000);
+        archive
+            .append_data(&mut header, "disk.raw", &[1; 1000][..])
+            .unwrap();
+        let archive = archive.into_inner().unwrap();
+        let size = |archive: &[u8]| {
+            from_tar(archive, |disk| {
+                let mut content = Vec::new();
+                Ok(disk.read_to_end(&mut content)?)
+            })
+        };
+        assert_eq!(size(&archive).unwrap(), 1000);
+        assert!(size(&archive[..SECTOR + 100]).is_err());
     }
 
     #[test]

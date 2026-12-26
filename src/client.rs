@@ -1,6 +1,6 @@
 //! Talks with the servers of the learner: how each one proves which one it is, and what it answers.
 
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fmt, io};
@@ -13,10 +13,10 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use sha2::{Digest, Sha256};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, TcpConnector, Transport,
-    TransportAdapter,
+    Buffers, ConnectionDetails, Connector, DefaultConnector, LazyBuffers, NextTimeout,
+    TcpConnector, Transport, TransportAdapter,
 };
 
 use crate::paths::hexadecimal;
@@ -24,6 +24,9 @@ use crate::paths::hexadecimal;
 pub mod behind;
 
 const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(10);
+/// It includes checking the certificate. Windows asks whether it has been revoked, and if nobody answers
+/// it goes on after 10 seconds.
+pub const PATIENCE_TO_TRUST: Duration = Duration::from_secs(30);
 
 /// How a server proves which one it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,20 +101,50 @@ pub fn agent(trust: &Trust, patience: Duration) -> Agent {
         .tls_config(tls)
         .http_status_as_error(false)
         .max_redirects(0)
-        .timeout_connect(Some(PATIENCE_TO_CONNECT))
         .timeout_global(Some(patience));
     match trust {
-        Trust::System => config.build().into(),
+        Trust::System => {
+            let config = config.timeout_connect(Some(PATIENCE_TO_TRUST)).build();
+            Agent::with_parts(config, DefaultConnector::default(), InTurns::default())
+        }
         Trust::Exact(wanted) => {
             let connector = TcpConnector::default().chain(Exact(verifying(Check {
                 wanted: Some(*wanted),
                 seen: Arc::default(),
             })));
             // One that proves itself like this is in the network of the learner.
-            let config = config.proxy(None).build();
-            Agent::with_parts(config, connector, DefaultResolver::default())
+            let config = config.proxy(None);
+            let config = config.timeout_connect(Some(PATIENCE_TO_CONNECT)).build();
+            Agent::with_parts(config, connector, InTurns::default())
         }
     }
+}
+
+/// Gives the addresses of a server one of each kind at a time. The library tries them in order, and each
+/// one leaves half of the time to the next: where IPv6 does not work, a server with several addresses
+/// of that kind would leave no time to those that do.
+#[derive(Debug, Default)]
+pub struct InTurns(DefaultResolver);
+
+impl Resolver for InTurns {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut addresses = self.empty();
+        for address in in_turns(&self.0.resolve(uri, config, timeout)?) {
+            addresses.push(address);
+        }
+        Ok(addresses)
+    }
+}
+
+fn in_turns(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
+    let (old, new): (Vec<_>, Vec<_>) = addresses.iter().partition(|address| address.is_ipv4());
+    let turns = (0..addresses.len()).flat_map(|turn| [old.get(turn), new.get(turn)]);
+    turns.flatten().copied().collect()
 }
 
 /// The certificate that a server shows, without sending it anything. The learner has to compare it.
@@ -126,7 +159,7 @@ pub fn fingerprint(address: &str) -> Result<Fingerprint, ureq::Error> {
         .proxy(None)
         .timeout_global(Some(PATIENCE_TO_CONNECT))
         .build();
-    let agent = Agent::with_parts(config, connector, DefaultResolver::default());
+    let agent = Agent::with_parts(config, connector, InTurns::default());
     // It is refused before asking for anything.
     let answer = agent.get(address).call();
     let seen = *seen.lock().unwrap_or_else(|broken| broken.into_inner());
@@ -317,5 +350,42 @@ impl Transport for Secure {
 
     fn is_tls(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_addresses_of_one_kind_do_not_take_all_the_time() {
+        let all = |written: &[&str]| -> Vec<SocketAddr> {
+            written.iter().map(|one| one.parse().unwrap()).collect()
+        };
+        for (found, expected) in [
+            (
+                &[
+                    "[fd00::1]:1",
+                    "[fd00::2]:1",
+                    "[fd00::3]:1",
+                    "10.0.0.1:1",
+                    "10.0.0.2:1",
+                ][..],
+                &[
+                    "10.0.0.1:1",
+                    "[fd00::1]:1",
+                    "10.0.0.2:1",
+                    "[fd00::2]:1",
+                    "[fd00::3]:1",
+                ][..],
+            ),
+            (
+                &["[fd00::1]:1", "[fd00::2]:1"],
+                &["[fd00::1]:1", "[fd00::2]:1"],
+            ),
+            (&["10.0.0.2:1", "10.0.0.1:1"], &["10.0.0.2:1", "10.0.0.1:1"]),
+        ] {
+            assert_eq!(in_turns(&all(found)), all(expected));
+        }
     }
 }

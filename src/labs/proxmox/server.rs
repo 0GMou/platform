@@ -16,6 +16,7 @@ use ureq::http::Request;
 use crate::client::{self, Fingerprint, Trust, encode};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
+use crate::paths::Whole;
 use crate::system::keys::Secret;
 
 /// Longest silence to something that is answered at once. The largest files go apart.
@@ -361,7 +362,10 @@ impl Server {
         );
         let end = format!("\r\n--{edge}--\r\n");
         let content = File::open(content)?;
-        let size = (start.len() + end.len()) as u64 + content.metadata()?.len();
+        let length = content.metadata()?.len();
+        let size = (start.len() + end.len()) as u64 + length;
+        // If it became shorter, the library would wait forever for the rest.
+        let content = Whole::new(content, length);
         let failure = std::cell::RefCell::new(None);
         let mut body = Watched {
             inner: Cursor::new(start).chain(content).chain(Cursor::new(end)),
@@ -489,5 +493,24 @@ mod tests {
     fn what_is_sent_cannot_add_fields() {
         let sent = form(&[("name", "a&b=c d"), ("other", "ñ:/")]);
         assert_eq!(sent, "name=a%26b%3Dc%20d&other=%C3%B1%3A%2F");
+    }
+
+    #[test]
+    fn a_file_that_became_shorter_does_not_hang_the_upload() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut server, _) = listener.accept().unwrap();
+            let _ = std::io::copy(&mut server, &mut std::io::sink());
+        });
+        let (say, said) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut body = Whole::new(&[1; 100][..], 1000);
+            let sent = ureq::post(url)
+                .header("Content-Length", "1000")
+                .send(ureq::SendBody::from_reader(&mut body));
+            let _ = say.send(sent.is_err());
+        });
+        assert_eq!(said.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 }
