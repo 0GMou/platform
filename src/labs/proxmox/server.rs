@@ -28,6 +28,9 @@ const LAST_PAUSE: Duration = Duration::from_secs(1);
 /// the machine is on again before that, nothing else can be done with it for half a minute.
 const CLEANING: Duration = Duration::from_secs(3);
 const BUSY_LIMIT: Duration = Duration::from_secs(2 * 60);
+/// The server cuts whoever says nothing for five seconds, and that is enough for a slow disk, its own or
+/// that of the computer, in the middle of a large file.
+const UPLOADS: usize = 3;
 
 /// Where it is and how to enter, as the learner writes it.
 #[derive(Clone)]
@@ -310,9 +313,23 @@ impl Server {
         mut say: impl FnMut(u64) -> Result<()>,
     ) -> Result<()> {
         let start = Instant::now();
+        let mut cuts = 0;
         loop {
-            match self.send_file(kind, file, content, &mut say) {
+            let mut has_begun = false;
+            let sent = self.send_file(kind, file, content, |done| {
+                has_begun = true;
+                say(done)
+            });
+            match sent {
                 Err(error) if is_busy(&error) && start.elapsed() < BUSY_LIMIT => {}
+                Err(error)
+                    if error.code == Code::Unreachable
+                        && has_begun
+                        && cuts + 1 < UPLOADS
+                        && start.elapsed() < UPLOAD_LIMIT =>
+                {
+                    cuts += 1;
+                }
                 done => return done,
             }
         }
