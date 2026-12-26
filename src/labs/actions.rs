@@ -1537,8 +1537,8 @@ impl App {
     /// What is happening in a place, and what failed the last time.
     pub(super) fn operation(&self, place: &str, found: &Inventory) -> Value {
         let mut problem = json!(self.lab_problems.lock().unwrap().get(place));
-        let lacks_room = [Code::NotEnoughMemory, Code::FreeLimit].map(Code::name);
-        if lacks_room.iter().any(|code| problem["error"] == *code) {
+        // In a cloud, those that are off go on taking what is free.
+        if problem["error"] == Code::NotEnoughMemory.name() {
             problem["labs"] = self.labs_on(place, found);
         }
         json!({
