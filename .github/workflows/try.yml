@@ -1,0 +1,24 @@
+name: Try
+on:
+  push:
+    branches: [claude/try-known-bugs]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --locked --lib -- known finished shorter a_tar_ all_the_time
+      - name: Before
+        shell: bash
+        run: |
+          python - <<'P'
+          p='src/labs/cloud.rs'; s=open(p,encoding='utf8').read()
+          a='    let stream = Arc::new(stream);\n    let sending = stream.clone();\n'
+          assert a in s
+          s=s.replace(a,'    let sending = stream.try_clone()?;\n').replace('&mut &*sending','&mut &sending').replace('(&*stream).read','(&stream).read')
+          open(p,'w',encoding='utf8',newline='\n').write(s)
+          P
+          for i in 1 2 3; do cargo test --lib -- finished 2>&1 | grep -E '^test |panicked|kind|error' || true; done
