@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::cloud::{self, Way, entrance_range, insist, prefix, until};
+use super::cloud::{self, Way, entrance_range, insist, insist_for, prefix, until};
 use super::lab::host;
 use super::provider::{
     Capacity, Channel, Found, Inventory, Needs, NewMachine, Outside, Power, Provider, Stream,
@@ -45,7 +45,7 @@ const SPEED: u64 = 10;
 /// saying that it is on.
 const SILENCE: Duration = Duration::from_secs(5 * 60);
 /// Time that the cloud can take to stop counting what has been deleted.
-const COUNT_LIMIT: Duration = Duration::from_secs(2 * 60);
+const COUNT_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// Those that something no longer leaves.
 const ENDED: [&str; 3] = ["TERMINATED", "DELETED", "DETACHED"];
 const ENDING: [&str; 3] = ["TERMINATING", "DELETING", "DETACHING"];
@@ -201,9 +201,26 @@ impl Cloud {
         insist(|| self.oci.post(path, &[], body), is_occupied)
     }
 
+    /// How long it is given to stop counting what has been deleted.
+    fn patience(&self) -> Duration {
+        match self.oci.is_simulated() {
+            true => Duration::from_secs(10),
+            false => COUNT_LIMIT,
+        }
+    }
+
+    /// Asks for a disk or a copy that is known to fit. Its quotas can still count what has been deleted.
+    fn post_counted(&self, kind: Kind, body: &Value) -> Result<Value> {
+        let is_late = |error: &Error| error.code == Code::CloudLimit;
+        insist_for(self.patience(), || self.post(kind, body), is_late)
+    }
+
     /// Makes something and waits until it can be used.
     fn make(&self, kind: Kind, body: &Value) -> Result<Value> {
-        let made = self.post(kind, body)?;
+        let made = match kind {
+            FIRST_DISK | DISK => self.post_counted(kind, body)?,
+            _ => self.post(kind, body)?,
+        };
         self.wait(kind, &id(&made)?, &["AVAILABLE", "ATTACHED"])?;
         Ok(made)
     }
@@ -428,22 +445,22 @@ impl Cloud {
         Err(busy)
     }
 
-    /// Gives a machine another disk. `source` is the copy with what it will have, if there is one.
-    fn add_disk(
+    /// Makes a disk for a machine. `source` is the copy with what it will have, if there is one.
+    fn make_disk(
         &self,
         machine: &Value,
         index: usize,
         size: u64,
         source: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<Value> {
         let name = name_of(machine);
         let mut body = json!({
             "availabilityDomain": machine["availabilityDomain"],
             "vpusPerGB": SPEED,
         });
-        let (kind, link) = match index {
-            0 => (FIRST_DISK, FIRST_DISK_LINK),
-            _ => (DISK, DISK_LINK),
+        let kind = match index {
+            0 => FIRST_DISK,
+            _ => DISK,
         };
         body = with(named(self, &disk_name(name, index)), body);
         match source {
@@ -456,16 +473,23 @@ impl Cloud {
             }
             None => body["sizeInGBs"] = json!(size),
         }
-        let disk = id(&self.make(kind, &body)?)?;
-        let body = match index {
-            0 => json!({ "instanceId": machine["id"], "bootVolumeId": disk }),
-            _ => json!({
-                "type": "paravirtualized",
-                "instanceId": machine["id"],
-                "volumeId": disk,
-            }),
-        };
-        self.make(link, &body).map(drop)
+        self.make(kind, &body)
+    }
+
+    /// Gives a machine another disk, that is not the first one.
+    fn add_disk(
+        &self,
+        machine: &Value,
+        index: usize,
+        size: u64,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let body = json!({
+            "type": "paravirtualized",
+            "instanceId": machine["id"],
+            "volumeId": id(&self.make_disk(machine, index, size, source)?)?,
+        });
+        self.make(DISK_LINK, &body).map(drop)
     }
 
     fn add_card(&self, machine: &str, network: &str, address: &str) -> Result<()> {
@@ -527,37 +551,73 @@ impl Cloud {
         Ok(copies)
     }
 
-    /// Puts in a machine that is off its disks as they were in a point. Each new one takes the place of
-    /// the old one, because there is no room for both. If it is left halfway, it can be done again.
-    fn replace_disks(&self, machine: &Value, point: &str) -> Result<()> {
+    /// The copies with which a machine that is off goes back to a point, once all of them can be used.
+    fn ready_copies(&self, machine: &Value, point: &str) -> Result<Vec<(usize, Kind, Value)>> {
         let name = name_of(machine);
         let copies = self.copies(name, point)?;
-        if copies.is_empty() {
+        if copies.first().is_none_or(|(place, ..)| *place != 0) {
             return Err(Error::new(Code::Cloud, format!("{name}: {point}")));
         }
-        // Nothing is deleted until all of them can be used.
         for (_, kind, copy) in &copies {
             self.wait(kind, &id(copy)?, &["AVAILABLE"])?;
         }
-        for (place, _, copy) in &copies {
-            let (kind, link, field) = match place {
-                0 => (FIRST_DISK, FIRST_DISK_LINK, "bootVolumeId"),
-                _ => (DISK, DISK_LINK, "volumeId"),
-            };
-            let own = disk_name(name, *place);
-            let old = self.all(kind, &own)?;
-            let old: Vec<_> = old.iter().filter(|disk| name_of(disk) == own).collect();
-            let links = self.links(link, machine)?;
-            for disk in old {
-                let disk = text(disk, "id");
-                for used in links.iter().filter(|one| one[field] == disk) {
-                    self.remove(link, text(used, "id"))?;
-                }
-                self.remove(kind, disk)?;
+        Ok(copies)
+    }
+
+    /// Deletes the disks that a machine has in a place, or only those that it does not use.
+    fn remove_disks(&self, machine: &Value, place: usize, only_loose: bool) -> Result<()> {
+        let (kind, link, field) = match place {
+            0 => (FIRST_DISK, FIRST_DISK_LINK, "bootVolumeId"),
+            _ => (DISK, DISK_LINK, "volumeId"),
+        };
+        let own = disk_name(name_of(machine), place);
+        let links = self.links(link, machine)?;
+        for disk in self.all(kind, &own)? {
+            let mut used = links.iter().filter(|one| one[field] == disk["id"]);
+            if name_of(&disk) != own || (only_loose && used.next().is_some()) {
+                continue;
             }
-            self.add_disk(machine, *place, 0, Some(text(copy, "id")))?;
+            for used in used {
+                self.remove(link, text(used, "id"))?;
+            }
+            self.remove(kind, text(&disk, "id"))?;
         }
         Ok(())
+    }
+
+    /// Changes the first disk of a machine that is off for what a copy has. The cloud does not admit in a
+    /// machine a first disk that was not made with it, unless it is asked to change the one that it has.
+    /// The old one is only deleted once the new one is in its place.
+    fn replace_first_disk(&self, machine: &Value, copy: &Value) -> Result<()> {
+        let own = id(machine)?;
+        let before = self.links(FIRST_DISK_LINK, machine)?;
+        let new = id(&self.make_disk(machine, 0, 0, Some(text(copy, "id")))?)?;
+        let body = json!({
+            "sourceDetails": {
+                "sourceType": "bootVolume",
+                "bootVolumeId": new,
+                "isPreserveBootVolumeEnabled": false,
+            },
+        });
+        let path = format!("{MACHINE}/{own}");
+        insist(|| self.oci.put(&path, &body), is_occupied)?;
+        until(|| {
+            let links = self.links(FIRST_DISK_LINK, machine)?;
+            let is_new = |link: &Value| link["bootVolumeId"] == new && state(link) == "ATTACHED";
+            Ok(match &links[..] {
+                [link] if is_new(link) => Ok(()),
+                links => {
+                    let links = links
+                        .iter()
+                        .map(|link| format!("{} {}", text(link, "bootVolumeId"), state(link)));
+                    Err(format!("{own}: {}", links.collect::<Vec<_>>().join(", ")))
+                }
+            })
+        })?;
+        for link in before {
+            self.wait_gone(FIRST_DISK, text(&link, "bootVolumeId"))?;
+        }
+        self.wait(MACHINE, &own, &["STOPPED"])
     }
 
     /// Deletes something and waits until it is gone.
@@ -661,11 +721,7 @@ impl Oracle {
     /// Oracle would not refuse it. `known` is the part of it that the account already has.
     fn claim(&self, cloud: &Cloud, asked: Amount, known: Amount) -> Result<()> {
         free::check_quotas(cloud)?;
-        let patience = match cloud.oci.is_simulated() {
-            true => Duration::from_secs(10),
-            false => COUNT_LIMIT,
-        };
-        self.others.check(asked, patience, || {
+        self.others.check(asked, cloud.patience(), || {
             let own = cloud.own()?;
             let all = own.amount(|_| true);
             let settled = own.amount(free::is_settled);
@@ -749,7 +805,11 @@ impl Provider for Oracle {
 
     fn check_room(&self, machines: &[Needs]) -> Result<()> {
         let _turn = hold(&self.room);
-        self.claim(&*self.cloud()?, free::of(machines), Amount::default())
+        self.claim(
+            &*self.cloud()?,
+            free::with_spare(machines),
+            Amount::default(),
+        )
     }
 
     fn is_scarce(&self) -> bool {
@@ -1049,7 +1109,7 @@ impl Provider for Oracle {
             }
             body["freeformTags"]["point"] = json!(point);
             body["freeformTags"]["disk"] = json!(place.to_string());
-            made.push((kind, id(&cloud.post(kind, &body)?)?));
+            made.push((kind, id(&cloud.post_counted(kind, &body)?)?));
         }
         // Whatever is written from here on is not in them.
         for (kind, copy) in made {
@@ -1062,8 +1122,33 @@ impl Provider for Oracle {
         let cloud = self.cloud()?;
         self.stop_all(&cloud, machines)?;
         let _turn = hold(&self.room);
-        for name in machines {
-            cloud.replace_disks(&cloud.find(name)?, point)?;
+        // Nothing is deleted until everything that is needed can be used.
+        let found = machines.iter().map(|name| {
+            let machine = cloud.find(name)?;
+            let copies = cloud.ready_copies(&machine, point)?;
+            Ok((machine, copies))
+        });
+        let found = found.collect::<Result<Vec<_>>>()?;
+        // The new first disks are made before deleting the old ones, in the room of the others. If it is
+        // left halfway, it can be done again.
+        for (machine, copies) in &found {
+            for (place, ..) in copies {
+                cloud.remove_disks(machine, *place, *place == 0)?;
+            }
+        }
+        for (machine, copies) in &found {
+            let (_, _, copy) = &copies[0];
+            let asked = Amount {
+                disk_gib: free::disk(copy["sizeInGBs"].as_u64().unwrap_or(0)),
+                ..Amount::default()
+            };
+            self.claim(&cloud, asked, Amount::default())?;
+            cloud.replace_first_disk(machine, copy)?;
+        }
+        for (machine, copies) in &found {
+            for (place, _, copy) in &copies[1..] {
+                cloud.add_disk(machine, *place, 0, Some(text(copy, "id")))?;
+            }
         }
         Ok(())
     }

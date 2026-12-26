@@ -283,7 +283,20 @@ impl App {
         }
         let start = match before {
             [] => safe,
-            _ => self.add_exercise_point(lab, work)?,
+            _ => {
+                let is_only = self.provider_of(lab)?.has_few_points() && lab.ground.is_none();
+                if is_only {
+                    // What it needs is in place, so the one before that leaves its place to this one.
+                    lab.unsettled = None;
+                    self.tidy_points(lab)?;
+                }
+                let start = self.add_exercise_point(lab, work)?;
+                if is_only {
+                    lab.unsettled = Some(start.clone());
+                    lab.save(&self.paths)?;
+                }
+                start
+            }
         };
         work.stage("prepare");
         let steps = lab.exercise(id)["prepare"].clone();

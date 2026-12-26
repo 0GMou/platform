@@ -164,7 +164,7 @@ class Thing:
     def __init__(self, kind, facts, *steps):
         self.kind, self.id = kind, f"ocid1.{kind.lower()}.oc1..{uuid.uuid4().hex}"
         self.facts = {"id": self.id, "timeCreated": now(), **facts}
-        self.steps, self.ended = [], None
+        self.steps, self.ended, self.parent = [], None, None
         self.go(*steps)
 
     def go(self, *steps):
@@ -462,6 +462,11 @@ class Oracle:
         """Those that are off also count."""
         self.move()
         used, _ = self.amount({place})
+        # The copies that have just been deleted are still counted.
+        used["copies"] += sum(
+            one.kind.endswith("Backup") and one.is_gone and time.monotonic() - one.ended < LATE
+            for one in self.things.values() if one.facts.get("compartmentId") == place
+        )  # fmt: skip
         beyond = []
         for name, (_, _, what) in self.LIMITS.items():
             quota = self.quota(place, name)
@@ -622,7 +627,25 @@ class Oracle:
             "availabilityDomain": body["availabilityDomain"], "sizeInGBs": disk["bootVolumeSizeInGBs"], "vpusPerGB": 10,
         }  # fmt: skip
         volume = self.add("BootVolume", volume, "AVAILABLE")
+        volume.parent = machine.id
         self.link_disk("BootVolume", machine, volume)
+        return machine.facts
+
+    def put_instances(self, _, __, body, own):
+        """Only what the application changes: the first disk, for one that has not been of any machine."""
+        machine, source = self.alive("Instance", own), body.get("sourceDetails") or {}
+        if body.keys() != {"sourceDetails"} or source.get("sourceType") != "bootVolume":
+            raise Refused(400, "InvalidParameter", "sourceDetails")
+        links = self.all("BootVolumeAttachment", instanceId=own)
+        if machine.steps or machine.state != "STOPPED" or any(link.steps for link in links):
+            raise Refused(409, "Conflict", "The instance is currently being modified, try again later.")
+        disk = self.alive("BootVolume", source["bootVolumeId"])
+        self.link_disk("BootVolume", machine, disk)
+        disk.parent = own
+        for link in links:
+            link.go("DETACHING", "DETACHED")
+            if not source.get("isPreserveBootVolumeEnabled"):
+                self.look("BootVolume", link.facts["bootVolumeId"]).go("AVAILABLE", "TERMINATING", "TERMINATED")
         return machine.facts
 
     def order(self, own, action):
@@ -694,11 +717,17 @@ class Oracle:
         machine = self.alive("Instance", body["instanceId"])
         if machine.state != "STOPPED" or self.all("BootVolumeAttachment", instanceId=machine.id):
             raise occupied(machine.state)
-        return self.link_disk("BootVolume", machine, self.alive("BootVolume", body["bootVolumeId"]))
+        disk = self.alive("BootVolume", body["bootVolumeId"])
+        if disk.parent != machine.id:
+            what = f"Boot volume {disk.id} cannot be attached to instance {machine.id}"
+            raise Refused(409, "Conflict", f"{what} It can only be attached to its parent instance.")
+        return self.link_disk("BootVolume", machine, disk)
 
     def copy_disk(self, kind, body):
         field = kind[0].lower() + kind[1:] + "Id"
         disk = self.alive(kind, body[field])
+        if any(one.steps for one in self.all(kind + "Backup", **{field: disk.id})):
+            raise Refused(409, "Conflict", f"There is currently a backup operation in progress for Volume {disk.id}")
         self.check_quota(disk.facts["compartmentId"], copies=1)
         facts = {
             **self.common(body), "compartmentId": disk.facts["compartmentId"], field: disk.id, "sizeInGBs": disk.facts["sizeInGBs"],

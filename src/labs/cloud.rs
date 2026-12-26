@@ -86,10 +86,19 @@ pub fn until(look: impl Fn() -> Result<std::result::Result<(), String>>) -> Resu
 
 /// Asks for something again while it is refused only because something else has not ended.
 pub fn insist<T>(ask: impl Fn() -> Result<T>, is_occupied: impl Fn(&Error) -> bool) -> Result<T> {
+    insist_for(TASK_LIMIT, ask, is_occupied)
+}
+
+/// The same, for a while.
+pub fn insist_for<T>(
+    limit: Duration,
+    ask: impl Fn() -> Result<T>,
+    is_occupied: impl Fn(&Error) -> bool,
+) -> Result<T> {
     let (start, mut pause) = (Instant::now(), FIRST_PAUSE);
     loop {
         match ask() {
-            Err(error) if is_occupied(&error) && start.elapsed() < TASK_LIMIT => {
+            Err(error) if is_occupied(&error) && start.elapsed() < limit => {
                 wait(&mut pause);
             }
             result => return result,
