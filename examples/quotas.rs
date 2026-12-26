@@ -32,6 +32,8 @@ fn main() {
     for (service, name, most) in [
         ("compute", "standard-a1-core-count", 2.0),
         ("compute", "standard-a1-memory-count", 12.0),
+        ("compute", "standard-a1-core-regional-count", 2.0),
+        ("compute", "standard-a1-memory-regional-count", 12.0),
         ("block-storage", "total-storage-gb", 200.0),
         ("block-storage", "backup-count", 5.0),
         // These have to be zero: with them something could be paid.
@@ -69,7 +71,7 @@ fn main() {
             let quota = labs
                 .ok()
                 .and_then(|one| one["effectiveQuotaValue"].as_f64());
-            if quota.is_none_or(|quota| quota > most) {
+            if quota.is_none_or(|quota| quota > most || (most > 0.0 && quota < most)) {
                 wrong.push(format!("{name} {part:?}: {quota:?}"));
             }
         }
