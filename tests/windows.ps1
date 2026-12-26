@@ -58,7 +58,12 @@ Subsystem sftp sftp-server.exe
 Match User learner,*\learner
   AuthorizedKeysFile __PROGRAMDATA__/trial/authorized_keys
 "@
-curl.exe -sSfLo "$disc\ssh.zip" https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.0.0.0p2-Preview/OpenSSH-Win64.zip
+# The same one that the application downloads.
+$source = Get-Content (Join-Path $PSScriptRoot '..\src\labs\windows.rs') -Raw
+$server = [regex]::Match($source, 'const SERVER: &str = "([^"]+)"').Groups[1].Value
+$checksum = [regex]::Match($source, 'const SERVER_CHECKSUM: &str = "([^"]+)"').Groups[1].Value
+curl.exe -sSfLo "$disc\ssh.zip" $server
+Expect 'the program to enter is the expected one' ((Get-FileHash "$disc\ssh.zip").Hash -eq $checksum)
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$disc\start.ps1"
 if (Test-Path "$folder\start.log") { Get-Content "$folder\start.log" }

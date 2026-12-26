@@ -39,8 +39,8 @@ const LANGUAGE: &str = "en-US";
 
 /// The SSH server that Microsoft publishes. Windows does not bring one in every edition, and that of the
 /// machine can be part of an exercise.
-const SERVER: &str = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.0.0.0p2-Preview/OpenSSH-Win64.zip";
-const SERVER_CHECKSUM: &str = "23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5";
+const SERVER: &str = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip";
+const SERVER_CHECKSUM: &str = "b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957";
 const SERVER_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Whether the application knows how to prepare the machines of an image.
