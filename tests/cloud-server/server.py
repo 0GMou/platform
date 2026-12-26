@@ -33,6 +33,8 @@ METADATA = "169.254.169.254"
 # Whoever enters does it from another network, so the machines need to know how to answer.
 LEARNER = "198.51.100.1"
 MEMORY = {"nano": 512, "micro": 1024, "small": 2048, "medium": 4096, "large": 8192, "xlarge": 16384}
+# Seconds between two copies of the same disk.
+COPY_PAUSE = 15
 PORTS = (1000, 1022)
 PATIENCE = 60
 
@@ -572,6 +574,18 @@ def main(image, folder, port="5000"):
 
     # Regions in which a machine has just been asked to turn on, and nobody has been told no yet.
     turning_on = set()
+    # When the disks of each machine were last copied.
+    copied = {}
+
+    def is_too_often(fields):
+        """The cloud does not admit two copies of the same disk in a row."""
+        if fields["Action"] != ["CreateSnapshots"]:
+            return False
+        machine, now = fields["InstanceSpecification.InstanceId"][0], time.monotonic()
+        if now - copied.get(machine, -COPY_PAUSE) < COPY_PAUSE:
+            return True
+        copied[machine] = now
+        return False
 
     def refuse(start, code, message):
         start("400 Bad Request", [("Content-Type", "text/xml")])
@@ -600,6 +614,8 @@ def main(image, folder, port="5000"):
                 return refuse(start, "UnknownParameter", problem)
             if is_too_soon(environment, fields["Action"][0]):
                 return refuse(start, "IncorrectInstanceState", "The instance is pending.")
+            if is_too_often(fields):
+                return refuse(start, "SnapshotCreationPerVolumeRateExceeded", "Too many copies.")
         with cloud.lock:
             content = answer_others(environment, start, asked)
         if content:

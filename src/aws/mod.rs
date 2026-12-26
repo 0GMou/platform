@@ -273,6 +273,8 @@ fn is_passing(error: &Error) -> bool {
         "ServiceUnavailable",
         "Unavailable",
         "ServiceInternalErrorException",
+        // Each disk admits one copy every few seconds.
+        "SnapshotCreationPerVolumeRateExceeded",
     ]
     .contains(&code)
 }
