@@ -1,0 +1,165 @@
+//! The clock of an exam, which stops when it is paused.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+use crate::exam::{self, Attempt, Phase};
+use crate::labs::lab::exam_place;
+use crate::paths::now;
+
+/// How often it is looked at whether the time has ended.
+pub(super) const TICK: Duration = Duration::from_millis(250);
+
+/// How often it is written until when the clock has gone on.
+const KEEPING: Duration = Duration::from_secs(30);
+
+/// Time after which a machine that is held opens by itself.
+pub(super) const HELD_LIMIT: Duration = Duration::from_secs(60);
+
+impl App {
+    /// Keeps the clock stopped while something is still using the labs of the exam.
+    fn hold_clock(&self, id: i64, place: &str) -> Result<()> {
+        let is_working = self.is_reserved(place);
+        exam::change(&self.store, id, |attempt| {
+            match is_working {
+                true => attempt.keep_holding(),
+                false => attempt.let_go(),
+            }
+            Ok(())
+        })
+    }
+
+    /// Stops the clock, and the machines with it.
+    pub fn pause_exam(self: &Arc<Self>, id: i64) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        let labs = self.exam_labs(id)?;
+        let is_idle = labs.iter().all(|lab| lab.current.is_none());
+        let pause = move |app: &App| {
+            exam::change(&app.store, id, Attempt::pause)?;
+            app.events.changed("exam");
+            Ok(())
+        };
+        if is_idle {
+            return pause(self);
+        }
+        self.operate_exam("exam-pause", &attempt, move |app, work| {
+            pause(app)?;
+            work.stage("stop");
+            app.save_exam(id)
+        })
+    }
+
+    pub fn resume_exam(self: &Arc<Self>, id: i64) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        if attempt.state.phase != Phase::Paused {
+            return Err(Error::new(Code::InvalidRequest, id));
+        }
+        let labs = self.exam_labs(id)?;
+        let current = labs.into_iter().find(|lab| lab.current.is_some());
+        let app = self.clone();
+        let resume = move || {
+            exam::change(&app.store, id, Attempt::resume)?;
+            app.watch_exam(id);
+            Ok(())
+        };
+        match current {
+            None => resume(),
+            Some(mut lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
+                app.turn_on(&mut lab, work)?;
+                resume()
+            }),
+        }
+    }
+
+    fn save_exam(&self, id: i64) -> Result<()> {
+        for lab in self.exam_labs(id)? {
+            self.hold_access(&lab, &self.machines_on(&lab)?)?;
+            self.save_machines(&lab)?;
+        }
+        Ok(())
+    }
+
+    /// Hands the exam in when the time ends, and shows the clock meanwhile.
+    pub(super) fn watch_exam(self: &Arc<Self>, id: i64) {
+        self.events.changed("exam");
+        let own = exam::read(&self.store, id).ok();
+        let place = own
+            .as_ref()
+            .map(|own| exam_place(&own.certification, &own.exam));
+        if let Some(own) = own
+            && own.content["timer"] == "floating"
+        {
+            let title = own.content["title"].as_str().unwrap_or(&own.exam);
+            let app = Arc::downgrade(self);
+            let clock = move || {
+                let app = app.upgrade()?;
+                let clock = exam::clock(&app.store, id).ok()??;
+                let is_on = [Phase::Running, Phase::Resting].contains(&clock.phase);
+                let runs = is_on && !app.closing.load(Ordering::Relaxed);
+                runs.then(|| clock.seconds())
+            };
+            self.desktop.show_timer(title.to_string(), Box::new(clock));
+        }
+        self.exam_runs.fetch_add(1, Ordering::Relaxed);
+        let app = self.clone();
+        thread::spawn(move || {
+            let mut end = None;
+            let mut kept = Instant::now();
+            while !app.closing.load(Ordering::Relaxed) {
+                let found = exam::clock(&app.store, id);
+                if let Ok(Some(clock)) = &found {
+                    // The page counts by itself, and the clock of the system could have changed.
+                    if end.replace(clock.deadline) != Some(clock.deadline) {
+                        app.events.changed("exam");
+                    }
+                    if kept.elapsed() > KEEPING {
+                        // With this it is known that the time has got here, whatever happens to it.
+                        let _ = exam::change(&app.store, id, |_| Ok(()));
+                        kept = Instant::now();
+                    }
+                }
+                match found {
+                    Ok(Some(clock)) if clock.is_running() => {
+                        // Written each second, in case the application is killed.
+                        if clock.held.is_some_and(|held| held < now()) {
+                            let _ = app.hold_clock(id, place.as_deref().unwrap_or_default());
+                        }
+                    }
+                    Ok(Some(clock)) if clock.phase == Phase::Running => {
+                        // The time of the section, or that of the whole exam.
+                        let has_more = exam::read(&app.store, id).is_ok_and(|attempt| {
+                            attempt.state.beyond > 0 && attempt.next_section().is_some()
+                        });
+                        if !has_more {
+                            // If it cannot be written now, as with the disk full, it is tried again.
+                            let _ = app.hand_in(id);
+                            thread::sleep(TICK);
+                            continue;
+                        }
+                        // If its lab is busy, it is tried again.
+                        let _ = app.leave_section(id);
+                    }
+                    Ok(Some(clock)) if clock.phase == Phase::Resting => {
+                        if clock.seconds() == 0 {
+                            let _ = app.end_rest(id);
+                        }
+                    }
+                    Ok(_) => break,
+                    // Passing. The time does not stop because of it.
+                    Err(_) => {}
+                }
+                thread::sleep(TICK);
+            }
+            app.exam_runs.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
+
+    /// Whether the clock of an exam is running. The learner can close the page and go on in a lab.
+    pub fn has_exam_running(&self) -> bool {
+        self.exam_runs.load(Ordering::Relaxed) > 0
+    }
+}

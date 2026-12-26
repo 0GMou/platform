@@ -1,0 +1,332 @@
+//! What the interface shows of the labs and their exercises.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use standard::certification::list;
+
+use super::lab_title;
+use super::open::next_exercise;
+use crate::app::App;
+use crate::engine::order;
+use crate::engine::variables::fill_with;
+use crate::error::{Code, Error, Result};
+use crate::labs::lab::{self, Card, Lab, place, written_hardware};
+use crate::labs::provider::{Inventory, Power};
+use crate::labs::{console, images, pages, seed, support, windows};
+use crate::system::package;
+use crate::{exam, exercise};
+
+impl App {
+    /// Everything about the labs of this computer.
+    pub fn labs(&self) -> Result<Value> {
+        let labs = lab::all(&self.paths)?;
+        let found = match labs.iter().any(|lab| self.shows_machines(lab)) {
+            true => self.inventory(&labs)?,
+            false => Inventory::default(),
+        };
+        let used = self.images_in_use()?;
+        let mut images = images::list_ready(&self.paths)?;
+        for image in &mut images {
+            image["used"] = json!(used.iter().any(|used| image["id"] == **used));
+        }
+        let views = labs.iter().map(|lab| self.lab_view(lab, &found));
+        Ok(json!({ "labs": views.collect::<Vec<_>>(), "images": images }))
+    }
+
+    /// Whether it matters how its machines are. While it is made or deleted, only that is shown, and
+    /// asking would wait for what the environment is doing.
+    fn shows_machines(&self, lab: &Lab) -> bool {
+        lab.complete || !self.is_reserved(&lab.place())
+    }
+
+    pub(in crate::labs) fn lab_view(&self, lab: &Lab, found: &Inventory) -> Value {
+        let find = |name: &str| found.machines.iter().find(|machine| machine.name == name);
+        let place = lab.place();
+        let folder = lab.folder(&self.paths);
+        let provider = self.provider_of(lab).ok();
+        let is_silent = found.silent.iter().any(|name| *name == lab.environment);
+        let absent = if is_silent { "silent" } else { "missing" };
+        let consoles = lab.consoles();
+        let machines = lab.machines.iter().map(|machine| {
+            let found = find(&machine.name);
+            let image = seed::declared(lab, machine)["image"].as_str();
+            let is_over = lab.exam.is_some() && lab.current.is_none();
+            let has_console = machine.is_empty || consoles.contains(&machine.id);
+            let screen = provider.filter(|_| machine.is_empty);
+            let screen = screen.and_then(|provider| provider.screen(&machine.name));
+            let console = has_console.then(|| {
+                if let Some(screen) = screen {
+                    return screen;
+                }
+                let root = self.paths.root();
+                console::command(&package::program(), root, &lab.environment, &machine.name)
+            });
+            let hidden = is_over
+                || has_console
+                || crate::labs::seed::declared(lab, machine)["learner-access"] == false;
+            let own = provider.and_then(|provider| provider.access(&machine.name));
+            let command = match crate::labs::guest::is_device(lab, machine) {
+                // Nobody can enter in it by the network until the learner configures it.
+                true => {
+                    let root = self.paths.root();
+                    console::command(&package::program(), root, &lab.environment, &machine.name)
+                }
+                false => own.unwrap_or_else(|| {
+                    format!("ssh -F \"{}\" {}", folder.join("ssh").display(), machine.id)
+                }),
+            };
+            // Some do not say it of what they decide on their own.
+            let memory = found.map(|found| found.memory_mib).filter(|size| *size > 0);
+            // Nobody has given an address to an empty one yet, and whoever does needs to know its cards.
+            let address = |card: &Card| match machine.is_empty {
+                true => json!(written_hardware(&card.hardware)),
+                false => json!(card.host()),
+            };
+            let addresses = machine.cards.iter();
+            let addresses = addresses.map(|card| (card.network.clone(), address(card)));
+            json!({
+                "id": machine.id,
+                "empty": machine.is_empty,
+                "system": lab.content["images"][image.unwrap_or_default()]["os"],
+                "power": found.map_or(absent, |found| found.power.name()),
+                "memory-mib": memory.unwrap_or(machine.memory_mib),
+                "processors": machine.processors,
+                "user": machine.learner,
+                "addresses": addresses.collect::<serde_json::Map<_, _>>(),
+                "internet": machine.internet.is_some(),
+                "access": if hidden { Value::Null } else { json!(command) },
+                "password": if hidden { &None } else { &machine.password },
+                "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
+                "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
+                "console": console,
+            })
+        });
+        let mut networks = lab.content["lab"]["networks"].clone();
+        fill_with(&mut networks, &lab.lookup(&lab.values_for(None)));
+        let title = |id: &str| lab.exercise(id)["title"].clone();
+        let points = lab
+            .points
+            .iter()
+            .rev()
+            .filter(|point| point.title.is_some() && !point.pending);
+        let mut view = self.operation(&place, found);
+        for (name, value) in [
+            ("id", json!(lab.id)),
+            ("certification", json!(lab.certification)),
+            ("certification-title", json!(lab.title)),
+            ("title", lab.content["scenario"]["title"].clone()),
+            ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
+            ("version", json!(lab.version)),
+            ("created", json!(lab.created)),
+            ("expires", json!(expiry(lab))),
+            ("complete", json!(lab.complete)),
+            ("machines", machines.collect()),
+            ("networks", json!(networks)),
+            ("size", json!(lab.size(&self.paths))),
+            ("cost", json!(lab.cost)),
+            ("space", self.space_view(lab)),
+            ("account", json!(lab.cloud())),
+            ("environment", json!(lab.environment)),
+            ("simulator", json!(lab.is_simulator())),
+            ("elsewhere", json!(self.is_elsewhere(lab))),
+            (
+                "remote",
+                json!(provider.is_some_and(|provider| provider.is_remote())),
+            ),
+            ("done", lab.done.iter().map(|id| title(id)).collect()),
+            (
+                "current",
+                json!(lab.current.as_ref().map(|current| json!({
+                    "exercise": current.exercise,
+                    "title": title(&current.exercise),
+                    "attempt": current.attempt,
+                    "done": lab.done.contains(&current.exercise),
+                }))),
+            ),
+            (
+                "points",
+                points
+                    .map(|point| json!({ "id": point.id, "title": point.title, "created": point.created }))
+                    .collect(),
+            ),
+        ] {
+            view[name] = value;
+        }
+        view
+    }
+
+    /// An exercise, with its lab and what would happen when starting it.
+    pub fn exercise(&self, key: &str, id: &str, language: &str) -> Result<Value> {
+        let content = self.content(key, language)?;
+        let resolved = &content.resolved;
+        let declared = &resolved["exercises"][id];
+        if declared.is_null() {
+            return Err(Error::new(Code::NotFound, id));
+        }
+        let scenario = declared["scenario"].as_str().unwrap_or_default();
+        let lab = self.lab_of(key, scenario)?;
+        let problems = support::problems(resolved, declared, &self.environments);
+        let siblings = lab
+            .as_ref()
+            .map_or(&resolved["exercises"], |lab| &lab.content["exercises"]);
+        let title = |id: &str| siblings[id]["title"].clone();
+        let mut plan = Value::Null;
+        if let Some(lab) = lab.as_ref().filter(|lab| lab.complete) {
+            let current = lab.current.as_ref();
+            let unfinished = current.filter(|current| !lab.done.contains(&current.exercise));
+            // The current one starts again from its own point.
+            let mut done = lab.done.clone();
+            if current.is_some_and(|current| current.exercise == id) {
+                done.retain(|done| done != id);
+            }
+            if let Ok(steps) = order::plan(siblings, &done, id) {
+                let abandoned = unfinished.filter(|current| current.exercise != id);
+                plan = json!({
+                    "again": steps.again,
+                    "apply": steps.apply.iter().map(|id| title(id)).collect::<Vec<_>>(),
+                    "abandons": abandoned.map(|current| title(&current.exercise)),
+                });
+            }
+        } else if let Ok(steps) = order::plan(siblings, &[], id) {
+            plan = json!({ "again": false, "apply": steps.apply.iter().map(|id| title(id)).collect::<Vec<_>>() });
+        }
+        let scenarios = &resolved["scenarios"][scenario];
+        let declared_lab = &resolved["labs"][scenarios["lab"].as_str().unwrap_or_default()];
+        let needs = lab::minimum(declared_lab);
+        let download = self.missing_download(resolved, std::iter::once(declared_lab));
+        let own_attempt = lab.as_ref().and_then(|lab| lab.current.as_ref());
+        let own_attempt = own_attempt.filter(|current| current.exercise == id);
+        // It can have the answers of what an exam that is open asks.
+        let own_attempt = own_attempt
+            .filter(|current| exam::refuse_practice(&self.store, current.attempt).is_ok());
+        let attempt =
+            own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
+        let place = place(key, scenario);
+        let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
+        let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
+        let inventory = match shows_machines || has_problem {
+            true => self.inventory(&lab::all(&self.paths)?)?,
+            false => Inventory::default(),
+        };
+        let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
+        let preferred = &self.settings()?["environment"];
+        let place_of_lab = self.environments.in_order(resolved, declared, preferred);
+        let place_of_lab = place_of_lab.first().filter(|first| first.is_remote());
+        let mut view = self.operation(&place, &inventory);
+        for (name, value) in [
+            ("id", json!(id)),
+            ("title", declared["title"].clone()),
+            ("minutes", declared["minutes"].clone()),
+            ("certification", resolved["certification"]["title"].clone()),
+            ("scenario", scenarios["title"].clone()),
+            ("problems", json!(problems)),
+            (
+                "needs",
+                json!({
+                    "memory-mib": needs.memory_mib,
+                    "processors": needs.processors,
+                    "disk-mib": needs.disk_mib,
+                    "download-mib": download,
+                }),
+            ),
+            (
+                "lab",
+                json!(lab.as_ref().map(|lab| self.lab_view(lab, &inventory))),
+            ),
+            // Only if it is another computer, which is where the learner would not expect it.
+            ("environment", json!(place_of_lab.map(|first| first.name()))),
+            ("account", json!(lab::cloud(declared_lab))),
+            ("plan", plan),
+            (
+                "next",
+                json!(next.map(|id| json!({ "id": id, "title": title(id) }))),
+            ),
+            ("attempt", json!(attempt)),
+            ("trial", self.trial(&content, id)),
+        ] {
+            view[name] = value;
+        }
+        Ok(view)
+    }
+
+    /// MiB of the images of some labs that are not in this computer yet.
+    pub(in crate::labs) fn missing_download<'a>(
+        &self,
+        resolved: &Value,
+        labs: impl Iterator<Item = &'a Value>,
+    ) -> u64 {
+        let sources = labs.flat_map(|lab| {
+            let machines = list(&lab["machines"]).iter();
+            let images: Vec<_> = machines
+                .filter_map(|machine| resolved["images"].get(machine["image"].as_str()?))
+                .collect();
+            // The first environment that can have all of them.
+            let mut environments = self.environments.iter().map(|provider| {
+                let sources = images.iter().map(|image| {
+                    let source = images::source_for(image, provider)?;
+                    Some((source, provider.name()))
+                });
+                sources.collect::<Option<Vec<_>>>()
+            });
+            environments.find_map(|sources| sources).unwrap_or_default()
+        });
+        let sources = sources.map(|(source, provider)| {
+            let id = images::id(source, provider);
+            (id, (source, provider))
+        });
+        let sources: BTreeMap<_, _> = sources.collect();
+        sources
+            .into_values()
+            // One of the learner is already here.
+            .filter(|(source, _)| source["kind"] != "own")
+            .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none())
+            .filter_map(|(source, _)| source["size-mib"].as_u64())
+            .sum()
+    }
+
+    /// What is happening in a place, and what failed the last time.
+    pub(in crate::labs) fn operation(&self, place: &str, found: &Inventory) -> Value {
+        let mut problem = json!(self.lab_problems.lock().unwrap().get(place));
+        // In a cloud, those that are off go on taking what is free.
+        if problem["error"] == Code::NotEnoughMemory.name() {
+            problem["labs"] = self.labs_on(place, found);
+        }
+        json!({
+            "place": place,
+            "busy": self.is_reserved(place),
+            "stage": self.stage(place),
+            "problem": problem,
+        })
+    }
+
+    /// The other labs that are on, with the memory that each one takes. The learner decides whether
+    /// any of them can wait.
+    fn labs_on(&self, place: &str, found: &Inventory) -> Value {
+        let labs = lab::all(&self.paths).unwrap_or_default().into_iter();
+        let others = labs.filter(|lab| lab.complete && lab.place() != place);
+        let views = others.filter_map(|lab| {
+            let names = lab.names();
+            let machines = found.machines.iter();
+            let on = machines.filter(|machine| {
+                machine.power == Power::On && names.contains(&machine.name.as_str())
+            });
+            let memory: u64 = on.map(|machine| machine.memory_mib).sum();
+            let view = json!({ "id": lab.id, "title": lab_title(&lab), "memory-mib": memory });
+            (memory > 0).then_some(view)
+        });
+        views.collect()
+    }
+}
+
+/// When the first system that has an end stops working. Those with Windows say it themselves.
+pub(super) fn expiry(lab: &Lab) -> Option<i64> {
+    const DAY: i64 = 24 * 60 * 60;
+    let images = lab.content["images"].as_object()?.values();
+    let declared = images
+        .filter(|image| !windows::is_system(image))
+        .filter_map(|image| image["license"]["expires-days"].as_i64())
+        .map(|days| lab.created + days * DAY);
+    let said = lab.machines.iter().filter_map(|machine| machine.expires);
+    declared.chain(said).min()
+}

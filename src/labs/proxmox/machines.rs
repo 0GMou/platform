@@ -1,0 +1,322 @@
+//! Finding the machines of the labs in the server, and waiting for what is asked of them.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use standard::certification::list;
+
+use super::server::{Server, is_gone};
+use super::{
+    LIST_LIMIT, MIB, OUTSIDE, Proxmox, SETTLE_LIMIT, START, STOP, STOP_LIMIT, TO_DISK, server,
+};
+use crate::error::{Code, Error, Result};
+use crate::labs::lab::mark;
+use crate::labs::provider::Power;
+
+/// A machine as the server describes it.
+#[derive(Clone)]
+pub(super) struct Machine {
+    pub(super) number: u64,
+    pub(super) name: String,
+    pub(super) power: Power,
+    /// Its memory was kept while it was frozen, and the server cannot make it go on from there.
+    is_stuck: bool,
+    /// The server gave up while it made it go on. It works, but the server does not let anything be
+    /// done with it, not even turning it off.
+    pub(super) is_locked: bool,
+    pub(super) memory_mib: u64,
+    pub(super) used_mib: u64,
+}
+
+impl Machine {
+    pub(super) fn path(&self, rest: &str) -> String {
+        format!("qemu/{}/{rest}", self.number)
+    }
+
+    /// Only whoever has the server can take the lock away.
+    fn lock_error(&self) -> Error {
+        let detail = format!("{}: qm unlock {}", self.name, self.number);
+        Error::new(Code::ProxmoxLock, detail)
+    }
+}
+
+pub(super) fn power(facts: &Value) -> Power {
+    let lock = facts["lock"].as_str().unwrap_or_default();
+    match (facts["status"].as_str(), facts["qmpstatus"].as_str(), lock) {
+        (Some("running"), Some("running") | None, "") => Power::On,
+        (Some("running"), ..) => Power::Moving,
+        (_, _, "suspended") => Power::Saved,
+        (_, _, "") => Power::Off,
+        _ => Power::Moving,
+    }
+}
+
+/// An amount as the server writes it, such as `3G` or `3080M`.
+pub(super) fn size_mib(written: &str) -> Option<u64> {
+    let units = [("M", 1), ("G", 1024), ("T", 1024 * 1024)];
+    units.iter().find_map(|(unit, size)| {
+        let number: u64 = written.strip_suffix(unit)?.parse().ok()?;
+        Some(number * size)
+    })
+}
+
+impl Proxmox {
+    /// Machines whose name starts like this. The key only sees those of the labs.
+    pub(super) fn machines(server: &Server, prefix: &str) -> Result<Vec<Machine>> {
+        let start = Instant::now();
+        let found = loop {
+            match server.ask("GET", "qemu", &[("full", "1")]) {
+                // Another one was being deleted while the server looked at them.
+                Err(error) if is_gone(&error) && start.elapsed() < LIST_LIMIT => {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                found => break found?,
+            }
+        };
+        let number = |value: &Value| value.as_u64().unwrap_or(0);
+        let found = list(&found).iter().map(|facts| Machine {
+            number: number(&facts["vmid"]),
+            name: facts["name"].as_str().unwrap_or_default().to_string(),
+            power: power(facts),
+            is_stuck: facts["qmpstatus"] == "finish-migrate",
+            is_locked: facts["status"] == "running" && facts["lock"] == "suspended",
+            memory_mib: match number(&facts["balloon_min"]) {
+                0 => number(&facts["maxmem"]) / MIB,
+                own => own / MIB,
+            },
+            // What the system inside says that it uses is less than what it has already taken.
+            used_mib: number(&facts["memhost"]).max(number(&facts["mem"])) / MIB,
+        });
+        Ok(found
+            .filter(|machine| machine.name.starts_with(prefix))
+            .collect())
+    }
+
+    pub(super) fn find_all(server: &Server, names: &[&str]) -> Result<Vec<Machine>> {
+        let mut is_sure = false;
+        loop {
+            let mut found = Self::machines(server, &mark())?;
+            let find = |name: &&str| {
+                let at = found.iter().position(|machine| machine.name == **name);
+                let at = at.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
+                Ok(found.swap_remove(at))
+            };
+            let found: Vec<Machine> = names.iter().map(find).collect::<Result<_>>()?;
+            let numbers: Vec<_> = found.iter().map(|machine| machine.number).collect();
+            if Self::settle(server, &numbers)? {
+                // How they were could have changed.
+                is_sure = false;
+                continue;
+            }
+            let is_halfway = |machine: &Machine| machine.is_locked || machine.is_stuck;
+            if !is_sure && found.iter().any(is_halfway) {
+                // The server could have ended with them just before it was asked what it was doing.
+                is_sure = true;
+                continue;
+            }
+            if let Some(locked) = found.iter().find(|machine| machine.is_locked) {
+                return Err(locked.lock_error());
+            }
+            // The application could have ended while it kept a point of several machines.
+            let stuck = found.iter().filter(|machine| machine.is_stuck);
+            let stuck: Vec<_> = stuck.cloned().collect();
+            if stuck.is_empty() {
+                return Ok(found);
+            }
+            Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
+        }
+    }
+
+    /// Waits until the server has ended what it was doing with some machines, such as what an
+    /// application that was killed asked for. Says whether it was doing anything.
+    pub(super) fn settle(server: &Server, numbers: &[u64]) -> Result<bool> {
+        let start = Instant::now();
+        let mut was_busy = false;
+        loop {
+            let doing = server.ask("GET", "tasks", &[("source", "active")])?;
+            let is_own = |task: &&Value| {
+                let number = task["id"].as_str().and_then(|id| id.parse().ok());
+                // Whoever looks at its serial port can stay for as long as they want.
+                let is_seen = task["type"] == "vncproxy";
+                // One that has ended can still be in the list.
+                !is_seen
+                    && task["endtime"].is_null()
+                    && number.is_some_and(|number| numbers.contains(&number))
+            };
+            let Some(task) = list(&doing).iter().find(is_own) else {
+                return Ok(was_busy);
+            };
+            if start.elapsed() > SETTLE_LIMIT {
+                return Err(Error::new(Code::Hypervisor, &task["upid"]));
+            }
+            was_busy = true;
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    pub(super) fn find(server: &Server, name: &str) -> Result<Machine> {
+        Ok(Self::find_all(server, &[name])?.remove(0))
+    }
+
+    /// Asks the same for several machines at once, and waits for all of them.
+    pub(super) fn run_all(
+        server: &Server,
+        machines: &[Machine],
+        path: &str,
+        fields: server::Fields,
+    ) -> Result<()> {
+        if path == START || path.ends_with("rollback") {
+            server.let_clean();
+        }
+        let paths: Vec<_> = machines.iter().map(|machine| machine.path(path)).collect();
+        let done = server.run_all("POST", &paths, fields);
+        if path == STOP || fields == TO_DISK {
+            server.note_off();
+        }
+        // One that fails does not leave the others halfway.
+        let done = machines.iter().zip(done).map(|(machine, done)| {
+            // What an application that was killed asked for could have begun after looking.
+            let is_on = |error: &Error| path == START && error.detail.contains("already running");
+            if done.as_ref().is_err_and(is_on) {
+                return Ok(());
+            }
+            done.map_err(|error| Error {
+                detail: format!("{}: {}", machine.name, error.detail),
+                ..error
+            })
+        });
+        done.collect::<Vec<_>>().into_iter().collect()
+    }
+
+    pub(super) fn configure(
+        server: &Server,
+        machine: &Machine,
+        fields: server::Fields,
+    ) -> Result<()> {
+        server.run("PUT", &machine.path("config"), fields)
+    }
+
+    pub(super) fn settings(server: &Server, machine: &Machine) -> Result<Value> {
+        // Those that it has now, and not those that wait for the next start.
+        server.ask("GET", &machine.path("config"), &[("current", "1")])
+    }
+
+    /// Plugs or unplugs the card that goes to the internet.
+    pub(super) fn connect_outside(server: &Server, machine: &Machine, on: bool) -> Result<()> {
+        let settings = Self::settings(server, machine)?;
+        for (name, card) in settings.as_object().into_iter().flatten() {
+            let card = card.as_str().unwrap_or_default();
+            let leads_outside = card
+                .split(',')
+                .any(|part| part == format!("bridge={OUTSIDE}"));
+            if !name.starts_with("net") || !leads_outside {
+                continue;
+            }
+            let parts = card
+                .split(',')
+                .filter(|part| !part.starts_with("link_down"));
+            let mut wanted: Vec<_> = parts.collect();
+            if !on {
+                wanted.push("link_down=1");
+            }
+            let wanted = wanted.join(",");
+            if wanted != card {
+                Self::configure(server, machine, &[(name, &wanted)])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Does something for which the machines cannot be saved, and leaves them as they were.
+    pub(super) fn awake(
+        server: &Server,
+        machines: &[Machine],
+        work: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let saved: Vec<Machine> = machines
+            .iter()
+            .filter(|machine| machine.power == Power::Saved)
+            .cloned()
+            .collect();
+        if saved.is_empty() {
+            return work();
+        }
+        Self::run_all(server, &saved, START, &[])?;
+        let done = work();
+        Self::save_all(server, &saved)?;
+        done
+    }
+
+    /// Turns off a machine that the server does not let turn off: its own system does it.
+    pub(super) fn ask_to_stop(server: &Server, machine: &Machine) -> Result<()> {
+        let start = Instant::now();
+        let _ = server.ask("POST", &machine.path("agent/shutdown"), &[]);
+        loop {
+            let now = Self::machines(server, &machine.name)?;
+            if !now
+                .iter()
+                .any(|now| now.number == machine.number && now.is_locked)
+            {
+                server.note_off();
+                return Ok(());
+            }
+            if start.elapsed() > STOP_LIMIT {
+                return Err(machine.lock_error());
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    pub(super) fn destroy(server: &Server, machine: &Machine) -> Result<()> {
+        let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];
+        server.run("DELETE", &format!("qemu/{}", machine.number), &fields)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn how_a_machine_is_depends_on_what_the_server_is_doing() {
+        for (facts, wanted) in [
+            (
+                json!({ "status": "running", "qmpstatus": "running" }),
+                Power::On,
+            ),
+            (
+                json!({ "status": "running", "qmpstatus": "paused" }),
+                Power::Moving,
+            ),
+            (
+                json!({ "status": "running", "qmpstatus": "running", "lock": "snapshot" }),
+                Power::Moving,
+            ),
+            (
+                json!({ "status": "stopped", "lock": "suspended" }),
+                Power::Saved,
+            ),
+            (
+                json!({ "status": "stopped", "qmpstatus": "stopped" }),
+                Power::Off,
+            ),
+            (
+                json!({ "status": "stopped", "lock": "create" }),
+                Power::Moving,
+            ),
+        ] {
+            assert_eq!(power(&facts), wanted, "{facts}");
+        }
+    }
+
+    #[test]
+    fn sizes_are_read_as_the_server_writes_them() {
+        assert_eq!(size_mib("3G"), Some(3072));
+        assert_eq!(size_mib("3080M"), Some(3080));
+        assert_eq!(size_mib("1T"), Some(1024 * 1024));
+        assert_eq!(size_mib(""), None);
+        assert_eq!(size_mib("ñ"), None);
+    }
+}

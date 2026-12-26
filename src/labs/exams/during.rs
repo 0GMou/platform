@@ -1,0 +1,322 @@
+//! While an exam is open: its internet, its sections, its questions and its tasks.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use super::MOST_EXTRA;
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+use crate::exam::{self, Attempt, Phase};
+use crate::labs::Work;
+use crate::labs::lab::{Current, Lab, Task, exam_place};
+
+impl App {
+    /// Starts the clock, with the first task ready. `whole_computer` is what the learner accepts if
+    /// the exam asks for it.
+    /// `extra` is how much longer they need all the times to be, as a percentage.
+    pub fn begin_exam(self: &Arc<Self>, id: i64, whole_computer: bool, extra: i64) -> Result<()> {
+        // Two pages cannot begin it at the same time, each one in its way.
+        let _turn = self
+            .exams
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        let attempt = exam::read(&self.store, id)?;
+        let place = exam_place(&attempt.certification, &attempt.exam);
+        if self.is_reserved(&place) {
+            return Err(Error::new(Code::Busy, place));
+        }
+        if !(0..=MOST_EXTRA).contains(&extra) {
+            return Err(Error::new(Code::InvalidRequest, extra));
+        }
+        if attempt.state.phase != Phase::Ready {
+            return Err(Error::new(Code::InvalidRequest, id));
+        }
+        let asks = attempt.content["internet"] == "computer-offline";
+        let cuts = whole_computer && asks && self.can_cut(Some(id))?;
+        if cuts {
+            self.cut_internet()?;
+        }
+        exam::change(&self.store, id, |attempt| {
+            attempt.state.whole_computer = cuts;
+            attempt.state.extra = extra;
+            Ok(())
+        })?;
+        let first = attempt.content["items"][0]["id"]
+            .as_str()
+            .map(str::to_string);
+        let app = self.clone();
+        let run = move || {
+            exam::change(&app.store, id, Attempt::run)?;
+            app.watch_exam(id);
+            Ok(())
+        };
+        let Some(first) = first else {
+            return run();
+        };
+        let app = self.clone();
+        let asked = self.operate_exam("exam-task", &attempt, move |own, work| {
+            let opened = own.open_task(id, &first, work);
+            if opened.is_err() {
+                app.restore_internet();
+            }
+            opened.and_then(|()| run())
+        });
+        if asked.is_err() {
+            self.restore_internet();
+        }
+        asked
+    }
+
+    /// Whether the computer can be left without internet. The machines of other computers would be out
+    /// of reach.
+    pub(super) fn can_cut(&self, attempt: Option<i64>) -> Result<bool> {
+        let labs = match attempt {
+            Some(id) => self.exam_labs(id)?,
+            None => Vec::new(),
+        };
+        Ok(self.desktop.can_cut() && !labs.iter().any(|lab| self.is_remote(lab)))
+    }
+
+    /// Leaves the whole computer without internet, if it is not already.
+    pub(super) fn cut_internet(&self) -> Result<()> {
+        if !self.is_cut() {
+            self.restore_internet();
+            // The learner can take a while to answer, and meanwhile the page asks how it is.
+            let cut = self.desktop.cut_internet()?;
+            *self.cut.lock().unwrap() = Some(cut);
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_cut(&self) -> bool {
+        let cut = self.cut.lock().unwrap();
+        cut.as_ref().is_some_and(|cut| cut.is_on())
+    }
+
+    pub(super) fn restore_internet(&self) {
+        *self.cut.lock().unwrap() = None;
+    }
+
+    /// Cuts it again, after opening the application in the middle of an exam.
+    pub fn cut_again(&self, id: i64) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        attempt.check_running()?;
+        if attempt.state.whole_computer {
+            self.cut_internet()?;
+            self.events.changed("exam");
+        }
+        Ok(())
+    }
+
+    /// Goes to another item. If it is an exercise, its lab takes the place of the previous one.
+    pub fn visit_exam(self: &Arc<Self>, id: i64, position: usize) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        attempt.check_running()?;
+        if attempt.crosses(position) {
+            return match attempt.next_section() {
+                Some(next) if next == position => self.leave_section(id),
+                _ => Err(Error::new(Code::InvalidRequest, position)),
+            };
+        }
+        let task = attempt.content["items"][position]["id"].as_str();
+        let task = task.map(str::to_string);
+        let current = self.exam_labs(id)?.into_iter().find_map(|lab| lab.current);
+        let is_there = current.is_some() && task == current.map(|current| current.exercise);
+        // In the last one the learner can go on working while looking at a question. If there is no
+        // way back, it ends when leaving it.
+        let stays = task.is_none()
+            && (!attempt.is_forward_only()
+                || self.exam_labs(id)?.iter().all(|lab| lab.current.is_none()));
+        let visit = |app: &App| {
+            exam::change(&app.store, id, |attempt| attempt.visit(position))?;
+            app.events.changed("exam");
+            Ok(())
+        };
+        if is_there || stays {
+            return visit(self);
+        }
+        let app = self.clone();
+        // It is only written down once nothing else is using the labs.
+        let place = exam_place(&attempt.certification, &attempt.exam);
+        if self.is_reserved(&place) {
+            return Err(Error::new(Code::Busy, place));
+        }
+        visit(&app)?;
+        self.operate_exam("exam-task", &attempt, move |app, work| match &task {
+            Some(task) => app.without_clock(id, || app.open_task(id, task, work)),
+            // The learner goes on with a question meanwhile.
+            None => app.leave_task(id, None, work),
+        })
+    }
+
+    /// Goes to the next section or, before it, to the rest. The learner does not work meanwhile, so
+    /// their lab is left.
+    pub(super) fn leave_section(self: &Arc<Self>, id: i64) -> Result<()> {
+        self.open_section(id, Attempt::cross)
+    }
+
+    /// Ends the rest and begins the next section.
+    pub fn end_rest(self: &Arc<Self>, id: i64) -> Result<()> {
+        self.open_section(id, Attempt::go_on)
+    }
+
+    fn open_section(
+        self: &Arc<Self>,
+        id: i64,
+        change: impl FnOnce(&mut Attempt) -> Result<()>,
+    ) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        let place = exam_place(&attempt.certification, &attempt.exam);
+        if self.is_reserved(&place) {
+            return Err(Error::new(Code::Busy, place));
+        }
+        let task = exam::change(&self.store, id, |attempt| {
+            change(attempt)?;
+            let is_running = attempt.state.phase == Phase::Running;
+            let task = attempt.content["items"][attempt.state.place]["id"].as_str();
+            Ok(task.filter(|_| is_running).map(str::to_string))
+        })?;
+        self.events.changed("exam");
+        let is_free = self.exam_labs(id)?.iter().all(|lab| lab.current.is_none());
+        if task.is_none() && is_free {
+            return Ok(());
+        }
+        self.operate_exam("exam-task", &attempt, move |app, work| match &task {
+            Some(task) => app.without_clock(id, || app.open_task(id, task, work)),
+            None => app.leave_task(id, None, work),
+        })
+    }
+
+    pub fn mark_exam(&self, id: i64, position: usize, is_marked: bool) -> Result<()> {
+        exam::change(&self.store, id, |attempt| attempt.mark(position, is_marked))
+    }
+
+    pub fn answer_exam(&self, id: i64, position: usize, answer: &Value) -> Result<()> {
+        exam::change(&self.store, id, |attempt| attempt.answer(position, answer))
+    }
+
+    /// Keeps how the learner leaves the current exercise. Its lab is only turned off if the next one
+    /// is in another lab.
+    pub(super) fn leave_task(&self, id: i64, next: Option<&str>, work: &Work) -> Result<()> {
+        for mut lab in self.exam_labs(id)? {
+            self.settle_lab(&mut lab)?;
+            let Some(current) = lab.current.clone() else {
+                continue;
+            };
+            let sitting = lab.sitting()?;
+            let is_shared = sitting.shared;
+            let mut tasks = sitting.tasks.iter();
+            let has_next = tasks.any(|task| Some(task.exercise.as_str()) == next);
+            // The next one goes on in the machines as they are.
+            if has_next && is_shared {
+                continue;
+            }
+            let end = self.add_lab_point(&mut lab, None, work)?;
+            for task in &mut lab.sitting()?.tasks {
+                if is_shared || task.exercise == current.exercise {
+                    task.end = Some(end.clone());
+                }
+            }
+            lab.current = None;
+            lab.save(&self.paths)?;
+            if !has_next {
+                work.stage("stop");
+                self.save_machines(&lab)?;
+            }
+            self.tidy_points(&mut lab)?;
+        }
+        Ok(())
+    }
+
+    /// Leaves an exercise as the learner left it, or ready to begin.
+    fn open_task(&self, id: i64, exercise: &str, work: &Work) -> Result<()> {
+        self.leave_task(id, Some(exercise), work)?;
+        let (mut lab, task) = self.task(id, exercise)?;
+        if let Some(current) = &mut lab.current {
+            current.exercise = task.exercise;
+            return lab.save(&self.paths);
+        }
+        self.enter_task(
+            &mut lab,
+            &task,
+            task.end.as_ref().unwrap_or(&task.start),
+            work,
+        )
+    }
+
+    pub(super) fn task(&self, id: i64, exercise: &str) -> Result<(Lab, Task)> {
+        for lab in self.exam_labs(id)? {
+            let tasks = lab.exam.iter().flat_map(|sitting| &sitting.tasks);
+            if let Some(task) = tasks.into_iter().find(|task| task.exercise == exercise) {
+                let task = task.clone();
+                return Ok((lab, task));
+            }
+        }
+        Err(Error::new(Code::NotFound, exercise))
+    }
+
+    fn enter_task(&self, lab: &mut Lab, task: &Task, point: &str, work: &Work) -> Result<()> {
+        self.go_to_task(lab, task, point, work)?;
+        self.turn_on(lab, work)
+    }
+
+    pub(super) fn go_to_task(
+        &self,
+        lab: &mut Lab,
+        task: &Task,
+        point: &str,
+        work: &Work,
+    ) -> Result<()> {
+        self.wake_simulator(self.provider_of(lab)?, work)?;
+        work.stage("restore");
+        self.go_back(lab, point)?;
+        lab.current = Some(Current {
+            exercise: task.exercise.clone(),
+            attempt: lab.sitting()?.attempt,
+            start: task.start.clone(),
+        });
+        lab.save(&self.paths)
+    }
+
+    /// Takes the current exercise back to its start, as many times as the exam allows.
+    pub fn restart_task(self: &Arc<Self>, id: i64) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        attempt.check_running()?;
+        let labs = self.exam_labs(id)?;
+        let current = labs.iter().find_map(|lab| lab.current.as_ref());
+        let exercise = current.ok_or(Code::NotFound)?.exercise.clone();
+        self.operate_exam("exam-restore", &attempt, move |app, work| {
+            exam::change(&app.store, id, |attempt| {
+                attempt.check_running()?;
+                let most = attempt.content["max-restores"].as_u64();
+                if most.is_some_and(|most| attempt.state.restores >= most) {
+                    return Err(Error::new(Code::InvalidRequest, "max-restores"));
+                }
+                attempt.state.restores += 1;
+                Ok(())
+            })?;
+            app.without_clock(id, || {
+                let (mut lab, task) = app.task(id, &exercise)?;
+                app.enter_task(&mut lab, &task, &task.start, work)
+            })
+        })
+    }
+
+    /// Does something that the learner has to wait for, with the clock stopped.
+    fn without_clock(&self, id: i64, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let change = |work: fn(&mut Attempt) -> Result<()>| {
+            let changed = exam::change(&self.store, id, work);
+            self.events.changed("exam");
+            changed
+        };
+        change(Attempt::hold)?;
+        let result = work();
+        change(|attempt| {
+            attempt.keep_holding();
+            attempt.let_go();
+            Ok(())
+        })?;
+        result
+    }
+}

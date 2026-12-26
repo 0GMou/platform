@@ -1,0 +1,181 @@
+//! The points to which a lab can go back.
+
+use std::sync::Arc;
+
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+use crate::exercise;
+use crate::labs::Work;
+use crate::labs::guest::{Guest, is_forgetful};
+use crate::labs::lab::{Current, Lab, Point};
+use crate::paths::{now, unique};
+
+impl App {
+    pub fn save_point(self: &Arc<Self>, id: &str, title: &str) -> Result<()> {
+        let title = title.trim().to_string();
+        if title.is_empty() || title.chars().count() > 80 {
+            return Err(Error::new(Code::InvalidRequest, "title"));
+        }
+        self.refuse_exams(id)?;
+        // There is no way to keep how an account is.
+        if self.lab(id)?.cloud().is_some() {
+            return Err(Error::new(Code::NotSupported, id));
+        }
+        self.operate_lab("point-add", id, move |app, lab, work| {
+            app.settle_lab(lab)?;
+            app.add_lab_point(lab, Some(title), work).map(drop)
+        })
+    }
+
+    pub(in crate::labs) fn add_lab_point(
+        &self,
+        lab: &mut Lab,
+        title: Option<String>,
+        work: &Work,
+    ) -> Result<String> {
+        let provider = self.provider_of(lab)?;
+        let folder = lab.folder(&self.paths);
+        let mut on = self.machines_on(lab)?;
+        // What a device has can only be asked to it, so it cannot be off.
+        let has_forgetful = lab
+            .machines
+            .iter()
+            .any(|one| is_forgetful(provider, lab, one));
+        let was_off = has_forgetful && on.len() < lab.machines.len();
+        if was_off {
+            self.turn_on(lab, work)?;
+            on = self.machines_on(lab)?;
+        }
+        work.stage("point");
+        if lab.exam.is_some() {
+            self.hold_access(lab, &on)?;
+        }
+        for machine in &on {
+            // One that does not answer can also be saved as it is.
+            match Guest::new(provider, lab, machine, &folder).sync() {
+                Err(error) if is_forgetful(provider, lab, machine) => return Err(error),
+                Err(error) => work.log(&error.to_string()),
+                Ok(()) => {}
+            }
+        }
+        let id = unique();
+        lab.points.push(Point {
+            id: id.clone(),
+            title,
+            pending: true,
+            created: now(),
+            done: lab.done.clone(),
+            current: lab.current.clone(),
+        });
+        lab.save(&self.paths)?;
+        if let Err(error) = provider.add_point(&lab.names(), &id) {
+            self.tidy_points(lab)?;
+            return Err(error);
+        }
+        if was_off {
+            self.save_machines(lab)?;
+        }
+        if !provider.keeps_clock() {
+            for machine in &on {
+                // It could have been frozen for a while.
+                let _ = Guest::new(provider, lab, machine, &folder).set_clock();
+            }
+        }
+        if let Some(point) = lab.points.last_mut() {
+            point.pending = false;
+        }
+        lab.save(&self.paths)?;
+        Ok(id)
+    }
+
+    /// The point to which an exercise goes back.
+    pub(super) fn add_exercise_point(&self, lab: &mut Lab, work: &Work) -> Result<String> {
+        match &lab.ground {
+            Some(ground) => Ok(ground.clone()),
+            None => self.add_lab_point(lab, None, work),
+        }
+    }
+
+    pub fn restore_point(self: &Arc<Self>, id: &str, point: &str) -> Result<()> {
+        self.refuse_exams(id)?;
+        let point = point.to_string();
+        self.operate_lab("point-restore", id, move |app, lab, work| {
+            work.stage("restore");
+            let left = lab.current.clone();
+            app.go_back(lab, &point)?;
+            lab.unsettled = None;
+            if let Some(left) = left
+                && lab.current.as_ref().map(|current| current.attempt) != Some(left.attempt)
+            {
+                exercise::leave(&app.store, left.attempt)?;
+            }
+            // The attempt of then could have ended. It continues in another one.
+            if let Some(current) = lab.current.clone()
+                && !lab.done.contains(&current.exercise)
+                && !exercise::is_open(&app.store, current.attempt, lab)
+            {
+                let attempt = exercise::start(&app.store, lab, &current.exercise)?;
+                lab.current = Some(Current { attempt, ..current });
+            }
+            lab.save(&app.paths)?;
+            app.tidy_points(lab)?;
+            app.turn_on(lab, work)
+        })
+    }
+
+    pub fn remove_point(self: &Arc<Self>, id: &str, point: &str) -> Result<()> {
+        self.refuse_exams(id)?;
+        let point = point.to_string();
+        self.operate_lab("point-remove", id, move |app, lab, _| {
+            // Without title, it stays only if something else needs it.
+            for known in &mut lab.points {
+                if known.id == point {
+                    known.title = None;
+                }
+            }
+            app.tidy_points(lab)
+        })
+    }
+
+    /// Leaves the machines as they were in a point, and what the record says of them.
+    pub(in crate::labs) fn go_back(&self, lab: &mut Lab, id: &str) -> Result<()> {
+        let point = lab.points.iter().find(|point| point.id == id).cloned();
+        let point = point.ok_or_else(|| Error::new(Code::NotFound, id))?;
+        lab.unsettled = Some(point.id);
+        lab.save(&self.paths)?;
+        self.provider_of(lab)?.restore_point(&lab.names(), id)?;
+        self.empty_space(lab)?;
+        lab.done = point.done;
+        lab.current = point.current;
+        if lab.cloud().is_some() {
+            // Nothing is left in the account of what was already done.
+            lab.done.clear();
+            lab.current = None;
+            lab.bare = true;
+        }
+        lab.unsettled = None;
+        lab.save(&self.paths)
+    }
+
+    /// Ends what stopped halfway: going back, or making a point.
+    pub(in crate::labs) fn settle_lab(&self, lab: &mut Lab) -> Result<()> {
+        if lab.points.iter().any(|point| point.pending) {
+            self.tidy_points(lab)?;
+        }
+        match lab.unsettled.clone() {
+            Some(point) => self.go_back(lab, &point),
+            None => Ok(()),
+        }
+    }
+
+    pub(in crate::labs) fn tidy_points(&self, lab: &mut Lab) -> Result<()> {
+        let mut tidy = lab.clone();
+        for point in tidy.drop_points() {
+            for machine in &lab.machines {
+                self.provider_of(lab)?.remove_point(&machine.name, &point)?;
+            }
+        }
+        *lab = tidy;
+        lab.save(&self.paths)
+    }
+}

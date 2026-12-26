@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::Work;
-use super::actions::reason;
+use super::actions::grade::reason;
 use super::guest::Guest;
 use super::lab::{Lab, Machine};
 use crate::app::App;
