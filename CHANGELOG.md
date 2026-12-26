@@ -55,6 +55,7 @@ Fixed after closing it, unplugging it and filling its disk in the worst moments:
 - **Entering after a forced close:** if the application was killed while a mock exam changed task, its machines did not let you in for up to a minute, or until they were restarted in the case of network devices. Now they open when it starts again.
 - **Clock of the computer:** changing it during a mock exam neither gives nor takes time.
 - **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again.
+- **Starts that do not end:** once in a while Hyper-V does not get to turn on a machine. In the exercises with only a console that counted as a start that you had not repaired. Now it is turned off and on again before saying so.
 - **Mock exams:** while one is open, the answers of what you practised in its certification cannot be looked up. Starting it twice at once no longer brings the internet back.
 - **Backups:** with the clock wrong for a while, the daily ones stopped being made.
 - **Other programs:** a web server of yours in this same computer could close the session of the application in your browser.

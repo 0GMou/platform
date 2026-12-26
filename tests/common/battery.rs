@@ -280,15 +280,18 @@ impl Bench {
     }
 }
 
-/// A test that fails does not leave its machines on, because the others need the memory. If the start of
-/// one did not end, what it said stays in the output and in the summary of GitHub.
+/// A test that fails does not leave its machines on, because the others need the memory, and says all
+/// that was done. If the start of one only ended the second time, what it said the first one stays in the
+/// output and in the summary of GitHub. One that the learner had to repair may never end.
 impl Drop for Bench {
     fn drop(&mut self) {
         for done in platform::activity::list(&self.app.store).unwrap_or_default() {
             let log = done["log"].as_str().unwrap_or_default();
-            let signs = ["it is made again", "it is turned off and on"];
+            let signs = ["it is made again", "it answers the second time"];
             if signs.iter().any(|sign| log.contains(sign)) {
                 println!("::warning::The start of a machine did not end\n{log}");
+            } else if thread::panicking() {
+                println!("{}\n{log}", done["kind"]);
             }
         }
         if thread::panicking() {

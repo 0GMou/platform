@@ -364,6 +364,8 @@ fn a_start_is_repaired_with_only_the_console() {
     let failed = bench.grade("repair-mounts");
     assert_eq!(failed["points"], 0.0, "{failed}");
     bench.fake.at_console("sed -i '/archive/d' /etc/fstab");
+    // A start can also not end by itself, and that is not because of the learner.
+    bench.fake.state().machine("").hangs = 1;
     let passed = bench.grade("repair-mounts");
     assert_eq!(passed["points"], passed["maximum"], "{passed}");
 

@@ -25,10 +25,6 @@ const WINDOWS_STOP_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The same for one in which there may be nothing that listens to its button.
 const BUTTON_LIMIT: Duration = Duration::from_secs(20);
 
-/// Time for a machine that the learner had to repair to answer. A system that has lost its labels gives
-/// them back to all its files in the first start, and then restarts.
-const CONSOLE_LIMIT: Duration = Duration::from_secs(240);
-
 /// How many times one of those is asked to stop. The first one, it could have just gone on.
 const CONSOLE_TRIES: usize = 3;
 pub(in crate::labs) const PAUSE: Duration = Duration::from_millis(500);
@@ -304,15 +300,10 @@ impl App {
         for machine in lab.systems() {
             let provider = self.provider_of(lab)?;
             let guest = Guest::new(provider, lab, machine, &folder);
+            let was_off = off.contains(&machine.name);
             let answered = match consoles.contains(&machine.id) {
-                // If it does not start, it is because of the exercise.
-                true => {
-                    let limit = provider
-                        .first_start()
-                        .map_or(CONSOLE_LIMIT, |limit| limit * 2);
-                    guest.wait_for(work, None, limit)
-                }
-                false => guest.wait_on(work, off.contains(&machine.name)),
+                true => guest.wait_repaired(work, was_off),
+                false => guest.wait_on(work, was_off),
             };
             match answered {
                 Err(error) if error.code == Code::NoAnswer => {

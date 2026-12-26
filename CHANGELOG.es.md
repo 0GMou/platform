@@ -55,6 +55,7 @@ Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
 - **Entrar tras un cierre forzado:** si la aplicación moría mientras un simulacro cambiaba de tarea, sus máquinas no te dejaban entrar durante un minuto como mucho, o hasta reiniciarlas en el caso de los equipos de red. Ahora se abren al volver a iniciarla.
 - **Reloj del equipo:** cambiarlo durante un simulacro no da ni quita tiempo.
 - **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo.
+- **Arranques que no terminan:** de vez en cuando Hyper-V no llega a encender una máquina. En los ejercicios con solo una consola contaba como un arranque que no habías reparado. Ahora se apaga y se enciende otra vez antes de darlo por fallado.
 - **Simulacros:** mientras hay uno abierto no se pueden consultar las respuestas de lo que practicaste de su certificación. Empezarlo dos veces a la vez ya no devuelve internet.
 - **Copias de seguridad:** con el reloj mal durante un tiempo, dejaban de hacerse las diarias.
 - **Otros programas:** un servidor web tuyo en este mismo equipo podía cerrar la sesión de la aplicación en el navegador.

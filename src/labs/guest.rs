@@ -25,6 +25,9 @@ pub const START_LIMIT: Duration = Duration::from_secs(300);
 const WINDOWS_START_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// Time in which Windows usually answers after a start. Beyond it, it can be in the menu of its start.
 const START_OF_WINDOWS: Duration = Duration::from_secs(60);
+/// Time for a machine that the learner had to repair to answer. A system that has lost its labels gives
+/// them back to all its files in the first start, and then restarts.
+const REPAIRED_LIMIT: Duration = Duration::from_secs(240);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -163,20 +166,32 @@ impl<'a> Guest<'a> {
         self.provider.first_start().filter(|_| !self.is_windows())
     }
 
-    /// Waits until it answers after being turned on. If its system does not get to the end, it is turned
-    /// off and on once, and its disk keeps what the learner has done. If they have broken it, it does
-    /// not answer the second time either. Without `was_off`, it goes on where it was, and would lose
-    /// what is in its memory.
+    /// Waits until it answers after being turned on. Without `was_off`, it goes on where it was, and
+    /// would lose what is in its memory if it were turned off.
     pub fn wait_on(&self, work: &Work, was_off: bool) -> Result<()> {
-        let Some(limit) = self.first_start().filter(|_| was_off) else {
-            return self.wait(work, None);
-        };
-        // The firmware tidies what it keeps every fifty starts or so, and that can take two minutes.
-        let limit = limit * 3 / 2;
+        match self.first_start().filter(|_| was_off) {
+            // The firmware tidies what it keeps every fifty starts or so, and that can take two minutes.
+            Some(limit) => self.wait_twice(work, limit * 3 / 2),
+            None => self.wait(work, None),
+        }
+    }
+
+    /// The same for one that the learner had to repair with its console, which has more to do.
+    pub fn wait_repaired(&self, work: &Work, was_off: bool) -> Result<()> {
+        match self.first_start().filter(|_| was_off) {
+            Some(limit) => self.wait_twice(work, limit * 2),
+            None => self.wait_for(work, None, REPAIRED_LIMIT),
+        }
+    }
+
+    /// If its system does not get to the end, it is turned off and on once, and its disk keeps what the
+    /// learner has done. If they have broken it, it does not answer the second time either.
+    fn wait_twice(&self, work: &Work, limit: Duration) -> Result<()> {
         match self.wait_for(work, None, limit) {
             Err(error) if error.code == Code::NoAnswer => {
                 work.log(&format!("{error}; it is turned off and on"));
                 self.turn_again(work, limit)?;
+                work.log(&format!("{}: it answers the second time", self.machine.id));
                 self.log_last_start(work);
                 Ok(())
             }
