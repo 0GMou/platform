@@ -2,13 +2,10 @@
 
 pub mod choice;
 pub mod score;
+mod state;
+mod view;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
-
-use markdown::render;
 use rusqlite::{Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::list;
 
@@ -16,152 +13,14 @@ use crate::attempts::{self, New};
 use crate::engine::random::Random;
 use crate::engine::{checks, procedure, questions};
 use crate::error::{Code, Error, Result};
-use crate::exercise::objectives_view;
 use crate::library::Content;
-use crate::paths::{clock_offset, now, random_bytes, unique};
-use crate::practice::{Closed, question_view};
+use crate::paths::{now, random_bytes};
 use crate::store::Store;
 use score::Points;
+pub use state::{Anchor, Graded, Phase, State, is_sound};
+pub use view::{rules, view};
 
 const KIND: &str = "exam";
-/// This run of the application.
-static RUN: LazyLock<String> = LazyLock::new(unique);
-/// No moment nor length of an attempt is beyond this.
-const FAR: i64 = 1 << 40;
-/// What is said of a task whose machines are not ready yet.
-const HEADING: [&str; 4] = ["kind", "id", "title", "section"];
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Phase {
-    /// Its labs are being made.
-    #[default]
-    Preparing,
-    /// The clock begins when the learner says so.
-    Ready,
-    Running,
-    Paused,
-    /// Between two sections. The learner goes on when they want, or when it ends.
-    Resting,
-    /// Handed in, and waiting for its result.
-    Grading,
-    Done,
-}
-
-/// What changes during an attempt. `positions` are those of its items.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case", default)]
-pub struct State {
-    pub phase: Phase,
-    /// Moment in which the time ends: that of the section if it has its own, or that of the exam. With
-    /// the clock stopped there is none.
-    pub deadline: Option<i64>,
-    /// Seconds of the exam that are left after that moment, for the next sections.
-    pub beyond: i64,
-    /// Moment in which the rest ends.
-    pub rested: Option<i64>,
-    /// How much longer than for the others all the times are, as a percentage.
-    pub extra: i64,
-    /// Seconds that were left when the clock stopped.
-    pub left: Option<i64>,
-    /// The clock is stopped because the application is getting the machines ready. This is the last
-    /// moment in which it was known to be doing it.
-    pub held: Option<i64>,
-    /// Moment in which it was handed in.
-    pub handed: Option<i64>,
-    /// Item being shown.
-    pub place: usize,
-    pub visited: BTreeSet<usize>,
-    /// Those that the learner wants to look at again.
-    pub marked: BTreeSet<usize>,
-    pub answers: BTreeMap<usize, Value>,
-    /// Times that the learner has taken a lab back to its start.
-    pub restores: u64,
-    /// The learner accepts that the whole computer is left without internet.
-    pub whole_computer: bool,
-    /// Grading of each exercise.
-    pub results: BTreeMap<usize, Graded>,
-    /// Machines in which each program with a limit in the exam has been used.
-    pub usage: procedure::Usage,
-    pub score: Value,
-    /// What the learner has checked of each written work.
-    pub review: Value,
-    pub anchor: Option<Anchor>,
-}
-
-/// How the clock of the system was the last time that the attempt changed.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Anchor {
-    pub run: String,
-    /// How much it goes ahead of the one that nobody changes, in milliseconds.
-    pub offset: i64,
-    pub seen: i64,
-}
-
-impl State {
-    /// If the clock of the system has been put at another time, the moments of the attempt move with it,
-    /// so nobody gains nor loses time.
-    fn follow_clock(&mut self) {
-        let mut anchor = Anchor {
-            run: RUN.clone(),
-            offset: clock_offset(),
-            seen: now(),
-        };
-        let moved = match &self.anchor {
-            Some(old) if old.run == anchor.run => {
-                let moved = (anchor.offset - old.offset) / 1000;
-                // What is less than a second is not lost.
-                anchor.offset = old.offset + moved * 1000;
-                moved
-            }
-            // While it was closed nobody was looking, but the time does not go back.
-            Some(old) => (anchor.seen - old.seen).min(0),
-            None => 0,
-        };
-        let moments = [&mut self.deadline, &mut self.held, &mut self.rested];
-        for moment in moments.into_iter().flatten() {
-            *moment += moved;
-        }
-        self.anchor = Some(anchor);
-    }
-
-    fn is_sound(&self) -> bool {
-        let anchor = self.anchor.as_ref();
-        let moments = [
-            self.deadline,
-            self.held,
-            self.rested,
-            self.left,
-            self.handed,
-        ];
-        let moments = moments.into_iter().flatten();
-        let all = moments.chain([self.beyond, self.extra]);
-        let mut all = all.chain(anchor.map(|anchor| anchor.seen));
-        all.all(|one| (-FAR..FAR).contains(&one))
-            && anchor
-                .is_none_or(|anchor| anchor.offset.checked_abs().is_some_and(|o| o < FAR * 1000))
-    }
-}
-
-fn read_state(text: &str) -> Result<State> {
-    let mut state: State = serde_json::from_str(text)?;
-    state.follow_clock();
-    Ok(state)
-}
-
-/// Whether an attempt that comes from outside can be read, with its content and its state as texts.
-pub fn is_sound(content: &Value, state: &str) -> bool {
-    let items = list(&content["items"]).len();
-    let state: Option<State> = serde_json::from_str(state).ok();
-    state.is_some_and(|state| state.place < items && state.is_sound())
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Graded {
-    pub result: Value,
-    pub points: f64,
-    pub maximum: f64,
-}
 
 /// The time of an attempt that has not ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,7 +107,7 @@ pub fn clock(store: &Store, id: i64) -> Result<Option<Clock>> {
     let Some(state) = state.optional()? else {
         return Ok(None);
     };
-    let state = read_state(&state)?;
+    let state = state::read(&state)?;
     Ok(Some(Clock {
         phase: state.phase,
         deadline: state.deadline,
@@ -335,7 +194,7 @@ fn read_from(connection: &Connection, id: i64) -> Result<Attempt> {
     let found = found.optional()?;
     let (mut attempt, content, state) = found.ok_or_else(|| Error::new(Code::NotFound, id))?;
     attempt.content = serde_json::from_str(&content)?;
-    attempt.state = read_state(&state)?;
+    attempt.state = state::read(&state)?;
     Ok(attempt)
 }
 
@@ -376,6 +235,10 @@ impl Attempt {
 
     pub fn is_forward_only(&self) -> bool {
         self.content["navigation"] == "forward-only"
+    }
+
+    fn sections(&self) -> &Value {
+        &self.content["sections"]
     }
 
     fn section_of(&self, position: usize) -> &Value {
@@ -634,258 +497,6 @@ fn blank(exercise: &Value) -> Graded {
         result: json!({ "objectives": objectives.collect::<Vec<_>>(), "blank": true }),
         points,
         maximum,
-    }
-}
-
-/// What the learner knows of an exam before and during it.
-pub fn rules(exam: &Value, certification: &str) -> Value {
-    let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
-    let mut rules = json!({ "instructions": html(&exam["instructions"]) });
-    for name in [
-        "title",
-        "duration-minutes",
-        "pass",
-        "feedback",
-        "pausable",
-        "navigation",
-        "timer",
-        "internet",
-        "reboot",
-        "max-restores",
-        "shared-machines",
-        "tool-limits",
-    ] {
-        rules[name] = exam[name].clone();
-    }
-    let material = list(&exam["allowed-material"]).iter().map(|material| {
-        json!({
-            "id": material["id"],
-            "kind": material["kind"],
-            "title": material["title"],
-            "url": material["url"],
-            "html": html(&material["text"]),
-        })
-    });
-    rules["allowed-material"] = material.collect();
-    rules
-}
-
-/// What the page shows. During the exam it has nothing that gives an answer away, or that says that
-/// something does not count.
-pub fn view(store: &Store, id: i64) -> Result<Value> {
-    let attempt = read(store, id)?;
-    let state = &attempt.state;
-    let mut view = json!({
-        "id": id,
-        "kind": KIND,
-        "certification": attempt.certification,
-        "exam": attempt.exam,
-        "version": attempt.version,
-        "title": attempt.content["title"],
-        "started": attempt.started,
-        "finished": attempt.finished,
-        "phase": state.phase,
-        "rules": rules(&attempt.content, &attempt.certification),
-        "total": attempt.items().len(),
-        "deadline": state.deadline,
-        "left": state.left,
-        "handed": state.handed,
-        "restores": state.restores,
-        "extra": state.extra,
-        "exercises": exercises(&attempt.content).count(),
-    });
-    match state.phase {
-        Phase::Running => {
-            view["position"] = json!(state.place);
-            view["section"] = attempt.section();
-            attempt.close_material(&mut view["rules"]);
-            view["items"] = attempt.overview();
-            view["held"] = json!(state.held.is_some());
-            view["item"] = attempt.item(state.place);
-            if state.held.is_some() {
-                // Reading it with the clock stopped would be time that the exam does not give.
-                let item = view["item"].as_object_mut().into_iter();
-                item.for_each(|item| item.retain(|name, _| HEADING.contains(&name.as_str())));
-            }
-        }
-        Phase::Resting => {
-            view["rested"] = json!(state.rested);
-            view["next"] = attempt.section()["title"].clone();
-            // Nothing can be consulted meanwhile.
-            view["rules"]["allowed-material"] = json!([]);
-        }
-        Phase::Done => view["result"] = attempt.result(),
-        _ => {}
-    }
-    Ok(view)
-}
-
-impl Attempt {
-    fn sections(&self) -> &Value {
-        &self.content["sections"]
-    }
-
-    /// The section of the current item, if the learner has to know when it ends.
-    fn section(&self) -> Value {
-        let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
-        let declared = &self.sections()[section];
-        let next = self.next_section();
-        json!({
-            "title": declared["title"],
-            "timed": declared["duration-minutes"].is_number() && self.state.beyond > 0,
-            "next": next,
-            "break-minutes": next.and(declared["break-minutes"].as_i64()),
-        })
-    }
-
-    /// Leaves out what cannot be consulted in the current section.
-    fn close_material(&self, rules: &mut Value) {
-        let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
-        let Some(open) = self.sections()[section]["allowed-material"].as_array() else {
-            return;
-        };
-        if let Some(material) = rules["allowed-material"].as_array_mut() {
-            material.retain(|material| open.contains(&material["id"]));
-        }
-    }
-
-    fn overview(&self) -> Value {
-        let items = self.items().iter().enumerate().map(|(position, item)| {
-            // Without a way back or forward, what comes next is a surprise, as in the real one.
-            let is_known = self.state.visited.contains(&position)
-                || !(self.is_forward_only() || self.crosses(position));
-            json!({
-                "kind": is_known.then_some(&item["kind"]),
-                "title": is_known.then_some(&item["exercise"]["title"]),
-                "visited": self.state.visited.contains(&position),
-                "answered": self.state.answers.contains_key(&position),
-                "marked": self.state.marked.contains(&position),
-                "open": self.can_visit(position),
-                "apart": self.crosses(position),
-            })
-        });
-        items.collect()
-    }
-
-    fn item(&self, position: usize) -> Value {
-        let item = &self.items()[position];
-        let html =
-            |text: &Value| json!(text.as_str().map(|text| render(text, &self.certification)));
-        let mut view = match item["kind"] == "question" {
-            true => {
-                let mut view = question_view(&item["question"], &self.certification, None);
-                view["given"] = json!(self.state.answers.get(&position));
-                view["introduction"] = html(&item["introduction"]);
-                view
-            }
-            false => {
-                let exercise = &item["exercise"];
-                json!({
-                    "kind": "exercise",
-                    "id": item["id"],
-                    "title": exercise["title"],
-                    "introduction": html(&exercise["introduction"]),
-                    "statement": html(&exercise["statement"]),
-                    "reboot": crate::exercise::restarts(exercise) || self.content["reboot"] == true,
-                    "clean": exercise["clean"],
-                    "applies": crate::labs::clean::is_needed(exercise),
-                    "grading": exercise["grading"],
-                    "tool-limits": exercise["tool-limits"],
-                    "objectives": objectives_view(exercise, &Value::Null, &self.certification),
-                })
-            }
-        };
-        let section = item["section"].as_u64().unwrap_or(0) as usize;
-        view["section"] = self.sections()[section]["title"].clone();
-        view
-    }
-
-    /// The result, with as much detail as the exam wants.
-    fn result(&self) -> Value {
-        let feedback = self.content["feedback"].as_str().unwrap_or_default();
-        let score = &self.state.score;
-        let mut view = json!({
-            "breaches": self.breaches(),
-            "works": self.works(),
-        });
-        if feedback == "none" {
-            return view;
-        }
-        view["score"] = score["score"].clone();
-        view["passed"] = score["passed"].clone();
-        if ["blocks", "full"].contains(&feedback) {
-            let blocks = list(&self.content["blocks"]);
-            let named = list(&score["blocks"]).iter().map(|own| {
-                let block = blocks.iter().find(|block| block["id"] == own["id"]);
-                json!({ "title": block.map(|block| &block["title"]), "share": own["share"] })
-            });
-            view["blocks"] = named.collect();
-            let points = list(&self.content["syllabus"]);
-            let named = list(&score["syllabus"]).iter().map(|own| {
-                let point = points.iter().find(|point| point["id"] == own["id"]);
-                let of = |name: &str| point.map(|point| &point[name]);
-                json!({ "number": of("number"), "title": of("title"), "share": own["share"] })
-            });
-            view["syllabus"] = named.collect();
-            let sections = list(&score["sections"]).iter().map(|own| {
-                let position = own["section"].as_u64().unwrap_or(0) as usize;
-                let title = &self.sections()[position]["title"];
-                json!({ "title": title, "share": own["share"], "minimum": own["minimum"] })
-            });
-            view["sections"] = sections.collect();
-        }
-        if feedback == "full" {
-            let items = (0..self.items().len()).map(|position| self.corrected(position));
-            view["items"] = items.collect();
-        }
-        view
-    }
-
-    fn corrected(&self, position: usize) -> Value {
-        let item = &self.items()[position];
-        let mut view = self.item(position);
-        if item["kind"] == "question" {
-            let closed = Closed {
-                answer: self.state.answers.get(&position),
-                fraction: self.fraction(position),
-            };
-            let question = question_view(&item["question"], &self.certification, Some(closed));
-            view["result"] = question["result"].clone();
-            return view;
-        }
-        let exercise = &item["exercise"];
-        if let Some(graded) = self.state.results.get(&position) {
-            view["objectives"] = objectives_view(exercise, &graded.result, &self.certification);
-            view["breaches"] = graded.result["breaches"].clone();
-            view["blank"] = json!(graded.result["blank"] == true);
-        }
-        let (points, maximum) = self.points(position);
-        view["points"] = json!(points);
-        view["maximum"] = json!(maximum);
-        let solution = exercise["solution"].as_str();
-        view["solution"] = json!(solution.map(|text| render(text, &self.certification)));
-        view
-    }
-
-    /// Written works that the learner reviews once the time has ended.
-    fn works(&self) -> Value {
-        let exercises = self
-            .items()
-            .iter()
-            .map(|item| &item["exercise"]["deliverable"]);
-        let works = std::iter::once(&self.content["deliverable"]).chain(exercises);
-        let works = works.filter(|work| !work.is_null()).enumerate();
-        let works = works.map(|(position, work)| {
-            let mut work = work.clone();
-            let text = work["instructions"].as_str().unwrap_or_default();
-            work["instructions"] = json!(render(text, &self.certification));
-            let minutes = work["minutes"].as_i64();
-            let end = self.state.handed.zip(minutes);
-            work["until"] = json!(end.map(|(handed, minutes)| handed + minutes * 60));
-            work["checked"] = self.state.review[position].clone();
-            work
-        });
-        works.collect()
     }
 }
 

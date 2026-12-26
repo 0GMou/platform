@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
+use screen::Screen;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
@@ -383,97 +384,6 @@ fn is_echo(line: &str, command: &str) -> bool {
     let (line, command) = (line.trim_end(), command.trim());
     let end = line.rsplit_once('$').map_or(line, |(_, end)| end);
     line.ends_with(command) || (end.len() > 8 && command.ends_with(end))
-}
-
-/// What a terminal would show, without colours nor movements.
-#[derive(Default)]
-struct Screen {
-    lines: Vec<u8>,
-    line: Vec<u8>,
-    /// Position in the line in which it writes.
-    place: usize,
-    escape: Escape,
-}
-
-#[derive(Default, PartialEq, Eq)]
-enum Escape {
-    #[default]
-    None,
-    Begun,
-    /// It ends with a letter.
-    Order,
-    /// It ends with a bell, or with another escape.
-    Title,
-}
-
-impl Screen {
-    fn add(&mut self, content: &[u8]) {
-        for byte in content {
-            self.escape = match (&self.escape, byte) {
-                (Escape::None, 0x1b) => Escape::Begun,
-                (Escape::None, _) => {
-                    self.show(*byte);
-                    Escape::None
-                }
-                (Escape::Begun, b'[') => Escape::Order,
-                (Escape::Begun, b']') => Escape::Title,
-                // Those that choose a set of letters have one more.
-                (Escape::Begun, b'(' | b')' | b'#') => Escape::Begun,
-                (Escape::Begun, _) => Escape::None,
-                (Escape::Order, 0x40..=0x7e) => Escape::None,
-                (Escape::Order, _) => Escape::Order,
-                (Escape::Title, 0x07) => Escape::None,
-                (Escape::Title, 0x1b) => Escape::Begun,
-                (Escape::Title, _) => Escape::Title,
-            };
-        }
-    }
-
-    fn show(&mut self, byte: u8) {
-        match byte {
-            b'\n' => self.end_line(),
-            b'\r' => self.place = 0,
-            0x08 => self.place = self.place.saturating_sub(1),
-            b'\t' | 0x20..=0x7e | 0x80.. => {
-                // What is written over a line that began again takes its place.
-                match self.line.get_mut(self.place) {
-                    Some(old) => *old = byte,
-                    None => self.line.push(byte),
-                }
-                self.place += 1;
-            }
-            _ => {}
-        }
-    }
-
-    fn end_line(&mut self) {
-        self.lines.append(&mut self.line);
-        self.lines.push(b'\n');
-        self.place = 0;
-    }
-
-    fn clear(&mut self) {
-        self.lines.clear();
-        self.line.clear();
-        self.place = 0;
-    }
-
-    fn size(&self) -> usize {
-        self.lines.len() + self.line.len()
-    }
-
-    /// The last line, which is the only one that has not ended.
-    fn line(&self) -> String {
-        String::from_utf8_lossy(&self.line).into_owned()
-    }
-
-    fn text(&self) -> String {
-        let all = [&self.lines[..], &self.line].concat();
-        let all = String::from_utf8_lossy(&all).into_owned();
-        // Some leave spaces where they erased something.
-        let lines = all.split('\n').map(str::trim_end);
-        lines.collect::<Vec<_>>().join("\n")
-    }
 }
 
 #[cfg(test)]

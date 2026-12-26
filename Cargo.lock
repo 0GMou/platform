@@ -531,6 +531,7 @@ dependencies = [
  "rusqlite",
  "rustls",
  "rustls-platform-verifier",
+ "screen",
  "serde",
  "serde_json",
  "sha2",
@@ -758,6 +759,10 @@ dependencies = [
  "regex",
  "serde_json",
 ]
+
+[[package]]
+name = "screen"
+version = "0.9.0"
 
 [[package]]
 name = "security-framework"
