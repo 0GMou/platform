@@ -4,6 +4,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, thread};
@@ -656,6 +657,13 @@ fn the_pages_of_a_machine_are_only_of_whoever_can_enter() {
     let address = open("control", "panel").unwrap()["address"].clone();
     // Not the name with which the application is opened, so its cookies stay out.
     assert!(address.as_str().unwrap().starts_with("http://localhost:"));
+    // Nor is it in the other address, to which the page could send the browser.
+    let own = address.as_str().unwrap().split([':', '/']).nth(4).unwrap();
+    let own = own.parse().unwrap();
+    let is_there = |address: IpAddr| TcpStream::connect((address, own)).is_ok();
+    if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok() {
+        assert!(is_there(Ipv6Addr::LOCALHOST.into()) && !is_there(Ipv4Addr::LOCALHOST.into()));
+    }
     assert_eq!(open("control", "panel").unwrap()["address"], address);
     assert_eq!(open("control", "other").unwrap_err().code, Code::NotFound);
     assert!(open("other", "panel").is_err());
@@ -1680,4 +1688,46 @@ checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
     fake.state().without_network_start = true;
     let problems = bench.exercise("copy-notice")["problems"].clone();
     assert_eq!(problems, json!(["network-start"]));
+}
+
+#[test]
+fn a_lab_of_another_version_can_only_be_deleted() {
+    let bench = bench("foreign");
+    // One says that it is of a later version, and the other one only has something else.
+    let changes: [fn(&mut Value); 2] = [
+        |record| record["format"] = json!(1000),
+        |record| record["machines"] = json!({ "server": "other" }),
+    ];
+    let foreign = |change: fn(&mut Value)| {
+        bench.open("create-user");
+        let id = bench.lab();
+        let file = bench.app.paths.labs.join(&id).join("lab.json");
+        let made = bench.fake.names();
+        let mut record = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        change(&mut record);
+        fs::write(&file, record.to_string()).unwrap();
+        let labs = bench.app.labs().unwrap();
+        assert_eq!(labs["labs"], json!([]));
+        assert_eq!(labs["foreign"][0]["id"], json!(id));
+        assert!(labs["foreign"][0]["title"].is_string());
+        // A start does not touch it.
+        let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+        wait(&again);
+        assert_eq!(bench.fake.names(), made);
+        id
+    };
+    for change in changes {
+        let id = foreign(change);
+        // Without an answer, nothing of it is forgotten.
+        bench.fake.state().is_missing = true;
+        assert!(bench.app.delete_lab(&id).is_err());
+        assert_eq!(bench.app.labs().unwrap()["foreign"][0]["id"], json!(id));
+        bench.fake.state().is_missing = false;
+        bench.app.delete_lab(&id).unwrap();
+        wait(&bench.app);
+        bench.assert_nothing_left();
+    }
+    foreign(changes[0]);
+    bench.app.erase().unwrap();
+    bench.assert_nothing_left();
 }

@@ -10,6 +10,7 @@ use super::{guard, open};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::paths;
+use crate::system::permission;
 
 /// Longest time that a previous run may need to end, which includes saving its machines. Those of other
 /// computers take longer.
@@ -106,6 +107,8 @@ pub fn erase(root: &Path) -> Result<()> {
     let app = App::open(root)?;
     app.erase()?;
     let folders = app.paths.clone();
+    // The learner can say no, and has been told what happens then.
+    let _ = permission::take_back(&folders);
     // The files of the data are open until then.
     drop(app);
     for folder in folders.all() {

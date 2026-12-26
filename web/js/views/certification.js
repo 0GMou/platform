@@ -112,7 +112,9 @@ function contents(item, modules) {
 function source({ title, url, checked }) {
   const day = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" });
   const link = h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, title);
-  return h("div", {}, link, ` (${day.format(new Date(checked))})`);
+  const when = new Date(checked);
+  // Some catalogs have dates that do not exist.
+  return h("div", {}, link, ` (${Number.isNaN(when.getTime()) ? checked : day.format(when)})`);
 }
 
 function languages(item) {

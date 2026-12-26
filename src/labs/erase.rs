@@ -34,6 +34,9 @@ impl App {
     pub fn erase(self: &Arc<Self>) -> Result<()> {
         // What the last run left halfway is already being deleted.
         self.wait();
+        for (id, _) in lab::foreign(&self.paths)? {
+            self.understand(&id)?;
+        }
         let (homes, labs) = lab::all(&self.paths)?
             .into_iter()
             .partition::<Vec<_>, _>(Lab::is_simulator);
@@ -54,7 +57,7 @@ impl App {
 
     fn delete_labs(self: &Arc<Self>, labs: Vec<Lab>) -> Result<()> {
         for lab in labs {
-            let title = lab.content["title"].as_str().unwrap_or(&lab.id);
+            let title = lab.content["scenario"]["title"].as_str().unwrap_or(&lab.id);
             self.operate("lab-delete", lab.place(), title.into(), {
                 let lab = lab.clone();
                 move |app, work| app.close_lab(&lab, work)

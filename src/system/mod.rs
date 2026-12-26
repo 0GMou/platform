@@ -11,6 +11,7 @@ pub mod leaving;
 #[cfg(target_os = "linux")]
 pub mod nft;
 pub mod package;
+pub mod permission;
 pub mod terminal;
 #[cfg(any(windows, target_os = "linux"))]
 mod timer;
@@ -19,6 +20,7 @@ use std::io;
 use std::process::{Command, Stdio};
 
 use crate::error::Result;
+use permission::Prepared;
 
 /// Tells the seconds that are left, or that there is no clock anymore.
 pub type Clock = Box<dyn Fn() -> Option<i64> + Send>;
@@ -38,8 +40,8 @@ pub trait Desktop: Send + Sync {
     /// Leaves the whole computer without internet. The learner has to allow it.
     fn cut_internet(&self) -> Result<Box<dyn Cut>>;
 
-    /// Turns Hyper-V on for the learner, who has to allow it, and returns what is left for them to do.
-    fn prepare_hyper_v(&self) -> Result<&'static str>;
+    /// Turns Hyper-V on for the learner, who has to allow it.
+    fn prepare_hyper_v(&self) -> Result<Prepared>;
 }
 
 /// Opens an address or a file with the program that the system has for it.
@@ -104,7 +106,7 @@ impl Desktop for Own {
         cut::ask()
     }
 
-    fn prepare_hyper_v(&self) -> Result<&'static str> {
+    fn prepare_hyper_v(&self) -> Result<Prepared> {
         crate::labs::hyperv::prepare::ask()
     }
 }
@@ -149,7 +151,7 @@ impl Desktop for Own {
         Err(crate::error::Code::NoCut.into())
     }
 
-    fn prepare_hyper_v(&self) -> Result<&'static str> {
+    fn prepare_hyper_v(&self) -> Result<Prepared> {
         Err(crate::error::Code::HyperVNotPrepared.into())
     }
 }

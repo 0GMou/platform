@@ -53,7 +53,9 @@ export async function show({ name }) {
   const place = { section: "/connections", trail: [[t("menu.connections"), "/connections"]] };
   const one = (await get("connections")).find((one) => one.name === name);
   if (!one) return { ...place, title: t("error.not-found"), content: empty("connections", t("error.not-found")) };
-  return { ...place, title: nameOf(name), text: t(`connection.${name}.help`), live: ["labs"], content: [one.home && !one.settings && home(one), !one.home?.lab && [steps(one), form(one)]] };
+  // Only that part changes by itself.
+  const isMade = one.home && !one.settings;
+  return { ...place, title: nameOf(name), text: t(`connection.${name}.help`), live: isMade ? ["labs"] : [], content: [isMade && home(one), !one.home?.lab && [steps(one), form(one)]] };
 }
 
 // The one that the application installs in this computer, from what the learner has downloaded.

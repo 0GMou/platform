@@ -63,7 +63,7 @@ impl Paths {
         Ok(paths)
     }
 
-    fn at(root: &Path) -> Self {
+    pub fn at(root: &Path) -> Self {
         Paths {
             id: String::new(),
             data: root.join("data"),

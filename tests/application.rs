@@ -18,6 +18,7 @@ use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::paths::unique;
 use platform::routes::{HEARTBEAT, Server};
+use platform::system::permission;
 use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
@@ -552,6 +553,7 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
     let desk = Desk::default();
     let folder = workspace("prepare-hyper-v");
     let app = open_on(&folder, Environments::default(), Box::new(desk.clone()));
+    let paths = app.paths.clone();
     let listener = web_server::bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = Server {
@@ -574,7 +576,10 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
         stream.read_to_string(&mut answer).unwrap();
         answer
     };
+    assert!(!permission::is_given(&paths));
     assert!(prepare().ends_with(r#"{"next":"restart"}"#));
+    // It is remembered, to take it back in the end.
+    assert!(permission::is_given(&paths));
     // The learner can also say no to Windows.
     desk.refuses.store(true, Ordering::Relaxed);
     let refused = prepare();

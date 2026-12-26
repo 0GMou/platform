@@ -6,7 +6,7 @@ import { bar, h, icon, redraw } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { main, moveTo, openMenu, shell, tell } from "./shell.js";
-import { failed, problem, toast } from "./ui.js";
+import { empty, failed, problem, toast } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
@@ -96,6 +96,8 @@ async function paint(turn) {
   const { notice, side } = result;
   const content = h("div", { class: "board" }, result.content);
   const read = side ? main.querySelector(".side")?.scrollTop : 0;
+  // What is written in a screen is not for another one.
+  if (moved) main.replaceChildren();
   redraw(main, state.warnings.map(warning), header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
   layOut({ moved });
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
@@ -132,7 +134,8 @@ function find(path) {
     const match = path.match(pattern);
     if (match) return [view, match.groups ?? {}];
   }
-  return [{ show: () => ({ title: t("error.not-found") }) }, {}];
+  const home = () => h("a", { class: "button main", href: "/" }, t("menu.home"));
+  return [{ show: () => ({ title: t("error.not-found"), content: empty("help", t("error.not-found"), home()) }) }, {}];
 }
 
 function showAlone(title, text) {

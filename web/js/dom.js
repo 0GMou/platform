@@ -68,11 +68,19 @@ export function plain(html) {
   return rich(html).textContent.trim();
 }
 
-// Draws again the inside of an element, without losing the place of the keyboard.
+const WRITTEN = ":is(input:not([type=checkbox], [type=radio], [type=file]), textarea)[id]";
+
+// Draws again the inside of an element, without losing the place of the keyboard nor what is written in
+// its fields.
 export function redraw(element, ...children) {
   const name = (one) => one.id || one.getAttribute("href") || one.textContent;
   const active = element.contains(document.activeElement) && document.activeElement;
+  const written = [...element.querySelectorAll(WRITTEN)].filter((one) => one.value !== one.defaultValue);
   element.replaceChildren(...children.flat(Infinity).filter(Boolean));
+  for (const { id, value } of written) {
+    const same = document.getElementById(id);
+    if (same?.matches(WRITTEN)) same.value = value;
+  }
   if (!active || active === element) return;
   const others = [...element.querySelectorAll(active.tagName)];
   others.find((other) => name(other) === name(active))?.focus({ preventScroll: true });

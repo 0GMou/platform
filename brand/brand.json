@@ -1,5 +1,9 @@
 {
   "name": "Anvil",
   "identifier": "learning-platform",
-  "catalogs": ["https://github.com/0GMou/certs"]
+  "catalogs": ["https://github.com/0GMou/certs"],
+  "guide": {
+    "en": "https://github.com/0GMou/standard/blob/main/author-kit/guide.md",
+    "es": "https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md"
+  }
 }

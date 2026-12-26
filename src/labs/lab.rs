@@ -33,10 +33,33 @@ fn first_environment() -> String {
     "hyper-v".into()
 }
 
+/// How a record is written. One of a later way is not read, because it would be misunderstood.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, PartialOrd, Serialize)]
+pub struct Format(u32);
+
+impl Format {
+    /// The records that did not say it.
+    const FIRST: Self = Format(1);
+    /// It goes up whenever a previous version of the application would do something wrong with a record.
+    const CURRENT: Self = Format(1);
+
+    fn first() -> Self {
+        Self::FIRST
+    }
+}
+
+impl Default for Format {
+    fn default() -> Self {
+        Self::CURRENT
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Lab {
     pub id: String,
+    #[serde(default = "Format::first")]
+    pub format: Format,
     /// Name of the environment in which it is.
     #[serde(default = "first_environment")]
     pub environment: String,
@@ -251,7 +274,12 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Ok(serde_json::from_slice(&fs::read(folder.join(RECORD))?)?)
+        let record = fs::read(folder.join(RECORD))?;
+        let lab: Self = serde_json::from_slice(&record)?;
+        match lab.format <= Format::CURRENT {
+            true => Ok(lab),
+            false => Err(Error::new(Code::NotSupported, &lab.id)),
+        }
     }
 
     /// Name of the cloud in whose account part of it happens, or all of it.
@@ -492,18 +520,35 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Every lab with a record, from oldest to newest.
+/// Every lab with a record that this version understands, from oldest to newest.
 pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
     let entries = fs::read_dir(&paths.labs)?.flatten();
-    let records = entries.filter_map(|entry| fs::read(entry.path().join(RECORD)).ok());
-    let labs = records.filter_map(|record| serde_json::from_slice::<Lab>(&record).ok());
-    let mut labs: Vec<Lab> = labs.collect();
+    let mut labs: Vec<Lab> = entries
+        .filter_map(|entry| Lab::read(&entry.path()).ok())
+        .collect();
     labs.sort_by_key(|lab| lab.created);
     Ok(labs)
 }
 
+/// Those with the record of another version of the application, which this one does not understand: their
+/// names, and their titles if they say them. They can only be deleted.
+pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let foreign = entries.filter_map(|entry| {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        let record = fs::read(entry.path().join(RECORD)).ok()?;
+        let record: Value = serde_json::from_slice(&record).ok()?;
+        let is_foreign = is_id(&id) && record.is_object() && Lab::read(&entry.path()).is_err();
+        let title = record["content"]["scenario"]["title"]
+            .as_str()
+            .map(str::to_string);
+        is_foreign.then_some((id, title))
+    });
+    Ok(foreign.collect())
+}
+
 /// Names of the folders without a record, or with one that is not even a record, as after a failure of the
-/// disk. One that this version does not understand is not here.
+/// disk.
 pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
     let entries = fs::read_dir(&paths.labs)?.flatten();
     let damaged = entries.filter(|entry| {

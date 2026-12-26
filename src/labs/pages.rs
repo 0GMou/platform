@@ -3,7 +3,7 @@
 
 use std::collections::btree_map::Entry;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -51,7 +51,7 @@ impl App {
 
     /// Takes everyone who connects to a new port of this computer to one of a machine.
     fn serve(self: &Arc<Self>, id: &str, machine: &str, target: u64) -> Result<u16> {
-        let listener = web_server::bind(0)?;
+        let listener = listen()?;
         let port = listener.local_addr()?.port();
         let (app, id, machine) = (self.clone(), id.to_string(), machine.to_string());
         thread::spawn(move || {
@@ -86,6 +86,14 @@ impl App {
             command
         }))
     }
+}
+
+/// Listens only in the address of this computer that the application itself does not use. A page could send
+/// the browser to the other one, and it would take the cookies of the application to the machine.
+fn listen() -> io::Result<TcpListener> {
+    let apart = TcpListener::bind((Ipv6Addr::LOCALHOST, 0));
+    // Not every computer has it.
+    apart.or_else(|_| web_server::bind(0))
 }
 
 /// Joins a connection with a command until either of them ends.
@@ -132,8 +140,6 @@ fn pass(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::net::TcpListener;
-
     use super::*;
 
     #[test]

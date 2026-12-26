@@ -5,7 +5,7 @@ mod access;
 mod channel;
 mod facts;
 mod native;
-mod record;
+pub mod record;
 mod run;
 mod service;
 
@@ -47,9 +47,9 @@ const DRIVE_FIXED: u32 = 3;
 
 pub struct System {
     /// Changes with every start.
-    boot: String,
-    record: Record,
-    access: Option<Arc<Access>>,
+    pub boot: String,
+    pub record: Record,
+    pub access: Option<Arc<Access>>,
 }
 
 /// What the application has written for this machine.

@@ -2,8 +2,8 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, facts, h, picture, section, tag } from "../dom.js";
-import { bytes, date, languageName, t } from "../i18n.js";
+import { button, card, facts, h, picture, section, tag } from "../dom.js";
+import { bytes, date, language, languageName, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm, dialog, empty } from "../ui.js";
 
@@ -15,8 +15,20 @@ export async function show() {
     text: t("catalog.help"),
     live: ["library"],
     actions: [catalogs.length > 0 && button(t("catalog.refresh"), refresh), button(t("catalog.link"), link, "main")],
-    content: catalogs.length ? h("div", { class: "stack long" }, catalogs.map(one)) : empty("catalog", t("catalog.none")),
+    content: [
+      catalogs.length ? h("div", { class: "stack long" }, catalogs.map(one)) : empty("catalog", t("catalog.none")),
+      !catalogs.some(({ certifications }) => certifications.length) && ways(),
+    ],
   };
+}
+
+// Where the certifications come from, for whoever has none yet.
+function ways() {
+  const guide = h("a", { class: "button", href: state.brand.guide[language] ?? state.brand.guide.en, target: "_blank", rel: "noopener noreferrer" }, t("catalog.guide"));
+  return [
+    card({ title: t("catalog.others"), image: "catalog", size: "grows" }, h("p", {}, t("catalog.others.help")), h("div", { class: "buttons" }, button(t("catalog.link"), link, "main"))),
+    card({ title: t("catalog.own"), image: "practice", size: "grows" }, h("p", {}, t("catalog.own.help")), h("div", { class: "buttons" }, guide)),
+  ];
 }
 
 function one(catalog) {
@@ -27,7 +39,7 @@ function one(catalog) {
       t("catalog.unlink"),
       () => remove(`catalogs/${catalog.key}`),
     );
-  const cards = catalog.certifications.map((item) => h("section", { class: "card pictured" }, card(item, catalog)));
+  const cards = catalog.certifications.map((item) => h("section", { class: "card pictured" }, offer(item, catalog)));
   const about = [catalog.title && catalog.address, catalog.refreshed && t("catalog.refreshed", { date: date(catalog.refreshed) })];
   return section(
     catalog.title ?? catalog.address,
@@ -43,7 +55,7 @@ function one(catalog) {
   );
 }
 
-function card(item, catalog) {
+function offer(item, catalog) {
   const names = modulesOf(item.modules ?? []).map((module) => t(`module.${module.name}`));
   return [
     item.image ? picture(item.image) : h("div", { class: "picture" }),

@@ -111,13 +111,17 @@ impl App {
         let names = self.find_lost(name)?.remove(id);
         let names = names.ok_or_else(|| Error::new(Code::NotFound, id))?;
         let lab = Lab::lost(id, name, &names);
-        if let Some(account) = self.environments.get(name)?.account()
-            && names.contains(&account.key(&lab.prefix()))
-        {
-            self.adopt_space(&lab)?;
-        }
+        self.adopt(&lab, self.environments.get(name)?, &names)?;
         lab.save(&self.paths)?;
         self.delete_lab(id)
+    }
+
+    /// Takes charge of what a lost lab has in an account, if it has something there.
+    pub(super) fn adopt(&self, lab: &Lab, provider: &dyn Provider, names: &[String]) -> Result<()> {
+        match provider.account() {
+            Some(account) if names.contains(&account.key(&lab.prefix())) => self.adopt_space(lab),
+            _ => Ok(()),
+        }
     }
 
     fn find_lost(&self, name: &str) -> Result<BTreeMap<String, Vec<String>>> {
@@ -126,6 +130,9 @@ impl App {
         // Read later, so that one that is being made is not here.
         for lab in lab::all(&self.paths)? {
             lost.remove(&lab.id);
+        }
+        for (id, _) in lab::foreign(&self.paths)? {
+            lost.remove(&id);
         }
         Ok(lost)
     }

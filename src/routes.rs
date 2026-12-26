@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
+use crate::system::permission;
 use crate::{activity, backup, exam, exercise, install, practice, progress};
 
 /// The secret, in the address that opens the application.
@@ -140,13 +141,14 @@ impl Server {
         };
         let result = match (request.method.as_str(), path) {
             ("GET", ["state"]) => json!({
-                "brand": { "name": BRAND["name"] },
+                "brand": { "name": BRAND["name"], "guide": BRAND["guide"] },
                 "version": env!("CARGO_PKG_VERSION"),
                 "standard": SUPPORTED_STANDARD,
                 "repository": env!("CARGO_PKG_REPOSITORY"),
                 "languages": languages().collect::<Vec<_>>(),
                 "settings": app.settings()?,
                 "warnings": app.warnings(),
+                "has-permission": permission::is_given(&app.paths),
                 "folder": app.paths.data.parent().map(|folder| folder.display().to_string()),
             }),
             ("PATCH", ["settings"]) => {
@@ -221,7 +223,7 @@ impl Server {
                 done(app.install_simulator(text(&body()?, "folder")?)?)
             }
 
-            ("POST", ["hyper-v"]) => json!({ "next": app.desktop.prepare_hyper_v()? }),
+            ("POST", ["hyper-v"]) => json!({ "next": app.prepare_hyper_v()? }),
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
             ("POST", ["labs", id, "forget"]) => done(app.forget_lab(id)?),

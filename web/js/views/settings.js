@@ -127,9 +127,9 @@ function erase() {
   const ask = () =>
     attempt(async () => {
       // What is in an account is seen before deleting it.
-      const { labs: all } = await get("labs");
+      const [{ labs: all }, now] = await Promise.all([get("labs"), get("state")]);
       const spaces = all.filter((lab) => lab.space).map((lab) => deleted(lab, lab.title));
-      confirm(t("erase"), h("div", { class: "stack" }, h("p", {}, t("erase.question")), spaces), t("erase"), () => post("erase"), "danger");
+      confirm(t("erase"), h("div", { class: "stack" }, h("p", {}, t("erase.question")), now["has-permission"] && h("p", {}, t("erase.permission")), spaces), t("erase"), () => post("erase"), "danger");
     });
   return card({ title: t("erase"), image: "cross" }, h("p", { class: "small soft" }, t("erase.help")), button(t("erase"), ask, "danger"));
 }

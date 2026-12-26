@@ -19,6 +19,7 @@ use platform::labs::provider::{
     Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
     Resource, Stream,
 };
+use platform::system::permission::Prepared;
 use platform::system::{Clock, Cut, Desktop};
 use serde_json::{Value, json};
 
@@ -986,10 +987,13 @@ impl Desktop for Desk {
         Ok(Box::new(Off(self.is_cut.clone())))
     }
 
-    fn prepare_hyper_v(&self) -> Result<&'static str> {
+    fn prepare_hyper_v(&self) -> Result<Prepared> {
         match self.refuses.load(Ordering::Relaxed) {
             true => Err(Code::HyperVNotPrepared.into()),
-            false => Ok("restart"),
+            false => Ok(Prepared {
+                next: "restart",
+                is_new: true,
+            }),
         }
     }
 }
