@@ -36,6 +36,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          Get-Command nasm, jq, cmake, perl, clang-cl, link -All -ErrorAction Ignore | Format-Table -AutoSize Name, Source | Out-String -Width 200
           $official = $env:PATH -split ';' | Where-Object { $_ -notmatch 'chocolatey|strawberry' }
           "PATH=$($official -join ';')" >> $env:GITHUB_ENV
       - run: rustup toolchain install
@@ -43,7 +44,12 @@ jobs:
       # SQLite and the cryptography of HTTPS are written in C.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Command nasm, jq, cmake, perl, gcc -All -ErrorAction Ignore | Format-Table -AutoSize Name, Source | Out-String -Width 200
+          $env:PATH -split ';'
+      - run: cargo build -vv --release --locked --target ${{ matrix.target }}
       - name: Collect the licenses of the dependencies
         shell: pwsh
         run: |
