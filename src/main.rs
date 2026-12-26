@@ -89,6 +89,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    #[cfg(windows)]
+    if let [option] = &env::args().skip(1).collect::<Vec<_>>()[..]
+        && option == platform::labs::hyperv::prepare::OPTION
+    {
+        // The codes of the errors of Windows do not fit in what an ExitCode can say.
+        std::process::exit(platform::labs::hyperv::prepare::serve());
+    }
+    #[cfg(windows)]
+    if let [option, level] = &env::args().skip(1).collect::<Vec<_>>()[..]
+        && option == platform::system::leaving::OPTION
+    {
+        return before_uninstalling(level);
+    }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if let Some(code) = serve_machines() {
         return code;
@@ -134,6 +147,18 @@ fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Ends the run that is open and asks the learner. It ends with an error if it cannot be uninstalled.
+#[cfg(windows)]
+fn before_uninstalling(level: &str) -> ExitCode {
+    use platform::system::leaving::{NOBODY, can_go};
+    let goes = paths::default_root()
+        .is_none_or(|root| close(&root).is_ok() && can_go(&root, level != NOBODY));
+    match goes {
+        true => ExitCode::SUCCESS,
+        false => ExitCode::FAILURE,
     }
 }
 

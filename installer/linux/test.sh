@@ -8,7 +8,7 @@ package=$1
 HOME=$(mktemp -d)
 export HOME
 unset XDG_DATA_HOME
-identifier=learning-platform
+identifier=$(sed -n 's/.*"identifier": *"\([^"]*\)".*/\1/p' "$package/brand.json")
 program=$HOME/.local/opt/$identifier/platform
 data=$HOME/.local/share/$identifier
 

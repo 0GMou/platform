@@ -217,6 +217,7 @@
   "error.no-container-internet": "Un contenedor necesita internet, y sin acceso a tu red solo se le puede dar en Linux con Podman, las herramientas «ip» y «nsenter», y sin abrir la aplicación como administrador.",
   "error.no-containers": "Se necesita Podman o Docker para hacer contenedores, y ninguno de los dos responde.",
   "error.no-environment": "El laboratorio se hizo en un entorno que este equipo no tiene.",
+  "error.hyper-v-not-prepared": "No se ha preparado Hyper-V: Windows no ha recibido el permiso, o su edición no lo tiene, como la Home.",
   "error.no-hypervisor": "Hyper-V no está disponible en este equipo.",
   "error.no-internet": "Una máquina necesita internet y Hyper-V no puede dárselo: falta su red «Default Switch».",
   "error.no-kvm": "Faltan KVM o QEMU, que se usan para hacer las máquinas. Instala QEMU 7.2 o posterior y activa la virtualización del procesador.",
@@ -845,5 +846,13 @@
   "data.forget.question": "«{name}» se borrará de este equipo. Los ejercicios que lo necesitan volverán a pedirlo.",
   "data.given": "Guardado",
   "data.none": "Falta",
-  "data.kept": "Se guarda en el almacén de claves del sistema y solo lo reciben los laboratorios de esta certificación. No des nada que no tenga que ver con ella."
+  "data.kept": "Se guarda en el almacén de claves del sistema y solo lo reciben los laboratorios de esta certificación. No des nada que no tenga que ver con ella.",
+  "hyper-v.help": "La aplicación puede activarlo y permitir que tu usuario lo use. Windows te pedirá permiso de administrador, y puede tardar unos minutos.",
+  "hyper-v.prepare": "Preparar Hyper-V",
+  "hyper-v.ready": "Ya estaba preparado. Reinicia el equipo. Si sigue sin funcionar, activa la virtualización del procesador en la BIOS.",
+  "hyper-v.sign-out": "Hyper-V está listo. Cierra la sesión de Windows y vuelve a entrar: hasta entonces, tu usuario no tiene el permiso.",
+  "hyper-v.restart": "Hyper-V está listo. Reinicia el equipo para empezar a usarlo.",
+  "hyper-v.understood": "Entendido",
+  "uninstall.labs": "Hay laboratorios sin borrar. Si sigues, sus máquinas se quedan donde están, y las de la nube pueden seguir costando dinero. Para borrarlos, cancela, abre {name} y elige Ajustes, Borrar todo.",
+  "uninstall.data": "Tu progreso y tus copias de seguridad se quedan en esta carpeta, por si vuelves a instalar {name}:\n\n{folder}"
 }

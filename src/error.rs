@@ -58,6 +58,7 @@ codes! {
     ChangedImage "changed-image" 409
     NoHypervisor "no-hypervisor" 409
     NoPermission "no-permission" 409
+    HyperVNotPrepared "hyper-v-not-prepared" 409
     NoInternet "no-internet" 409
     NoKvm "no-kvm" 409
     NoKvmPermission "no-kvm-permission" 409
