@@ -178,9 +178,11 @@ impl<'a> Guest<'a> {
 
     /// The same for one that the learner had to repair with its console, which has more to do.
     pub fn wait_repaired(&self, work: &Work, was_off: bool) -> Result<()> {
+        let limit = self.provider.first_start();
+        let limit = limit.map_or(REPAIRED_LIMIT, |limit| limit * 2);
         match self.first_start().filter(|_| was_off) {
-            Some(limit) => self.wait_twice(work, limit * 2),
-            None => self.wait_for(work, None, REPAIRED_LIMIT),
+            Some(_) => self.wait_twice(work, limit),
+            None => self.wait_for(work, None, limit),
         }
     }
 
