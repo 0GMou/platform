@@ -2,8 +2,12 @@
 //! cutting the internet.
 
 #[cfg(windows)]
+pub mod administrator;
+#[cfg(windows)]
 pub mod cut;
 pub mod keys;
+#[cfg(windows)]
+pub mod leaving;
 #[cfg(target_os = "linux")]
 pub mod nft;
 pub mod package;
@@ -33,6 +37,9 @@ pub trait Desktop: Send + Sync {
     fn can_cut(&self) -> bool;
     /// Leaves the whole computer without internet. The learner has to allow it.
     fn cut_internet(&self) -> Result<Box<dyn Cut>>;
+
+    /// Turns Hyper-V on for the learner, who has to allow it, and returns what is left for them to do.
+    fn prepare_hyper_v(&self) -> Result<&'static str>;
 }
 
 /// Opens an address or a file with the program that the system has for it.
@@ -96,6 +103,10 @@ impl Desktop for Own {
     fn cut_internet(&self) -> Result<Box<dyn Cut>> {
         cut::ask()
     }
+
+    fn prepare_hyper_v(&self) -> Result<&'static str> {
+        crate::labs::hyperv::prepare::ask()
+    }
 }
 
 #[cfg(not(windows))]
@@ -124,5 +135,9 @@ impl Desktop for Own {
     #[cfg(not(target_os = "linux"))]
     fn cut_internet(&self) -> Result<Box<dyn Cut>> {
         Err(crate::error::Code::NoCut.into())
+    }
+
+    fn prepare_hyper_v(&self) -> Result<&'static str> {
+        Err(crate::error::Code::HyperVNotPrepared.into())
     }
 }

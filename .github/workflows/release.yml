@@ -17,7 +17,7 @@ jobs:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             program: platform.exe
-            package: platform-windows-x86-64.exe
+            package: platform-windows-x86-64.msi
           # Without shared libraries, so that it works on any distribution.
           - os: ubuntu-26.04
             target: x86_64-unknown-linux-musl
@@ -58,14 +58,13 @@ jobs:
               Where-Object Name -Match '^(licen[sc]e|copying|notice)' | Get-Content -Raw
           } | Set-Content package/dependency-licenses.txt
       - run: cp "target/${{ matrix.target }}/release/${{ matrix.program }}" LICENSE brand/typography-license.txt package/
-      # The computers of GitHub have Inno Setup.
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DPackage=$PWD\package" installer\windows\setup.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          installer\windows\test.ps1 installer\windows\setup.exe
-          Move-Item installer\windows\setup.exe ${{ matrix.package }}
+          installer\windows\msi.ps1 package ${{ matrix.package }}
+          # Two of the same version, but Windows sees another one: it is how the installer is tried on itself.
+          installer\windows\msi.ps1 package another.msi
+          installer\windows\test.ps1 ${{ matrix.package }} another.msi
           installer\windows\store.ps1 package platform-windows-store.msix
           git clone --quiet --depth 1 https://github.com/0GMou/mocks "$env:RUNNER_TEMP\mocks"
           installer\windows\test-store.ps1 platform-windows-store.msix "$env:RUNNER_TEMP\mocks"

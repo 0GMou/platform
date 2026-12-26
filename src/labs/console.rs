@@ -10,13 +10,11 @@ use std::sync::mpsc::TryRecvError;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 use super::environments::Environments;
 use super::lab::{self, Lab};
 use super::provider::{Provider, Stream};
 use crate::connections::Connections;
-use crate::embedded;
+use crate::embedded::text;
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
 use crate::system::terminal::Terminal;
@@ -387,18 +385,6 @@ fn has_left(terminal: &Terminal) -> bool {
             Err(error) => return error == TryRecvError::Disconnected,
         }
     }
-}
-
-/// A text of the interface, in the language of the lab if it has it.
-fn text(language: &str, name: &str) -> String {
-    let read = |language: &str| {
-        let texts = embedded::file(&format!("web/locales/{language}.json"))?;
-        let texts: Value = serde_json::from_slice(texts).ok()?;
-        Some(texts[name].as_str()?.to_string())
-    };
-    read(language)
-        .or_else(|| read("en"))
-        .unwrap_or_else(|| name.to_string())
 }
 
 #[cfg(test)]

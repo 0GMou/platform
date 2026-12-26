@@ -980,6 +980,13 @@ impl Desktop for Desk {
         self.is_cut.store(true, Ordering::Relaxed);
         Ok(Box::new(Off(self.is_cut.clone())))
     }
+
+    fn prepare_hyper_v(&self) -> Result<&'static str> {
+        match self.refuses.load(Ordering::Relaxed) {
+            true => Err(Code::HyperVNotPrepared.into()),
+            false => Ok("restart"),
+        }
+    }
 }
 
 /// The application with a certification, whose image is here.
