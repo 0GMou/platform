@@ -31,7 +31,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | Hyper-V | Windows, except the Home edition | Those below |
 | KVM | 64-bit Linux (x86-64) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
 | Containers | Windows and Linux | Podman or Docker |
-| Proxmox | Any | A server with Proxmox VE 9 or later. From 9.1 for the exercises with only a console |
+| Proxmox | Any | A server with Proxmox VE 9 or later. From 9.1 for the exercises with only a console or with Windows |
 | Cisco Modeling Labs | Any | Yours, version 2.11 or later, or the one that the application installs in Hyper-V or KVM. The free edition is enough. Only for network devices |
 | Oracle Cloud | Any | An account. Only what is free in it is used, with Arm machines |
 | AWS | Any | An account. Amazon charges you for what the labs use |

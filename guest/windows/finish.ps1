@@ -15,9 +15,6 @@ try {
     # Creating the key with New-Item -Force would empty the one that some systems already have.
     [Microsoft.Win32.Registry]::SetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\BitLocker', 'PreventDeviceEncryption', 1)
     powercfg.exe /hibernate off
-    # A key in the start of a client takes it to its repair, which never ends if it has nothing to repair. This
-    # is what the servers have: a menu that goes on with another key.
-    bcdedit.exe /set '{default}' bootmenupolicy legacy
     # Kept only for this: the disc is not there while the system is sealed.
     $answers = "$env:windir\Temp\generalize.xml"
     Copy-Item "$PSScriptRoot\generalize.xml" $answers
@@ -33,6 +30,12 @@ try {
     # A new machine would read these ones instead of those of its disc.
     Remove-Item "$env:windir\Panther\unattend*.xml", "$env:windir\Panther\Unattend\*.xml", $answers -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKLM:\SYSTEM\Setup' UnattendFile -ErrorAction SilentlyContinue
+    # Whoever runs this keeps there how far it has gone, and it is still open when the machine turns off. With
+    # half of it written, no copy could start, so it is deleted before anything reads it.
+    $manager = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    $files = @((Get-ItemProperty $manager).PendingFileRenameOperations | Where-Object { $null -ne $_ })
+    Get-ChildItem "$env:windir\Panther\commandexec" -Force | ForEach-Object { $files += "\??\$($_.FullName)", '' }
+    [Microsoft.Win32.Registry]::SetValue($manager.Replace('HKLM:', 'HKEY_LOCAL_MACHINE'), 'PendingFileRenameOperations', [string[]]$files, 'MultiString')
     Say 'installation: done'
 } catch {
     Say $_.Exception.Message

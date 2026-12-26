@@ -13,10 +13,10 @@
           <Path>powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach ($d in [IO.DriveInfo]::GetDrives()) { $f = $d.Name + 'start.ps1'; if (Test-Path $f) { &amp; $f } }"</Path>
         </RunSynchronousCommand>
         <!-- With internet, a client looks for updates before it lets anyone in. They are turned on again as
-             soon as it has ended. Until their driver is ready they cannot be, and a failure would stop the start. -->
+             soon as it has ended. -->
         <RunSynchronousCommand wcm:action="add">
           <Order>2</Order>
-          <Path>powershell -NoProfile -Command "foreach ($i in 1..20) { try { Get-NetAdapter | Disable-NetAdapter -Confirm:$false -ErrorAction Stop; break } catch { Start-Sleep 1 } }; exit 0"</Path>
+          <Path>powershell -NoProfile -Command "Get-NetAdapter | Disable-NetAdapter -Confirm:$false"</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
     </component>
