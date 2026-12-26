@@ -1,6 +1,10 @@
 //! Folders of the application, and the few operations with files that several parts share.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(unix))]
+use std::sync::LazyLock;
+#[cfg(not(unix))]
+use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, fs, io, thread};
 
@@ -94,17 +98,30 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    io::Write::write_all(&mut options.open(path)?, content)
+    let mut file = options.open(path)?;
+    io::Write::write_all(&mut file, content)?;
+    file.sync_all()
+}
+
+/// Writes a file that is in the disk when this ends, and not only in the memory of the system. One that
+/// is not would be there after a power cut, but empty.
+pub fn write_synced(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    io::Write::write_all(&mut file, content)?;
+    file.sync_all()
 }
 
 /// Writes a file so that a power cut leaves either the old content or the new one.
 pub fn write_whole(path: &Path, content: &[u8]) -> io::Result<()> {
     let partial = path.with_extension("partial");
-    let mut file = fs::File::create(&partial)?;
-    io::Write::write_all(&mut file, content)?;
-    file.sync_all()?;
-    drop(file);
-    patiently(|| fs::rename(&partial, path))
+    write_synced(&partial, content)?;
+    patiently(|| fs::rename(&partial, path))?;
+    // What comes next, as making a machine in another computer, counts on finding this again.
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        fs::File::open(folder)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Repeats an operation that an antivirus or an indexer can block for a moment on Windows.
@@ -171,7 +188,39 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 
 /// Seconds since 1970.
 pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_secs() as i64)
+    wall().as_secs() as i64
+}
+
+fn wall() -> Duration {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    time.unwrap_or_default()
+}
+
+/// Milliseconds that the clock of the system goes ahead of another one that nobody can change. Both go
+/// on while the computer is asleep, so it only varies when someone puts the clock at another time.
+pub fn clock_offset() -> i64 {
+    wall().as_millis() as i64 - steady().as_millis() as i64
+}
+
+/// The one of `Instant` stops with the computer.
+#[cfg(target_os = "linux")]
+const STEADY: libc::clockid_t = libc::CLOCK_BOOTTIME;
+#[cfg(all(unix, not(target_os = "linux")))]
+const STEADY: libc::clockid_t = libc::CLOCK_MONOTONIC;
+
+#[cfg(unix)]
+fn steady() -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: it only writes in the time that it is given.
+    unsafe { libc::clock_gettime(STEADY, &mut time) };
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn steady() -> Duration {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed()
 }

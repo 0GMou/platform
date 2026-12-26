@@ -437,7 +437,7 @@ fn only_the_page_of_the_application_can_use_it() {
         answer
     };
     let status = |answer: String| answer.split(' ').nth(1).unwrap().to_string();
-    let cookie = "Cookie: other=1; session=secret\r\n";
+    let cookie = "Cookie: session=1; platform-session=secret\r\n";
     let origin = format!("{cookie}Origin: http://{own}\r\n");
     let foreign = format!("{cookie}Origin: https://example.org\r\n");
     let image = format!("/content/{key}/assets/map.svg");
@@ -447,7 +447,11 @@ fn only_the_page_of_the_application_can_use_it() {
     assert!(ask("GET", &image, &own, cookie).contains("sandbox"));
     for (path, host, extra) in [
         ("/api/state", own.as_str(), ""),
-        ("/api/state", own.as_str(), "Cookie: session=other\r\n"),
+        (
+            "/api/state",
+            own.as_str(),
+            "Cookie: platform-session=other\r\n",
+        ),
         ("/api/state", "example.org", cookie),
         (image.as_str(), own.as_str(), ""),
     ] {
@@ -469,6 +473,17 @@ fn only_the_page_of_the_application_can_use_it() {
         status(ask("POST", "/api/catalogs/refresh", &own, &origin)),
         "200"
     );
+    // Another program of the same address is the same site, and its pages do have the cookie.
+    for site in ["same-site", "cross-site"] {
+        let fetched = format!("{cookie}Sec-Fetch-Site: {site}\r\nSec-Fetch-Mode: no-cors\r\n");
+        for path in ["/", "/api/events", image.as_str()] {
+            assert_eq!(status(ask("GET", path, &own, &fetched)), "403", "{path}");
+        }
+        let link = format!("Sec-Fetch-Site: {site}\r\nSec-Fetch-Mode: navigate\r\n");
+        assert_eq!(status(ask("GET", "/", &own, &link)), "200");
+        assert_eq!(status(ask("GET", "/attempts/1", &own, &link)), "200");
+        assert_eq!(status(ask("GET", "/api/events", &own, &link)), "403");
+    }
     for path in [
         format!("/content/{key}/certification.toml"),
         format!("/content/{key}/assets/..%2fcertification.toml"),
@@ -498,7 +513,7 @@ fn closing_the_last_page_is_noticed_without_any_event() {
     thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
     let page = || {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: session=secret");
+        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: platform-session=secret");
         write!(stream, "GET /api/events HTTP/1.1\r\n{host}\r\n\r\n").unwrap();
         stream.read_exact(&mut [0; 12]).unwrap();
         stream

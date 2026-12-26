@@ -518,6 +518,22 @@ pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
     Ok(labs)
 }
 
+/// Names of the folders without a record, or with one that is not even a record, as after a failure of the
+/// disk. One that this version does not understand is not here.
+pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let damaged = entries.filter(|entry| {
+        let record = fs::read(entry.path().join(RECORD));
+        match record {
+            Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
+    });
+    let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let is_own = |name: &String| !name.is_empty() && name.chars().all(|c| c.is_ascii_hexdigit());
+    Ok(names.filter(is_own).collect())
+}
+
 /// Names of the environments in which some labs are.
 pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
     labs.iter().map(|lab| lab.environment.as_str()).collect()

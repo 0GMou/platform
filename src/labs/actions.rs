@@ -391,6 +391,7 @@ impl App {
     /// Grades the current exercise by how the machines are now.
     pub fn grade(self: &Arc<Self>, id: &str) -> Result<()> {
         self.refuse_exams(id)?;
+        exam::refuse_open(&self.store, Some(&self.lab(id)?.certification))?;
         self.operate_lab("grade", id, |app, lab, work| {
             app.settle_lab(lab)?;
             let current = lab.current.clone().ok_or(Code::NotFound)?;
@@ -1222,6 +1223,10 @@ impl App {
         if self.lab(id)?.is_simulator() {
             self.refuse_labs(cml::NAME)?;
         }
+        self.discard_lab(id)
+    }
+
+    fn discard_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         self.operate_lab("lab-delete", id, |app, lab, work| app.close_lab(lab, work))
     }
 
@@ -1256,13 +1261,60 @@ impl App {
 
     /// Deletes what a previous run left halfway.
     pub(crate) fn recover_labs(self: &Arc<Self>) -> Result<()> {
+        for id in lab::damaged(&self.paths)? {
+            self.find_again(&id)?;
+        }
         lab::sweep(&self.paths)?;
         for lab in lab::all(&self.paths)? {
             if !lab.complete {
-                self.delete_lab(&lab.id)?;
+                // That of an exam that was being graded is deleted too, and the exam ends afterwards. One
+                // that has to wait for others is deleted in another start.
+                let _ = match lab.is_simulator() {
+                    true => self.delete_lab(&lab.id),
+                    false => self.discard_lab(&lab.id),
+                };
             }
         }
         Ok(())
+    }
+
+    /// Writes the record of a lab again from what it has in the environments, to delete it. Nobody can
+    /// enter in its machines without what was in the old one.
+    fn find_again(&self, id: &str) -> Result<()> {
+        let prefix = format!("{}{id}-", mark());
+        let mut lost = None;
+        let mut is_sure = true;
+        for provider in self.environments.iter() {
+            let found = provider.names(&prefix).ok();
+            let found = found.and_then(|names| Some((names, provider.list(&prefix).ok()?)));
+            let Some((names, found)) = found else {
+                is_sure = false;
+                continue;
+            };
+            // If it is in none of them, there are only files.
+            if lost.is_some() && names.is_empty() {
+                continue;
+            }
+            let mut lab = Lab::lost(id, provider.name(), &names);
+            let is_network = |name: &String| found.networks.contains(name);
+            lab.machines.retain(|machine| !is_network(&machine.name));
+            lab.networks = found
+                .networks
+                .iter()
+                .map(|name| lab::Network {
+                    id: name.clone(),
+                    name: name.clone(),
+                })
+                .collect();
+            lost = Some(lab);
+        }
+        match lost {
+            Some(lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+                lab.save(&self.paths)
+            }
+            // It could be where nobody has answered, so its files stay until another start.
+            _ => Ok(()),
+        }
     }
 
     /// Cancels what is halfway and, if the learner wants, saves what is on. Those of an exam are
@@ -1537,6 +1589,9 @@ impl App {
         let download = self.missing_download(resolved, std::iter::once(declared_lab));
         let own_attempt = lab.as_ref().and_then(|lab| lab.current.as_ref());
         let own_attempt = own_attempt.filter(|current| current.exercise == id);
+        // It can have the answers of what an exam that is open asks.
+        let own_attempt = own_attempt
+            .filter(|current| exam::refuse_practice(&self.store, current.attempt).is_ok());
         let attempt =
             own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
         let place = place(key, scenario);
