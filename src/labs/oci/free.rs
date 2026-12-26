@@ -94,10 +94,23 @@ pub fn of(machines: &[Needs]) -> Amount {
     each.fold(Amount::default(), Amount::plus)
 }
 
+/// What some machines take, with the room that they need to go back to a point: each first disk is made
+/// before deleting the old one, when the others have already been deleted.
+pub fn with_spare(machines: &[Needs]) -> Amount {
+    let first = machines.iter().map(|needs| disk(needs.disk_gib)).max();
+    let extra = machines.iter().flat_map(|needs| &needs.extra_disks_gib);
+    let extra: u64 = extra.map(|size| disk(*size)).sum();
+    let spare = Amount {
+        disk_gib: first.unwrap_or(0).saturating_sub(extra),
+        ..Amount::default()
+    };
+    of(machines).plus(spare)
+}
+
 /// Whether some machines would fit if there was nothing else.
 pub fn admits(machines: &[Needs]) -> bool {
     machines.iter().all(|needs| needs.cards <= CARDS)
-        && check(Amount::default(), of(machines)).is_ok()
+        && check(Amount::default(), with_spare(machines)).is_ok()
 }
 
 /// Fails if something does not fit with what there already is, and says what.
@@ -298,6 +311,13 @@ mod tests {
         ]));
         assert!(!admits(&[needs(1, 512, 1, &[1, 1, 1, 1])]));
         assert!(!admits(&[needs(1, 512, 2, &[])]));
+        // One that fits, and could not go back to a point.
+        let alone = Needs {
+            disk_gib: 101,
+            ..needs(1, 512, 1, &[])
+        };
+        assert!(check(Amount::default(), of(std::slice::from_ref(&alone))).is_ok());
+        assert!(!admits(&[alone]));
         // A machine does not have less than one processor nor than a GiB.
         assert_eq!(size(0, 100), (1, 1));
         assert_eq!(size(2, 1024), (2, 2));
