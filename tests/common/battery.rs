@@ -318,7 +318,8 @@ fn without_record() -> Vec<String> {
     let found = computer::names();
     known.extend(records());
     let ours = found.iter().filter_map(|name| {
-        let id = name.strip_prefix("learning-platform-")?.split('-').next()?;
+        let id = name.strip_prefix(common::identifier())?.strip_prefix('-')?;
+        let id = id.split('-').next()?;
         (!known.iter().any(|known| known == id)).then(|| name.clone())
     });
     ours.collect()
@@ -494,10 +495,7 @@ fn the_life_of_a_lab() {
     assert_ne!(view["attempt"]["statement"], statement);
 
     // The machine is deleted by other means.
-    let name = format!(
-        "learning-platform-{}-server",
-        view["lab"]["id"].as_str().unwrap()
-    );
+    let name = common::prefix(view["lab"]["id"].as_str().unwrap()) + "server";
     computer::remove_machine(&folder, &name);
     let view = bench.exercise("create-user");
     assert_eq!(view["lab"]["machines"][0]["power"], "missing");

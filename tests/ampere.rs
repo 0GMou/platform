@@ -1,4 +1,4 @@
-//! The labs in something that behaves like the cloud of Oracle, `tests/cloud-server/oracle.py`. Its
+//! The labs in something that behaves like the cloud of Oracle, `../mocks/servers/cloud/oracle.py`. Its
 //! machines are real, with an emulated processor of Arm, and what says that they exist is not: nothing
 //! here proves that the cloud admits what is asked. The variable `ORACLE` has its address. Those with
 //! several machines never fit in what is free, so only two of the tests are for it: `cargo test --test

@@ -237,7 +237,7 @@ fn a_container_from_beginning_to_end() {
         // It could have ended before.
         match bench.app.labs().unwrap()["labs"][0]["id"].as_str() {
             Some(lab) => bench.delete(lab),
-            None => assert_eq!(bench.left("learning-platform"), Vec::<String>::new()),
+            None => assert_eq!(bench.left(common::identifier()), Vec::<String>::new()),
         }
     }
     bench.app.remove_image(image.as_str().unwrap()).unwrap();

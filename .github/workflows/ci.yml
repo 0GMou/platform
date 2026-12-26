@@ -81,7 +81,7 @@ jobs:
       - if: matrix.test == 'kvm' && matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get install --yes --no-install-recommends xorriso
-          tests/cml-server/files.sh "$RUNNER_TEMP/files"
+          ../mocks/servers/cml/files.sh "$RUNNER_TEMP/files"
           CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture
       # These two need the switch that gives internet, which a Windows Server does not have. A computer
       # with Windows runs them, and the others do without it.
@@ -100,7 +100,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends frr iproute2 iputils-ping
           sudo systemctl disable --now frr
-          sudo python3 tests/cml-server/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
+          sudo python3 ../mocks/servers/cml/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
           timeout 30 sh -c 'until curl --insecure --silent https://127.0.0.1:9443 > /dev/null; do sleep 1; done'
           CML=https://127.0.0.1:9443 cargo test --locked --test cml -- --ignored --nocapture --test-threads=1 --skip a_real_machine
       # The key goes to a store as the one of any desktop.
@@ -111,7 +111,7 @@ jobs:
           # The machines of the tests need more room than what is left.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
-          tests/proxmox-server/start.sh > server
+          ../mocks/servers/proxmox/start.sh . > server
           set -a; . ./server; set +a
           echo "::add-mask::$PROXMOX_KEY"
           dbus-run-session -- sh -c '
@@ -125,7 +125,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools \
             qemu-system-x86 qemu-utils dnsmasq-base socat python3-venv
           sudo chmod 666 /dev/kvm
-          sudo tests/cloud-server/start.sh "$RUNNER_TEMP/cloud"
+          sudo ../mocks/servers/cloud/start.sh "$RUNNER_TEMP/cloud"
           MOTO=http://127.0.0.1:5002 cargo test --locked --test cloud -- --ignored
           ORACLE=http://127.0.0.1:5003 cargo test --locked --test oracle -- --ignored
           export MOTO=http://127.0.0.1:5001

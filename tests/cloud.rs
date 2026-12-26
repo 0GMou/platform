@@ -1,6 +1,6 @@
 //! What is asked to the cloud of Amazon, against something that behaves like it, in the address that
 //! `MOTO` has. Nothing here turns on a real machine nor costs anything, and so it does not prove that the
-//! real cloud admits it: `tests/cloud-server/server.py - <folder> 5000`, and then
+//! real cloud admits it: `../mocks/servers/cloud/server.py - <folder> 5000`, and then
 //! `MOTO=http://127.0.0.1:5000 cargo test --test cloud -- --ignored`.
 
 mod common;
@@ -81,7 +81,7 @@ impl Bench {
             amazon,
             folder,
             base,
-            prefix: "learning-platform-0a1b2c3d-".into(),
+            prefix: common::prefix("0a1b2c3d"),
         }
     }
 
@@ -95,7 +95,7 @@ impl Bench {
             // Moto comes with the copies of its own images.
             let own = [
                 ("Filter.1.Name", "tag-key"),
-                ("Filter.1.Value.1", "learning-platform"),
+                ("Filter.1.Value.1", common::identifier()),
             ];
             let fields: &[_] = match *action {
                 "DescribeSnapshots" => &own,
@@ -281,15 +281,16 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(bench.everything()["DescribeAddresses"], 0);
 
     // Another lab of the same account is not touched.
-    let other = "learning-platform-0a1b2c3e-front";
+    let other = common::prefix("0a1b2c3e");
     fs::create_dir_all(bench.folder.with_file_name("0a1b2c3e")).unwrap();
-    amazon.create_network(other, "192.168.7.0/24").unwrap();
+    let front = format!("{other}front");
+    amazon.create_network(&front, "192.168.7.0/24").unwrap();
     let with_other = bench.everything();
     amazon.remove_machine(&name, &bench.folder).unwrap();
     amazon.remove_rest(&bench.prefix).unwrap();
     let left = bench.everything();
     assert_eq!(left["DescribeVpcs"], with_other["DescribeVpcs"] - 1);
-    amazon.remove_rest("learning-platform-0a1b2c3e-").unwrap();
+    amazon.remove_rest(&other).unwrap();
     assert_eq!(bench.everything(), before);
 }
 
@@ -301,9 +302,7 @@ fn a_machine_that_does_not_fit_is_said() {
     let target = bench.folder.join("other");
     let error = bench.amazon.pull(reference, &target, &mut |_| Ok(()));
     assert_eq!(error.unwrap_err().code, Code::InvalidImage);
-    let missing = bench
-        .amazon
-        .start(&["learning-platform-0a1b2c3d-none"], true);
+    let missing = bench.amazon.start(&[&bench.name("none")], true);
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
 }
 
@@ -451,7 +450,8 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     let mut places = places.as_array().unwrap().iter();
     let amazon = places.find(|place| place["name"] == NAME).unwrap();
     let policy = amazon["texts"]["policy"].to_string();
-    assert!(policy.contains("role/learning-platform-*"), "{policy}");
+    let roles = format!("role/{}-*", common::identifier());
+    assert!(policy.contains(&roles), "{policy}");
 
     let look_at = |app: &App, exercise: &str| {
         common::wait(app);
@@ -541,7 +541,7 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
 
     // What another computer makes meanwhile for its own labs is not touched, and it is known that it is
     // there.
-    let other = "learning-platform-0abc1234-";
+    let other = common::prefix("0abc1234");
     let foreign = network(&bench.cloud, "10.97.0.0/16");
     let fields = [
         ("ResourceId.1", foreign.as_str()),

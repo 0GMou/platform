@@ -1,6 +1,6 @@
 //! Labs in a server that behaves like Cisco Modeling Labs, with routers of FRR instead of those of Cisco, in
 //! the address that `CML` has. It does not prove that the real one admits what is asked to it:
-//! `tests/cml-server/server.py <folder> 9443`, as root, and then
+//! `../mocks/servers/cml/server.py <folder> 9443`, as root, and then
 //! `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored`.
 
 mod common;
@@ -368,7 +368,10 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
     let id = app.open_exam(&bench.key, "faro", "es", None).unwrap();
     let view = |phase: &str| {
         bench.wait();
-        let view = app.exam_attempt(id).unwrap();
+        // What cannot be prepared is deleted, and only the activity says why.
+        let known = activity::list(&app.store).unwrap();
+        let view = app.exam_attempt(id);
+        let view = view.unwrap_or_else(|error| panic!("{error:?}: {:#}", known[0]));
         assert!(view["problem"].is_null(), "{}", view["problem"]);
         assert_eq!(view["phase"], phase);
         view
@@ -419,7 +422,7 @@ impl Drop for Clean {
     }
 }
 
-/// The files of `CML_FILES` are those of Cisco, or those that `tests/cml-server/files.sh <folder>` makes. It
+/// The files of `CML_FILES` are those of Cisco, or those that `../mocks/servers/cml/files.sh <folder>` makes. It
 /// needs Hyper-V or KVM, 8 GB of free memory and the internet. With a folder in `CML_DATA`, what is
 /// installed stays in it for the next time, turned off.
 #[test]

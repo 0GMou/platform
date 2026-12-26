@@ -180,17 +180,17 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | --- | --- |
 | `cargo test --test real -- --ignored --nocapture` | Máquinas reales, en Hyper-V o en KVM. Son las mismas pruebas en los dos |
 | `cargo test --test containers -- --ignored --nocapture` | Contenedores reales, con Podman o Docker |
-| `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | Un servidor Proxmox VE, con las variables que dice `tests/proxmox-server/start.sh`. Ese script crea uno en Docker |
-| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Algo que se comporta como Cisco Modeling Labs, con routers FRR reales. Lo enciende `sudo python3 tests/cml-server/server.py <carpeta> 9443`, en Linux |
-| `cargo test --test cloud -- --ignored` | Algo que se comporta como AWS, sin máquinas. Lo enciende `tests/cloud-server/start.sh`, y `MOTO` tiene su dirección |
+| `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | Un servidor Proxmox VE, con las variables que dice `../mocks/servers/proxmox/start.sh .`. Ese script crea uno en Docker |
+| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Algo que se comporta como Cisco Modeling Labs, con routers FRR reales. Lo enciende `sudo python3 ../mocks/servers/cml/server.py <carpeta> 9443`, en Linux |
+| `cargo test --test cloud -- --ignored` | Algo que se comporta como AWS, sin máquinas. Lo enciende `../mocks/servers/cloud/start.sh`, y `MOTO` tiene su dirección |
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | Lo mismo con máquinas reales de QEMU. No demuestran que Amazon admita lo que se le pide |
 | `cargo test --test oracle -- --ignored` | Algo que se comporta como Oracle Cloud, sin máquinas. Lo enciende el mismo script, y `ORACLE` tiene su dirección |
-| `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | Lo mismo con máquinas reales de QEMU, que emula el procesador Arm y es lento. `tests/cloud-server/oracle.py` dice cómo encenderlo |
+| `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | Lo mismo con máquinas reales de QEMU, que emula el procesador Arm y es lento. `../mocks/servers/cloud/oracle.py` dice cómo encenderlo |
 | `cargo test --test cut -- --ignored` | Deja el equipo sin internet un momento. Necesita ser administrador en Windows, y `sudo` sin contraseña en Linux |
 
 ## Contribuir y seguridad
 
-Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y [SECURITY.md](SECURITY.md). Se aplican a los cuatro repositorios.
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) y el [código de conducta](CODE_OF_CONDUCT.md). Se aplican a los cuatro repositorios.
 
 ## Licencia
 

@@ -14,6 +14,7 @@ use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::connections::Connections;
+use platform::embedded::BRAND;
 use platform::error::Result;
 use platform::http::{self, Response};
 use platform::labs::environments::Environments;
@@ -99,6 +100,16 @@ impl Catalog {
         assert!(content.contains(from), "{file}: {from}");
         fs::write(path, content.replacen(from, to, 1)).unwrap();
     }
+}
+
+/// How the name of everything that a lab makes begins.
+pub fn prefix(lab: &str) -> String {
+    format!("{}-{lab}-", identifier())
+}
+
+/// What the brand says that everything of the application is called.
+pub fn identifier() -> &'static str {
+    BRAND["identifier"].as_str().unwrap()
 }
 
 pub fn copy(from: &Path, to: &Path) {

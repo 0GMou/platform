@@ -1,6 +1,6 @@
 //! What is asked to the cloud of Oracle, against something that behaves like it, in the address that
 //! `ORACLE` has. Nothing here turns on a real machine nor costs anything, and so it does not prove that
-//! the real cloud admits it: `tests/cloud-server/oracle.py - <folder> 5003`, and then
+//! the real cloud admits it: `../mocks/servers/cloud/oracle.py - <folder> 5003`, and then
 //! `ORACLE=http://127.0.0.1:5003 cargo test --test oracle -- --ignored`.
 
 mod common;
@@ -38,7 +38,7 @@ struct Bench {
 }
 
 const IMAGE: &str = "Canonical-Ubuntu-24.04-aarch64";
-const LAB: &str = "learning-platform-0a1b2c3d-";
+const LAB: &str = "0a1b2c3d";
 
 const KINDS: [&str; 9] = [
     "/instances",
@@ -106,7 +106,7 @@ impl Bench {
             place,
             folder: paths.labs.join("0a1b2c3d"),
             base,
-            prefix: LAB.into(),
+            prefix: common::prefix(LAB),
         }
     }
 
@@ -326,12 +326,17 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
 
     oracle.save(&names).unwrap();
     assert_eq!(bench.power("store"), Power::Off);
-    assert!(oracle.names(LAB).unwrap().contains(&bench.name("_space")));
-    bench.remove(LAB);
+    assert!(
+        oracle
+            .names(&bench.prefix)
+            .unwrap()
+            .contains(&bench.name("_space"))
+    );
+    bench.remove(&bench.prefix);
     assert_eq!(bench.everything(), BTreeMap::new());
-    assert!(oracle.names(LAB).unwrap().is_empty());
+    assert!(oracle.names(&bench.prefix).unwrap().is_empty());
     // Again, there is nothing to do.
-    oracle.remove_rest(LAB).unwrap();
+    oracle.remove_rest(&bench.prefix).unwrap();
     bench.check_free();
 }
 
@@ -369,7 +374,7 @@ fn only_what_is_free_is_made() {
         what(made.into_iter().find(|made| made.is_err()).unwrap()),
         "processors"
     );
-    let found = oracle.list(LAB).unwrap().machines;
+    let found = oracle.list(&bench.prefix).unwrap().machines;
     let names: Vec<_> = found.iter().map(|machine| machine.name.as_str()).collect();
     oracle.start(&names, true).unwrap();
 
@@ -385,7 +390,7 @@ fn only_what_is_free_is_made() {
     make("other", 20, (1, 1024), &[]).unwrap();
     let names = [names[0], &bench.name("other")];
     oracle.start(&names, true).unwrap();
-    bench.remove(LAB);
+    bench.remove(&bench.prefix);
 
     // What someone else has in the account counts too.
     let others = json!({ "processors": 1, "memory": 6, "disk": 60, "copies": 4 });
@@ -406,7 +411,7 @@ fn only_what_is_free_is_made() {
         what(oracle.add_point(&[&bench.name("web")], "one")),
         "copies"
     );
-    bench.remove(LAB);
+    bench.remove(&bench.prefix);
     assert_eq!(bench.everything(), BTreeMap::new());
     bench.check_free();
 }
@@ -426,7 +431,7 @@ fn whatever_is_halfway_is_deleted_too() {
     oracle
         .create_network(&bench.name("front"), "192.168.7.0/24")
         .unwrap();
-    oracle.remove_rest(LAB).unwrap();
+    oracle.remove_rest(&bench.prefix).unwrap();
     assert_eq!(bench.everything(), BTreeMap::new());
 
     // One part of the region has no room, and the other one says it when it has already begun.
@@ -454,14 +459,14 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(bench.power("server"), Power::On);
 
     // Another lab of the same account is not touched.
-    let other = "learning-platform-0a1b2c3e-";
+    let other = common::prefix("0a1b2c3e");
     oracle
         .create_network(&format!("{other}front"), "192.168.7.0/24")
         .unwrap();
     oracle.cut_power(&name).unwrap();
-    bench.remove(LAB);
+    bench.remove(&bench.prefix);
     assert_eq!(bench.all("/vcns").len(), 1);
-    oracle.remove_rest(other).unwrap();
+    oracle.remove_rest(&other).unwrap();
     assert_eq!(bench.everything(), BTreeMap::new());
     bench.check_free();
 
@@ -573,7 +578,7 @@ fn without_quotas_nothing_is_made() {
     assert_eq!(error.code, Code::NoQuota);
     let error = oracle.add_point(&[&name], "one").unwrap_err();
     assert_eq!(error.code, Code::NoQuota);
-    bench.remove(LAB);
+    bench.remove(&bench.prefix);
     assert_eq!(bench.everything(), BTreeMap::new());
 }
 
