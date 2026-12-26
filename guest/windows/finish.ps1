@@ -1,9 +1,14 @@
 # Leaves the system that has just been installed ready to be copied, and says through the serial port how
-# it goes.
+# it goes. What the port loses is also left where install.cmd leaves what goes wrong.
 $ErrorActionPreference = 'Stop'
 $port = New-Object IO.Ports.SerialPort 'COM1'
 $port.Open()
-function Say($text) { $port.WriteLine($text) }
+$said = New-Object Collections.Generic.List[string]
+$said.Add('installation: said')
+function Say($text) {
+    $said.Add($text)
+    try { $port.WriteLine($text) } catch { $said.Add($_.Exception.Message) }
+}
 Say 'installation: begun'
 try {
     # Its disk would be encrypted by itself, and then no copy could start.
@@ -30,5 +35,10 @@ try {
     Say $_.Exception.Message
     Say 'installation: failed'
 }
+try {
+    mountvol.exe S: /S
+    [IO.File]::WriteAllLines('S:\said.txt', $said)
+    mountvol.exe S: /D
+} catch { Say $_.Exception.Message }
 $port.Close()
 shutdown.exe /s /t 0

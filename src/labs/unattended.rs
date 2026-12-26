@@ -33,8 +33,8 @@ const OWN_ANSWERS: &str = include_str!("../../guest/install.ks");
 const BEGUN: &str = "installation: begun";
 const DONE: &str = "installation: done";
 const FAILED: &str = "installation: failed";
-/// What begins the text that is left in the disk by whoever has no port to say it, which ends with the one of
-/// a failure. It is one of the first things in it.
+/// What begins the text that is left in the disk, because there is no port at the beginning and what is said
+/// at the end can be lost with the machine. It is one of the first things in it, and ends as the port does.
 const LEFT: &[u8] = b"installation: said";
 const LEFT_LIMIT: u64 = 512 * 1024 * 1024;
 const LONGEST_LEFT: usize = 16 * 1024;
@@ -111,18 +111,7 @@ pub fn install(
     let disk = provider.create_installer(&machine, &mut say)?;
     work.app
         .start_alone(provider, &name, machine.memory_mib, work)?;
-    if let Err(error) = follow(provider, &machine, work) {
-        let left = match is_windows && error.code == Code::IgnoredAnswers {
-            true => said_in(&disk)?,
-            false => None,
-        };
-        let Some(left) = left else {
-            return Err(error);
-        };
-        work.log(&left);
-        let last = left.lines().last().unwrap_or_default();
-        return Err(Error::new(Code::FailedInstallation, last));
-    }
+    follow(provider, &machine, &disk, work)?;
 
     work.stage("import");
     let base = provider.import(&disk, target, &mut say)?;
@@ -136,7 +125,7 @@ pub fn install(
 }
 
 /// Waits until the machine turns itself off, and fails if it has not said that everything went well.
-fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<()> {
+fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work) -> Result<()> {
     let name = machine.name;
     let start = Instant::now();
     let port = loop {
@@ -208,6 +197,17 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
     while let Ok(line) = lines.recv_timeout(PAUSE) {
         state.hear(&line, work);
     }
+    if machine.is_windows
+        && !state.is_done
+        && let Some((is_done, left)) = said_in(disk)?
+    {
+        work.log(&left);
+        let last = left.lines().last().unwrap_or_default();
+        return match is_done {
+            true => Ok(()),
+            false => Err(Error::new(Code::FailedInstallation, last)),
+        };
+    }
     let last = Vec::from(state.last).join("\n");
     match (state.has_begun, state.is_done) {
         (_, true) => Ok(()),
@@ -216,26 +216,37 @@ fn follow(provider: &dyn Provider, machine: &Installer, work: &Work) -> Result<(
     }
 }
 
-/// The text that is left in a disk, whatever the format is, because a short file is never in pieces.
-fn said_in(disk: &Path) -> Result<Option<String>> {
+/// Whether everything went well and what else is said in the text that is left in a disk, whatever the
+/// format is, because a short file is never in pieces. Another one that was deleted before can still be there.
+fn said_in(disk: &Path) -> Result<Option<(bool, String)>> {
     let mut disk = fs::File::open(disk)?.take(LEFT_LIMIT);
     let mut content = Vec::new();
     loop {
         let read = disk.by_ref().take(1 << 20).read_to_end(&mut content)?;
-        let place = content
-            .windows(LEFT.len())
-            .position(|part| part == LEFT)
-            .filter(|place| read == 0 || content.len() - place >= LONGEST_LEFT);
-        if let Some(place) = place {
+        let whole = match read {
+            0 => content.len(),
+            // It can be between two parts.
+            _ => content.len().saturating_sub(LONGEST_LEFT),
+        };
+        let places = content.windows(LEFT.len()).take(whole);
+        let places = places.enumerate().filter(|(_, part)| *part == LEFT);
+        for (place, _) in places {
             let text = &content[place + LEFT.len()..];
             let text = String::from_utf8_lossy(&text[..text.len().min(LONGEST_LEFT)]);
-            return Ok(text.split_once(FAILED).map(|(text, _)| text.trim().into()));
+            let until = |end| text.split_once(end).map(|(text, _)| text);
+            let ends = [(true, until(DONE)), (false, until(FAILED))].into_iter();
+            let ends = ends.filter_map(|(is_done, text)| Some((is_done, text?)));
+            let first = ends.min_by_key(|(_, text)| text.len());
+            if let Some((is_done, text)) = first
+                && !text.as_bytes().windows(LEFT.len()).any(|part| part == LEFT)
+            {
+                return Ok(Some((is_done, text.trim().into())));
+            }
         }
         if read == 0 {
             return Ok(None);
         }
-        // It can be between two parts.
-        content.drain(..content.len().saturating_sub(LONGEST_LEFT));
+        content.drain(..whole);
     }
 }
 
@@ -339,15 +350,19 @@ mod tests {
     fn what_is_left_in_a_disk_is_found() {
         let disk = std::env::temp_dir().join(format!("said-{}", crate::paths::unique()));
         let text = b"installation: said\r\nThe disc is not in es-ES\r\ninstallation: failed\r\n";
+        let wrong = Some((false, "The disc is not in es-ES".to_string()));
         for (before, after) in [(0, 0), ((1 << 20) - 9, 1 << 21), (3 << 20, 5)] {
             let content = [&vec![0; before][..], text, &vec![0; after]].concat();
             fs::write(&disk, content).unwrap();
-            let found = said_in(&disk).unwrap();
-            assert_eq!(
-                found.as_deref(),
-                Some("The disc is not in es-ES"),
-                "{before}"
-            );
+            assert_eq!(said_in(&disk).unwrap(), wrong, "{before}");
+        }
+        // The one of the beginning was deleted, and it had no end.
+        let old = b"installation: said\r\n        1 file(s) copied.\r\n";
+        let done = b"installation: said\r\nSealing the system\r\ninstallation: done\r\n";
+        for between in [0, 500, 2 << 20] {
+            fs::write(&disk, [&old[..], &vec![0; between], done].concat()).unwrap();
+            let right = Some((true, "Sealing the system".to_string()));
+            assert_eq!(said_in(&disk).unwrap(), right, "{between}");
         }
         fs::write(&disk, vec![0; 3 << 20]).unwrap();
         assert_eq!(said_in(&disk).unwrap(), None);
