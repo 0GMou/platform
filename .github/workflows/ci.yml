@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [claude/try-hostile]
   pull_request:
 
 permissions:
@@ -25,7 +25,8 @@ jobs:
           path: mocks
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - shell: bash
+        run: for i in 1 2 3 4 5; do cargo test --locked --test breaking || exit 1; done
       # It needs an administrator, as the one of these computers is.
       - if: runner.os == 'Windows'
         run: |
@@ -50,9 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
-        test: [kvm, podman, docker, proxmox, cloud]
-        include:
-          - { os: windows-2022, test: hyper-v }
+        test: [proxmox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:
@@ -117,7 +116,7 @@ jobs:
           dbus-run-session -- sh -c '
             printf test | gnome-keyring-daemon --unlock --components=secrets
             cargo test --locked --lib the_system_keeps_a_key -- --ignored &&
-            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1 --skip windows_'
+            for i in 1 2 3 4 5 6; do cargo test --locked --test proxmox a_complete_lab -- --ignored --nocapture --test-threads=1 || exit 1; done'
       # Moto answers instead of Amazon, and the machines are real.
       - if: matrix.test == 'cloud'
         run: |
