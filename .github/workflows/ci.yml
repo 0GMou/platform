@@ -23,9 +23,9 @@ jobs:
         with:
           repository: 0GMou/mocks
           path: mocks
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
       # It needs an administrator, as the one of these computers is.
       - if: runner.os == 'Windows'
         run: |

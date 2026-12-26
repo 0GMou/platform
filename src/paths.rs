@@ -182,7 +182,7 @@ pub fn unique() -> String {
 
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    aws_lc_rs::rand::fill(&mut bytes).expect("the system gives random numbers");
     bytes
 }
 
