@@ -1,6 +1,10 @@
 # Installs the application, changes it while it is open and uninstalls it. It changes this computer, so
 # it is for those of the CI.
-param([Parameter(Mandatory)][string]$Setup)
+param(
+    [Parameter(Mandatory)][string]$Setup,
+    # The one that takes its place.
+    [Parameter(Mandatory)][string]$Next
+)
 $ErrorActionPreference = 'Stop'
 
 $brand = Get-Content "$PSScriptRoot\..\..\brand\brand.json" -Raw | ConvertFrom-Json
@@ -9,18 +13,25 @@ $program = Join-Path $folder 'platform.exe'
 $data = Join-Path $env:LOCALAPPDATA $brand.identifier
 $link = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\$($brand.name).lnk"
 $log = Join-Path $env:RUNNER_TEMP 'setup.log'
+$right = 0
+$failed = 1603
 
 function Assert($condition, $text) {
     if (-not $condition) {
-        if (Test-Path $log) { Get-Content $log -Tail 60 | Write-Host }
+        if (Test-Path $log) { Get-Content $log -Tail 150 | Write-Host }
         throw $text
     }
     Write-Host "Right: $text"
 }
 
-function Invoke-Setup($file, $arguments) {
-    $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`""
-    (Start-Process $file ($quiet + $arguments) -Wait -PassThru).ExitCode
+function Invoke-Setup($what, $file, $look = '/quiet') {
+    $file = Resolve-Path $file
+    $run = Start-Process msiexec.exe $what, "`"$file`"", $look, '/norestart', '/log', "`"$log`"" -PassThru
+    if (-not $run.WaitForExit(300000)) {
+        $run.Kill()
+        Assert $false 'the installer ends'
+    }
+    $run.ExitCode
 }
 
 function Wait-For($condition, $text) {
@@ -37,42 +48,59 @@ function Open-Program {
     $run
 }
 
-Assert ((Invoke-Setup $Setup '/TASKS=') -eq 0) 'it is installed'
+function Find-Installed {
+    @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq $brand.name })
+}
+
+Assert ((Invoke-Setup '/i' $Setup) -eq $right) 'it is installed'
 Assert ((Get-Item $program).VersionInfo.ProductName -eq $brand.name) 'the program says its name'
-Assert (Test-Path $link) 'it is in the start menu'
+Assert ((Test-Path "$folder\dependency-licenses.txt") -and (Test-Path "$folder\rust-licenses.html")) 'the licenses are with it'
+Assert ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $program) 'it is in the start menu'
+Assert (-not (Get-Process platform -ErrorAction Ignore)) 'it does not open if nobody is looking'
 $others = (Get-Acl $folder).Access | Where-Object {
     $_.IdentityReference -match 'Users|Everyone' -and $_.FileSystemRights -match 'Write|Modify|FullControl'
 }
 Assert (-not $others) 'only an administrator can change it'
 
+# As the previous version when it is still turning off labs of other computers: nobody can close it.
+$busy = Start-Process $program '--no-browser', '--folder', "`"$env:RUNNER_TEMP\busy`"" -PassThru
 $run = Open-Program
-Assert ((Invoke-Setup $Setup '/TASKS=') -eq 0) 'it is installed again while it is open'
+Assert ((Invoke-Setup '/i' $Next) -eq $right) 'another version is installed while it is open'
 Assert ($run.WaitForExit(30000) -and $run.ExitCode -eq 0) 'the one that was open has closed itself'
+Assert (-not $busy.HasExited) 'the one that is busy goes on'
+Assert (@(Find-Installed).Count -eq 1) 'there is only one installed'
+Assert (Test-Path $program) 'the program is there'
 
 $run = Open-Program
-$uninstaller = Join-Path $folder 'unins000.exe'
-Assert ((Invoke-Setup $uninstaller) -ne 0) 'it is not uninstalled while it is open'
-Start-Process $program '--close' -Wait
-Assert ($run.WaitForExit(30000)) 'it closes'
-
 $null = New-Item "$data\labs\one" -ItemType Directory
-Assert ((Invoke-Setup $uninstaller) -ne 0) 'it is not uninstalled while there are labs'
+Assert ((Invoke-Setup '/x' $Next) -eq $failed) 'it is not uninstalled while there are labs'
+Assert ($run.WaitForExit(30000)) 'it closes to look at them'
 Assert (Test-Path $program) 'the program is still there'
 Remove-Item "$data\labs\one"
 
+Assert ((Invoke-Setup '/x' $Next) -eq $right) 'it is uninstalled'
+Assert (-not (Test-Path $program)) 'the program is deleted'
+Assert (-not (Test-Path $link)) 'it is not in the start menu'
+Assert (-not (Find-Installed)) 'Windows does not know it anymore'
+Assert (Test-Path "$data\data") 'the data stays'
+
+Assert (-not $busy.HasExited) 'the one that is busy still goes on'
+Stop-Process $busy
+
+# With its window, as anyone installs it.
+Assert ((Invoke-Setup '/i' $Setup '/qf') -eq $right) 'it is installed with a double click'
+Wait-For { Test-Path "$data\address" } 'it opens when it ends'
+Write-Host 'Right: it opens when it ends'
+Start-Process $program '--close' -Wait
+
 # These computers have Hyper-V, and their user may already be in the group.
-Assert ((Invoke-Setup $Setup '/TASKS=hyperv') -eq 0) 'it is installed with Hyper-V'
-$result = Select-String 'Hyper-V: (\d)' $log
-Assert ($result) 'Hyper-V is prepared'
-Write-Host $result.Line
+$run = Start-Process $program '--prepare-hyper-v' -Wait -PassThru
+Assert ($run.ExitCode -in 0, 3) "Hyper-V is prepared: $($run.ExitCode)"
 $learner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $members = ([ADSI]"WinNT://./$((Get-LocalGroup -SID S-1-5-32-578).Name),group").Invoke('Members') | ForEach-Object {
     $sid = $_.GetType().InvokeMember('objectSid', 'GetProperty', $null, $_, $null)
     [Security.Principal.SecurityIdentifier]::new($sid, 0).Value
 }
 Assert ($learner -in $members) 'the learner can use Hyper-V'
-
-Assert ((Invoke-Setup $uninstaller) -eq 0) 'it is uninstalled'
-Wait-For { -not (Test-Path $folder) } 'its folder is deleted'
-Assert (-not (Test-Path $link)) 'it is not in the start menu'
-Assert (Test-Path "$data\data") 'the data stays'
+Assert ((Invoke-Setup '/x' $Setup) -eq $right) 'it is uninstalled again'

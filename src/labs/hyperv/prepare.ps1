@@ -1,6 +1,6 @@
-# Prepares Hyper-V for the labs. The installer runs it as administrator, if the learner wants. It ends
-# with 0 if everything was ready, 3 if the learner has to sign out, 4 if the computer has to restart,
-# and 1 if it has not been possible.
+# Prepares Hyper-V for the labs, as administrator. It ends with 0 if everything was ready, 3 if the learner
+# has to sign out, 4 if the computer has to restart, and with the code of the error if it has not been
+# possible.
 $ErrorActionPreference = 'Stop'
 # Windows also looks for commands in a folder that any program of the learner can change.
 $env:PSModulePath = "$PSHOME\Modules"
@@ -28,11 +28,9 @@ try {
         Add-LocalGroupMember -SID $group -Member $learner
         if ($result -eq 0) { $result = 3 }
     } catch [Microsoft.PowerShell.Commands.MemberExistsException] {
-        Write-Output 'The learner could already use Hyper-V.'
+        # The learner could already use it.
     }
-    Write-Output "Hyper-V: $result"
     exit $result
 } catch {
-    Write-Output "$_"
-    exit 1
+    exit $(if ($_.Exception.HResult) { $_.Exception.HResult } else { 1 })
 }

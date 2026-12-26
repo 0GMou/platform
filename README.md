@@ -36,7 +36,7 @@ Each exercise uses the environment that it needs, and each lab stays in its own:
 | Oracle Cloud | Any | An account. Only what is free in it is used, with Arm machines |
 | AWS | Any | An account. Amazon charges you for what the labs use |
 
-**Hyper-V.** The installer prepares it if you want. Without it, it is prepared once, in PowerShell **as administrator**:
+**Hyper-V.** The application prepares it if you want, with a button that appears when a lab needs it. By hand, it is done once, in PowerShell **as administrator**:
 
 1. Turn Hyper-V on: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
 2. Let your user use it: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
@@ -115,7 +115,7 @@ It is the same program, with the same code. The direct download is the main one,
 | | Direct download | Microsoft Store |
 | --- | --- | --- |
 | Updates | Installing the new version | Automatic |
-| Prepare Hyper-V | The installer, if you want | By hand, with the steps above |
+| Prepare Hyper-V | The application, if you want | By hand, with the steps above |
 | Cut the internet of the whole computer in a mock exam | Yes | No, only that of the machines: the Store does not admit programs that ask for the permission of an administrator |
 | Data folder | `%LOCALAPPDATA%\learning-platform` | `%USERPROFILE%\.learning-platform` |
 
@@ -148,7 +148,7 @@ The application knows nothing about any specific certification. Every catalog, i
 
 ## Build
 
-Requires Git, [Rust](https://www.rust-lang.org/tools/install) 1.89 or later and a C compiler. On Windows it is the one in the Visual Studio Build Tools, which the installer of Rust offers; on Debian and Ubuntu, `sudo apt install build-essential`.
+Requires Git, [Rust](https://www.rust-lang.org/tools/install) with rustup, which downloads the version of `rust-toolchain.toml`, and a C compiler. On Windows it is the one in the Visual Studio Build Tools, which the installer of Rust offers; on Debian and Ubuntu, `sudo apt install build-essential`.
 
 ```sh
 git clone https://github.com/0GMou/platform

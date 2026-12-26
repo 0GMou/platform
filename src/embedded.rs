@@ -27,3 +27,15 @@ pub fn languages() -> impl Iterator<Item = &'static str> {
         .iter()
         .filter_map(|(name, _)| name.strip_prefix(LOCALES)?.strip_suffix(".json"))
 }
+
+/// A text of the interface, for where there is no page. In English if it is not in that language.
+pub fn text(language: &str, name: &str) -> String {
+    let read = |language: &str| {
+        let texts = file(&format!("{LOCALES}{language}.json"))?;
+        let texts: Value = serde_json::from_slice(texts).ok()?;
+        Some(texts[name].as_str()?.to_string())
+    };
+    read(language)
+        .or_else(|| read("en"))
+        .unwrap_or_else(|| name.to_string())
+}
