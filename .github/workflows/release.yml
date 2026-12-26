@@ -14,12 +14,12 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: windows-latest
+          - os: windows-2025
             target: x86_64-pc-windows-msvc
             program: platform.exe
             package: platform-windows-x86-64.exe
           # Without shared libraries, so that it works on any distribution.
-          - os: ubuntu-latest
+          - os: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             program: platform
             package: platform-linux-x86-64.tar.gz
@@ -30,31 +30,55 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # These computers have programs of Chocolatey, which are not packaged by their authors. The build would
+      # use some of them, as the assembler that comes with Perl.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $official = $env:PATH -split ';' | Where-Object { $_ -notmatch 'chocolatey|strawberry' }
+          "PATH=$($official -join ';')" >> $env:GITHUB_ENV
+      - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
       # SQLite and the cryptography of HTTPS are written in C.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Collect the licenses of the dependencies
+        shell: pwsh
         run: |
-          mkdir package
-          cargo metadata --format-version 1 --locked --filter-platform ${{ matrix.target }} |
-            jq -r '.packages[] | select(.source)
-              | [.name, .version, .license, .repository // "-", (.manifest_path | gsub("\\\\"; "/"))] | @tsv' |
-            tr -d '\r' |
-            while IFS=$'\t' read -r name version license repository manifest; do
-              printf '\n==== %s %s\n%s\n%s\n' "$name" "$version" "$license" "$repository"
-              find "$(dirname "$manifest")" -maxdepth 1 -type f \
-                \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cat {} +
-            done > package/dependency-licenses.txt
-          test "$(grep -c '^==== ' package/dependency-licenses.txt)" -gt 20
+          $null = New-Item package -ItemType Directory
+          $all = cargo metadata --format-version 1 --locked --filter-platform ${{ matrix.target }} |
+            ConvertFrom-Json -AsHashtable
+          $packages = @($all.packages | Where-Object { $_.source })
+          if ($packages.Count -le 20) { throw 'There are dependencies missing.' }
+          $packages | ForEach-Object {
+            "`n==== $($_.name) $($_.version)", $_.license, ($_.repository ?? '-')
+            Get-ChildItem (Split-Path $_.manifest_path) -File |
+              Where-Object Name -Match '^(licen[sc]e|copying|notice)' | Get-Content -Raw
+          } | Set-Content package/dependency-licenses.txt
       - run: cp "target/${{ matrix.target }}/release/${{ matrix.program }}" LICENSE brand/typography-license.txt package/
-      # The computers of GitHub have Inno Setup.
+      - name: Get Inno Setup from its author
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ADDRESS: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+          SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest $env:ADDRESS -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne $env:SHA256) { throw 'It is not the expected file.' }
+          $signature = Get-AuthenticodeSignature $setup
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Pyrsys B\.V\.') {
+            throw "It is not signed by its author: $($signature.Status), $($signature.SignerCertificate.Subject)"
+          }
+          $options = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/PORTABLE=1', '/CURRENTUSER'
+          $run = Start-Process $setup ($options + "/DIR=$env:RUNNER_TEMP\inno") -Wait -PassThru
+          if ($run.ExitCode) { throw "It has not been installed: $($run.ExitCode)" }
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DPackage=$PWD\package" installer\windows\setup.iss
+          & "$env:RUNNER_TEMP\inno\ISCC.exe" /Qp "/DPackage=$PWD\package" installer\windows\setup.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           installer\windows\test.ps1 installer\windows\setup.exe
           Move-Item installer\windows\setup.exe ${{ matrix.package }}
@@ -66,7 +90,7 @@ jobs:
           cp brand/brand.json brand/logo.svg installer/linux/install.sh package/
           installer/linux/test.sh package
           tar -czf ${{ matrix.package }} -C package --transform "s|^\.|platform|" .
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.package }}
           path: ${{ matrix.package }}
@@ -74,7 +98,7 @@ jobs:
           retention-days: 7
       # It goes to the Store by hand, which signs it. Without its signature it cannot be installed.
       - if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store
           path: platform-windows-store.msix
@@ -84,7 +108,7 @@ jobs:
   publish:
     needs: build
     if: github.event_name == 'release'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       attestations: write
       contents: write
@@ -96,14 +120,14 @@ jobs:
     steps:
       # Nothing is published before 1.0.
       - run: case "$TAG" in v0.* | 0.*) exit 1 ;; esac
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
           path: packages
           pattern: platform-*
       # Signs which code and which workflow each one comes from, in a public record that is never deleted.
       # Anyone can check it: gh attestation verify <file> -R <this repository>
-      - uses: actions/attest@v4
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: packages/*
       - run: cd packages && sha256sum * > SHA256SUMS
