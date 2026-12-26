@@ -723,6 +723,31 @@ fn no_machine_stays_open_while_another_one_is_waited_for() {
 }
 
 #[test]
+fn a_machine_that_was_held_when_the_application_was_killed_opens_again() {
+    let sitting = sit("exam-let-in", "single-server", "accounts", &[]);
+    sitting.begin();
+    let bench = &sitting.bench;
+    let hold = || bench.fake.state().machine("").inside.is_closed = true;
+    let is_closed = || bench.fake.state().machine("").inside.is_closed;
+    hold();
+    // It was still starting.
+    bench.fake.state().silent = true;
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    thread::sleep(Duration::from_secs(1));
+    assert!(is_closed());
+    bench.fake.state().silent = false;
+    wait_until(|| !is_closed());
+
+    // Turning on a lab that was already on opens it too.
+    hold();
+    let lab = sitting.view()["lab"]["id"].as_str().unwrap().to_string();
+    app.change_power(&lab, "on").unwrap();
+    wait(&app);
+    assert!(!is_closed());
+}
+
+#[test]
 fn an_exam_survives_a_sudden_end_of_the_application() {
     let sitting = sit("exam-recovery", "single-server", "accounts", &[]);
     sitting.begin();
