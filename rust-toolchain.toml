@@ -1,0 +1,5 @@
+# The tests and the installers are made with the same one.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
