@@ -536,20 +536,30 @@ impl Amazon {
         })
     }
 
-    /// Waits until a copy is no longer being made, whether it ends well or not.
-    fn wait_copy(cloud: &Aws, id: &str) -> Result<()> {
+    /// Waits until none of the disks of a machine is being copied. One that is deleted before that stays
+    /// in the account for hours, although nobody uses it.
+    fn wait_copies(cloud: &Aws, machine: &str) -> Result<()> {
+        let fields = [
+            ("Owner.1", "self"),
+            ("Filter.1.Name", "tag:Name"),
+            ("Filter.1.Value.1", machine),
+            ("Filter.2.Name", "status"),
+            ("Filter.2.Value.1", "pending"),
+        ];
         until(|| {
-            let found = cloud.machines("DescribeSnapshots", &[("SnapshotId.1", id)]);
-            let found = match found {
-                Err(error) if is_missing(&error) => return Ok(Ok(())),
-                found => found?,
-            };
-            let copy = &found["snapshotSet"][0];
-            Ok(match copy["status"] == "pending" {
-                true => Err(format!("{id}: {}", copy["progress"])),
-                false => Ok(()),
+            let copies = cloud.all(COPY.look, &fields, COPY.list)?;
+            Ok(match copies.first() {
+                Some(copy) => Err(format!("{machine}: {}", copy["progress"])),
+                None => Ok(()),
             })
         })
+    }
+
+    /// Deletes a machine, with its disks.
+    fn terminate(cloud: &Aws, machine: &Machine) -> Result<()> {
+        Self::wait_copies(cloud, &machine.name)?;
+        let fields = [("InstanceId.1", machine.id.as_str())];
+        gone(cloud.machines("TerminateInstances", &fields))
     }
 
     fn point_file(&self, machine: &str, point: &str) -> Result<PathBuf> {
@@ -613,6 +623,7 @@ impl Amazon {
             ];
             cloud.machines("ModifyInstanceAttribute", &fields)?;
         }
+        Self::wait_copies(cloud, &machine.name)?;
         // Also those that another try could have left.
         let is_new = |id: &str| new.iter().any(|(_, volume)| volume == id);
         for (id, name) in Self::named(cloud, &VOLUME, &machine.name)? {
@@ -628,8 +639,7 @@ impl Amazon {
         until(|| {
             let left = Self::machines(cloud, prefix)?;
             for machine in left.iter().filter(|left| left.state != "shutting-down") {
-                let fields = [("InstanceId.1", machine.id.as_str())];
-                gone(cloud.machines("TerminateInstances", &fields))?;
+                Self::terminate(cloud, machine)?;
             }
             Ok(match left.first() {
                 None => Ok(()),
@@ -641,17 +651,13 @@ impl Amazon {
         for (kind, action, field) in [
             (CARD, "DeleteNetworkInterface", "NetworkInterfaceId"),
             (VOLUME, "DeleteVolume", "VolumeId"),
+            (COPY, "DeleteSnapshot", "SnapshotId"),
             (GROUP, "DeleteSecurityGroup", "GroupId"),
             (PART, "DeleteSubnet", "SubnetId"),
         ] {
             for (id, _) in Self::named(cloud, &kind, prefix)? {
                 gone(cloud.machines(action, &[(field, &id)]))?;
             }
-        }
-        for (copy, _) in Self::named(cloud, &COPY, prefix)? {
-            // The disk of one that is deleted before it ends stays in the account for hours.
-            Self::wait_copy(cloud, &copy)?;
-            gone(cloud.machines("DeleteSnapshot", &[("SnapshotId", &copy)]))?;
         }
         let networks = Self::named(cloud, &NETWORK, prefix)?;
         for (door, _) in Self::named(cloud, &DOOR, prefix)? {
@@ -1128,7 +1134,7 @@ impl Provider for Amazon {
             ("Filter.2.Value.1", point),
         ];
         for copy in cloud.all("DescribeSnapshots", &fields, "snapshotSet")? {
-            // Its disk could not be deleted for hours. This one is deleted with the lab.
+            // Once deleted, nobody would know when its disk can be. It goes away with the lab.
             if copy["status"] == "pending" {
                 continue;
             }
@@ -1145,8 +1151,7 @@ impl Provider for Amazon {
         let cloud = self.cloud()?;
         for found in Self::machines(&cloud, machine)? {
             if found.name == machine {
-                let fields = [("InstanceId.1", found.id.as_str())];
-                gone(cloud.machines("TerminateInstances", &fields))?;
+                Self::terminate(&cloud, &found)?;
             }
         }
         Ok(())

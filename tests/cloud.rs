@@ -231,6 +231,8 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     assert_eq!(bench.power("store"), Power::Off);
     assert_eq!(bench.everything()["DescribeAddresses"], 0);
 
+    // With a copy that is still being made.
+    amazon.add_point(&names, "last").unwrap();
     for name in names {
         amazon.remove_machine(name, &bench.folder).unwrap();
     }
