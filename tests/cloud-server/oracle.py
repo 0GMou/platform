@@ -709,8 +709,9 @@ class Oracle:
 
     def post_volumeAttachments(self, _, __, body):
         machine = self.alive("Instance", body["instanceId"])
-        if machine.steps or machine.state not in ("RUNNING", "STOPPED"):
-            raise occupied(machine.state)
+        if machine.steps or machine.state != "RUNNING":
+            state = machine.state.capitalize()
+            raise occupied(f"Instance {machine.id} is in {state} state, when it was expected to be in Running state")
         return self.link_disk("Volume", machine, self.alive("Volume", body["volumeId"]))
 
     def post_bootVolumeAttachments(self, _, __, body):

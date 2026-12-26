@@ -195,8 +195,11 @@ impl App {
             let mut is_current = true;
             if found.complete && same {
                 self.wake_simulator(self.provider_of(found)?, work)?;
+                if found.unsettled.is_some() {
+                    work.stage("restore");
+                }
                 self.settle_lab(found)?;
-                self.leave_exercise(found, id)?;
+                self.leave_exercise(found, id, work)?;
                 values = Some(found.values.clone());
                 is_current = self.renew(found, content)?;
             }
@@ -356,13 +359,14 @@ impl App {
     }
 
     /// Takes back what is left of an exercise that was not finished, or of the same one.
-    pub(super) fn leave_exercise(&self, lab: &mut Lab, next: &str) -> Result<()> {
+    pub(super) fn leave_exercise(&self, lab: &mut Lab, next: &str, work: &Work) -> Result<()> {
         let Some(current) = lab.current.clone() else {
             return Ok(());
         };
         let finished = lab.done.contains(&current.exercise);
         if !finished || current.exercise == next {
             exercise::leave(&self.store, current.attempt)?;
+            work.stage("restore");
             self.go_back(lab, &current.start)?;
         }
         Ok(())

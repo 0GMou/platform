@@ -44,7 +44,7 @@ impl App {
                 let lab = app.lab_of(&content.key, &scenario)?;
                 let mut lab = lab.ok_or_else(|| Error::new(Code::NotFound, &id))?;
                 let result = app.solve(&mut lab, &id, work);
-                app.leave_exercise(&mut lab, &id)?;
+                app.leave_exercise(&mut lab, &id, work)?;
                 let mut result = result?;
                 result["version"] = json!(content.installed.current);
                 let mut trials = app.trials.lock().unwrap();

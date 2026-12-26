@@ -476,20 +476,44 @@ impl Cloud {
         self.make(kind, &body)
     }
 
-    /// Gives a machine another disk, that is not the first one.
-    fn add_disk(
-        &self,
-        machine: &Value,
-        index: usize,
-        size: u64,
-        source: Option<&str>,
-    ) -> Result<()> {
-        let body = json!({
-            "type": "paravirtualized",
-            "instanceId": machine["id"],
-            "volumeId": id(&self.make_disk(machine, index, size, source)?)?,
+    /// The disks of a machine by their place, without the first one.
+    fn other_disks(&self, machine: &str) -> Result<Vec<(usize, Value)>> {
+        let start = format!("{machine}_disk");
+        let found = self.all(DISK, &start)?.into_iter().filter_map(|disk| {
+            let place = name_of(&disk).strip_prefix(&start)?.parse().ok()?;
+            (!ENDING.contains(&state(&disk))).then_some((place, disk))
         });
-        self.make(DISK_LINK, &body).map(drop)
+        let mut found: Vec<_> = found.collect();
+        found.sort_by_key(|(place, _)| *place);
+        Ok(found)
+    }
+
+    /// Gives some machines that are on those of their disks that they still do not have. The cloud does
+    /// not do it when they are off, and they need them in their start, so all are asked for at once.
+    fn join_disks(&self, machines: &[Value]) -> Result<()> {
+        let mut made = Vec::new();
+        for machine in machines {
+            let disks = self.other_disks(name_of(machine))?;
+            let links = match disks.is_empty() {
+                true => continue,
+                false => self.links(DISK_LINK, machine)?,
+            };
+            for (_, disk) in disks {
+                if links.iter().any(|link| link["volumeId"] == disk["id"]) {
+                    continue;
+                }
+                let body = json!({
+                    "type": "paravirtualized",
+                    "instanceId": machine["id"],
+                    "volumeId": disk["id"],
+                });
+                made.push(id(&self.post(DISK_LINK, &body)?)?);
+            }
+        }
+        for link in made {
+            self.wait(DISK_LINK, &link, &["ATTACHED"])?;
+        }
+        Ok(())
     }
 
     fn add_card(&self, machine: &str, network: &str, address: &str) -> Result<()> {
@@ -955,8 +979,9 @@ impl Provider for Oracle {
         self.claim(&cloud, asked, Amount::default())?;
         let machine = cloud.launch(&with(named(&cloud, new.name), body))?;
         for (index, size) in needs.extra_disks_gib.iter().enumerate() {
-            cloud.add_disk(&machine, index + 1, free::disk(*size), None)?;
+            cloud.make_disk(&machine, index + 1, free::disk(*size), None)?;
         }
+        cloud.join_disks(std::slice::from_ref(&machine))?;
         // The machine waits for all of them, and then it starts again with everything in its place.
         for card in &new.cards {
             let address = host(card.address).to_string();
@@ -1012,9 +1037,12 @@ impl Provider for Oracle {
         }
         cloud.wait_all(machines, &["RUNNING"])?;
         drop(turn);
-        for name in machines {
-            let address = cloud.address(&cloud.find(name)?)?;
-            self.way.write_address(name, &address)?;
+        let found: Result<Vec<_>> = machines.iter().map(|name| cloud.find(name)).collect();
+        let found = found?;
+        cloud.join_disks(&found)?;
+        for machine in &found {
+            self.way
+                .write_address(name_of(machine), &cloud.address(machine)?)?;
         }
         Ok(())
     }
@@ -1073,19 +1101,9 @@ impl Provider for Oracle {
             for link in cloud.links(FIRST_DISK_LINK, &machine)? {
                 disks.push((*name, 0, text(&link, "bootVolumeId").to_string()));
             }
-            let places: BTreeMap<_, _> = cloud
-                .all(DISK, &disk_name(name, 0))?
-                .iter()
-                .filter_map(|disk| {
-                    let place = name_of(disk).strip_prefix(&format!("{name}_disk"))?;
-                    Some((text(disk, "id").to_string(), place.parse::<usize>().ok()?))
-                })
-                .collect();
-            for link in cloud.links(DISK_LINK, &machine)? {
-                let disk = text(&link, "volumeId");
-                if let Some(place) = places.get(disk) {
-                    disks.push((*name, *place, disk.to_string()));
-                }
+            // It may not have been on since they were made, so they can be loose.
+            for (place, disk) in cloud.other_disks(name)? {
+                disks.push((*name, place, id(&disk)?));
             }
         }
         let _turn = hold(&self.room);
@@ -1147,7 +1165,8 @@ impl Provider for Oracle {
         }
         for (machine, copies) in &found {
             for (place, _, copy) in &copies[1..] {
-                cloud.add_disk(machine, *place, 0, Some(text(copy, "id")))?;
+                // The machine receives it when it is turned on.
+                cloud.make_disk(machine, *place, 0, Some(text(copy, "id")))?;
             }
         }
         Ok(())
