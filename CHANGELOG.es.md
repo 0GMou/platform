@@ -25,6 +25,16 @@
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
 - **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`.
 
+Corregido al probar la aplicación con certificaciones hechas para romperla:
+
+- **Bloqueos:** una certificación podía dejar la aplicación sin responder o sin memoria. El formato tiene ahora límites, muy por encima de lo que necesita una real.
+- **Notas:** se rechazan los exámenes que se aprueban en blanco o que no se pueden aprobar, y las respuestas correctas que no se pueden escribir.
+- **Catálogos:** una entrada mal hecha ya no oculta las demás, y la aplicación dice cuáles no puede leer.
+- **Lo que pide una certificación:** si al descargarla no coinciden su licencia, sus laboratorios o sus imágenes con lo que decía el catálogo, no se instala.
+- **Redes:** un laboratorio no puede usar direcciones reservadas, como las del propio equipo.
+
+Una certificación ya instalada que no cumpla los límites nuevos aparece con sus errores.
+
 ## 0.9.0
 
 Revisión de seguridad, instaladores y kit de autor completo.

@@ -173,6 +173,7 @@
   "error.offline": "There is no connection with the catalog. What is already installed keeps working.",
   "error.refused": "The server of the catalog did not deliver a file.",
   "error.no-catalog": "There is no catalog of certifications there.",
+  "error.unreadable-entries": "Some certifications of this catalog have errors and are not shown. Its author must fix them.",
   "error.invalid-index": "The catalog has errors and cannot be read. Its author must fix it.",
   "error.incompatible-standard": "The certification uses another version of the format.",
   "error.too-large": "It is larger than allowed.",

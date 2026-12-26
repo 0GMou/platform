@@ -37,6 +37,7 @@ codes! {
     Refused "refused" 502
     NoCatalog "no-catalog" 502
     InvalidIndex "invalid-index" 502
+    UnreadableEntries "unreadable-entries" 502
     // Certifications.
     IncompatibleStandard "incompatible-standard" 409
     TooLarge "too-large" 409

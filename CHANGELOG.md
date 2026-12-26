@@ -25,6 +25,16 @@
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
 - **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
 
+Fixed after trying the application with certifications made to break it:
+
+- **Hangs:** a certification could leave the application without answering or without memory. The format now has limits, far above what a real one needs.
+- **Scores:** exams that are passed when left blank or that cannot be passed are rejected, and so are right answers that cannot be written.
+- **Catalogs:** a badly made entry no longer hides the others, and the application says which ones it cannot read.
+- **What a certification asks for:** if its license, its labs or its images do not match what the catalog said once it is downloaded, it is not installed.
+- **Networks:** a lab cannot use reserved addresses, such as those of the computer itself.
+
+A certification that is already installed and does not respect the new limits is shown with its mistakes.
+
 ## 0.9.0
 
 Security review, installers and a complete author kit.

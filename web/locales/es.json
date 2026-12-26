@@ -173,6 +173,7 @@
   "error.offline": "No hay conexión con el catálogo. Lo ya instalado sigue funcionando.",
   "error.refused": "El servidor del catálogo no ha entregado un archivo.",
   "error.no-catalog": "Ahí no hay ningún catálogo de certificaciones.",
+  "error.unreadable-entries": "Algunas certificaciones de este catálogo tienen errores y no se muestran. Debe corregirlas su autor.",
   "error.invalid-index": "El catálogo tiene errores y no se puede leer. Debe corregirlo su autor.",
   "error.incompatible-standard": "La certificación usa otra versión del formato.",
   "error.too-large": "Supera el tamaño permitido.",

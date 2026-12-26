@@ -99,7 +99,9 @@ impl App {
         let datum = datum.ok_or_else(|| Error::new(Code::NotFound, id))?;
         let value = value.trim();
         let pattern = datum["pattern"].as_str().unwrap_or("(?s).*");
-        let pattern = Regex::new(&format!("^(?:{pattern})$"));
+        // One that admits comments can end with one, and would take the end with it.
+        let pattern = Regex::new(&format!("^(?:{pattern})$"))
+            .or_else(|_| Regex::new(&format!("^(?:{pattern}\n)$")));
         let pattern = pattern.map_err(|error| Error::new(Code::InvalidCertification, error))?;
         let is_right = !value.is_empty()
             && value.len() <= LENGTH_LIMIT

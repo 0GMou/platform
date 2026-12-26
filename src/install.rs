@@ -9,6 +9,7 @@ use std::{fs, thread};
 use serde::{Deserialize, Serialize};
 use standard::certification::{self, Certification};
 use standard::diagnostic::Language;
+use standard::{catalog, resolution};
 
 use crate::activity::Task;
 use crate::catalog::index::{Entry, File};
@@ -150,8 +151,46 @@ fn check(staging: &Path, entry: &Entry, task: &Task) -> Result<String> {
             return Err(Error::new(Code::ChangedContent, detail));
         }
     }
+    promised(&certification, entry)?;
     task.log(&format!("{} {}", entry.id, entry.version));
     Ok(manifest["title"].as_str().unwrap_or(&entry.id).to_string())
+}
+
+/// Checks that a certification asks for what the learner accepted, which is what its catalog said.
+fn promised(certification: &Certification, entry: &Entry) -> Result<()> {
+    const NEEDS: [&str; 13] = [
+        "id",
+        "providers",
+        "machines",
+        "cpus",
+        "memory-mib",
+        "disk-gib",
+        "internet",
+        "nested-virtualization",
+        "cloud",
+        "architecture",
+        "cpu-level",
+        "sources",
+        "license",
+    ];
+    let different = |what: &str| Err(Error::new(Code::ChangedContent, what));
+    if certification.manifest.value["license"] != entry.card["license"] {
+        return different("license");
+    }
+    let needs = catalog::needs(&resolution::resolve(certification, None));
+    for kind in ["labs", "images"] {
+        let own = certification::list(&needs[kind]);
+        let said = certification::list(&entry.card[kind]);
+        if own.len() != said.len() {
+            return different(kind);
+        }
+        for (own, said) in own.iter().zip(said) {
+            if let Some(name) = NEEDS.iter().find(|name| own.get(name) != said.get(name)) {
+                return different(&format!("{kind}, {}: {name}", own["id"]));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn open(folder: &Path) -> Result<Certification> {

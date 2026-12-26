@@ -118,6 +118,70 @@ fn two_certifications_show_different_modules_without_internet() {
     assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 8);
 }
 
+/// Changes the index of a catalog without touching its certifications.
+fn change_index(catalog: &Catalog, change: impl Fn(&mut Value)) {
+    let path = catalog.folder.join(INDEX);
+    let mut index: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    change(&mut index);
+    fs::write(path, index.to_string()).unwrap();
+}
+
+#[test]
+fn a_wrong_entry_does_not_hide_the_others() {
+    let (app, catalog, _) = start("wrong-entry");
+    let count = |app: &App| {
+        let catalogs = app.catalogs("en").unwrap();
+        let amount = catalogs[0]["certifications"].as_array().unwrap().len();
+        (amount, catalogs[0]["problem"].clone())
+    };
+    assert_eq!(count(&app), (8, Value::Null));
+    change_index(&catalog, |index| {
+        let entries = index["certifications"].as_array_mut().unwrap();
+        entries[0]["labs"] = json!("none");
+        // The same one twice would be the same certification.
+        entries.push(entries[1].clone());
+    });
+    refresh(&app);
+    assert_eq!(count(&app), (7, json!("unreadable-entries")));
+    bring(&app, &catalog.key(THEORY));
+}
+
+#[test]
+fn a_catalog_cannot_hide_what_a_certification_asks_for() {
+    let (app, catalog, _) = start("hidden");
+    let key = catalog.key(LABS);
+    let of_labs = |index: &mut Value, change: &dyn Fn(&mut Value)| {
+        let entries = index["certifications"].as_array_mut().unwrap();
+        let entry = entries.iter_mut().find(|entry| entry["id"] == LABS);
+        change(entry.unwrap());
+    };
+    let original = fs::read(catalog.folder.join(INDEX)).unwrap();
+    let changes: [&dyn Fn(&mut Value); 5] = [
+        &|entry| entry["labs"] = json!([]),
+        &|entry| {
+            let labs = entry["labs"].as_array_mut().unwrap();
+            for lab in labs {
+                lab["internet"] = json!(lab["internet"] != true);
+            }
+        },
+        &|entry| entry["labs"][0]["memory-mib"]["minimum"] = json!(1),
+        &|entry| entry["images"][0]["sources"] = json!([]),
+        &|entry| entry["license"] = json!("CC0-1.0"),
+    ];
+    for change in changes {
+        fs::write(catalog.folder.join(INDEX), &original).unwrap();
+        change_index(&catalog, |index| of_labs(index, change));
+        refresh(&app);
+        app.install(&key).unwrap();
+        assert_eq!(installed(&app, &key), None);
+        assert_eq!(last(&app)["problem"], "changed-content", "{}", last(&app));
+    }
+    assert!(is_empty(&app.paths.staging));
+    fs::write(catalog.folder.join(INDEX), &original).unwrap();
+    refresh(&app);
+    bring(&app, &key);
+}
+
 #[test]
 fn an_update_keeps_what_was_passed_and_can_be_undone() {
     let (app, catalog, _) = start("update");
