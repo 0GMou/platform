@@ -87,7 +87,7 @@ fn said(program: &str, arguments: &[&str]) -> Result<Option<String>> {
 }
 
 impl System {
-    fn new(folder: &Path) -> Self {
+    pub fn new(folder: &Path) -> Self {
         System {
             record: Record::new(folder),
         }
