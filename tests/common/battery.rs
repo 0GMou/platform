@@ -16,7 +16,7 @@ use platform::exam;
 use platform::labs::console::{self, Console};
 use platform::labs::environments::Environments;
 use platform::labs::lab::Lab;
-use platform::paths::key;
+use platform::paths::{Paths, key};
 use platform::system::keys;
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
@@ -544,7 +544,8 @@ fn other_folder(name: &str) -> PathBuf {
         bench.delete_labs();
     }
     let other = empty_folder(name);
-    fs::create_dir_all(other.join("images")).unwrap();
+    // The application only uses a folder that is its own or empty.
+    Paths::create(&other).unwrap();
     for image in fs::read_dir(folder().join("images")).unwrap().flatten() {
         let target = other.join("images").join(image.file_name());
         if !target.exists() {
