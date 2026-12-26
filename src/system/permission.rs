@@ -1,7 +1,6 @@
 //! The permission to use Hyper-V. Whoever has it can do almost as much as an administrator, so the
 //! application remembers that it gave it, to take it back when the learner leaves.
 
-use std::fs;
 use std::path::PathBuf;
 
 use crate::app::App;
@@ -30,7 +29,7 @@ pub fn is_given(paths: &Paths) -> bool {
 pub fn take_back(paths: &Paths) -> Result<()> {
     if is_given(paths) {
         crate::labs::hyperv::prepare::leave()?;
-        fs::remove_file(mark(paths))?;
+        std::fs::remove_file(mark(paths))?;
     }
     Ok(())
 }
