@@ -12,14 +12,14 @@ jobs:
   check:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-2025, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
     env:
       # The fictional certifications live in their own repository, as those of any third party.
       TEST_CATALOG: ${{ github.workspace }}/mocks
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 0GMou/mocks
           path: mocks
@@ -59,10 +59,10 @@ jobs:
       run:
         working-directory: platform
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: platform
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 0GMou/mocks
           path: mocks
