@@ -72,7 +72,17 @@ export function lastProblem(view) {
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
   const message = [t(`error.${error}`), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
-  return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs));
+  const can = facts?.["can-prepare"];
+  return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
+}
+
+// The application can do it, but only the learner can allow it, and Windows needs to start again.
+function preparation() {
+  const prepare = async () => {
+    const { next } = await post("hyper-v");
+    dialog(t("hyper-v.prepare"), h("p", {}, t(`hyper-v.${next}`)), (close) => [button(t("hyper-v.understood"), close, "main")]);
+  };
+  return h("div", { class: "stack tight" }, h("p", {}, t("hyper-v.help")), h("div", { class: "row" }, button(t("hyper-v.prepare"), () => attempt(prepare))));
 }
 
 // The learner chooses which one waits. None is saved without asking.

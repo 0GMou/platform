@@ -2,6 +2,7 @@
 //! conversations with the machines go through its internal channel.
 
 mod pipe;
+pub mod prepare;
 mod socket;
 
 use std::io::{BufRead, BufReader, Write};
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 
 use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
+use crate::system::package;
 
 const SCRIPT: &str = include_str!("worker.ps1");
 pub const WITHOUT_WINDOW: u32 = 0x0800_0000;
@@ -103,6 +105,12 @@ impl Worker {
     }
 }
 
+/// Whether the application can prepare it. The Store does not admit programs that ask for the permission
+/// of an administrator.
+fn can_prepare() -> Value {
+    json!({ "can-prepare": package::family().is_none() })
+}
+
 impl HyperV {
     fn ask(&self, name: &str, mut order: Value, wait: Duration) -> Result<Value> {
         order["do"] = json!(name);
@@ -144,10 +152,10 @@ impl Provider for HyperV {
     fn check(&self) -> Result<()> {
         let state = self.ask("check", json!({}), PATIENCE)?;
         if state["installed"] != true || state["running"] != true {
-            return Err(Error::new(Code::NoHypervisor, &state));
+            return Err(Error::new(Code::NoHypervisor, &state).with(can_prepare()));
         }
         if state["allowed"] != true {
-            return Err(Error::new(Code::NoPermission, &state));
+            return Err(Error::new(Code::NoPermission, &state).with(can_prepare()));
         }
         Ok(())
     }

@@ -11,11 +11,13 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use common::{Catalog, open, start, wait, workspace};
+use common::machines::Desk;
+use common::{Catalog, open, open_on, start, wait, workspace};
 use platform::app::App;
 use platform::error::Code;
 use platform::http;
 use platform::http::routes::{HEARTBEAT, Server};
+use platform::labs::environments::Environments;
 use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
@@ -532,6 +534,40 @@ fn closing_the_last_page_is_noticed_without_any_event() {
     assert!(app.events.are_listened());
     drop(second);
     becomes(false);
+}
+
+#[test]
+fn preparing_hyper_v_says_what_is_left_to_do() {
+    let desk = Desk::default();
+    let folder = workspace("prepare-hyper-v");
+    let app = open_on(&folder, Environments::default(), Box::new(desk.clone()));
+    let listener = http::bind(0).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = Server {
+        app,
+        port,
+        session: "secret".to_string(),
+        heartbeat: HEARTBEAT,
+    };
+    thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
+    let own = format!("127.0.0.1:{port}");
+    let prepare = || {
+        let mut stream = TcpStream::connect(&own).unwrap();
+        let session = format!("Cookie: platform-session=secret\r\nOrigin: http://{own}");
+        write!(
+            stream,
+            "POST /api/hyper-v HTTP/1.1\r\nHost: {own}\r\n{session}\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    assert!(prepare().ends_with(r#"{"next":"restart"}"#));
+    // The learner can also say no to Windows.
+    desk.refuses.store(true, Ordering::Relaxed);
+    let refused = prepare();
+    assert!(refused.contains(" 409 ") && refused.contains("hyper-v-not-prepared"));
 }
 
 #[test]

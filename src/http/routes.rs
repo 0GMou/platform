@@ -216,6 +216,7 @@ impl Server {
                 done(app.install_simulator(text(&body()?, "folder")?)?)
             }
 
+            ("POST", ["hyper-v"]) => json!({ "next": app.desktop.prepare_hyper_v()? }),
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
             ("POST", ["labs", id, "forget"]) => done(app.forget_lab(id)?),

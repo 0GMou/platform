@@ -36,7 +36,7 @@ Cada ejercicio usa el entorno que necesita, y cada laboratorio se queda en el su
 | Oracle Cloud | Cualquiera | Una cuenta. Solo se usa lo que tiene gratis, con máquinas Arm |
 | AWS | Cualquiera | Una cuenta. Amazon te cobra lo que usen los laboratorios |
 
-**Hyper-V.** El instalador lo prepara si quieres. Sin él, se prepara una sola vez, en PowerShell **como administrador**:
+**Hyper-V.** La aplicación lo prepara si quieres, con un botón que aparece cuando un laboratorio lo necesita. A mano se hace una sola vez, en PowerShell **como administrador**:
 
 1. Activa Hyper-V: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
 2. Permite que tu usuario lo use: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
@@ -115,7 +115,7 @@ Es el mismo programa, con el mismo código. La descarga directa es la principal,
 | | Descarga directa | Microsoft Store |
 | --- | --- | --- |
 | Actualizaciones | Instalando la versión nueva | Automáticas |
-| Preparar Hyper-V | El instalador, si quieres | A mano, con los pasos de arriba |
+| Preparar Hyper-V | La aplicación, si quieres | A mano, con los pasos de arriba |
 | Cortar internet en todo el equipo durante un simulacro | Sí | No, solo el de las máquinas: la Store no admite programas que pidan permiso de administrador |
 | Carpeta de los datos | `%LOCALAPPDATA%\learning-platform` | `%USERPROFILE%\.learning-platform` |
 
@@ -148,7 +148,7 @@ La aplicación no sabe nada de ninguna certificación concreta. Todos los catál
 
 ## Compilar
 
-Requiere Git, [Rust](https://www.rust-lang.org/tools/install) 1.89 o posterior y un compilador de C. En Windows es el de las Build Tools de Visual Studio, que ofrece el instalador de Rust; en Debian y Ubuntu, `sudo apt install build-essential`.
+Requiere Git, [Rust](https://www.rust-lang.org/tools/install) con rustup, que descarga la versión de `rust-toolchain.toml`, y un compilador de C. En Windows es el de las Build Tools de Visual Studio, que ofrece el instalador de Rust; en Debian y Ubuntu, `sudo apt install build-essential`.
 
 ```sh
 git clone https://github.com/0GMou/platform

@@ -217,6 +217,7 @@
   "error.no-container-internet": "A container needs internet, and without access to your network it can only have it on Linux with Podman, the tools “ip” and “nsenter”, and without opening the application as administrator.",
   "error.no-containers": "Podman or Docker is needed to make containers, and neither of them answers.",
   "error.no-environment": "The lab was made in an environment that this computer does not have.",
+  "error.hyper-v-not-prepared": "Hyper-V has not been prepared: Windows was not given permission, or its edition does not have it, as the Home one.",
   "error.no-hypervisor": "Hyper-V is not available on this computer.",
   "error.no-internet": "A machine needs internet and Hyper-V cannot provide it: its “Default Switch” network is missing.",
   "error.no-kvm": "KVM or QEMU is missing, and they are used to make the machines. Install QEMU 7.2 or later and turn on the virtualization of the processor.",
@@ -845,5 +846,13 @@
   "data.forget.question": "“{name}” will be deleted from this computer. The exercises that need it will ask for it again.",
   "data.given": "Kept",
   "data.none": "Missing",
-  "data.kept": "It is kept in the key store of the system, and only the labs of this certification receive it. Do not provide anything that has nothing to do with it."
+  "data.kept": "It is kept in the key store of the system, and only the labs of this certification receive it. Do not provide anything that has nothing to do with it.",
+  "hyper-v.help": "The application can turn it on and let your user use it. Windows will ask you for the permission of an administrator, and it can take some minutes.",
+  "hyper-v.prepare": "Prepare Hyper-V",
+  "hyper-v.ready": "It was already prepared. Restart the computer. If it still does not work, turn on the virtualization of the processor in the BIOS.",
+  "hyper-v.sign-out": "Hyper-V is ready. Sign out of Windows and sign in again: until then, your user does not have the permission.",
+  "hyper-v.restart": "Hyper-V is ready. Restart the computer to start using it.",
+  "hyper-v.understood": "Got it",
+  "uninstall.labs": "There are labs that have not been deleted. If you go on, their machines stay where they are, and those of the cloud can go on costing money. To delete them, cancel, open {name} and choose Settings, Delete everything.",
+  "uninstall.data": "Your progress and your backups stay in this folder, in case you install {name} again:\n\n{folder}"
 }

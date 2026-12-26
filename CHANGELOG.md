@@ -24,6 +24,8 @@
 - **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
 - **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
+- **Installer of Windows:** it is now an MSI, made with what Windows already has. The application prepares Hyper-V, with a button, when a lab needs it.
+- **Less code of others:** one in four of the libraries that the program contained are gone, and it is built with fixed versions of official sources.
 
 Fixed after trying the application with certifications made to break it:
 

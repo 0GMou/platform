@@ -2,12 +2,10 @@
 //! application does it, after Windows asks the learner. That process can do nothing else, and
 //! Windows itself deletes its rules when it ends, however that happens.
 
-use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::windows::ffi::OsStrExt;
 use std::time::{Duration, Instant};
-use std::{env, io, mem, ptr, thread};
+use std::{io, mem, ptr, thread};
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
@@ -20,15 +18,10 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0, FWPM_SUBLAYER0, FwpmEngineOpen0, FwpmFilterAdd0,
     FwpmSubLayerAdd0, FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
-};
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
-use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_HIDE};
 use windows_sys::core::GUID;
 
-use super::Cut;
+use super::{Cut, administrator};
 use crate::error::{Code, Error, Result};
 use crate::paths::{hexadecimal, random_bytes};
 
@@ -56,12 +49,7 @@ impl Cut for Helper {
 
 /// Asks the learner, and returns once internet is cut.
 pub fn ask() -> Result<Box<dyn Cut>> {
-    with(|port, secret| {
-        // The question needs a thread of its own, as Windows can use it for other things.
-        let parameters = format!("{OPTION} {port} {secret}");
-        let asked = thread::spawn(move || start_as_administrator(&parameters)).join();
-        asked.unwrap_or_else(|_| Err(io::Error::other("the question has failed")))
-    })
+    with(|port, secret| administrator::start(&format!("{OPTION} {port} {secret}")).map(drop))
 }
 
 /// The same with another way to start the process, which gets a port and a secret.
@@ -97,33 +85,6 @@ fn greet(mut stream: TcpStream, secret: &str) -> io::Result<Helper> {
     }
     stream.set_nonblocking(true)?;
     Ok(Helper(stream))
-}
-
-fn start_as_administrator(parameters: &str) -> io::Result<()> {
-    let wide = |text: &OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
-    let program = wide(env::current_exe()?.as_os_str());
-    let parameters = wide(parameters.as_ref());
-    let verb = wide("runas".as_ref());
-    // SAFETY: the texts live until the call ends, and the rest of the structure can be zero.
-    unsafe {
-        CoInitializeEx(
-            ptr::null(),
-            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-        );
-        let mut order: SHELLEXECUTEINFOW = mem::zeroed();
-        order.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-        order.fMask = SEE_MASK_NOASYNC;
-        // Otherwise the question can be hidden behind the browser.
-        order.hwnd = GetForegroundWindow();
-        order.lpVerb = verb.as_ptr();
-        order.lpFile = program.as_ptr();
-        order.lpParameters = parameters.as_ptr();
-        order.nShow = SW_HIDE;
-        match ShellExecuteExW(&mut order) {
-            0 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        }
-    }
 }
 
 /// What the other process does: it cuts internet and waits until the application ends or no longer
