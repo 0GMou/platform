@@ -90,7 +90,7 @@ In the cloud, a machine that is saved keeps its files but not what was running, 
 
 **Not tested in a physical server yet:** Proxmox VE has only been tested in a server made for the tests, inside a container. If something does not work in yours, open an issue.
 
-**AWS and Oracle Cloud, tested in real accounts:** one of AWS in Ireland and one of Oracle Cloud in Madrid, on Windows. Making, entering, grading, going back to a point, turning off and on, and deleting, also closing the application by force halfway, without leaving anything in the account. Other regions, connecting from Linux, and the labs that have machines and resources of the account at once have only been tested against something that behaves like them.
+**AWS and Oracle Cloud, tested in real accounts:** one of AWS in Ireland and one of Oracle Cloud in Madrid, on Windows. Making, entering, grading, going back to a point, turning off and on, and deleting, also closing the application by force halfway, without leaving anything in the account. Several machines at once in Oracle Cloud, other regions, connecting from Linux, and the labs that have machines and resources of the account at once have only been tested against something that behaves like them.
 
 **Windows.** The exercises with Windows ask for the ISO that the certification says, which is chosen in “Images”, and they work in Hyper-V, KVM and Proxmox VE. The first time, the application installs it by itself in a few minutes.
 

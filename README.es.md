@@ -90,7 +90,7 @@ En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en
 
 **Todavía sin probar en un servidor físico:** Proxmox VE solo se ha probado en un servidor creado para las pruebas, dentro de un contenedor. Si algo no funciona en el tuyo, abre una incidencia.
 
-**AWS y Oracle Cloud, probados en cuentas reales:** una de AWS en Irlanda y una de Oracle Cloud en Madrid, desde Windows. Crear, entrar, corregir, volver a un punto, apagar, encender y borrar, también cerrando la aplicación a la fuerza a mitad, sin dejar nada en la cuenta. Otras regiones, conectarse desde Linux y los laboratorios con máquinas y recursos de la cuenta a la vez solo se han probado con algo que se comporta como ellas.
+**AWS y Oracle Cloud, probados en cuentas reales:** una de AWS en Irlanda y una de Oracle Cloud en Madrid, desde Windows. Crear, entrar, corregir, volver a un punto, apagar, encender y borrar, también cerrando la aplicación a la fuerza a mitad, sin dejar nada en la cuenta. Varias máquinas a la vez en Oracle Cloud, otras regiones, conectarse desde Linux y los laboratorios con máquinas y recursos de la cuenta a la vez solo se han probado con algo que se comporta como ellas.
 
 **Windows.** Los ejercicios con Windows piden la ISO que diga la certificación, que se elige en «Imágenes», y funcionan en Hyper-V, KVM y Proxmox VE. La primera vez, la aplicación la instala sola en unos minutos.
 
