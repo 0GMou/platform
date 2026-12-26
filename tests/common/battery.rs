@@ -1601,6 +1601,8 @@ fn what_an_author_writes_is_tried_and_seen() {
     let _turn = with_others();
     let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
     bench.delete_labs();
+    // Whoever has a paid environment has already accepted what the lab costs.
+    bench.open_exercise("automate-beacon");
     for certification in ["lighthouse", "broken-start"] {
         let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
             bench.say(line);
