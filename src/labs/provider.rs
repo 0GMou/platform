@@ -244,6 +244,11 @@ pub trait Provider: Send + Sync {
     fn stop(&self, _machine: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Whether a machine turned itself off and the environment does not know it, so it has to be cut
+    /// before turning it on.
+    fn is_lost(&self, _machine: &str) -> Result<bool> {
+        Ok(false)
+    }
     /// Whether its machines can start by their networks, with nothing in their disks.
     fn has_network_start(&self) -> bool {
         false

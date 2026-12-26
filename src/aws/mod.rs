@@ -136,7 +136,7 @@ impl Aws {
         let pairs = pairs.map(|(name, value)| format!("{}={}", encode(name), encode(value)));
         let body = pairs.collect::<Vec<_>>().join("&");
         let kind = "application/x-www-form-urlencoded; charset=utf-8";
-        self.insist(|| {
+        self.insist(action, || {
             let (status, text) = self.send(service, action, &[("content-type", kind)], &body)?;
             let answer = xml::read(&text);
             if status == 200 {
@@ -166,7 +166,7 @@ impl Aws {
         };
         let headers = [("content-type", kind), ("x-amz-target", target.as_str())];
         let body = content.to_string();
-        self.insist(|| {
+        self.insist(action, || {
             let (status, text) = self.send(service, action, &headers, &body)?;
             let answer: Value = serde_json::from_str(&text).unwrap_or_default();
             if status == 200 {
@@ -217,13 +217,15 @@ impl Aws {
         Ok((answer.status().as_u16(), text))
     }
 
-    /// Asks again when the cloud says that it was too much, or that it failed by itself.
-    fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+    /// Asks again when the cloud says that it was too much, that it failed by itself, or that it does
+    /// not know yet what it has just made.
+    fn insist<T>(&self, action: &str, ask: impl Fn() -> Result<T>) -> Result<T> {
+        let may_pass = |error: &Error| is_passing(error) || (builds(action) && is_missing(error));
         let start = Instant::now();
         let mut pause = FIRST_PAUSE;
         loop {
             match ask() {
-                Err(error) if is_passing(&error) && start.elapsed() < INSISTENCE => {
+                Err(error) if may_pass(&error) && start.elapsed() < INSISTENCE => {
                     thread::sleep(pause);
                     pause = (pause * 2).min(Duration::from_secs(8));
                 }
@@ -261,6 +263,23 @@ impl Aws {
     }
 }
 
+/// Whether an action needs that what it names exists, instead of asking for it or taking it away.
+/// <https://docs.aws.amazon.com/ec2/latest/devguide/eventual-consistency.html>
+fn builds(action: &str) -> bool {
+    const VERBS: [&str; 9] = [
+        "Associate",
+        "Attach",
+        "Authorize",
+        "Create",
+        "Modify",
+        "Put",
+        "Run",
+        "Start",
+        "RevokeSecurityGroupEgress",
+    ];
+    VERBS.iter().any(|verb| action.starts_with(verb))
+}
+
 fn is_passing(error: &Error) -> bool {
     let code = error.detail.split(": ").nth(1).unwrap_or_default();
     [
@@ -273,6 +292,8 @@ fn is_passing(error: &Error) -> bool {
         "ServiceUnavailable",
         "Unavailable",
         "ServiceInternalErrorException",
+        // Each disk admits one copy every few seconds.
+        "SnapshotCreationPerVolumeRateExceeded",
     ]
     .contains(&code)
 }

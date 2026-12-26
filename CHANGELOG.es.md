@@ -33,6 +33,13 @@ Corregido al probar la aplicación con certificaciones hechas para romperla:
 - **Lo que pide una certificación:** si al descargarla no coinciden su licencia, sus laboratorios o sus imágenes con lo que decía el catálogo, no se instala.
 - **Redes:** un laboratorio no puede usar direcciones reservadas, como las del propio equipo.
 
+Corregido tras probar los laboratorios en cuentas reales de AWS y Oracle Cloud:
+
+- **AWS, encender:** una máquina podía encenderse sin dirección, o no encontrarse recién creada.
+- **AWS, puntos:** guardar dos puntos seguidos fallaba, y un disco borrado mientras se copiaba seguía horas en la cuenta.
+- **Oracle Cloud, puntos:** un laboratorio con un segundo disco no podía volver a un punto, ni volver a empezar un ejercicio si habías guardado uno propio.
+- **Oracle Cloud, apagar:** una máquina que se apaga sola se recupera cuando hace falta. El script de la cuenta también limita toda la región, así que ejecútalo otra vez si ya la habías conectado.
+
 Una certificación ya instalada que no cumpla los límites nuevos aparece con sus errores.
 
 Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:

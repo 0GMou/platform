@@ -72,6 +72,8 @@ impl Bench {
             "keys",
             &json!({ "who": who, "public": public, "place": place }),
         );
+        let quotas = json!({ "place": place, "statements": common::quotas() });
+        tell(&endpoint, "quotas", &quotas);
         let settings = json!({
             "account": account, "user": "user", "fingerprint": "00:11", "region": "eu-madrid-1",
             "place": place, "endpoint": endpoint,
@@ -186,6 +188,25 @@ impl Bench {
             .power
     }
 
+    /// The names of the disks that a machine has at hand, without the first one.
+    fn joined(&self, machine: &str) -> Vec<String> {
+        let machines = self.all("/instances");
+        let machine = machines.iter().find(|one| one["displayName"] == machine);
+        let place = [
+            ("compartmentId", self.place.as_str()),
+            ("instanceId", machine.unwrap()["id"].as_str().unwrap()),
+        ];
+        let links = self.cloud.all(CORE, "/volumeAttachments", &place).unwrap();
+        let joined = links
+            .iter()
+            .filter(|link| link["lifecycleState"] == "ATTACHED");
+        let joined: Vec<_> = joined.map(|link| &link["volumeId"]).collect();
+        let mut disks = self.all("/volumes");
+        disks.retain(|disk| joined.contains(&&disk["id"]));
+        let names = disks.iter().map(|disk| disk["displayName"].as_str());
+        names.map(|name| name.unwrap().to_string()).collect()
+    }
+
     fn remove(&self, prefix: &str) {
         for machine in self.oracle.list(prefix).unwrap().machines {
             self.oracle
@@ -271,7 +292,12 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
         assert_eq!(bench.power("web"), Power::Off);
         let wanted = ["web", "web_disk1", "store"].map(|name| (bench.name(name), true));
         assert_eq!(disks(&bench), wanted.into());
+        // It has not been on with its new disks, and the point has all of them.
+        oracle.remove_point(names[0], "one").unwrap();
+        oracle.add_point(&names[..1], "one").unwrap();
+        assert_eq!(bench.all("/volumeBackups").len(), 1);
         oracle.start(&names, true).unwrap();
+        assert_eq!(bench.joined(names[0]), [bench.name("web_disk1")]);
     }
     // There is no place for another one like that.
     let error = oracle.add_point(&names, "two").unwrap_err();
@@ -280,8 +306,19 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
         (Code::FreeLimit, &json!("copies"))
     );
     oracle.remove_point(names[0], "one").unwrap();
-    oracle.add_point(&names[..1], "two").unwrap();
+    // Each disk is only copied once at a time, and what has just been deleted is counted for a while.
+    oracle.remove_point(names[1], "one").unwrap();
+    for point in ["two", "three"] {
+        oracle.add_point(&names[..1], point).unwrap();
+    }
     oracle.remove_point(names[0], "two").unwrap();
+    oracle.add_point(&names, "four").unwrap();
+    assert_eq!(bench.all("/bootVolumeBackups").len(), 3);
+    // One alone, and without other disks that leave their room.
+    oracle.restore_point(&names[1..], "four").unwrap();
+    for name in &names {
+        oracle.remove_point(name, "four").unwrap();
+    }
     assert_eq!(bench.all("/bootVolumeBackups").len(), 1);
 
     oracle.save(&names).unwrap();
@@ -333,18 +370,17 @@ fn only_what_is_free_is_made() {
     let names: Vec<_> = found.iter().map(|machine| machine.name.as_str()).collect();
     oracle.start(&names, true).unwrap();
 
-    // Off, they leave their place to others, and they cannot be turned on until it is free.
+    // Off, Oracle goes on counting them, and they can always be turned on again.
     oracle.save(&names).unwrap();
-    make("other", 20, (2, 1024), &[]).unwrap();
-    assert_eq!(what(oracle.start(&names[..1], true)), "processors");
-    assert_eq!(bench.power("other"), Power::Moving);
-    oracle
-        .remove_machine(&bench.name("other"), &bench.folder)
-        .unwrap();
+    assert_eq!(what(make("other", 20, (1, 1024), &[])), "processors");
+    oracle.start(&names[..1], true).unwrap();
+    oracle.remove_machine(names[1], &bench.folder).unwrap();
     // The cloud goes on counting for a while what has been deleted, and it is known.
-    while oracle.names(&bench.name("other")).unwrap() != Vec::<String>::new() {
+    while oracle.names(names[1]).unwrap() != Vec::<String>::new() {
         thread::sleep(Duration::from_millis(200));
     }
+    make("other", 20, (1, 1024), &[]).unwrap();
+    let names = [names[0], &bench.name("other")];
     oracle.start(&names, true).unwrap();
     bench.remove(LAB);
 
@@ -435,6 +471,68 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
 }
 
+/// If Oracle would not refuse what is paid for, or would refuse everything, nothing is made nor turned on.
+/// What there is can still be deleted.
+#[test]
+#[ignore = "needs what behaves like the cloud"]
+fn without_quotas_nothing_is_made() {
+    let bench = Bench::new("oracle-quotas");
+    let oracle = &bench.oracle;
+    let quotas = common::quotas();
+    let say = |statements: &[String]| {
+        let asked = json!({ "place": bench.place, "statements": statements });
+        tell(&bench.endpoint, "quotas", &asked);
+    };
+    let without = |name: &str| -> Vec<_> {
+        let kept = quotas.iter().filter(|quota| !quota.contains(name));
+        kept.cloned().collect()
+    };
+    oracle
+        .create_network(&bench.name("front"), "10.30.0.0/24")
+        .unwrap();
+    let make = || bench.make("web", "front", "10.30.0.9/24", (1, 1024), &[]);
+    let refuse = |statements: &[String]| {
+        say(statements);
+        let error = make().unwrap_err();
+        assert_eq!(error.code, Code::NoQuota, "{statements:#?}");
+    };
+    refuse(&[]);
+    // Those of the script are the only ones that say an amount.
+    let amounts: Vec<_> = quotas
+        .iter()
+        .filter(|quota| quota.starts_with("set "))
+        .collect();
+    assert_eq!(amounts.len(), 6);
+    for quota in amounts {
+        let words: Vec<_> = quota.split(' ').collect();
+        // Each machine needs all of them, and without this one what is said for the whole family stays.
+        refuse(&without(&format!(" {} ", words[3])));
+        let more = format!("to {}", words[5].parse::<u64>().unwrap() + 1);
+        let more = quota.replace(&format!("to {}", words[5]), &more);
+        refuse(&[quotas.clone(), vec![more]].concat());
+    }
+    assert_eq!(bench.all("/instances"), Vec::<Value>::new());
+
+    // A smaller one is of the learner, and Oracle says it.
+    let less = quotas
+        .iter()
+        .map(|quota| quota.replace("total-storage-gb to 200", "total-storage-gb to 49"));
+    say(&less.collect::<Vec<_>>());
+    assert_eq!(make().unwrap_err().code, Code::CloudLimit);
+    say(&quotas);
+    make().unwrap();
+    let name = bench.name("web");
+    oracle.start(&[&name], true).unwrap();
+    oracle.save(&[&name]).unwrap();
+    say(&[]);
+    let error = oracle.start(&[&name], true).unwrap_err();
+    assert_eq!(error.code, Code::NoQuota);
+    let error = oracle.add_point(&[&name], "one").unwrap_err();
+    assert_eq!(error.code, Code::NoQuota);
+    bench.remove(LAB);
+    assert_eq!(bench.everything(), BTreeMap::new());
+}
+
 /// Without a connection in the middle of making a lab, what there already was is deleted when there is
 /// one, without asking again.
 #[test]
@@ -460,9 +558,14 @@ fn cut_at_any_moment_nothing_is_left() {
     app.install(&key).unwrap();
     common::wait(&app);
     app.watch_remote();
-    for seconds in [3, 6, 10] {
+    for seconds in [1, 4, 12] {
         app.open_exercise(&key, "create-user", "es", None, true)
             .unwrap();
+        // The cloud is asked for what there is in it before there is a lab.
+        while app.labs().unwrap()["labs"] == json!([]) {
+            assert!(app.is_busy());
+            thread::sleep(Duration::from_millis(100));
+        }
         thread::sleep(Duration::from_secs(seconds));
         println!("{seconds} s: {:?}", bench.everything());
         is_cut.store(true, Ordering::Relaxed);

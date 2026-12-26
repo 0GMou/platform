@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Cloud, hold};
 use crate::aws::signature::stamp;
@@ -34,7 +34,7 @@ const PAUSE: Duration = Duration::from_secs(3);
 /// Something that is taken from it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Amount {
-    /// Those that are on.
+    /// Also those that are off: the cloud goes on counting them.
     pub processors: u64,
     pub memory_gib: u64,
     pub disk_gib: u64,
@@ -79,7 +79,7 @@ pub fn disk(gib: u64) -> u64 {
     gib.max(LEAST_DISK_GIB)
 }
 
-/// What some machines take while they are on.
+/// What some machines take.
 pub fn of(machines: &[Needs]) -> Amount {
     let each = machines.iter().map(|needs| {
         let (processors, memory_gib) = size(needs.processors, needs.memory_mib);
@@ -94,10 +94,23 @@ pub fn of(machines: &[Needs]) -> Amount {
     each.fold(Amount::default(), Amount::plus)
 }
 
+/// What some machines take, with the room that they need to go back to a point: each first disk is made
+/// before deleting the old one, when the others have already been deleted.
+pub fn with_spare(machines: &[Needs]) -> Amount {
+    let first = machines.iter().map(|needs| disk(needs.disk_gib)).max();
+    let extra = machines.iter().flat_map(|needs| &needs.extra_disks_gib);
+    let extra: u64 = extra.map(|size| disk(*size)).sum();
+    let spare = Amount {
+        disk_gib: first.unwrap_or(0).saturating_sub(extra),
+        ..Amount::default()
+    };
+    of(machines).plus(spare)
+}
+
 /// Whether some machines would fit if there was nothing else.
 pub fn admits(machines: &[Needs]) -> bool {
     machines.iter().all(|needs| needs.cards <= CARDS)
-        && check(Amount::default(), of(machines)).is_ok()
+        && check(Amount::default(), with_spare(machines)).is_ok()
 }
 
 /// Fails if something does not fit with what there already is, and says what.
@@ -139,7 +152,7 @@ impl Others {
     }
 
     /// Fails if something else does not fit with everything that there is. `look` says what the labs
-    /// have, the part of it that is settled and the part that is not off, and what the cloud says.
+    /// have, the part of it that is settled and the part that is not in `asked`, and what the cloud says.
     pub fn check(
         &self,
         asked: Amount,
@@ -148,11 +161,11 @@ impl Others {
     ) -> Result<()> {
         let start = Instant::now();
         loop {
-            let [own, settled, on, everything] = look()?;
+            let [own, settled, rest, everything] = look()?;
             let (before, most) = self.of(own, settled, everything);
-            let result = check(most.plus(on), asked);
+            let result = check(most.plus(rest), asked);
             // Someone else has just taken it, or the cloud still counts what the labs have deleted.
-            if result.is_ok() || check(before.plus(on), asked).is_err() {
+            if result.is_ok() || check(before.plus(rest), asked).is_err() {
                 return result;
             }
             if start.elapsed() > patience {
@@ -165,7 +178,7 @@ impl Others {
 }
 
 /// Whether something was made long enough ago for the cloud to count it.
-pub fn is_settled(one: &serde_json::Value) -> bool {
+pub fn is_settled(one: &Value) -> bool {
     let made = one["timeCreated"].as_str().unwrap_or("9");
     let made: String = made.chars().filter(|c| !"-:".contains(*c)).collect();
     // Both begin with the same digits, from the year to the second.
@@ -176,28 +189,77 @@ pub fn is_settled(one: &serde_json::Value) -> bool {
 /// Whether each limit of the cloud is of each part of the region, or of all of it.
 pub type Limits = Mutex<BTreeMap<String, bool>>;
 
+/// How the cloud limits each thing that is free: its service, and its names there. The machines have two:
+/// in each part of the region and in all of it. If any of them does not admit one, it is not made.
+const LIMITED: [(&str, &[&str]); 4] = [
+    (
+        "compute",
+        &["standard-a1-core-count", "standard-a1-core-regional-count"],
+    ),
+    (
+        "compute",
+        &[
+            "standard-a1-memory-count",
+            "standard-a1-memory-regional-count",
+        ],
+    ),
+    ("block-storage", &["total-storage-gb"]),
+    ("block-storage", &["backup-count"]),
+];
+
 /// What the whole account has in its main region. Those that are off are also here.
 pub fn everything(cloud: &Cloud) -> Result<Amount> {
-    let used = |service, name| used(cloud, service, name);
+    let used = |(service, names): (&str, &[&str])| -> Result<u64> {
+        let mut most = 0;
+        for name in names {
+            let each = availability(cloud, service, name, &cloud.account)?;
+            let used = each.iter().map(|part| part["used"].as_u64());
+            // Without knowing it, nothing could be said to be free.
+            let used = used.sum::<Option<u64>>();
+            let unknown = || Error::new(Code::Cloud, format!("{service}: {name}"));
+            // A machine can be in both of them, so they are not added.
+            most = most.max(used.ok_or_else(unknown)?);
+        }
+        Ok(most)
+    };
+    let [processors, memory, disk, copies] = LIMITED;
     Ok(Amount {
-        processors: used("compute", "standard-a1-core-count")?,
-        memory_gib: used("compute", "standard-a1-memory-count")?,
-        disk_gib: used("block-storage", "total-storage-gb")?,
-        copies: used("block-storage", "backup-count")?,
+        processors: used(processors)?,
+        memory_gib: used(memory)?,
+        disk_gib: used(disk)?,
+        copies: used(copies)?,
     })
 }
 
-fn used(cloud: &Cloud, service: &str, name: &str) -> Result<u64> {
-    // Without knowing it, nothing could be said to be free.
-    let unknown = || Error::new(Code::Cloud, format!("{service}: {name}"));
-    let account = ("compartmentId", cloud.account.as_str());
+/// Fails unless Oracle itself refuses to the labs whatever is not free, and nothing else. The learner can
+/// have changed what the script prepared for that, or have used the one of another version.
+pub fn check_quotas(cloud: &Cloud) -> Result<()> {
+    for ((service, names), (_, most)) in LIMITED.into_iter().zip(ALL.each()) {
+        for name in names {
+            for part in availability(cloud, service, name, &cloud.place)? {
+                // It is only there when there is a quota.
+                let quota = part["effectiveQuotaValue"].as_f64();
+                if quota.is_none_or(|quota| quota < 1.0 || quota > most as f64) {
+                    let found = quota.map_or("-".into(), |quota| quota.to_string());
+                    return Err(Error::new(Code::NoQuota, format!("{name}: {found}")));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What there is of something in a part of the account, in each part of the region if it is counted so.
+fn availability(cloud: &Cloud, service: &str, name: &str, place: &str) -> Result<Vec<Value>> {
     let known = hold(&cloud.limits).get(name).copied();
     let is_of_each = match known {
         Some(known) => known,
         None => {
+            let account = ("compartmentId", cloud.account.as_str());
             let fields = [account, ("serviceName", service), ("name", name)];
             let found = cloud.oci.all(LIMITS, "/limitDefinitions", &fields)?;
             let found = found.iter().find(|one| one["name"] == name);
+            let unknown = || Error::new(Code::Cloud, format!("{service}: {name}"));
             let is_of_each = found.ok_or_else(unknown)?["scopeType"] == "AD";
             hold(&cloud.limits).insert(name.into(), is_of_each);
             is_of_each
@@ -205,18 +267,17 @@ fn used(cloud: &Cloud, service: &str, name: &str) -> Result<u64> {
     };
     let path = format!("/services/{service}/limits/{name}/resourceAvailability");
     let ask = |domain: Option<&String>| {
-        let mut fields = vec![account];
+        let mut fields = vec![("compartmentId", place)];
         fields.extend(domain.map(|domain| ("availabilityDomain", domain.as_str())));
-        let answer = cloud.oci.get(LIMITS, &path, &fields)?;
-        answer["used"].as_u64().ok_or_else(unknown)
+        cloud.oci.get(LIMITS, &path, &fields)
     };
     match is_of_each {
         true => cloud
             .domains()?
             .iter()
             .map(|domain| ask(Some(domain)))
-            .sum(),
-        false => ask(None),
+            .collect(),
+        false => Ok(vec![ask(None)?]),
     }
 }
 
@@ -250,6 +311,13 @@ mod tests {
         ]));
         assert!(!admits(&[needs(1, 512, 1, &[1, 1, 1, 1])]));
         assert!(!admits(&[needs(1, 512, 2, &[])]));
+        // One that fits, and could not go back to a point.
+        let alone = Needs {
+            disk_gib: 101,
+            ..needs(1, 512, 1, &[])
+        };
+        assert!(check(Amount::default(), of(std::slice::from_ref(&alone))).is_ok());
+        assert!(!admits(&[alone]));
         // A machine does not have less than one processor nor than a GiB.
         assert_eq!(size(0, 100), (1, 1));
         assert_eq!(size(2, 1024), (2, 2));

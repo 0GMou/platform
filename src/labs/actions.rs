@@ -190,6 +190,7 @@ impl App {
         let mut lab = self.lab_of(&content.key, scenario)?;
         let mut values = values;
         let mut accepts_cost = accepts_cost;
+        let mut returned = None;
         if let Some(found) = &mut lab {
             // What the same one costs is already known.
             accepts_cost |= self.is_paid(found);
@@ -197,8 +198,11 @@ impl App {
             let mut is_current = true;
             if found.complete && same {
                 self.wake_simulator(self.provider_of(found)?, work)?;
+                if found.unsettled.is_some() {
+                    work.stage("restore");
+                }
                 self.settle_lab(found)?;
-                self.leave_exercise(found, id)?;
+                returned = self.leave_exercise(found, id, work)?;
                 values = Some(found.values.clone());
                 is_current = self.renew(found, content)?;
             }
@@ -219,6 +223,7 @@ impl App {
                     result => result?,
                 }
                 lab = None;
+                returned = None;
             }
         }
         let mut lab = match lab {
@@ -230,9 +235,14 @@ impl App {
         if self.provider_of(&lab)?.has_few_points() {
             // The one of the exercise that has just ended leaves its place to the new ones.
             lab.current = None;
+            lab.unsettled = returned.clone();
             self.tidy_points(&mut lab)?;
         }
-        let safe = self.add_exercise_point(&mut lab, work)?;
+        let safe = match returned {
+            // Nothing has changed since then, so another one would be the same.
+            Some(point) => point,
+            None => self.add_exercise_point(&mut lab, work)?,
+        };
         lab.unsettled = Some(safe.clone());
         lab.save(&self.paths)?;
         let prepared = self.apply(&mut lab, &plan.apply, id, safe.clone(), work);
@@ -285,7 +295,20 @@ impl App {
         }
         let start = match before {
             [] => safe,
-            _ => self.add_exercise_point(lab, work)?,
+            _ => {
+                let is_only = self.provider_of(lab)?.has_few_points() && lab.ground.is_none();
+                if is_only {
+                    // What it needs is in place, so the one before that leaves its place to this one.
+                    lab.unsettled = None;
+                    self.tidy_points(lab)?;
+                }
+                let start = self.add_exercise_point(lab, work)?;
+                if is_only {
+                    lab.unsettled = Some(start.clone());
+                    lab.save(&self.paths)?;
+                }
+                start
+            }
         };
         work.stage("prepare");
         let steps = lab.exercise(id)["prepare"].clone();
@@ -344,17 +367,25 @@ impl App {
             .collect()
     }
 
-    /// Takes back what is left of an exercise that was not finished, or of the same one.
-    pub(super) fn leave_exercise(&self, lab: &mut Lab, next: &str) -> Result<()> {
+    /// Takes back what is left of an exercise that was not finished, or of the same one. Returns the
+    /// point to which it has gone back.
+    pub(super) fn leave_exercise(
+        &self,
+        lab: &mut Lab,
+        next: &str,
+        work: &Work,
+    ) -> Result<Option<String>> {
         let Some(current) = lab.current.clone() else {
-            return Ok(());
+            return Ok(None);
         };
         let finished = lab.done.contains(&current.exercise);
         if !finished || current.exercise == next {
             exercise::leave(&self.store, current.attempt)?;
+            work.stage("restore");
             self.go_back(lab, &current.start)?;
+            return Ok(Some(current.start));
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Grades the current exercise by how the machines are now.
@@ -716,11 +747,24 @@ impl App {
         Ok(off.map(|found| found.name).collect())
     }
 
+    /// Turns off the machines that only seem to be on.
+    fn cut_lost(&self, lab: &Lab, work: &Work) -> Result<()> {
+        let provider = self.provider_of(lab)?;
+        for name in lab.names() {
+            if provider.is_lost(name)? {
+                work.log(&format!("{name}: no answer"));
+                provider.cut_power(name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(super) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
+        self.cut_lost(lab, work)?;
         let off = self.off(lab)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,
@@ -1636,8 +1680,8 @@ impl App {
     /// What is happening in a place, and what failed the last time.
     pub(super) fn operation(&self, place: &str, found: &Inventory) -> Value {
         let mut problem = json!(self.lab_problems.lock().unwrap().get(place));
-        let lacks_room = [Code::NotEnoughMemory, Code::FreeLimit].map(Code::name);
-        if lacks_room.iter().any(|code| problem["error"] == *code) {
+        // In a cloud, those that are off go on taking what is free.
+        if problem["error"] == Code::NotEnoughMemory.name() {
             problem["labs"] = self.labs_on(place, found);
         }
         json!({

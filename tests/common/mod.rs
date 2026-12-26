@@ -229,3 +229,14 @@ pub fn line(target: &str, is_cut: Arc<AtomicBool>) -> String {
     });
     address
 }
+
+/// The quotas that the script for Oracle Cloud leaves in the part of the labs.
+pub fn quotas() -> Vec<String> {
+    let texts = platform::labs::oci::scripts().unwrap();
+    let script = texts["prepare"].as_str().unwrap();
+    let name = platform::labs::lab::mark();
+    let quoted = script.split("\\\"");
+    let quotas = quoted.filter(|part| part.contains(" in compartment $"));
+    let quotas = quotas.map(|part| part.replace("$name", name.trim_end_matches('-')));
+    quotas.collect()
+}

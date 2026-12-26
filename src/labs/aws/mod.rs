@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::cloud::{self, Way, entrance_range, prefix, until};
+use super::cloud::{self, Way, entrance_range, insist, insist_for, prefix, until};
 use super::lab::{host, mark};
 use super::provider::{
     Account, Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Power,
@@ -218,21 +219,26 @@ impl Amazon {
         Ok((found, size))
     }
 
+    /// A machine that has to exist. The cloud can say for a moment that it has not just made it, even
+    /// after having shown it.
     fn find(cloud: &Aws, name: &str) -> Result<Machine> {
-        let mut found = Self::machines(cloud, name)?.into_iter();
-        let found = found.find(|machine| machine.name == name);
-        found.ok_or_else(|| Error::new(Code::MissingMachine, name))
+        let look = || {
+            let mut found = Self::machines(cloud, name)?.into_iter();
+            let found = found.find(|machine| machine.name == name);
+            found.ok_or_else(|| Error::new(Code::MissingMachine, name))
+        };
+        insist_for(cloud::SETTLING, look, |error| {
+            error.code == Code::MissingMachine
+        })
     }
 
     /// Waits until some machines are in one of these states.
     fn wait(cloud: &Aws, names: &[&str], states: &[&str]) -> Result<()> {
         until(|| {
             for name in names {
-                match Self::find(cloud, name) {
-                    Ok(machine) if states.contains(&machine.state.as_str()) => {}
-                    Err(error) if error.code == Code::MissingMachine => {}
-                    Err(error) => return Err(error),
-                    Ok(machine) => return Ok(Err(format!("{name}: {}", machine.state))),
+                let state = Self::find(cloud, name)?.state;
+                if !states.contains(&state.as_str()) {
+                    return Ok(Err(format!("{name}: {state}")));
                 }
             }
             Ok(Ok(()))
@@ -260,6 +266,23 @@ impl Amazon {
     /// The network of a lab, with the part by which its machines are reached. It is made the first time.
     /// `range` is that of the first network that it will have.
     fn space(&self, cloud: &Aws, name: &str, range: &str) -> Result<Space> {
+        // If the cloud does not show it yet, another one would be made.
+        let file = self.space_file(name)?;
+        if let Ok(kept) = fs::read(&file) {
+            return Ok(serde_json::from_slice(&kept)?);
+        }
+        let space = self.find_space(cloud, name, range)?;
+        crate::paths::write_whole(&file, json!(space).to_string().as_bytes())?;
+        Ok(space)
+    }
+
+    /// Where what the machines of a lab share is written down.
+    fn space_file(&self, name: &str) -> Result<PathBuf> {
+        let file = format!("{}{SPACE}.json", prefix(name));
+        Ok(self.way.folder_of(name)?.join(file))
+    }
+
+    fn find_space(&self, cloud: &Aws, name: &str, range: &str) -> Result<Space> {
         let own = format!("{}{SPACE}", prefix(name));
         let outside = format!("{own}{OUTSIDE}");
         let parts = (
@@ -307,8 +330,10 @@ impl Amazon {
         let fields = [("InternetGatewayId", door.as_str()), ("VpcId", &network)];
         cloud.machines("AttachInternetGateway", &fields)?;
         let fields = [("Filter.1.Name", "vpc-id"), ("Filter.1.Value.1", &network)];
-        let ways = cloud.machines("DescribeRouteTables", &fields)?;
-        let way = id(&ways["routeTableSet"][0]["routeTableId"])?;
+        let way = seen(|| {
+            let ways = cloud.machines("DescribeRouteTables", &fields)?;
+            id(&ways["routeTableSet"][0]["routeTableId"])
+        })?;
         let fields = [
             ("RouteTableId", way.as_str()),
             ("DestinationCidrBlock", "0.0.0.0/0"),
@@ -358,7 +383,7 @@ impl Amazon {
     /// Lets the learner in from where they are now, and nobody else.
     fn admit(cloud: &Aws, group: &str) -> Result<()> {
         let wanted = format!("{}/32", Self::own_address(cloud)?);
-        let found = cloud.machines("DescribeSecurityGroups", &[("GroupId.1", group)])?;
+        let found = seen(|| cloud.machines("DescribeSecurityGroups", &[("GroupId.1", group)]))?;
         let rules = list(&found["securityGroupInfo"][0]["ipPermissions"]);
         let ranges = rules.iter().flat_map(|rule| {
             let port = rule["fromPort"].as_str().unwrap_or_default();
@@ -386,10 +411,12 @@ impl Amazon {
         }
         for port in &ports {
             if !known.contains(&(port, &wanted)) {
-                cloud.machines(
-                    "AuthorizeSecurityGroupIngress",
-                    &pairs(&rule(port, &wanted)),
-                )?;
+                let fields = rule(port, &wanted);
+                match cloud.machines("AuthorizeSecurityGroupIngress", &pairs(&fields)) {
+                    // It was not shown yet.
+                    Err(error) if error.detail.contains("InvalidPermission.Duplicate") => {}
+                    result => drop(result?),
+                }
             }
         }
         Ok(())
@@ -426,7 +453,12 @@ impl Amazon {
             ("AllocationId", given.as_str()),
             ("NetworkInterfaceId", entrance),
         ];
-        cloud.machines("AssociateAddress", &fields).map(drop)
+        // The cloud can still say how it was before it was asked to turn on.
+        let is_turning_on = |error: &Error| error.detail.contains("IncorrectInstanceState");
+        insist(
+            || cloud.machines("AssociateAddress", &fields).map(drop),
+            is_turning_on,
+        )
     }
 
     /// An address for a machine. One that was asked for and never used is not paid twice.
@@ -504,6 +536,32 @@ impl Amazon {
         })
     }
 
+    /// Waits until none of the disks of a machine is being copied. One that is deleted before that stays
+    /// in the account for hours, although nobody uses it.
+    fn wait_copies(cloud: &Aws, machine: &str) -> Result<()> {
+        let fields = [
+            ("Owner.1", "self"),
+            ("Filter.1.Name", "tag:Name"),
+            ("Filter.1.Value.1", machine),
+            ("Filter.2.Name", "status"),
+            ("Filter.2.Value.1", "pending"),
+        ];
+        until(|| {
+            let copies = cloud.all(COPY.look, &fields, COPY.list)?;
+            Ok(match copies.first() {
+                Some(copy) => Err(format!("{machine}: {}", copy["progress"])),
+                None => Ok(()),
+            })
+        })
+    }
+
+    /// Deletes a machine, with its disks.
+    fn terminate(cloud: &Aws, machine: &Machine) -> Result<()> {
+        Self::wait_copies(cloud, &machine.name)?;
+        let fields = [("InstanceId.1", machine.id.as_str())];
+        gone(cloud.machines("TerminateInstances", &fields))
+    }
+
     fn point_file(&self, machine: &str, point: &str) -> Result<PathBuf> {
         Ok(self
             .way
@@ -565,12 +623,55 @@ impl Amazon {
             ];
             cloud.machines("ModifyInstanceAttribute", &fields)?;
         }
+        Self::wait_copies(cloud, &machine.name)?;
         // Also those that another try could have left.
         let is_new = |id: &str| new.iter().any(|(_, volume)| volume == id);
         for (id, name) in Self::named(cloud, &VOLUME, &machine.name)? {
             if name == machine.name && !is_new(&id) {
                 gone(cloud.machines("DeleteVolume", &[("VolumeId", &id)]))?;
             }
+        }
+        Ok(())
+    }
+
+    /// Everything that a lab has, with the machines that are left.
+    fn remove_all(cloud: &Aws, prefix: &str) -> Result<()> {
+        until(|| {
+            let left = Self::machines(cloud, prefix)?;
+            for machine in left.iter().filter(|left| left.state != "shutting-down") {
+                Self::terminate(cloud, machine)?;
+            }
+            Ok(match left.first() {
+                None => Ok(()),
+                Some(machine) => Err(format!("{}: {}", machine.name, machine.state)),
+            })
+        })?;
+        Self::release_addresses(cloud, prefix, |_| true)?;
+        // Each one goes before what it depends on.
+        for (kind, action, field) in [
+            (CARD, "DeleteNetworkInterface", "NetworkInterfaceId"),
+            (VOLUME, "DeleteVolume", "VolumeId"),
+            (COPY, "DeleteSnapshot", "SnapshotId"),
+            (GROUP, "DeleteSecurityGroup", "GroupId"),
+            (PART, "DeleteSubnet", "SubnetId"),
+        ] {
+            for (id, _) in Self::named(cloud, &kind, prefix)? {
+                gone(cloud.machines(action, &[(field, &id)]))?;
+            }
+        }
+        let networks = Self::named(cloud, &NETWORK, prefix)?;
+        for (door, _) in Self::named(cloud, &DOOR, prefix)? {
+            for (network, _) in &networks {
+                let fields = [("InternetGatewayId", door.as_str()), ("VpcId", network)];
+                match cloud.machines("DetachInternetGateway", &fields) {
+                    Err(error) if error.detail.contains("Gateway.NotAttached") => {}
+                    result => gone(result)?,
+                }
+            }
+            gone(cloud.machines("DeleteInternetGateway", &[("InternetGatewayId", &door)]))?;
+        }
+        for (network, _) in networks {
+            gone(cloud.machines("DeleteVpc", &[("VpcId", &network)]))?;
         }
         Ok(())
     }
@@ -614,8 +715,10 @@ const KINDS: [Kind; 8] = [NETWORK, PART, GROUP, DOOR, ADDRESSES, CARD, VOLUME, C
 /// Name of what all the machines of a lab share. No identifier of a certification has this character.
 const SPACE: &str = "_space";
 const OUTSIDE: &str = "_outside";
+const NAMELESS: &str = "without an identifier";
 
 /// What the machines of a lab share.
+#[derive(Serialize, Deserialize)]
 struct Space {
     network: String,
     /// The part of the network by which they are reached.
@@ -625,8 +728,17 @@ struct Space {
 }
 
 fn id(value: &Value) -> Result<String> {
-    let id = value.as_str().map(str::to_string);
-    id.ok_or_else(|| Error::new(Code::Cloud, "without an identifier"))
+    value.as_str().map(str::to_string).ok_or_else(nameless)
+}
+
+fn nameless() -> Error {
+    Error::new(Code::Cloud, NAMELESS)
+}
+
+/// Looks at something that has just been made, until the cloud shows it.
+fn seen<T>(look: impl Fn() -> Result<T>) -> Result<T> {
+    let is_hidden = |error: &Error| is_missing(error) || error.detail == NAMELESS;
+    insist_for(cloud::SETTLING, look, is_hidden)
 }
 
 /// The name of something, to say it in the same request that makes it.
@@ -793,10 +905,12 @@ impl Provider for Amazon {
         let space = self.space(&cloud, name, range)?;
         let fields = [("VpcId", space.network.as_str()), ("CidrBlock", range)];
         cloud.machines("AssociateVpcCidrBlock", &fields)?;
-        let found = cloud.machines("DescribeSubnets", &[("SubnetId.1", &space.part)])?;
-        let zone = id(&found["subnetSet"][0]["availabilityZone"])?;
+        let zone = seen(|| {
+            let found = cloud.machines("DescribeSubnets", &[("SubnetId.1", &space.part)])?;
+            id(&found["subnetSet"][0]["availabilityZone"])
+        })?;
         until(|| {
-            let found = cloud.machines("DescribeVpcs", &[("VpcId.1", &space.network)])?;
+            let found = seen(|| cloud.machines("DescribeVpcs", &[("VpcId.1", &space.network)]))?;
             let ranges = list(&found["vpcSet"][0]["cidrBlockAssociationSet"]);
             let mut ready = ranges.iter().filter(|own| own["cidrBlock"] == range);
             Ok(
@@ -865,8 +979,7 @@ impl Provider for Amazon {
             add(name("Ebs.DeleteOnTermination"), "true");
         }
         let find = |kind: &Kind, network: &str| {
-            let found = Self::known(&cloud, kind, network)?;
-            found.ok_or_else(|| Error::new(Code::Cloud, network))
+            seen(|| Self::known(&cloud, kind, network)?.ok_or_else(nameless))
         };
         let mut cards = vec![(space.part, None, vec![space.entrance])];
         if new.internet.is_some() {
@@ -895,6 +1008,8 @@ impl Provider for Amazon {
             fields.extend(numbered_tags(index + 1, kind, new.name));
         }
         cloud.machines("RunInstances", &pairs(&fields))?;
+        // Until the cloud shows it, it could not be deleted.
+        Self::find(&cloud, new.name)?;
         Ok(new.name.to_string())
     }
 
@@ -1022,6 +1137,10 @@ impl Provider for Amazon {
             ("Filter.2.Value.1", point),
         ];
         for copy in cloud.all("DescribeSnapshots", &fields, "snapshotSet")? {
+            // Once deleted, nobody would know when its disk can be. It goes away with the lab.
+            if copy["status"] == "pending" {
+                continue;
+            }
             let id = copy["snapshotId"].as_str().unwrap_or_default();
             gone(cloud.machines("DeleteSnapshot", &[("SnapshotId", id)]))?;
         }
@@ -1035,8 +1154,7 @@ impl Provider for Amazon {
         let cloud = self.cloud()?;
         for found in Self::machines(&cloud, machine)? {
             if found.name == machine {
-                let fields = [("InstanceId.1", found.id.as_str())];
-                gone(cloud.machines("TerminateInstances", &fields))?;
+                Self::terminate(&cloud, &found)?;
             }
         }
         Ok(())
@@ -1049,41 +1167,18 @@ impl Provider for Amazon {
 
     fn remove_rest(&self, prefix: &str) -> Result<()> {
         let cloud = self.cloud()?;
-        until(|| {
-            let left = Self::machines(&cloud, prefix)?;
-            Ok(match left.first() {
-                None => Ok(()),
-                Some(machine) => Err(format!("{}: {}", machine.name, machine.state)),
-            })
-        })?;
-        Self::release_addresses(&cloud, prefix, |_| true)?;
-        // Each one goes before what it depends on.
-        for (kind, action, field) in [
-            (CARD, "DeleteNetworkInterface", "NetworkInterfaceId"),
-            (VOLUME, "DeleteVolume", "VolumeId"),
-            (COPY, "DeleteSnapshot", "SnapshotId"),
-            (GROUP, "DeleteSecurityGroup", "GroupId"),
-            (PART, "DeleteSubnet", "SubnetId"),
-        ] {
-            for (id, _) in Self::named(&cloud, &kind, prefix)? {
-                gone(cloud.machines(action, &[(field, &id)]))?;
-            }
+        // A machine that the cloud did not show still uses the rest, which cannot be deleted then.
+        let is_used = |error: &Error| error.detail.contains("DependencyViolation");
+        insist_for(
+            cloud::SETTLING,
+            || Self::remove_all(&cloud, prefix),
+            is_used,
+        )?;
+        // Of a lab that is no longer known, only what the cloud has is left.
+        match self.space_file(prefix).map(fs::remove_file) {
+            Ok(Err(error)) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
         }
-        let networks = Self::named(&cloud, &NETWORK, prefix)?;
-        for (door, _) in Self::named(&cloud, &DOOR, prefix)? {
-            for (network, _) in &networks {
-                let fields = [("InternetGatewayId", door.as_str()), ("VpcId", network)];
-                match cloud.machines("DetachInternetGateway", &fields) {
-                    Err(error) if error.detail.contains("Gateway.NotAttached") => {}
-                    result => gone(result)?,
-                }
-            }
-            gone(cloud.machines("DeleteInternetGateway", &[("InternetGatewayId", &door)]))?;
-        }
-        for (network, _) in networks {
-            gone(cloud.machines("DeleteVpc", &[("VpcId", &network)]))?;
-        }
-        Ok(())
     }
 
     fn names(&self, prefix: &str) -> Result<Vec<String>> {
@@ -1101,8 +1196,13 @@ impl Provider for Amazon {
     fn rest(&self, prefix: &str) -> Result<()> {
         let cloud = self.cloud()?;
         // It is looked at for each one, because they can be turned on in the meantime.
-        let is_off =
-            |name: &str| Self::find(&cloud, name).is_ok_and(|machine| machine.state == "stopped");
+        let is_off = |name: &str| {
+            Self::machines(&cloud, name).is_ok_and(|found| {
+                found
+                    .iter()
+                    .any(|machine| machine.name == name && machine.state == "stopped")
+            })
+        };
         Self::release_addresses(&cloud, prefix, is_off)
     }
 

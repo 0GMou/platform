@@ -140,6 +140,23 @@ fn the_exercises_of_a_scenario_follow_their_order() {
     assert_eq!(other.unwrap_err().code, Code::OtherVersion);
 }
 
+/// As in Oracle, where it would be waited for until the time ended.
+#[test]
+fn a_machine_that_only_seems_to_be_on_is_turned_off_and_on() {
+    let bench = bench("lost");
+    bench.open("create-user");
+    bench.create_user();
+    let starts = {
+        let mut state = bench.fake.state();
+        state.without_own_stop = true;
+        let machine = state.machine("");
+        machine.is_mute = true;
+        machine.starts
+    };
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    assert_eq!(bench.fake.state().machine("").starts, starts + 1);
+}
+
 #[test]
 fn a_lab_goes_back_to_its_points() {
     let bench = bench("points");
@@ -156,6 +173,13 @@ fn a_lab_goes_back_to_its_points() {
     let view = bench.exercise("create-user");
     assert_ne!(&view["attempt"]["id"], attempt);
     assert_eq!(bench.grade("create-user")["points"], 0.0);
+    let kept = || {
+        let state = bench.fake.state();
+        state.machines.values().next().unwrap().points.len()
+    };
+    // Its own start is used again, which that point needs too: an environment can admit few of them.
+    bench.open("create-user");
+    assert_eq!(kept(), 2);
     bench.app.remove_point(&lab, id).unwrap();
     assert_eq!(bench.labs()[0]["points"], json!([]));
 
@@ -165,16 +189,7 @@ fn a_lab_goes_back_to_its_points() {
         bench.open("create-user");
         assert_eq!(bench.grade("create-user")["points"], 0.0);
     }
-    let points = bench
-        .fake
-        .state()
-        .machines
-        .values()
-        .next()
-        .unwrap()
-        .points
-        .len();
-    assert_eq!(points, 1);
+    assert_eq!(kept(), 1);
 }
 
 #[test]
