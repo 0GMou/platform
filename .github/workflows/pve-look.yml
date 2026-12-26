@@ -1,0 +1,92 @@
+name: Try more of Windows in Proxmox
+on:
+  push:
+    branches: [claude/try-windows]
+permissions:
+  contents: read
+jobs:
+  proxmox:
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [windows_domain]
+        turn: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    env:
+      TEST_CATALOG: ${{ github.workspace }}/mocks
+      TEST_WINDOWS: /tmp/isos
+      CARGO_PROFILE_DEV_OPT_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: platform
+      - uses: actions/checkout@v7
+        with:
+          repository: 0GMou/mocks
+          ref: main
+          path: mocks
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /opt/ghc /usr/share/swift
+          sudo apt-get update -q
+          sudo apt-get install -qq --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools qemu-utils imagemagick
+          sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
+          mkdir -p /tmp/isos /tmp/film
+          # Everything of the server is in a disk that says to be larger than it is.
+          sudo systemctl stop docker docker.socket
+          sudo truncate -s 400G /big.img
+          sudo mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 /big.img
+          sudo mkdir /big
+          sudo mount -o loop,discard /big.img /big
+          echo '{ "data-root": "/big/docker", "storage-driver": "overlay2" }' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+      - run: |
+          curl -sSfLo /tmp/isos/SERVER.ISO "https://go.microsoft.com/fwlink/?linkid=2345730&clcid=0x409&culture=en-us&country=us" &
+          curl -sSfLo /tmp/isos/CLIENT.ISO "https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us" &
+          (cd platform && tests/proxmox-server/start.sh > server && cargo test --locked --test proxmox --no-run)
+          wait
+          ls -l /tmp/isos; df -h /
+      - name: Server
+        working-directory: platform
+        run: |
+          set -a; . ./server; set +a
+          echo "::add-mask::$PROXMOX_KEY"
+          docker exec proxmox-server mkdir -p /root/film
+          (while sleep 6; do docker exec proxmox-server sh -c 'for id in $(qm list | awk "NR > 1 && \$3 == \"running\" { print \$1 }"); do echo "screendump /root/film/$(date +%s)-$id.ppm" | qm monitor $id; done' > /dev/null 2>&1 || true; done) &
+          dbus-run-session -- sh -c '
+            printf test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --locked --test proxmox ${{ matrix.test }} -- --ignored --nocapture --test-threads=1'
+      - if: always()
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -qq --yes libguestfs-tools ntfs-3g > /dev/null
+          mkdir -p /tmp/film/disk
+          docker exec proxmox-server sh -c 'for id in $(qm list | awk "NR > 1 { print \$1 }"); do qm unlock $id; qm stop $id; qm config $id; done'
+          root=$(docker inspect -f '{{.GraphDriver.Data.MergedDir}}' proxmox-server)
+          for one in $(sudo find "$root" -xdev -name 'vm-*-disk-*.qcow2' -size +1G); do
+            name=$(basename "$one" .qcow2); mkdir "/tmp/film/disk/$name"
+            sudo qemu-img check "$one" > "/tmp/film/disk/$name/check.txt" 2>&1 || true
+            sudo LIBGUESTFS_BACKEND=direct guestfish --ro -a "$one" <<G || true
+          run
+          list-filesystems
+          mount-ro /dev/sda3 /
+          -copy-out /Windows/System32/LogFiles/Srt /tmp/film/disk/$name
+          -copy-out /Windows/Minidump /tmp/film/disk/$name
+          -copy-out /Windows/System32/winevt/Logs/System.evtx /tmp/film/disk/$name
+          -copy-out /Windows/bootstat.dat /tmp/film/disk/$name
+          -copy-out /Windows/Panther /tmp/film/disk/$name
+          -copy-out /ProgramData/learning-platform/start.log /tmp/film/disk/$name
+          -copy-out /Windows/ntbtlog.txt /tmp/film/disk/$name
+          G
+          done
+          sudo chown -R "$USER" /tmp/film
+      - if: always()
+        run: |
+          docker cp proxmox-server:/root/film/. /tmp/film
+          cd /tmp/film && for f in *.ppm; do convert "$f" -resize 640x "${f%.ppm}.jpg" && rm -f "$f"; done; ls | tail -3
+          docker exec proxmox-server sh -c 'qm list; for id in $(qm list | awk "NR > 1 { print \$1 }"); do qm config $id; done; journalctl --no-pager | grep -v "QemuServer.pm line" | tail -n 200'; df -h /
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-${{ matrix.test }}-${{ matrix.turn }}
+          path: /tmp/film
+          retention-days: 1

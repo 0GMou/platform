@@ -1,0 +1,70 @@
+name: Try Windows in KVM
+on:
+  push:
+    branches: [claude/try-windows]
+permissions:
+  contents: read
+jobs:
+  kvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      TEST_CATALOG: ${{ github.workspace }}/mocks
+      TEST_WINDOWS: /tmp/isos
+      TEST_FOLDER: /big/labs
+      CARGO_PROFILE_DEV_OPT_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: platform
+      - uses: actions/checkout@v7
+        with:
+          repository: 0GMou/mocks
+          ref: main
+          path: mocks
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /opt/ghc /usr/share/swift
+          df -h / /mnt; free -g
+          sudo apt-get update -q
+          sudo apt-get install -qq --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf imagemagick
+          sudo modprobe vhost_vsock
+          sudo udevadm settle
+          mkdir -p /tmp/isos
+          sudo truncate -s 400G /big.img
+          sudo mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 /big.img
+          sudo mkdir /big
+          sudo mount -o loop,discard /big.img /big
+          sudo chown "$USER" /big
+          mkdir /big/labs
+      - run: |
+          curl -sSfLo /tmp/isos/SERVER.ISO "https://go.microsoft.com/fwlink/?linkid=2345730&clcid=0x409&culture=en-us&country=us" &
+          curl -sSfLo /tmp/isos/CLIENT.ISO "https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us" &
+          (cd platform && cargo test --locked --test real --no-run)
+          wait
+          ls -l /tmp/isos; df -h /
+      - name: Server
+        working-directory: platform
+        run: |
+          mkdir -p /tmp/film
+          sudo chmod 666 /dev/kvm /dev/vhost-vsock; ls -l /dev/kvm /dev/vhost-vsock
+          cat > ../film.py <<'P'
+          import json, os, socket, sys, time
+          folder, name = os.path.split(sys.argv[1])
+          os.chdir(folder)
+          s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(name); f = s.makefile('rw')
+          f.readline()
+          for order in ({'execute': 'qmp_capabilities'}, {'execute': 'screendump', 'arguments': {'filename': '/tmp/film/%d.ppm' % time.time()}}):
+              f.write(json.dumps(order) + '\n'); f.flush(); f.readline()
+          P
+          (while sleep 20; do for s in $(sudo find / -name '*.qmp' -path '*labs*' 2>/dev/null); do python3 ../film.py "$s" || true; done; done) &
+          cargo test --locked --test real -- windows_client windows_domain --ignored --nocapture --test-threads=1
+      - if: always()
+        run: |
+          cd /tmp/film && for f in *.ppm; do convert "$f" -resize 640x "${f%.ppm}.jpg" && rm "$f"; done; ls | tail -3
+          sudo find / -path '*labs*' -name '*.log' -size +0 2>/dev/null | head | xargs -r sudo tail -n 20
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: film
+          path: /tmp/film
+          retention-days: 1
