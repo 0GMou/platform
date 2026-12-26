@@ -34,9 +34,8 @@ const BEGUN: &str = "installation: begun";
 const DONE: &str = "installation: done";
 const FAILED: &str = "installation: failed";
 /// What begins the text that is left in the disk, because there is no port at the beginning and what is said
-/// at the end can be lost with the machine. It is one of the first things in it, and ends as the port does.
-const LEFT: &[u8] = b"installation: said";
-const LEFT_LIMIT: u64 = 512 * 1024 * 1024;
+/// at the end can be lost with the machine. It ends as the port does.
+const LEFT: &[u8] = b"installation: said\r\n";
 const LONGEST_LEFT: usize = 16 * 1024;
 /// Longest time until the installer reads the answers. Before that, it can check its whole disc.
 const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
@@ -219,7 +218,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
 /// Whether everything went well and what else is said in the text that is left in a disk, whatever the
 /// format is, because a short file is never in pieces. Another one that was deleted before can still be there.
 fn said_in(disk: &Path) -> Result<Option<(bool, String)>> {
-    let mut disk = fs::File::open(disk)?.take(LEFT_LIMIT);
+    let mut disk = fs::File::open(disk)?;
     let mut content = Vec::new();
     loop {
         let read = disk.by_ref().take(1 << 20).read_to_end(&mut content)?;
