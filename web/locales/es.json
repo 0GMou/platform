@@ -649,7 +649,7 @@
   "connection.cloud:oci.step-3": "En «Identidad y seguridad», «Dominios», abre el dominio Default. En «Gestión de usuarios», crea un grupo con el nombre {name}.",
   "connection.cloud:oci.step-4": "Ahí mismo, crea un usuario con este correo, que no es de nadie, y marca el grupo. En nombre y apellido vale cualquier texto.",
   "connection.cloud:oci.step-5": "En «Identidad y seguridad», «Políticas», crea una en el compartimento raíz con el mismo nombre. Elige «Mostrar editor manual» y pega estos permisos.",
-  "connection.cloud:oci.step-6": "Abre el usuario que has creado, no el tuyo. En «Claves de API», agrega una con «Pegar una clave pública» y pega esta.",
+  "connection.cloud:oci.step-6": "Abre el usuario que has creado, no el tuyo. En «Claves de API», agrega una con «Pegar una clave pública» y pega esta. Si ya tiene tres, borra antes las que no uses.",
   "connection.cloud:oci.step-7": "Oracle muestra la vista previa del archivo de configuración. Cópiala entera y pégala aquí.",
   "connection.cloud:oci.limits": "La clave se crea en este equipo y su parte secreta no sale de él. Si este equipo deja de responder, las máquinas se apagan solas a la media hora, pero Oracle las sigue contando como encendidas hasta que vuelvas a abrir la aplicación.",
   "connection.cloud:oci.forget": "La clave se borra de este equipo. Si no vas a usarla más, borra también en Oracle Cloud lo que se llama {name}: el usuario, el grupo, la política, la cuota y, por último, el compartimento.",
