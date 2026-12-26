@@ -20,6 +20,7 @@ pub mod library;
 pub mod oci;
 pub mod paths;
 pub mod practice;
+pub mod program;
 pub mod progress;
 pub mod routes;
 pub mod store;

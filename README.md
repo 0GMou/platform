@@ -168,9 +168,10 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `guest/` | Program that answers from inside each machine |
 | `src/catalog/` | Linked catalogs |
 | `src/store/` | The learner's data |
-| `src/http/` | Local server of the interface |
+| `src/program/` | What the program does each time that it is started. `src/main.rs` only calls it |
+| `src/routes.rs` | What the application answers to its page |
 | `installer/` | Installers of Windows and Linux, the package for the Microsoft Store and their tests |
-| `crates/` | Libraries that know nothing of the application, each one with its tests. `xz/` reads the images that are packed with it |
+| `crates/` | Own libraries, one for each piece that needs nothing of the application: disks of machines, web server, reader of XML… Each one has its tests, and can be replaced without touching the rest |
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |

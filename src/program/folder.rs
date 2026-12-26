@@ -1,0 +1,104 @@
+//! The folder of the data, which only one run can have at once.
+
+use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::{guard, open};
+use crate::app::App;
+use crate::error::{Code, Error, Result};
+use crate::paths;
+
+/// Longest time that a previous run may need to end, which includes saving its machines. Those of other
+/// computers take longer.
+pub const HANDOVER: Duration = Duration::from_secs(10 * 60);
+/// File with which another run asks the open one to close.
+pub const CLOSE_REQUEST: &str = "close";
+/// With the address of the run that is open.
+pub const ADDRESS: &str = "address";
+/// Where the exercises are tried, apart from what the learner has.
+pub const TRIALS: &str = "trials";
+const LOCK: &str = "lock";
+
+/// Keeps the folder for this run, unless another one has it. The system releases it even if the
+/// application is killed.
+pub fn lock(root: &Path) -> Result<Option<File>> {
+    let path = root.join(LOCK);
+    let file = match File::create(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
+    match file.try_lock() {
+        // The run that had it could have deleted the file, and then another one can have the new one.
+        Ok(()) if !is_same(&file, &path) => Ok(None),
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Whether an open file is still the one of a path. Windows does not delete it while it is open.
+#[cfg(unix)]
+fn is_same(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let facts = |data: fs::Metadata| (data.dev(), data.ino());
+    let own = file.metadata().map(facts).ok();
+    own.is_some() && own == fs::metadata(path).map(facts).ok()
+}
+
+#[cfg(not(unix))]
+fn is_same(_: &File, _: &Path) -> bool {
+    true
+}
+
+/// Ends the run that is open, if there is one, and keeps the folder.
+pub fn close(root: &Path) -> Result<Option<File>> {
+    let request = root.join(CLOSE_REQUEST);
+    let start = Instant::now();
+    loop {
+        // Creating the folder would leave something in a computer where it was never opened, or where
+        // another run has just deleted it.
+        if !root.is_dir() {
+            return Ok(None);
+        }
+        if let Some(lock) = lock(root)? {
+            let _ = fs::remove_file(request);
+            return Ok(Some(lock));
+        }
+        if start.elapsed() > HANDOVER {
+            return Err(Error::new(Code::Busy, root.display()));
+        }
+        // A run that is starting deletes it.
+        match fs::write(&request, "") {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// Deletes all that the application has made, and nothing else that the folder has.
+pub fn erase(root: &Path) -> Result<()> {
+    if root.join(TRIALS).is_dir() {
+        erase(&root.join(TRIALS))?;
+    }
+    let Some(lock) = close(root)? else {
+        return Ok(());
+    };
+    let app = App::open(root)?;
+    app.erase()?;
+    let folders = app.paths.clone();
+    // The files of the data are open until then.
+    drop(app);
+    for folder in folders.all() {
+        paths::remove_folder(folder)?;
+    }
+    drop(lock);
+    for file in [ADDRESS, guard::RECORD, open::FAILURE, LOCK] {
+        let _ = fs::remove_file(root.join(file));
+    }
+    // It stays if there is something of the learner in it.
+    let _ = fs::remove_dir(root);
+    Ok(())
+}

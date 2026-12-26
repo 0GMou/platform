@@ -168,9 +168,10 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | `guest/` | Programa que responde desde dentro de cada máquina |
 | `src/catalog/` | Catálogos vinculados |
 | `src/store/` | Datos del alumno |
-| `src/http/` | Servidor local de la interfaz |
+| `src/program/` | Lo que hace el programa cada vez que se inicia. `src/main.rs` solo lo llama |
+| `src/routes.rs` | Lo que la aplicación responde a su página |
 | `installer/` | Instaladores de Windows y Linux, el paquete para la Microsoft Store y sus pruebas |
-| `crates/` | Librerías que no saben nada de la aplicación, cada una con sus pruebas. `xz/` lee las imágenes empaquetadas así |
+| `crates/` | Librerías propias, una por cada pieza que no necesita nada de la aplicación: discos de máquinas, servidor web, lector de XML… Cada una tiene sus pruebas y se puede sustituir sin tocar el resto |
 | `web/` | Interfaz. Cada archivo de `web/js/modules/` es una parte que solo aparece cuando una certificación la usa |
 | `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma |
 | `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |
