@@ -28,6 +28,22 @@ cargo test --workspace --locked
 
 The tests need [mocks](https://github.com/0GMou/mocks) next to this repository, or its path in `TEST_CATALOG`.
 
+## What GitHub runs
+
+`.github/workflows/ci.yml` first runs the quick checks, about ten minutes. Only if they pass, it runs the tests with real machines, divided in parts that run at the same time. A part that has passed does not run again until something that can change its result does: `.github/plan.sh` says what belongs to each one. After a failure that has nothing to do with the code, "Re-run failed jobs" repeats only that part.
+
+To look into a failure with real machines, one test can run alone, without the quick checks:
+
+```sh
+gh workflow run ci.yml --ref <branch> -f only=proxmox -f name=a_forced_close_leaves_nothing
+```
+
+Before a version is published, everything runs again on its final code, whatever has passed before:
+
+```sh
+gh workflow run ci.yml --ref main -f all=true
+```
+
 ## License of contributions
 
 A contribution is licensed under the license of the repository that receives it: Apache 2.0 in `standard`, AGPL 3.0 in the others.
