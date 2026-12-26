@@ -22,7 +22,7 @@ pub const START_LIMIT: Duration = Duration::from_secs(300);
 /// The first start of Windows does much more, and that of a new domain too.
 const WINDOWS_START_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// Time in which Windows usually answers after a start. Beyond it, it can be in the menu of its start.
-const START_OF_WINDOWS: Duration = Duration::from_secs(90);
+const START_OF_WINDOWS: Duration = Duration::from_secs(60);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
