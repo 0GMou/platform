@@ -14,7 +14,7 @@ use super::guest::{Guest, is_device, is_forgetful};
 use super::lab::{self, Card, Current, Lab, Machine, Point, mark, place, written_hardware};
 use super::making::Groups;
 use super::provider::{Found, Inventory, Power, Provider};
-use super::{Work, clean, cml, console, images, pages, seed, support};
+use super::{Work, clean, cml, console, images, pages, seed, support, windows};
 use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::variables::fill_with;
@@ -26,6 +26,8 @@ use crate::system::package;
 use crate::{exam, exercise};
 
 const STOP_LIMIT: Duration = Duration::from_secs(90);
+/// Windows ends what it was installing before it stops, and cutting its power then would break it.
+const WINDOWS_STOP_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The same for one in which there may be nothing that listens to its button.
 const BUTTON_LIMIT: Duration = Duration::from_secs(20);
 /// Time for a machine that the learner had to repair to answer. A system that has lost its labels gives
@@ -228,7 +230,7 @@ impl App {
             Some(lab) => lab,
             None => self.create_lab(content, id, values, None, accepts_cost, work)?,
         };
-        self.turn_on(&lab, work)?;
+        self.turn_on(&mut lab, work)?;
         let plan = order::plan(&lab.content["exercises"], &lab.done, id)?;
         if self.provider_of(&lab)?.has_few_points() {
             // The one of the exercise that has just ended leaves its place to the new ones.
@@ -631,6 +633,18 @@ impl App {
 
     // The machines.
 
+    /// Opens the screen of a machine in the desktop of the learner.
+    pub fn show_screen(&self, id: &str, machine: &str) -> Result<()> {
+        let lab = self.lab(id)?;
+        let machine = lab.machine(&json!(machine))?;
+        let provider = self.provider_of(&lab)?;
+        let is_over = lab.exam.is_some() && lab.current.is_none();
+        if is_over || !windows::has_screen(&lab, machine, provider) {
+            return Err(Error::new(Code::NotFound, &machine.id));
+        }
+        provider.show_screen(&machine.name)
+    }
+
     /// Turns off and on a machine of which the learner only has the console, as its button would. It
     /// does not wait for it, because the learner wants to see how it starts.
     pub fn press_power(self: &Arc<Self>, id: &str, machine: &str) -> Result<()> {
@@ -733,7 +747,7 @@ impl App {
     }
 
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
-    pub(super) fn turn_on(&self, lab: &Lab, work: &Work) -> Result<()> {
+    pub(super) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
@@ -787,7 +801,30 @@ impl App {
                 let _ = Guest::new(provider, lab, machine, &folder).give_access();
             }
             Ok(())
-        })
+        })?;
+        self.renew_expiry(lab, &ready)
+    }
+
+    /// An evaluation can have been activated since the last time, or be again as it was in a point.
+    fn renew_expiry(&self, lab: &mut Lab, started: &[String]) -> Result<()> {
+        let folder = lab.folder(&self.paths);
+        let mut has_changed = false;
+        for index in 0..lab.machines.len() {
+            let machine = &lab.machines[index];
+            if machine.expires.is_none() || !started.contains(&machine.name) {
+                continue;
+            }
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            // The learner may have broken what it needs.
+            if let Ok(expires) = guest.expiry() {
+                has_changed |= expires != machine.expires;
+                lab.machines[index].expires = expires;
+            }
+        }
+        match has_changed {
+            true => lab.save(&self.paths),
+            false => Ok(()),
+        }
     }
 
     /// Waits until the network of the machines that have been turned on is steady, for the environments
@@ -904,7 +941,7 @@ impl App {
     }
 
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
-    pub(super) fn turn_off(&self, lab: &Lab, work: &Work) -> Result<()> {
+    pub(super) fn turn_off(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         self.save_devices(lab)?;
         let found = self.found(lab)?;
         // Without what is in its memory, a saved machine would lose what it had not written yet.
@@ -952,10 +989,11 @@ impl App {
                 return Ok(());
             }
             for found in left {
-                let mut systems = lab.systems();
-                let limit = match systems.any(|machine| machine.name == found.name) {
-                    true => STOP_LIMIT,
-                    false => BUTTON_LIMIT,
+                let own = lab.systems().find(|machine| machine.name == found.name);
+                let limit = match own {
+                    Some(own) if windows::is(lab, own) => WINDOWS_STOP_LIMIT,
+                    Some(_) => STOP_LIMIT,
+                    None => BUTTON_LIMIT,
                 };
                 if start.elapsed() > limit {
                     provider.cut_power(&found.name)?;
@@ -1018,8 +1056,11 @@ impl App {
         let folder = lab.folder(&self.paths);
         let mut on = self.machines_on(lab)?;
         // What a device has can only be asked to it, so it cannot be off.
-        let is_forgetful = |machine: &Machine| is_forgetful(provider, lab, machine);
-        let was_off = lab.machines.iter().any(is_forgetful) && on.len() < lab.machines.len();
+        let has_forgetful = lab
+            .machines
+            .iter()
+            .any(|one| is_forgetful(provider, lab, one));
+        let was_off = has_forgetful && on.len() < lab.machines.len();
         if was_off {
             self.turn_on(lab, work)?;
             on = self.machines_on(lab)?;
@@ -1031,7 +1072,7 @@ impl App {
         for machine in &on {
             // One that does not answer can also be saved as it is.
             match Guest::new(provider, lab, machine, &folder).sync() {
-                Err(error) if is_forgetful(machine) => return Err(error),
+                Err(error) if is_forgetful(provider, lab, machine) => return Err(error),
                 Err(error) => work.log(&error.to_string()),
                 Ok(()) => {}
             }
@@ -1382,6 +1423,8 @@ impl App {
                 "addresses": addresses.collect::<serde_json::Map<_, _>>(),
                 "internet": machine.internet.is_some(),
                 "access": if hidden { Value::Null } else { json!(command) },
+                "password": if hidden { &None } else { &machine.password },
+                "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
                 "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
                 "console": console,
             })
@@ -1403,6 +1446,7 @@ impl App {
             ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
             ("version", json!(lab.version)),
             ("created", json!(lab.created)),
+            ("expires", json!(expiry(lab))),
             ("complete", json!(lab.complete)),
             ("machines", machines.collect()),
             ("networks", json!(networks)),
@@ -1648,4 +1692,16 @@ fn explain(reason: checks::Reason, check: &Value) -> Value {
     reason["kind"] = check["kind"].clone();
     reason["subject"] = json!(subject.next());
     reason
+}
+
+/// When the first system that has an end stops working. Those with Windows say it themselves.
+fn expiry(lab: &Lab) -> Option<i64> {
+    const DAY: i64 = 24 * 60 * 60;
+    let images = lab.content["images"].as_object()?.values();
+    let declared = images
+        .filter(|image| !windows::is_system(image))
+        .filter_map(|image| image["license"]["expires-days"].as_i64())
+        .map(|days| lab.created + days * DAY);
+    let said = lab.machines.iter().filter_map(|machine| machine.expires);
+    declared.chain(said).min()
 }

@@ -11,6 +11,9 @@ pub mod terminal;
 #[cfg(windows)]
 mod timer;
 
+use std::io;
+use std::process::{Command, Stdio};
+
 use crate::error::Result;
 
 /// Tells the seconds that are left, or that there is no clock anymore.
@@ -30,6 +33,46 @@ pub trait Desktop: Send + Sync {
     fn can_cut(&self) -> bool;
     /// Leaves the whole computer without internet. The learner has to allow it.
     fn cut_internet(&self) -> Result<Box<dyn Cut>>;
+}
+
+/// Opens an address or a file with the program that the system has for it.
+pub fn open(target: &str) -> io::Result<()> {
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("rundll32");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    let command = command
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.spawn().map(drop)
+}
+
+/// The keyboard of the learner, as the answers of a Windows installer write it: language and layout.
+#[cfg(windows)]
+pub fn keyboard() -> Option<String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, GetKeyboardLayoutNameW,
+    };
+    let mut layout = [0; 9];
+    // SAFETY: the buffer has the length that the function asks for.
+    let (is_known, language) = unsafe {
+        let is_known = GetKeyboardLayoutNameW(layout.as_mut_ptr()) != 0;
+        (is_known, GetKeyboardLayout(0) as usize & 0xffff)
+    };
+    let layout = String::from_utf16_lossy(&layout[..layout.len() - 1]);
+    is_known.then(|| format!("{language:04x}:{layout}"))
+}
+
+#[cfg(not(windows))]
+pub fn keyboard() -> Option<String> {
+    None
 }
 
 /// The computer in which the application runs.

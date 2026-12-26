@@ -17,7 +17,7 @@ use super::disk::Format;
 use super::kept::{self, Kept};
 use super::lab::Lab;
 use super::provider::Provider;
-use super::{Work, computer, disk, own, proxmox, unattended};
+use super::{Work, computer, disk, own, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, hexadecimal, key, patiently, remove_folder, unique};
@@ -46,7 +46,9 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
 
 /// Whether the application knows how to prepare the machines of an image.
 pub fn can_prepare(image: &Value) -> bool {
-    (image["os"] == "linux" && image["initialization"] == "cloud-init") || Shell::is_in(image)
+    windows::can_prepare(image)
+        || (image["os"] == "linux" && image["initialization"] == "cloud-init")
+        || Shell::is_in(image)
 }
 
 /// Whether the learner has to give the disk of an image for an environment.
@@ -63,8 +65,9 @@ pub fn is_for_learner(image: &Value, provider: &str) -> bool {
 fn is_usable(source: &Value, provider: &str) -> bool {
     let format = &source["format"];
     match provider {
+        _ if format == "iso" => source["installation"].is_object(),
         proxmox::NAME => format == "raw" || format == "qcow2",
-        _ => format != "iso" || source["installation"].is_object(),
+        _ => true,
     }
 }
 
@@ -94,12 +97,15 @@ fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Val
 pub fn id(source: &Value, provider: &str) -> String {
     let own = ["checksum", "reference", "node"].iter();
     let mut own = own.filter_map(|name| source[name].as_str());
-    let own = own.next().unwrap_or_default();
-    match provider {
-        proxmox::NAME => key(&[own, provider]),
-        _ if source["format"] == "iso" => key(&[own, &source["installation"].to_string()]),
-        _ => key(&[own]),
+    let installation = source["installation"].to_string();
+    let mut parts = vec![own.next().unwrap_or_default()];
+    if source["format"] == "iso" {
+        parts.push(&installation);
     }
+    if provider == proxmox::NAME {
+        parts.push(provider);
+    }
+    key(&parts)
 }
 
 /// The base of an image, when it is ready.
@@ -124,8 +130,13 @@ pub fn needed_disk(paths: &Paths, source: &Value, provider: &str) -> u64 {
         None => {
             let size = source["size-mib"].as_u64().unwrap_or(0);
             match source["disk-mib"].as_u64() {
-                // The installer is read where it is.
-                Some(disk) if source["format"] == "iso" => disk,
+                // The installer is read where it is, unless it is another computer that reads it.
+                Some(disk) if source["format"] == "iso" => {
+                    let file = Path::new(source["path"].as_str().unwrap_or_default());
+                    let is_sent = provider == proxmox::NAME;
+                    let sent = is_sent.then(|| fs::metadata(file).ok()).flatten();
+                    disk + sent.map_or(0, |file| file.len() >> 20)
+                }
                 Some(disk) => size + disk,
                 None => size * GROWTH,
             }

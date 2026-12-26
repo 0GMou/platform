@@ -69,7 +69,9 @@ function New-Machine($disk) {
         CheckpointType = 'Standard'; AutomaticStartAction = 'Nothing'; AutomaticStopAction = 'Save'
     }
     Set-VM -VM $machine @options
-    Set-VMFirmware -VM $machine -SecureBootTemplate MicrosoftUEFICertificateAuthority
+    # Each system has its own signature.
+    $signer = if ($order.windows) { 'MicrosoftWindows' } else { 'MicrosoftUEFICertificateAuthority' }
+    Set-VMFirmware -VM $machine -SecureBootTemplate $signer
     # Its serial port. Only the administrators of Hyper-V can open the other end.
     Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
     $machine
@@ -142,6 +144,11 @@ $orders = @{
         Set-VMFirmware -VM $machine -FirstBootDevice $drive
         Add-VMDvdDrive -VM $machine -Path $order.seed
         $disk
+    }
+    'press-key' = {
+        $id = (Find-Machine $order.name).Id
+        $keyboard = Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_Keyboard -Filter ('SystemName=''' + $id + '''')
+        Invoke-CimMethod -InputObject $keyboard -MethodName TypeKey -Arguments @{ keyCode = [uint32]$order.key } | Out-Null
     }
     keep = {
         # They are in the order in which they were added, and the one of its system goes first.

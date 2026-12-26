@@ -214,6 +214,9 @@ impl Server {
             ("POST", ["labs", id, "power"]) => {
                 done(app.change_power(id, text(&body()?, "power")?)?)
             }
+            ("POST", ["labs", id, "machines", machine, "screen"]) => {
+                done(app.show_screen(id, machine)?)
+            }
             ("POST", ["labs", id, "grade"]) => done(app.grade(id)?),
             ("POST", ["labs", id, "entry"]) => json!(app.enter_space(id)?),
             ("POST", ["labs", id, "resources"]) => {

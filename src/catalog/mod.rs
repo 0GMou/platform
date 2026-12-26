@@ -17,6 +17,8 @@ pub mod source;
 
 const COPY: &str = "index.json";
 const CARD_LIMIT: u64 = 5 * 1024 * 1024;
+/// Of all the images of the cards of a catalog.
+const CARDS_LIMIT: u64 = 200 * 1024 * 1024;
 
 pub struct Catalog {
     pub key: String,
@@ -113,16 +115,21 @@ fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<
     let folder = paths.cache.join(key);
     fs::create_dir_all(&folder)?;
     let mut kept = vec![COPY.to_string()];
+    let mut left = CARDS_LIMIT;
     for entry in &index.entries {
         let Some(image) = entry.image() else { continue };
+        // A card without its image is still useful.
+        if image.size > CARD_LIMIT.min(left) {
+            continue;
+        }
+        left -= image.size;
         let name = card_name(&image.digest, &image.path);
         let target = folder.join(&name);
         kept.push(name);
         if target.is_file() {
             continue;
         }
-        // A card without its image is still useful.
-        let content = source.read(&format!("{}/{}", entry.folder, image.path), CARD_LIMIT);
+        let content = source.read(&format!("{}/{}", entry.folder, image.path), image.size);
         if let Ok(content) = content
             && digest(&content) == image.digest
         {

@@ -14,7 +14,7 @@ use super::guest::{Guest, START_LIMIT, is_device};
 use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, cml, given, images, keys, room, seed, unattended};
+use super::{Work, cml, given, images, keys, room, seed, unattended, windows};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -229,6 +229,13 @@ impl App {
         let has_access = lab.machines.iter().any(|one| !is_device(lab, one));
         let keys = (is_computer && has_access).then(|| keys::create(&folder));
         let keys = keys.transpose()?;
+        let enters =
+            |machine: &Machine| windows::is(lab, machine) && windows::has_access(lab, machine);
+        let server = match lab.machines.iter().any(enters) {
+            true => Some(windows::server(&self.paths, work)?),
+            false => None,
+        };
+        work.stage("create");
         for index in 0..lab.machines.len() {
             work.check()?;
             let machine = &lab.machines[index];
@@ -240,7 +247,12 @@ impl App {
                 .filter(|_| !machine.is_empty && !is_device(lab, machine))
                 .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
-                write_private(&disc, &seed::disc(files))?;
+                let server = server.as_deref().filter(|_| windows::is(lab, machine));
+                let more: Vec<_> = server
+                    .map(|server| ("ssh.zip", server))
+                    .into_iter()
+                    .collect();
+                write_private(&disc, &seed::disc(files, &more))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
             let cards = machine.cards.iter().filter_map(|card| {
@@ -280,6 +292,7 @@ impl App {
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
+                is_windows: windows::is(lab, machine),
                 by_network: machine.is_empty,
             })?;
             lab.machines[index].key = Some(key);
@@ -294,10 +307,14 @@ impl App {
             .systems()
             .map(|machine| (machine.id.clone(), seed::secret()));
         let mut secrets: BTreeMap<_, _> = secrets.collect();
-        for machine in lab.systems() {
+        for index in 0..lab.machines.len() {
+            let machine = &lab.machines[index];
+            if machine.is_empty {
+                continue;
+            }
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
-                if error.code == Code::NoAnswer && provider.first_start().is_some() {
+                if error.code == Code::NoAnswer && guest.first_start().is_some() {
                     // Only to know what happened to it.
                     match guest.turn_again(work, limit / 2) {
                         Ok(()) => guest.log_last_start(work),
@@ -321,10 +338,12 @@ impl App {
             if lab.may_use_console(&machine.id) {
                 guest.show_start()?;
             }
+            let expires = guest.expiry()?;
             if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
+            lab.machines[index].expires = expires;
         }
         if kept.is_some() {
             self.stop_machines(lab)?;
@@ -417,6 +436,10 @@ impl App {
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
             let step = self.filled_step(lab, step, &values)?;
             guest.step(&step, &values, &given)?;
+            if step["restart"] == true {
+                let boot = guest.launch_restart()?;
+                guest.wait(work, Some(&boot))?;
+            }
         }
         Ok(())
     }
@@ -597,6 +620,8 @@ fn describe_machines(
             networks.any(|network| network["id"] == card["network"] && network["internet"] == true)
         })
     };
+    // The same in all of them, so that they recognize each other before there is a domain.
+    let password = windows::password(&mut Random::new(i64::from_le_bytes(random_bytes())));
     let mut described = Vec::new();
     for machine in machines {
         let mut cards = Vec::new();
@@ -641,6 +666,11 @@ fn describe_machines(
                 .as_str()
                 .unwrap_or("student")
                 .to_string(),
+            password: windows::is_system(
+                &lab.content["images"][machine["image"].as_str().unwrap_or_default()],
+            )
+            .then(|| password.clone()),
+            expires: None,
             // It receives more when it starts, if there is more.
             memory_mib: room::even(number(&machine["memory-mib"]["minimum"])),
             // What is not needed would be paid for, or would be missing in another lab.

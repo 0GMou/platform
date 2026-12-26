@@ -304,8 +304,9 @@ fn each_section_has_its_time_and_its_rest() {
     // Its time ends, so the rest begins without anyone asking for it.
     sitting.leave_seconds(1);
     wait_until(|| sitting.view()["phase"] == "resting");
+    // Its machines are saved a moment later.
+    wait_until(|| sitting.power() == ["saved"].into());
     let view = sitting.view();
-    assert_eq!(sitting.power(), ["saved"].into());
     assert!(view["item"].is_null() && view["lab"].is_null() && view["deadline"].is_null());
     assert_eq!(view["next"], "Last");
     assert!((170..=180).contains(&left(&view, "rested")));

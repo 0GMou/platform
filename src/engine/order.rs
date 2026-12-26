@@ -1,6 +1,6 @@
 //! What has to happen in a scenario before an exercise, from what the exercises declare.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use standard::certification::strings;
@@ -54,26 +54,38 @@ fn needed<'a>(exercises: &'a Value, target: &str) -> BTreeSet<&'a str> {
 /// Changes the order of some exercises as little as possible, until each one goes after those that
 /// have to happen before.
 pub fn sort(exercises: &Value, mut left: Vec<&str>) -> Result<Vec<String>> {
-    let mut sorted = Vec::new();
-    while !left.is_empty() {
-        let first = left.iter().position(|id| {
-            let mut others = left.iter().filter(|other| *other != id);
-            !others.any(|other| goes_before(exercises, other, id))
+    // Those that have to happen before each one: the ones that it needs, and the ones that are, or
+    // require, something that it destroys.
+    let mut requirers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for id in &left {
+        for required in strings(&exercises[id]["requires"]) {
+            requirers.entry(required).or_default().push(id);
+        }
+    }
+    let mut before: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for id in &left {
+        let undone = strings(&exercises[id]["undoes"]);
+        let undone = undone.flat_map(|undone| {
+            let requirers = requirers.get(undone).into_iter().flatten().copied();
+            requirers.chain([undone])
         });
+        let mut own = needed(exercises, id);
+        own.extend(undone);
+        own.remove(id);
+        before.insert(id, own);
+    }
+    let mut sorted = Vec::new();
+    let mut pending: BTreeSet<&str> = left.iter().copied().collect();
+    while !left.is_empty() {
+        let is_next = |id: &&str| !before[*id].iter().any(|other| pending.contains(other));
+        let first = left.iter().position(is_next);
         // The standard guarantees that there is an order.
         let first = first.ok_or_else(|| Error::new(Code::InvalidCertification, left.join(", ")))?;
-        sorted.push(left.remove(first).to_string());
+        let first = left.remove(first);
+        pending.remove(first);
+        sorted.push(first.to_string());
     }
     Ok(sorted)
-}
-
-/// Whether one exercise has to happen before another: the other needs it, or destroys something that
-/// it requires or is.
-fn goes_before(exercises: &Value, one: &str, other: &str) -> bool {
-    let requires =
-        |id: &str, wanted: &str| strings(&exercises[id]["requires"]).any(|r| r == wanted);
-    needed(exercises, other).contains(one)
-        || strings(&exercises[other]["undoes"]).any(|undone| undone == one || requires(one, undone))
 }
 
 #[cfg(test)]
@@ -129,6 +141,18 @@ mod tests {
             sorted(&["after", "delete", "share", "user"]),
             ["user", "share", "delete", "after"]
         );
+    }
+
+    #[test]
+    fn a_long_chain_is_sorted_soon() {
+        let mut exercises = json!({});
+        for n in 0..1000 {
+            let requires: Vec<_> = (0..n).rev().take(5).map(|n| format!("e{n}")).collect();
+            exercises[format!("e{n}")] = json!({ "requires": requires, "undoes": [] });
+        }
+        let names: Vec<_> = (0..1000).map(|n| format!("e{n}")).collect();
+        let reversed = names.iter().rev().map(String::as_str).collect();
+        assert_eq!(sort(&exercises, reversed).unwrap(), names);
     }
 
     #[test]

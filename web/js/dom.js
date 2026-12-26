@@ -93,6 +93,7 @@ const SHAPES = {
   labs: "M3 4h18v7H3zM3 13h18v7H3zM7 7.5h1M7 16.5h1M11 7.5h6M11 16.5h6",
   connections: "M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5z",
   systems: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  screen: "M3 4h18v12H3zM12 16v4M8 20h8",
   folder: "M3 5h6l2 3h10v11H3z",
   activity: "M3 12h4l3-8 4 16 3-8h4",
   catalog: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",

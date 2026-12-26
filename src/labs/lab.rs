@@ -112,6 +112,12 @@ pub struct Machine {
     #[serde(default)]
     pub secret: Option<String>,
     pub learner: String,
+    /// With which the learner enters where a key is not enough, as in front of its screen.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// When its system stops working, if it says so.
+    #[serde(default)]
+    pub expires: Option<i64>,
     pub memory_mib: u64,
     pub processors: u64,
     pub cards: Vec<Card>,
@@ -222,6 +228,8 @@ impl Lab {
             key: None,
             secret: None,
             learner: String::new(),
+            password: None,
+            expires: None,
             memory_mib: 0,
             processors: 0,
             cards: Vec::new(),

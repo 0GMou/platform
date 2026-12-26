@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::guest::is_device;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
-use super::{ACCESS_PORT, AGENT_PORT, iso};
+use super::{ACCESS_PORT, AGENT_PORT, iso, windows};
 use crate::embedded::BRAND;
 use crate::paths::{hexadecimal, random_bytes};
 
@@ -23,7 +23,7 @@ pub const RENEW: &str = include_str!("../../guest/renew.py");
 /// Address of the card by which a machine is reached, when it does not go to the internet.
 pub const ENTRANCE: &str = "02FFFFFFFFFF";
 
-fn name() -> &'static str {
+pub fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }
 
@@ -82,24 +82,28 @@ pub struct Keys {
     pub machine: String,
 }
 
-/// What `cloud-init` reads: each file with its content.
-pub type Files = [(&'static str, String); 3];
+/// What the system reads in its first start: each file with its content.
+pub type Files = Vec<(&'static str, String)>;
 
-pub fn disc(files: &[(&str, String)]) -> Vec<u8> {
+/// The disc that has them. `more` is what is not text.
+pub fn disc(files: &[(&str, String)], more: &[(&str, &[u8])]) -> Vec<u8> {
     let files = files.iter();
     let files = files.map(|(name, content)| (*name, content.as_bytes()));
-    let files: Vec<_> = files.collect();
+    let files: Vec<_> = files.chain(more.iter().copied()).collect();
     iso::build("cidata", &files)
 }
 
 pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Files {
+    if windows::is(lab, machine) {
+        return windows::files(lab, machine, keys, provider);
+    }
     let declared = declared(lab, machine);
     let user_data = format!(
         "#cloud-config\n{}",
         user_data(declared, machine, keys, provider)
     );
     let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
-    [
+    vec![
         ("user-data", user_data),
         ("meta-data", meta_data.to_string()),
         ("network-config", networks(machine, provider).to_string()),

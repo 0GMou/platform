@@ -1,6 +1,6 @@
 //! Values of the variables that a certification declares.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use standard::certification::strings;
@@ -34,6 +34,7 @@ pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
 fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Values> {
     let mut values = Values::new();
     let mut networks = BTreeMap::new();
+    let different = different(group);
     // Addresses need the networks, lookups the choices, and texts everything else.
     for turn in [
         &["network", "choice", "integer", "string"][..],
@@ -53,7 +54,9 @@ fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Val
                     }
                     _ => draw(variable, name, &mut networks, random)?,
                 };
-                is_distinct(group, name, &value, &values).then_some(value)
+                let others = different.get(name.as_str()).into_iter().flatten();
+                let mut others = others.filter_map(|other| values.get(*other));
+                (!others.any(|other| *other == value)).then_some(value)
             })?;
             values.insert(name.clone(), value);
         }
@@ -117,13 +120,17 @@ fn compose(group: &Map<String, Value>, name: &str, values: &Values) -> String {
     })
 }
 
-/// `distinct-from` works in both directions, whichever of the two is generated first.
-fn is_distinct(group: &Map<String, Value>, name: &str, value: &str, values: &Values) -> bool {
-    let declares =
-        |from: &str, other: &str| strings(&group[from]["distinct-from"]).any(|name| name == other);
-    values.iter().all(|(other, existing)| {
-        existing != value || !(declares(name, other) || declares(other, name))
-    })
+/// The variables that must not have the value of each one. `distinct-from` works in both directions,
+/// whichever of the two is generated first.
+fn different(group: &Map<String, Value>) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut different: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (name, variable) in group {
+        for other in strings(&variable["distinct-from"]) {
+            different.entry(name).or_default().insert(other);
+            different.entry(other).or_default().insert(name);
+        }
+    }
+    different
 }
 
 fn plain(value: &Value) -> String {

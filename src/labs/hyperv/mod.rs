@@ -16,7 +16,7 @@ use std::{env, thread};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
+use super::provider::{Capacity, Channel, Installer, Inventory, Key, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
 
 const SCRIPT: &str = include_str!("worker.ps1");
@@ -46,6 +46,9 @@ impl Drop for Worker {
         let _ = self.process.wait();
     }
 }
+
+/// The window that Windows has for the machines.
+const SCREENS: &str = "vmconnect.exe";
 
 pub fn system_program(path: &str) -> PathBuf {
     let system = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
@@ -193,12 +196,17 @@ impl Provider for HyperV {
                 "cards": cards,
                 "internet": machine.internet,
                 "nested": machine.nested,
+                "windows": machine.is_windows,
                 "by_network": machine.by_network,
             }),
         )
     }
 
-    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+    fn create_installer(
+        &self,
+        machine: &Installer,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         self.read(
             "create-installer",
             json!({
@@ -209,8 +217,35 @@ impl Provider for HyperV {
                 "memory_mib": machine.memory_mib,
                 "processors": machine.processors,
                 "disk_gib": machine.disk_gib,
+                "windows": machine.is_windows,
             }),
         )
+    }
+
+    fn runs_windows(&self) -> bool {
+        true
+    }
+
+    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
+        let key = match key {
+            Key::Space => 32,
+            Key::Enter => 13,
+        };
+        self.tell("press-key", json!({ "name": machine, "key": key }))
+    }
+
+    fn has_screens(&self) -> bool {
+        // It comes with the tools of Hyper-V, which can be left out when it is turned on.
+        system_program(SCREENS).is_file()
+    }
+
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        // It goes on when the application is closed.
+        Command::new(system_program(SCREENS))
+            .args(["localhost", machine])
+            .spawn()
+            .map(drop)
+            .map_err(|error| Error::new(Code::Hypervisor, error))
     }
 
     fn can_keep(&self) -> bool {

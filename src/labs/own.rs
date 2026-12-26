@@ -92,14 +92,18 @@ pub fn put_in(
             let Some(installation) = installation(image) else {
                 continue;
             };
-            let file = installation["kickstart"].as_str().unwrap_or_default();
-            // One that is damaged already says so when it is opened.
-            let Ok(answers) = fs::read_to_string(folder.join(file)) else {
-                continue;
-            };
             let disk = installation["disk-gib"].as_u64().unwrap_or_default();
             own["disk-mib"] = json!(disk.saturating_mul(1024));
-            own["installation"] = json!({ "answers": answers, "disk-gib": disk });
+            own["installation"] = match installation["kickstart"].as_str() {
+                None => installation.clone(),
+                Some(file) => {
+                    // One that is damaged already says so when it is opened.
+                    let Ok(answers) = fs::read_to_string(folder.join(file)) else {
+                        continue;
+                    };
+                    json!({ "answers": answers, "disk-gib": disk })
+                }
+            };
         }
         if let Some(sources) = image["sources"].as_array_mut() {
             sources.retain(|source| source["kind"] != "disk");

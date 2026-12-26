@@ -1037,18 +1037,131 @@ fn an_installation_cut_with_the_application_begins_again() {
     lab["complete"] = json!(false);
     fs::write(&record, lab.to_string()).unwrap();
     let machine = platform::labs::provider::Installer {
-        name: &format!("{}{id}-_installer", platform::labs::lab::mark()),
+        name: &format!("{}{id}--installer", platform::labs::lab::mark()),
         folder: &bench.app.paths.labs.join(&id),
         disc: &record,
         seed: &record,
         memory_mib: 1024,
         processors: 1,
         disk_gib: 1,
+        is_windows: false,
     };
-    bench.fake.create_installer(&machine).unwrap();
+    bench
+        .fake
+        .create_installer(&machine, &mut |_, _| Ok(()))
+        .unwrap();
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     wait(&app);
     assert_eq!(bench.fake.names(), Vec::<String>::new());
+}
+
+/// A certification with Windows, with the installers that the learner has downloaded.
+fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
+    let bench = bench_with(name, "windows-office", changes);
+    for image in ["server", "client"] {
+        let mut installer = small_disk(0);
+        installer[32769..32774].copy_from_slice(b"CD001");
+        installer[0] = image.as_bytes()[0];
+        let path = bench.folder.join(format!("{image}.iso"));
+        fs::write(&path, installer).unwrap();
+        let path = path.to_str().unwrap();
+        bench.app.choose_image(&bench.key, image, path).unwrap();
+        wait(&bench.app);
+    }
+    // It is not downloaded in the tests.
+    let kept = platform::labs::windows::kept_server(&bench.app.paths);
+    fs::write(kept, "ssh").unwrap();
+    // It starts again before it says anything.
+    bench.fake.state().said = Some("\n\ninstallation: begun\ninstallation: done\n".into());
+    bench
+}
+
+#[test]
+fn a_domain_with_windows_is_installed_restarted_and_entered() {
+    let bench = bench_with_windows("windows", &[]);
+    assert_eq!(bench.exercise("create-account")["problems"], json!([]));
+    let view = bench.open("create-account");
+    {
+        let mut state = bench.fake.state();
+        // Each edition, once, in the same place, and someone has to press a key for its disc to start.
+        assert_eq!((state.answers.len(), state.keys.len()), (2, 1));
+        let answers = &state.answers[0];
+        assert!(answers.contains("in (\"Windows ") && !answers.contains("@editions@"));
+        // The first start, and the one that its preparation asks for.
+        for machine in ["dc1", "desk"] {
+            assert_eq!(state.machine(machine).starts, 2, "{machine}");
+            assert!(!state.machine(machine).inside.is_closed);
+        }
+    }
+    let machines = view["lab"]["machines"].as_array().unwrap();
+    let password = machines[0]["password"].as_str().unwrap();
+    assert_eq!(password.len(), 12);
+    assert_eq!(machines[1]["password"], password);
+    assert_eq!(machines[0]["screen"], true);
+    let lab = bench.labs()[0].clone();
+    assert_eq!(lab["expires"], 2_000_000_000);
+
+    let id = bench.lab();
+    bench.app.show_screen(&id, "desk").unwrap();
+    assert!(bench.fake.state().screens[0].ends_with("desk"));
+    assert!(bench.app.show_screen(&id, "other").is_err());
+
+    bench.app.save_point(&id, "Before").unwrap();
+    wait(&bench.app);
+    for power in ["restart", "saved", "on", "off", "on"] {
+        bench.app.change_power(&id, power).unwrap();
+        let lab = bench.labs()[0].clone();
+        assert!(lab["problem"].is_null(), "{power}: {}", lab["problem"]);
+    }
+    // It is asked again in each start, because it can have been activated.
+    bench.fake.state().machine("desk").inside.end = Some(1_900_000_000);
+    for power in ["off", "on"] {
+        bench.app.change_power(&id, power).unwrap();
+        wait(&bench.app);
+    }
+    assert_eq!(bench.labs()[0]["expires"], 1_900_000_000);
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    bench
+        .app
+        .restore_point(&id, point.as_str().unwrap())
+        .unwrap();
+    let lab = bench.labs()[0].clone();
+    assert!(lab["problem"].is_null());
+    assert_eq!(lab["expires"], 2_000_000_000);
+    let passed = bench.grade("create-account");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    bench.app.delete_lab(&id).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_lab_with_windows_is_prepared_each_time() {
+    let lab = "certifications/windows-office/labs/server.toml";
+    let step = "[[prepare]]\nrun = \"groupadd keepers\"\n\n[[machines]]";
+    let changes = [
+        (lab, "[[machines]]", step),
+        (lab, "title =", "keep-prepared = true\ntitle ="),
+    ];
+    let bench = bench_with_windows("windows-not-kept", &changes);
+    for _ in 0..2 {
+        bench.open("create-user");
+        let id = bench.lab();
+        assert!(bench.app.lab(&id).unwrap().kept.is_none());
+        assert!(bench.fake.state().kept.is_empty());
+        bench.app.delete_lab(&id).unwrap();
+        bench.assert_nothing_left();
+    }
+}
+
+#[test]
+fn only_windows_has_a_screen_and_a_password() {
+    let bench = bench("no-screen");
+    bench.open("create-user");
+    let machine = bench.labs()[0]["machines"][0].clone();
+    assert_eq!(machine["screen"], false);
+    assert!(machine["password"].is_null());
+    let refused = bench.app.show_screen(&bench.lab(), "server").unwrap_err();
+    assert_eq!(refused.code, Code::NotFound);
 }
 
 #[test]

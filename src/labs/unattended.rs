@@ -15,12 +15,13 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::lab::Lab;
-use super::provider::{Installer, Power, Provider, Stream};
-use super::{Work, computer, iso};
+use super::provider::{Installer, Key, Power, Provider};
+use super::{Work, computer, iso, windows};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
 
 const MEMORY_MIB: u64 = 3072;
+const WINDOWS_MEMORY_MIB: u64 = 4096;
 const PROCESSORS: u64 = 4;
 /// Name of the disc in which the installers of the Red Hat family look for their answers without anyone
 /// telling them.
@@ -32,10 +33,18 @@ const OWN_ANSWERS: &str = include_str!("../../guest/install.ks");
 const BEGUN: &str = "installation: begun";
 const DONE: &str = "installation: done";
 const FAILED: &str = "installation: failed";
+/// What begins the text that is left in the disk, because there is no port at the beginning and what is said
+/// at the end can be lost with the machine. It ends as the port does.
+const LEFT: &[u8] = b"installation: said\r\n";
+const LONGEST_LEFT: usize = 16 * 1024;
 /// Longest time until the installer reads the answers. Before that, it can check its whole disc.
 const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
+/// It says nothing until its files are in the disk.
+const WINDOWS_LIMIT_TO_BEGIN: Duration = Duration::from_secs(45 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
-/// Longest time saying nothing new once it has begun. Now and then one stops halfway forever.
+const TIME_FOR_KEYS: Duration = Duration::from_secs(12);
+/// Longest time saying nothing new once it has begun. Now and then one stops halfway forever. Windows says
+/// nothing until it ends.
 const LIMIT_OF_SILENCE: Duration = Duration::from_secs(20 * 60);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(1);
@@ -44,9 +53,10 @@ const LONGEST_LINE: u64 = 1000;
 const MOST_LINES: usize = 2000;
 const LAST_LINES: usize = 5;
 
-/// Name of the machine in which a lab installs its systems. No machine of a certification can have it.
+/// Name of the machine in which a lab installs its systems. No machine of a certification can have it,
+/// because none begins with a dash.
 pub fn name(lab: &Lab) -> String {
-    format!("{}_installer", lab.prefix())
+    format!("{}-installer", lab.prefix())
 }
 
 fn answers(certification: &str) -> String {
@@ -67,27 +77,43 @@ pub fn install(
     let folder = lab.folder(&work.app.paths);
     let seed = folder.join(format!("{name}.iso"));
     let installation = &source["installation"];
-    let written = answers(installation["answers"].as_str().unwrap_or_default());
-    write_private(&seed, &iso::build(LABEL, &[(ANSWERS, written.as_bytes())]))?;
+    let is_windows = installation["editions"].is_array();
+    let written = match is_windows {
+        true => windows::installer(installation)?,
+        false => {
+            let own = installation["answers"].as_str().unwrap_or_default();
+            vec![(ANSWERS, answers(own))]
+        }
+    };
+    let files: Vec<_> = written
+        .iter()
+        .map(|(name, content)| (*name, content.as_bytes()))
+        .collect();
+    write_private(&seed, &iso::build(LABEL, &files))?;
     let machine = Installer {
         name: &name,
         folder: &folder,
         disc: Path::new(source["path"].as_str().unwrap_or_default()),
         seed: &seed,
-        memory_mib: MEMORY_MIB,
+        memory_mib: match is_windows {
+            true => WINDOWS_MEMORY_MIB,
+            false => MEMORY_MIB,
+        },
         processors: provider.capacity(&folder)?.processors.min(PROCESSORS),
         disk_gib: installation["disk-gib"].as_u64().unwrap_or_default(),
+        is_windows,
     };
-    let disk = provider.create_installer(&machine)?;
-    work.app
-        .start_alone(provider, &name, machine.memory_mib, work)?;
-    follow(provider, &name, &folder, work)?;
-
-    work.stage("import");
-    let base = provider.import(&disk, target, &mut |done, total| {
+    let mut say = |done, total| {
         work.progress(done, total);
         work.check()
-    })?;
+    };
+    let disk = provider.create_installer(&machine, &mut say)?;
+    work.app
+        .start_alone(provider, &name, machine.memory_mib, work)?;
+    follow(provider, &machine, &disk, work)?;
+
+    work.stage("import");
+    let base = provider.import(&disk, target, &mut say)?;
     provider.remove_machine(&name, &folder)?;
     for file in [&disk, &seed] {
         if file.exists() {
@@ -98,7 +124,8 @@ pub fn install(
 }
 
 /// Waits until the machine turns itself off, and fails if it has not said that everything went well.
-fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Result<()> {
+fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work) -> Result<()> {
+    let name = machine.name;
     let start = Instant::now();
     let port = loop {
         match provider.console(name, LIMIT) {
@@ -107,13 +134,22 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
             Err(_) => thread::sleep(Duration::from_millis(200)),
         }
     };
-    let lines = read_lines(port);
+    let mut lines = read_lines(port);
+    let limit_to_begin = match machine.is_windows {
+        true => WINDOWS_LIMIT_TO_BEGIN,
+        false => LIMIT_TO_BEGIN,
+    };
     let mut state = State::default();
     let mut looked = Instant::now();
     // It repeats which package it is with.
     let mut said = (Instant::now(), String::new());
     loop {
         work.check()?;
+        // Its disc only starts if someone presses a key in the first seconds. When the machine starts
+        // again nobody does, so it goes on from its disk.
+        if machine.is_windows && !state.has_begun && start.elapsed() < TIME_FOR_KEYS {
+            provider.press_key(name, Key::Space)?;
+        }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => {
                 state.hear(&line, work);
@@ -122,23 +158,28 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
-            // It is being turned off.
-            Err(RecvTimeoutError::Disconnected) => thread::sleep(PAUSE / 4),
+            // It is being turned off, or it starts again, and then the port is another one.
+            Err(RecvTimeoutError::Disconnected) => {
+                thread::sleep(PAUSE / 4);
+                if let Ok(port) = provider.console(name, LIMIT) {
+                    lines = read_lines(port);
+                }
+            }
         }
         if looked.elapsed() < PAUSE {
             continue;
         }
         looked = Instant::now();
-        computer::check_disk(folder)?;
+        computer::check_disk(machine.folder)?;
         let found = provider.list(name)?.machines;
         let found = found.iter().find(|machine| machine.name == name);
         if found.is_none_or(|machine| machine.power == Power::Off) {
             break;
         }
-        if !state.has_begun && start.elapsed() > LIMIT_TO_BEGIN {
+        if !state.has_begun && start.elapsed() > limit_to_begin {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
         }
-        if state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
+        if !machine.is_windows && state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
             let detail = format!(
                 "nothing new in {} min\n{}",
                 LIMIT_OF_SILENCE.as_secs() / 60,
@@ -155,11 +196,56 @@ fn follow(provider: &dyn Provider, name: &str, folder: &Path, work: &Work) -> Re
     while let Ok(line) = lines.recv_timeout(PAUSE) {
         state.hear(&line, work);
     }
+    if machine.is_windows
+        && !state.is_done
+        && let Some((is_done, left)) = said_in(disk)?
+    {
+        work.log(&left);
+        let last = left.lines().last().unwrap_or_default();
+        return match is_done {
+            true => Ok(()),
+            false => Err(Error::new(Code::FailedInstallation, last)),
+        };
+    }
     let last = Vec::from(state.last).join("\n");
     match (state.has_begun, state.is_done) {
         (_, true) => Ok(()),
         (true, false) => Err(Error::new(Code::FailedInstallation, last)),
         (false, false) => Err(Error::new(Code::IgnoredAnswers, last)),
+    }
+}
+
+/// Whether everything went well and what else is said in the text that is left in a disk, whatever the
+/// format is, because a short file is never in pieces. Another one that was deleted before can still be there.
+fn said_in(disk: &Path) -> Result<Option<(bool, String)>> {
+    let mut disk = fs::File::open(disk)?;
+    let mut content = Vec::new();
+    loop {
+        let read = disk.by_ref().take(1 << 20).read_to_end(&mut content)?;
+        let whole = match read {
+            0 => content.len(),
+            // It can be between two parts.
+            _ => content.len().saturating_sub(LONGEST_LEFT),
+        };
+        let places = content.windows(LEFT.len()).take(whole);
+        let places = places.enumerate().filter(|(_, part)| *part == LEFT);
+        for (place, _) in places {
+            let text = &content[place + LEFT.len()..];
+            let text = String::from_utf8_lossy(&text[..text.len().min(LONGEST_LEFT)]);
+            let until = |end| text.split_once(end).map(|(text, _)| text);
+            let ends = [(true, until(DONE)), (false, until(FAILED))].into_iter();
+            let ends = ends.filter_map(|(is_done, text)| Some((is_done, text?)));
+            let first = ends.min_by_key(|(_, text)| text.len());
+            if let Some((is_done, text)) = first
+                && !text.as_bytes().windows(LEFT.len()).any(|part| part == LEFT)
+            {
+                return Ok(Some((is_done, text.trim().into())));
+            }
+        }
+        if read == 0 {
+            return Ok(None);
+        }
+        content.drain(..whole);
     }
 }
 
@@ -204,7 +290,7 @@ fn packages(line: &str) -> Option<(u64, u64)> {
 }
 
 /// The lines that a machine writes, without anything that is not text.
-fn read_lines(port: Box<dyn Stream>) -> Receiver<String> {
+fn read_lines(port: impl Read + Send + 'static) -> Receiver<String> {
     let (sender, lines) = sync_channel(1024);
     thread::spawn(move || {
         let mut port = BufReader::new(port);
@@ -257,6 +343,29 @@ mod tests {
         assert_eq!(packages("Task started: Installation queue (1/43)"), None);
         assert_eq!(packages("Installing one (more)"), None);
         assert_eq!(lines.len(), 6);
+    }
+
+    #[test]
+    fn what_is_left_in_a_disk_is_found() {
+        let disk = std::env::temp_dir().join(format!("said-{}", crate::paths::unique()));
+        let text = b"installation: said\r\nThe disc is not in es-ES\r\ninstallation: failed\r\n";
+        let wrong = Some((false, "The disc is not in es-ES".to_string()));
+        for (before, after) in [(0, 0), ((1 << 20) - 9, 1 << 21), (3 << 20, 5)] {
+            let content = [&vec![0; before][..], text, &vec![0; after]].concat();
+            fs::write(&disk, content).unwrap();
+            assert_eq!(said_in(&disk).unwrap(), wrong, "{before}");
+        }
+        // The one of the beginning was deleted, and it had no end.
+        let old = b"installation: said\r\n        1 file(s) copied.\r\n";
+        let done = b"installation: said\r\nSealing the system\r\ninstallation: done\r\n";
+        for between in [0, 500, 2 << 20] {
+            fs::write(&disk, [&old[..], &vec![0; between], done].concat()).unwrap();
+            let right = Some((true, "Sealing the system".to_string()));
+            assert_eq!(said_in(&disk).unwrap(), right, "{between}");
+        }
+        fs::write(&disk, vec![0; 3 << 20]).unwrap();
+        assert_eq!(said_in(&disk).unwrap(), None);
+        fs::remove_file(disk).unwrap();
     }
 
     #[test]

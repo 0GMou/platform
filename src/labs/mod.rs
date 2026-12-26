@@ -26,6 +26,7 @@ mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod kvm;
 pub mod lab;
+mod line;
 mod making;
 pub mod oci;
 pub mod own;
@@ -38,6 +39,7 @@ mod seed;
 pub mod support;
 pub mod trial;
 mod unattended;
+pub mod windows;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -87,6 +89,8 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
         proxmox::NAME => proxmox::Proxmox::new(&paths, Arc::new(connections)).enter(machine, port),
         aws::NAME => aws::Amazon::new(&paths, Arc::new(connections)).enter(machine, port),
         oci::NAME => oci::Oracle::new(&paths, Arc::new(connections)).enter(machine, port),
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        "kvm" => kvm::Kvm::new(&paths).enter(machine, port),
         _ => Err(Error::new(Code::NoEnvironment, environment)),
     }
 }

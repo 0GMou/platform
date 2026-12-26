@@ -1,6 +1,7 @@
 //! Machines in KVM. Each one is a process of QEMU of the learner, without any service nor any
 //! administrator, and everything it has is in the folder of its lab.
 
+mod agent;
 mod firmware;
 mod machine;
 pub mod network;
@@ -14,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
@@ -22,15 +23,21 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::computer;
-use super::provider::{Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream};
+use super::line::{self, Line};
+use super::provider::{
+    Capacity, Found, Installer, Inventory, Key, NewMachine, Power, Provider, Stream,
+};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, random_bytes};
 use crate::system::package;
-use machine::{Card, Machine, Point, SAVED, SERIAL};
+use agent::Agent;
+use machine::{Card, LINE, Machine, Point, SAVED, SCREEN, SERIAL};
 use qmp::Control;
 
 const EMULATOR: &str = "qemu-system-x86_64";
 const DISK_TOOL: &str = "qemu-img";
+/// The program that shows the screen of a machine. It is the one of TigerVNC, which can open a socket.
+const VIEWER: &str = "vncviewer";
 /// The first version that has everything that the machines use.
 const OLDEST: (u32, u32) = (7, 2);
 const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
@@ -42,6 +49,7 @@ const PAUSE: Duration = Duration::from_millis(20);
 pub const ENTER_OPTION: &str = "--enter-machine";
 
 pub struct Kvm {
+    root: PathBuf,
     labs: PathBuf,
     /// The application itself, which also carries the networks and takes the terminal to a machine.
     program: PathBuf,
@@ -117,6 +125,7 @@ impl Kvm {
 
     pub fn with_program(paths: &Paths, program: PathBuf) -> Self {
         Kvm {
+            root: paths.data.parent().unwrap_or(&paths.data).to_path_buf(),
             labs: paths.labs.clone(),
             program,
             records: Mutex::default(),
@@ -177,8 +186,8 @@ impl Kvm {
     }
 
     /// Starts the process of a machine, which stays stopped until it is told to go on.
-    fn launch(&self, folder: &Path, machine: &Machine) -> Result<Control> {
-        for socket in ["qmp", SERIAL] {
+    fn launch(folder: &Path, machine: &Machine) -> Result<Control> {
+        for socket in ["qmp", SERIAL, LINE] {
             let _ = fs::remove_file(folder.join(machine.file(socket)));
         }
         // What it says goes to a file, because the process that stays would keep a pipe open.
@@ -219,7 +228,7 @@ impl Kvm {
 
     /// The same, in the moment in which it has to go on.
     fn launch_saved(&self, folder: &Path, machine: &Machine) -> Result<Control> {
-        let mut control = once_free(|| self.launch(folder, machine))?;
+        let mut control = once_free(|| Self::launch(folder, machine))?;
         if let Some(moment) = &machine.resume
             && let Err(error) = control.work("snapshot-load", machine.moment(moment))
         {
@@ -243,6 +252,25 @@ impl Kvm {
             thread::sleep(PAUSE);
         }
         Ok(())
+    }
+
+    /// The port of the agent of a machine with Windows, by the number of the machine. The others do not
+    /// have it.
+    fn agent(&self, id: &str) -> Result<Option<Agent>> {
+        let id = id.parse().ok();
+        let mut machines = self.machines("")?.into_iter();
+        let found = machines.find(|(_, machine)| machine.windows && Some(machine.number) == id);
+        Ok(found.map(|(folder, machine)| Agent {
+            socket: machine.file(LINE),
+            folder,
+        }))
+    }
+
+    /// Takes the terminal of the learner to a machine with Windows.
+    pub fn enter(&self, id: &str, port: u32) -> Result<()> {
+        let agent = self.agent(id)?;
+        let agent = Arc::new(agent.ok_or_else(|| Error::new(Code::NotFound, id))?);
+        line::enter(|silence| Line::open(agent, port, silence))
     }
 
     fn cut(folder: &Path, machine: &Machine) -> Result<()> {
@@ -445,6 +473,12 @@ fn write_settings(template: &firmware::File, path: &str) -> Result<()> {
     run(DISK_TOOL, &arguments).map(drop)
 }
 
+fn viewer() -> Option<PathBuf> {
+    let folders = std::env::var_os("PATH")?;
+    let mut programs = std::env::split_paths(&folders).map(|folder| folder.join(VIEWER));
+    programs.find(|program| program.is_file())
+}
+
 /// Someone has to know that a process ends, or it would stay as one that does nothing.
 fn reap(mut process: Child) {
     thread::spawn(move || process.wait());
@@ -470,13 +504,13 @@ fn has_moment(disk: &Path, tag: &str) -> Result<bool> {
 
 /// Takes the terminal of the learner to a port of a machine, until one of them ends.
 pub fn enter(machine: u32, port: u32) -> io::Result<()> {
-    let mut stream = socket::connect(machine, port, PATIENCE_TO_CONNECT)?;
+    let stream = socket::connect(machine, port, PATIENCE_TO_CONNECT)?;
     let mut writer = stream.try_clone()?;
     thread::spawn(move || {
         let _ = copy(&mut io::stdin().lock(), &mut writer);
         let _ = writer.shutdown(std::net::Shutdown::Write);
     });
-    copy(&mut stream, &mut io::stdout().lock())
+    copy(&mut &stream, &mut io::stdout().lock())
 }
 
 /// Each thing is delivered as soon as it arrives.
@@ -588,7 +622,11 @@ impl Provider for Kvm {
             model,
             firmware: firmware.code,
             memory_mib: new.memory_mib,
-            memory_limit_mib: new.memory_limit_mib,
+            // Windows cannot give back its memory while it is on.
+            memory_limit_mib: match new.is_windows {
+                true => new.memory_mib,
+                false => new.memory_limit_mib,
+            },
             processors: new.processors,
             nested: new.nested,
             extra_disks: new.extra_disks_gib.len(),
@@ -608,6 +646,7 @@ impl Provider for Kvm {
             stale: Vec::new(),
             frozen: false,
             serial: true,
+            windows: new.is_windows,
             by_network: new.by_network,
         };
         machine.save(new.folder)?;
@@ -635,7 +674,11 @@ impl Provider for Kvm {
         Ok(machine.number.to_string())
     }
 
-    fn create_installer(&self, new: &Installer) -> Result<PathBuf> {
+    fn create_installer(
+        &self,
+        new: &Installer,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
         let machine = Machine {
             name: new.name.to_string(),
@@ -657,6 +700,7 @@ impl Provider for Kvm {
             resume: None,
             stale: Vec::new(),
             frozen: false,
+            windows: new.is_windows,
         };
         machine.save(new.folder)?;
         let disk = new.folder.join(machine.file("disk.qcow2"));
@@ -719,8 +763,10 @@ impl Provider for Kvm {
                 Some(_) => Self::control(folder, machine)?,
                 None => self.launch_saved(folder, machine)?,
             };
-            let memory = machine.memory_mib * 1024 * 1024;
-            control.ask("balloon", json!({ "value": memory }))?;
+            if !machine.windows {
+                let memory = machine.memory_mib * 1024 * 1024;
+                control.ask("balloon", json!({ "value": memory }))?;
+            }
             if machine.internet.is_some() {
                 // As with a cable, it asks for its address again, which could no longer be valid.
                 control.ask("set_link", json!({ "name": "outside", "up": false }))?;
@@ -797,6 +843,17 @@ impl Provider for Kvm {
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
         let (folder, mut machine) = self.find(machine)?;
+        if machine.windows {
+            // It has all of it from its start, and goes on in each point with what it had there.
+            let is_kept = machine.points.iter().any(|point| point.has_memory);
+            if is_kept || machine.resume.is_some() || machine.process(&folder).is_some() {
+                return Ok(());
+            }
+            return self.change(&folder, &mut machine, |machine| {
+                machine.memory_mib = memory_mib;
+                machine.memory_limit_mib = memory_mib;
+            });
+        }
         let memory_mib = memory_mib.min(machine.memory_limit_mib);
         if machine.process(&folder).is_some() {
             let order = json!({ "value": memory_mib * 1024 * 1024 });
@@ -866,16 +923,54 @@ impl Provider for Kvm {
     }
 
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
-        let silent = |error: &dyn std::fmt::Display| Error::new(Code::NoAnswer, error);
-        let id = id.parse().map_err(|error| silent(&error))?;
-        let stream = socket::connect(id, port, PATIENCE_TO_CONNECT)
-            .and_then(|stream| {
-                stream.set_read_timeout(Some(wait))?;
-                stream.set_write_timeout(Some(wait))?;
-                Ok(stream)
-            })
-            .map_err(|error| silent(&error))?;
+        if let Some(agent) = self.agent(id)? {
+            return Ok(Box::new(Line::open(Arc::new(agent), port, wait)?));
+        }
+        let silent = |error| Error::new(Code::NoAnswer, error);
+        let number = id.parse().map_err(|_| Error::new(Code::NotFound, id))?;
+        let stream = socket::connect(number, port, PATIENCE_TO_CONNECT).map_err(silent)?;
+        stream.set_read_timeout(Some(wait))?;
+        stream.set_write_timeout(Some(wait))?;
         Ok(Box::new(stream))
+    }
+
+    fn runs_windows(&self) -> bool {
+        true
+    }
+
+    fn has_line(&self) -> bool {
+        true
+    }
+
+    fn resizes_windows(&self) -> bool {
+        false
+    }
+
+    fn press_key(&self, machine: &str, key: Key) -> Result<()> {
+        let (folder, machine) = self.find(machine)?;
+        let keys = json!([{ "type": "qcode", "data": key.name() }]);
+        let mut control = Self::control(&folder, &machine)?;
+        control.ask("send-key", json!({ "keys": keys })).map(drop)
+    }
+
+    fn has_screens(&self) -> bool {
+        viewer().is_some()
+    }
+
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        let (folder, machine) = self.find(machine)?;
+        let viewer = viewer().ok_or_else(|| failed(VIEWER, "it is not installed"))?;
+        // The path of a socket cannot be long.
+        let process = Command::new(viewer)
+            .arg(format!("./{}", machine.file(SCREEN)))
+            .current_dir(folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // It goes on when the application is closed.
+            .process_group(0)
+            .spawn();
+        process.map(reap).map_err(|error| failed(VIEWER, error))
     }
 
     fn has_console(&self) -> bool {
@@ -895,6 +990,9 @@ impl Provider for Kvm {
     }
 
     fn proxy(&self, machine: &str, port: u32) -> String {
+        if self.agent(machine).is_ok_and(|agent| agent.is_some()) {
+            return super::enter_command(&self.program, &self.root, self.name(), machine, port);
+        }
         // SSH gives it to a shell, after changing what goes after each "%".
         let program = self.program.display().to_string();
         let program = program.replace('\'', r"'\''").replace('%', "%%");

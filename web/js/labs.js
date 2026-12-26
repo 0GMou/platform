@@ -203,19 +203,36 @@ function inMachines(lab, more) {
   const canEnter = lab.machines.some(({ access }) => access);
   const hasConsole = lab.machines.some((machine) => machine.console);
   const enter = (machine) => {
-    const { id, access, power } = machine;
+    const { id, access, power, screen } = machine;
+    const disabled = !isOn(machine);
+    const terminal = access && tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled });
     if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
-    if (access) return [...pages(lab, machine), tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled: !isOn(machine) })];
+    if (screen) return [...pages(lab, machine), tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal];
+    if (access) return [...pages(lab, machine), terminal];
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
   };
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
-    canEnter && h("p", { class: "note thin small soft" }, t("labs.copy.help")),
+    canEnter && h("p", { class: "note thin small soft" }, t(lab.machines.some(({ screen }) => screen) ? "labs.enter.help" : "labs.copy.help")),
     hasConsole && h("p", { class: "note thin small soft" }, t("labs.console.help")),
     machines(lab, enter),
+    passwords(lab),
     controls(lab, ...more),
   );
 }
+
+// Those of its machines, which are almost always the same one.
+function passwords({ machines }) {
+  const all = [...new Map(machines.filter(({ password }) => password).map((machine) => [machine.user + machine.password, machine])).values()];
+  return all.length > 0 && h("div", { class: "note stack enter" }, all.map(credentials));
+}
+
+function credentials({ user, password }) {
+  return [h("p", { class: "small soft" }, t("labs.password", { user })), command({ access: password })];
+}
+
+// It is opened by the application, because a page cannot.
+const show = (lab, { id }) => attempt(() => post(`labs/${lab.id}/machines/${id}/screen`));
 
 // The address of a machine in a network, or why there is none to say.
 export function address(machine, network, isShort) {
@@ -243,7 +260,7 @@ export function whole(machine, lab) {
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
     machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
-    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine)),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }
 

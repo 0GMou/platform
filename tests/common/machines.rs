@@ -16,7 +16,7 @@ use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
+    Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
     Resource, Stream,
 };
 use platform::system::{Clock, Cut, Desktop};
@@ -36,6 +36,8 @@ pub struct Inside {
     pub record: Option<Vec<[String; 2]>>,
     /// The learner cannot enter anymore.
     pub is_closed: bool,
+    /// When its system says that it stops working, if it is not when they all do.
+    pub end: Option<i64>,
     pub passwords: BTreeMap<String, String>,
 }
 
@@ -103,11 +105,25 @@ impl Inside {
             "run" if text("command").starts_with("journalctl") => {
                 json!({ "code": 0, "output": "the first start", "errors": "" })
             }
+            // Whether the account of a domain works.
+            "run" if text("command").contains("AccountDisabled") => {
+                json!({ "code": 0, "output": "True\r\n", "errors": "" })
+            }
             "run" => {
                 let code = self.run(text("command"));
                 json!({ "code": code, "output": self.hosts(), "errors": "" })
             }
-            "script" => json!({ "code": 0, "output": "", "errors": "" }),
+            // That of Windows says when it ends.
+            "script" => {
+                let end = self.end.unwrap_or(2_000_000_000);
+                json!({ "code": 0, "output": format!("{end}\r\n"), "errors": "" })
+            }
+            // Only the machines with Windows are asked for this one.
+            "access" => {
+                self.is_closed = request["state"] != "open";
+                json!({})
+            }
+            "clock" | "sync" => json!({}),
             "write" => json!({}),
             "record" => {
                 self.record = (request["on"] == true).then(Vec::new);
@@ -236,10 +252,16 @@ pub struct State {
     pub simulator: Option<String>,
     /// What the application has taken into the machines to install it.
     pub taken: BTreeMap<String, Vec<u8>>,
-    /// What the installer of a system says. Without it, it never ends.
+    /// What the installer of a system says, with an empty line each time that it starts again. Without
+    /// it, it never ends.
     pub said: Option<String>,
+    /// How many times it has started again.
+    pub restarts: usize,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
+    /// Machines in which a key was pressed, and those whose screen was opened.
+    pub keys: BTreeSet<String>,
+    pub screens: Vec<String>,
     /// The commands with this fail, and repeat what the learner gave to them.
     pub fails: Option<String>,
     /// Each command, with what the learner gave to it.
@@ -535,7 +557,11 @@ impl Provider for Fake {
         Ok(id)
     }
 
-    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+    fn create_installer(
+        &self,
+        machine: &Installer,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         assert!(machine.disc.is_file());
         let answers = fs::read(machine.seed).unwrap();
         let mut state = self.state();
@@ -564,15 +590,38 @@ impl Provider for Fake {
         Ok(vec![target.to_path_buf()])
     }
 
-    fn console(&self, machine: &str, _wait: Duration) -> Result<Box<dyn Stream>> {
-        let said = self.state().said.clone();
-        match said {
-            Some(said) => {
-                self.cut_power(machine)?;
-                Ok(Box::new(Cursor::new(said.into_bytes())))
-            }
-            None => Ok(Box::new(io::empty())),
+    fn runs_windows(&self) -> bool {
+        !self.state().is_container
+    }
+
+    fn press_key(&self, machine: &str, _: Key) -> Result<()> {
+        self.state().keys.insert(machine.into());
+        Ok(())
+    }
+
+    fn has_screens(&self) -> bool {
+        !self.state().is_container
+    }
+
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        self.state().screens.push(machine.into());
+        Ok(())
+    }
+
+    fn console(&self, machine: &str, _: Duration) -> Result<Box<dyn Stream>> {
+        let mut state = self.state();
+        let Some(said) = state.said.clone() else {
+            return Ok(Box::new(io::empty()));
+        };
+        let mut parts = said.split("\n\n").skip(state.restarts);
+        let part = parts.next().unwrap_or_default().to_string();
+        let is_last = parts.next().is_none();
+        state.restarts = if is_last { 0 } else { state.restarts + 1 };
+        drop(state);
+        if is_last {
+            self.cut_power(machine)?;
         }
+        Ok(Box::new(Cursor::new(part.into_bytes())))
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -811,6 +860,16 @@ impl Read for Line {
                 if command.contains("MemAvailable") {
                     let unused = made.memory_mib.saturating_sub(used);
                     return json!({ "code": 0, "output": unused.to_string() });
+                }
+                if request["do"] == "memory" {
+                    return json!({ "available-mib": made.memory_mib.saturating_sub(used) });
+                }
+                if request["do"] == "power" {
+                    match request["how"] == "restart" {
+                        true => made.begin(),
+                        false => made.power = Power::Off,
+                    }
+                    return json!({});
                 }
                 if command.contains("poweroff") {
                     made.power = Power::Off;

@@ -119,17 +119,26 @@ impl Task {
 
     /// Adds a line of technical detail.
     pub fn log(&self, line: &str) {
-        // Before cutting it, or part of what is hidden could be left at the end.
-        let line = self.cover(line);
-        let end = line.char_indices().nth(LINE_LIMIT);
-        let line = &line[..end.map_or(line.len(), |(end, _)| end)];
+        self.log_all(&[line]);
+    }
+
+    /// Adds several lines at once. The whole record is written again each time, so thousands of
+    /// lines one by one would take minutes.
+    pub fn log_all(&self, lines: &[impl AsRef<str>]) {
+        let cut = |line: &str| -> String {
+            // Before cutting it, or part of what is hidden could be left at the end.
+            self.cover(line).chars().take(LINE_LIMIT).collect()
+        };
+        let lines: Vec<_> = lines.iter().map(|line| cut(line.as_ref())).collect();
         // Losing a line of the record is no reason to stop the operation.
         let _ = self.store.lock().execute(
             "UPDATE activity SET log = log || ? || char(10) WHERE id = ?",
-            (line, self.id),
+            (lines.join("\n"), self.id),
         );
-        self.events
-            .send(&json!({ "type": "log", "id": self.id, "line": line }));
+        for line in lines {
+            self.events
+                .send(&json!({ "type": "log", "id": self.id, "line": line }));
+        }
     }
 
     pub fn progress(&self, done: usize, total: usize) {

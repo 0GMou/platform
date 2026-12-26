@@ -11,14 +11,18 @@ use standard::text::Placeholder;
 use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
-use super::provider::{Found, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, console, container};
+use super::provider::{Found, Key, Kind, Power, Provider};
+use super::{AGENT_PORT, Work, console, container, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
 /// Extra time to answer, apart from what each order takes.
 const PATIENCE: Duration = Duration::from_secs(30);
 pub const START_LIMIT: Duration = Duration::from_secs(300);
+/// The first start of Windows does much more, and that of a new domain too.
+const WINDOWS_START_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// Time in which Windows usually answers after a start. Beyond it, it can be in the menu of its start.
+const START_OF_WINDOWS: Duration = Duration::from_secs(60);
 /// How often it is looked at whether a machine that does not answer is still on.
 const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -134,12 +138,18 @@ impl<'a> Guest<'a> {
         self.wait_for(work, previous, START_LIMIT)
     }
 
+    /// Time after which a start that does not end is tried again. Windows has none: it takes long because
+    /// it has a lot to do, and turning it off then could break it.
+    pub fn first_start(&self) -> Option<Duration> {
+        self.provider.first_start().filter(|_| !self.is_windows())
+    }
+
     /// Waits until it answers after being turned on. If its system does not get to the end, it is turned
     /// off and on once, and its disk keeps what the learner has done. If they have broken it, it does
     /// not answer the second time either. Without `was_off`, it goes on where it was, and would lose
     /// what is in its memory.
     pub fn wait_on(&self, work: &Work, was_off: bool) -> Result<()> {
-        let Some(limit) = self.provider.first_start().filter(|_| was_off) else {
+        let Some(limit) = self.first_start().filter(|_| was_off) else {
             return self.wait(work, None);
         };
         // The firmware tidies what it keeps every fifty starts or so, and that can take two minutes.
@@ -156,14 +166,24 @@ impl<'a> Guest<'a> {
     }
 
     pub fn wait_for(&self, work: &Work, previous: Option<&str>, limit: Duration) -> Result<()> {
+        let limit = match self.is_windows() {
+            true => limit.max(WINDOWS_START_LIMIT),
+            false => limit,
+        };
         let start = Instant::now();
         let limit = match self.is_device() {
             true => self.shell()?.start,
             false => limit,
         };
         let mut looked = start;
+        let mut pressed = start;
+        let can_be_in_menu = self.is_windows() && self.provider.has_nosy_firmware();
         loop {
             work.check()?;
+            if can_be_in_menu && pressed.elapsed() > START_OF_WINDOWS {
+                pressed = Instant::now();
+                let _ = self.provider.press_key(&self.machine.name, Key::Enter);
+            }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
                 let name = self.machine.name.as_str();
@@ -227,7 +247,10 @@ impl<'a> Guest<'a> {
         let boot = self.boot()?;
         // The wait turns on again the one that the environment stops.
         if !self.provider.stop(&self.machine.name)? {
-            self.launch("systemctl reboot")?;
+            match self.is_windows() {
+                true => self.tell(json!({ "do": "power", "how": "restart" }))?,
+                false => self.launch("systemctl reboot")?,
+            }
         }
         Ok(boot)
     }
@@ -238,8 +261,18 @@ impl<'a> Guest<'a> {
         }
         match self.provider.stop(&self.machine.name)? {
             true => Ok(()),
+            false if self.is_windows() => self.tell(json!({ "do": "power", "how": "off" })),
             false => self.launch("systemctl poweroff"),
         }
+    }
+
+    fn is_windows(&self) -> bool {
+        windows::is(self.lab, self.machine)
+    }
+
+    /// Orders something whose answer says nothing.
+    fn tell(&self, request: Value) -> Result<()> {
+        self.ask(&request, &[]).map(drop)
     }
 
     /// Turns off a device, which forgets what the learner has not saved. If it has no way to save it, that
@@ -278,6 +311,15 @@ impl<'a> Guest<'a> {
             let request = json!({ "do": "run", "command": command, "timeout": 60 });
             return self.expect_success("learner", &self.ask(&request, &[])?);
         }
+        if self.is_windows() {
+            // It has started with the hour of this computer as if it were in another place.
+            self.set_clock()?;
+            let settings = windows::settings(self.lab, self.machine, self.provider).to_string();
+            let request =
+                json!({ "do": "script", "timeout": 900, "environment": { "SETTINGS": settings } });
+            let facts = self.ask(&request, windows::SETTLE.as_bytes())?;
+            return self.expect_success("unattend", &facts);
+        }
         let command = "cloud-init status --wait --long; code=$?; \
                        touch /etc/cloud/cloud-init.disabled; sync; [ $code -ne 1 ]";
         let facts = self.ask(
@@ -285,6 +327,18 @@ impl<'a> Guest<'a> {
             &[],
         )?;
         self.expect_success("cloud-init", &facts)
+    }
+
+    /// When its system stops working, if it says so. It can already have happened.
+    pub fn expiry(&self) -> Result<Option<i64>> {
+        if !self.is_windows() {
+            return Ok(None);
+        }
+        let request = json!({ "do": "script", "timeout": 60 });
+        let facts = self.ask(&request, windows::LICENSE.as_bytes())?;
+        self.expect_success("license", &facts)?;
+        let said = facts["output"].as_str().unwrap_or_default();
+        Ok(said.trim().parse().ok())
     }
 
     /// Gives what is only its own to a machine that comes from one that was kept: its cards, its keys and
@@ -355,12 +409,12 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Ok(console::close(self.folder, &self.machine.name)?);
         }
-        self.change_access(super::seed::close_access())
+        self.change_access("closed", super::seed::close_access)
     }
 
     /// Lets the learner enter again.
     pub fn open_access(&self) -> Result<()> {
-        self.change_access(super::seed::open_access())
+        self.change_access("open", super::seed::open_access)
     }
 
     /// Leaves its start in sight in its serial port.
@@ -375,18 +429,22 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return self.close_access();
         }
-        self.change_access(super::seed::hold_access())
+        self.change_access("held", super::seed::hold_access)
     }
 
     pub fn give_access(&self) -> Result<()> {
         if self.is_device() {
             return Ok(console::open(self.folder, &self.machine.name)?);
         }
-        self.change_access(super::seed::give_access())
+        self.change_access("open", super::seed::give_access)
     }
 
-    fn change_access(&self, command: String) -> Result<()> {
-        let request = json!({ "do": "run", "command": command, "timeout": 60 });
+    /// `command` does it in Linux.
+    fn change_access(&self, state: &str, command: fn() -> String) -> Result<()> {
+        if self.is_windows() {
+            return self.tell(json!({ "do": "access", "state": state }));
+        }
+        let request = json!({ "do": "run", "command": command(), "timeout": 60 });
         self.expect_success("access", &self.ask(&request, &[])?)
     }
 
@@ -396,7 +454,12 @@ impl<'a> Guest<'a> {
             // It has it from the beginning, or it is what the exercise asks for.
             return Ok(());
         }
-        let command = "until ip route show default | grep -q .; do sleep 0.5; done";
+        let command = match self.is_windows() {
+            true => {
+                "while (-not (Get-NetRoute 0.0.0.0/0 -ErrorAction SilentlyContinue)) { Start-Sleep 1 }"
+            }
+            false => "until ip route show default | grep -q .; do sleep 0.5; done",
+        };
         let facts = self.ask(
             &json!({ "do": "run", "command": command, "timeout": 60 }),
             &[],
@@ -409,6 +472,10 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Ok(());
         }
+        if self.is_windows() {
+            // It does not notice what happens to them when it starts.
+            return Ok(());
+        }
         let request = json!({ "do": "script", "timeout": 60 });
         let facts = self.ask(&request, super::seed::LINKS.as_bytes())?;
         self.expect_success("links", &facts)
@@ -419,6 +486,9 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Ok(());
         }
+        if self.is_windows() {
+            return self.tell(json!({ "do": "clock", "now": crate::paths::now() }));
+        }
         let command = format!("date -u -s @{}", crate::paths::now());
         let request = json!({ "do": "run", "command": command, "timeout": 10 });
         self.expect_success("date", &self.ask(&request, &[])?)
@@ -426,6 +496,10 @@ impl<'a> Guest<'a> {
 
     /// Memory in MiB that it could do without now.
     pub fn unused_memory(&self) -> Result<u64> {
+        if self.is_windows() {
+            let facts = self.ask(&json!({ "do": "memory" }), &[])?;
+            return Ok(facts["available-mib"].as_u64().unwrap_or(0));
+        }
         let command = match self.is_container() {
             true => container::UNUSED_MEMORY,
             false => "awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo",
@@ -446,6 +520,9 @@ impl<'a> Guest<'a> {
                 true => Ok(()),
                 false => self.keep_configuration(),
             };
+        }
+        if self.is_windows() {
+            return self.tell(json!({ "do": "sync" }));
         }
         let facts = self.ask(
             &json!({ "do": "run", "command": "sync", "timeout": 60 }),
@@ -532,6 +609,7 @@ impl<'a> Guest<'a> {
         });
         if action["as-learner"] == true {
             request["user"] = json!(self.machine.learner);
+            request["password"] = json!(self.machine.password);
         }
         let Some(script) = action["script"].as_str() else {
             request["environment"] = environment;
