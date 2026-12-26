@@ -344,29 +344,38 @@ impl Proxmox {
     }
 
     fn find_all(server: &Server, names: &[&str]) -> Result<Vec<Machine>> {
-        let mut found = Self::machines(server, &mark())?;
-        let find = |name: &&str| {
-            let at = found.iter().position(|machine| machine.name == **name);
-            let at = at.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
-            Ok(found.swap_remove(at))
-        };
-        let found: Vec<Machine> = names.iter().map(find).collect::<Result<_>>()?;
-        let numbers: Vec<_> = found.iter().map(|machine| machine.number).collect();
-        if Self::settle(server, &numbers)? {
-            // How they were could have changed.
-            return Self::find_all(server, names);
+        let mut is_sure = false;
+        loop {
+            let mut found = Self::machines(server, &mark())?;
+            let find = |name: &&str| {
+                let at = found.iter().position(|machine| machine.name == **name);
+                let at = at.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
+                Ok(found.swap_remove(at))
+            };
+            let found: Vec<Machine> = names.iter().map(find).collect::<Result<_>>()?;
+            let numbers: Vec<_> = found.iter().map(|machine| machine.number).collect();
+            if Self::settle(server, &numbers)? {
+                // How they were could have changed.
+                is_sure = false;
+                continue;
+            }
+            let is_halfway = |machine: &Machine| machine.is_locked || machine.is_stuck;
+            if !is_sure && found.iter().any(is_halfway) {
+                // The server could have ended with them just before it was asked what it was doing.
+                is_sure = true;
+                continue;
+            }
+            if let Some(locked) = found.iter().find(|machine| machine.is_locked) {
+                return Err(locked.lock_error());
+            }
+            // The application could have ended while it kept a point of several machines.
+            let stuck = found.iter().filter(|machine| machine.is_stuck);
+            let stuck: Vec<_> = stuck.cloned().collect();
+            if stuck.is_empty() {
+                return Ok(found);
+            }
+            Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
         }
-        if let Some(locked) = found.iter().find(|machine| machine.is_locked) {
-            return Err(locked.lock_error());
-        }
-        // The application could have ended while it kept a point of several machines.
-        let stuck = found.iter().filter(|machine| machine.is_stuck);
-        let stuck: Vec<_> = stuck.cloned().collect();
-        if stuck.is_empty() {
-            return Ok(found);
-        }
-        Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
-        Self::find_all(server, names)
     }
 
     /// Waits until the server has ended what it was doing with some machines, such as what an
