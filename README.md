@@ -4,14 +4,14 @@
 
 A local, single-user platform for hands-on learning. It reads certifications (complete courses described in plain text files), prepares real labs on your own computer, on your server or in your account in the cloud, and grades the result automatically.
 
-**Status:** early development (0.9). It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers, on this computer or on others, and mock exams, in Spanish and English.
+**Status:** version 1.0. It has theory, quizzes, progress, backups, exercises in labs of several virtual machines or containers, on this computer or on others, and mock exams, in Spanish and English.
 
 ## Use
 
-1. There is no download yet: there will be one with version 1.0, in this repository and also in the Microsoft Store. Until then, [build the application](#build). When you open it, it appears in the browser and closes with its last tab.
+1. Download the [latest version](https://github.com/0GMou/platform/releases/latest). On Windows, open `platform-windows-x86-64.msi`. On Linux, unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`. When you open the application, it appears in the browser and closes with its last tab.
 2. In **Catalog**, link a repository of certifications and install one. After that, it works without internet.
 
-**If Windows does not open the program.** It is not signed yet. If the computer has Smart App Control of Windows 11 turned on, it may block the program even if you have built it yourself.
+**If Windows does not open the program.** It is not signed yet, so Windows may warn that it does not know it, and lets you choose “Run anyway”. If the computer has Smart App Control of Windows 11 turned on, it may block the program without that choice, even if you have built it yourself.
 
 | System | Data folder |
 | --- | --- |
@@ -110,7 +110,7 @@ To try your own certifications without publishing them, link the folder of your 
 
 ### Direct download or Microsoft Store
 
-It is the same program, with the same code. The direct download is the main one, and the Store is for whoever prefers to install it from there:
+The direct download is the main one. The application will also be in the Microsoft Store, for whoever prefers to install it from there. It is the same program, with the same code:
 
 | | Direct download | Microsoft Store |
 | --- | --- | --- |
@@ -144,7 +144,8 @@ The application knows nothing about any specific certification. Every catalog, i
 | 0.6 | Mock exams |
 | 0.7 | Linux: KVM and containers |
 | 0.8 | Remote environments: Proxmox and cloud |
-| 0.9 | Full author kit, security review, signed installer, documentation |
+| 0.9 | Full author kit, security review, installers, documentation |
+| 1.0 | Machines with Windows, network devices, your own images, starts to repair, exams by parts |
 
 ## Build
 

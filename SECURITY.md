@@ -4,4 +4,4 @@ Do not report vulnerabilities in public issues. Use the [private report form](ht
 
 Include the affected version, the steps to reproduce the problem and its impact.
 
-Only the latest version receives fixes until 1.0.
+Only the latest version receives fixes.

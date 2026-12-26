@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "codes"
-version = "0.9.0"
+version = "1.0.0"
 
 [[package]]
 name = "const-oid"
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "disk"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "tar",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "guest"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "libc",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "iso"
-version = "0.9.0"
+version = "1.0.0"
 
 [[package]]
 name = "itoa"
@@ -445,7 +445,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "markdown"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "pulldown-cmark",
  "standard",
@@ -515,7 +515,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "screen"
-version = "0.9.0"
+version = "1.0.0"
 
 [[package]]
 name = "security-framework"
@@ -864,7 +864,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "signatures"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "web-server"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "codes",
  "httparse",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "websocket"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "base64",
 ]
@@ -1282,18 +1282,18 @@ dependencies = [
 
 [[package]]
 name = "x11"
-version = "0.9.0"
+version = "1.0.0"
 
 [[package]]
 name = "xml"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "xz"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "sha2",
 ]

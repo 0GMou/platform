@@ -4,14 +4,14 @@
 
 Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaciones (cursos completos descritos en archivos de texto), prepara laboratorios reales en tu propio equipo, en tu servidor o en tu cuenta en la nube y corrige el resultado automáticamente.
 
-**Estado:** desarrollo inicial (0.9). Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales o contenedores, en este equipo o en otros, y simulacros de examen, en español e inglés.
+**Estado:** versión 1.0. Tiene teoría, tests, progreso, copias de seguridad, ejercicios en laboratorios de varias máquinas virtuales o contenedores, en este equipo o en otros, y simulacros de examen, en español e inglés.
 
 ## Usar
 
-1. Todavía no hay descarga: la habrá con la versión 1.0, en este repositorio y también en la Microsoft Store. Hasta entonces, [compila la aplicación](#compilar). Al abrirla aparece en el navegador y se cierra con su última pestaña.
+1. Descarga la [última versión](https://github.com/0GMou/platform/releases/latest). En Windows, abre `platform-windows-x86-64.msi`. En Linux, descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`. Al abrir la aplicación, aparece en el navegador y se cierra con su última pestaña.
 2. En **Catálogo**, vincula un repositorio de certificaciones e instala una. Después funciona sin internet.
 
-**Si Windows no abre el programa.** Todavía no está firmado. Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo aunque lo hayas compilado tú.
+**Si Windows no abre el programa.** Todavía no está firmado, así que Windows puede avisar de que no lo conoce y dejarte elegir «Ejecutar de todas formas». Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo sin darte esa opción, aunque lo hayas compilado tú.
 
 | Sistema | Carpeta de los datos |
 | --- | --- |
@@ -110,7 +110,7 @@ Para probar tus certificaciones sin publicarlas, vincula la carpeta de tu catál
 
 ### Descarga directa o Microsoft Store
 
-Es el mismo programa, con el mismo código. La descarga directa es la principal, y la Store es para quien prefiera instalarlo desde allí:
+La descarga directa es la principal. La aplicación estará también en la Microsoft Store, para quien prefiera instalarla desde allí. Es el mismo programa, con el mismo código:
 
 | | Descarga directa | Microsoft Store |
 | --- | --- | --- |
@@ -144,7 +144,8 @@ La aplicación no sabe nada de ninguna certificación concreta. Todos los catál
 | 0.6 | Simulacros |
 | 0.7 | Linux: KVM y contenedores |
 | 0.8 | Entornos remotos: Proxmox y nube |
-| 0.9 | Kit de autor completo, revisión de seguridad, instalador firmado, documentación |
+| 0.9 | Kit de autor completo, revisión de seguridad, instaladores, documentación |
+| 1.0 | Máquinas con Windows, equipos de red, imágenes propias, arranques que reparar, simulacros por partes |
 
 ## Compilar
 
