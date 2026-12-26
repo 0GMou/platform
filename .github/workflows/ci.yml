@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, claude/try-proxmox-delete]
+    branches: [main, claude/try-proxmox-close]
   pull_request:
 
 permissions:
@@ -116,7 +116,7 @@ jobs:
           dbus-run-session -- sh -c '
             printf test | gnome-keyring-daemon --unlock --components=secrets
             cargo test --locked --lib the_system_keeps_a_key -- --ignored &&
-            for one in 1 2 3 4 5 6 7 8; do cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1 a_forced_close || exit 1; done'
+            for one in 1 2 3 4 5 6 7 8; do cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1 a_forced_close_leaves_nothing || exit 1; done'
       # Moto answers instead of Amazon, and the machines are real.
       - if: matrix.test == 'cloud'
         run: |
