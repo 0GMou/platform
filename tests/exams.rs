@@ -711,7 +711,13 @@ fn no_machine_stays_open_while_another_one_is_waited_for() {
     let fake = &sitting.bench.fake;
     let is_closed = || fake.state().machine("-web").inside.is_closed;
     sitting.begin();
-    fake.state().machine("-client").is_mute = true;
+    // Going back to a point would make it answer. It has to start, and it does not get to the end.
+    {
+        let mut state = fake.state();
+        let client = state.machine("-client");
+        client.points.values_mut().for_each(|point| point.1 = true);
+        client.hangs = 1;
+    }
     sitting.app().visit_exam(sitting.id, 1).unwrap();
     wait_until(is_closed);
     // It was already frozen like that, so it is not open either when it goes on.
