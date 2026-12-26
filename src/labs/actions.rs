@@ -188,6 +188,7 @@ impl App {
         let mut lab = self.lab_of(&content.key, scenario)?;
         let mut values = values;
         let mut accepts_cost = accepts_cost;
+        let mut returned = None;
         if let Some(found) = &mut lab {
             // What the same one costs is already known.
             accepts_cost |= self.is_paid(found);
@@ -199,7 +200,7 @@ impl App {
                     work.stage("restore");
                 }
                 self.settle_lab(found)?;
-                self.leave_exercise(found, id, work)?;
+                returned = self.leave_exercise(found, id, work)?;
                 values = Some(found.values.clone());
                 is_current = self.renew(found, content)?;
             }
@@ -220,6 +221,7 @@ impl App {
                     result => result?,
                 }
                 lab = None;
+                returned = None;
             }
         }
         let mut lab = match lab {
@@ -231,9 +233,14 @@ impl App {
         if self.provider_of(&lab)?.has_few_points() {
             // The one of the exercise that has just ended leaves its place to the new ones.
             lab.current = None;
+            lab.unsettled = returned.clone();
             self.tidy_points(&mut lab)?;
         }
-        let safe = self.add_exercise_point(&mut lab, work)?;
+        let safe = match returned {
+            // Nothing has changed since then, so another one would be the same.
+            Some(point) => point,
+            None => self.add_exercise_point(&mut lab, work)?,
+        };
         lab.unsettled = Some(safe.clone());
         lab.save(&self.paths)?;
         let prepared = self.apply(&mut lab, &plan.apply, id, safe.clone(), work);
@@ -358,18 +365,25 @@ impl App {
             .collect()
     }
 
-    /// Takes back what is left of an exercise that was not finished, or of the same one.
-    pub(super) fn leave_exercise(&self, lab: &mut Lab, next: &str, work: &Work) -> Result<()> {
+    /// Takes back what is left of an exercise that was not finished, or of the same one. Returns the
+    /// point to which it has gone back.
+    pub(super) fn leave_exercise(
+        &self,
+        lab: &mut Lab,
+        next: &str,
+        work: &Work,
+    ) -> Result<Option<String>> {
         let Some(current) = lab.current.clone() else {
-            return Ok(());
+            return Ok(None);
         };
         let finished = lab.done.contains(&current.exercise);
         if !finished || current.exercise == next {
             exercise::leave(&self.store, current.attempt)?;
             work.stage("restore");
             self.go_back(lab, &current.start)?;
+            return Ok(Some(current.start));
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Grades the current exercise by how the machines are now.

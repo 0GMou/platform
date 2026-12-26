@@ -205,6 +205,12 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     // A point, and back to it twice.
     amazon.add_point(&names, "one").unwrap();
     assert_eq!(bench.everything()["DescribeSnapshots"], 4);
+    // Another one right after it, which the cloud does not admit at first.
+    amazon.add_point(&names, "two").unwrap();
+    assert_eq!(bench.everything()["DescribeSnapshots"], 8);
+    for name in names {
+        amazon.remove_point(name, "two").unwrap();
+    }
     for _ in 0..2 {
         amazon.restore_point(&names, "one").unwrap();
         assert_eq!(bench.power("web"), Power::Off);

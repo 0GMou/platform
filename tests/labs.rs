@@ -156,6 +156,13 @@ fn a_lab_goes_back_to_its_points() {
     let view = bench.exercise("create-user");
     assert_ne!(&view["attempt"]["id"], attempt);
     assert_eq!(bench.grade("create-user")["points"], 0.0);
+    let kept = || {
+        let state = bench.fake.state();
+        state.machines.values().next().unwrap().points.len()
+    };
+    // Its own start is used again, which that point needs too: an environment can admit few of them.
+    bench.open("create-user");
+    assert_eq!(kept(), 2);
     bench.app.remove_point(&lab, id).unwrap();
     assert_eq!(bench.labs()[0]["points"], json!([]));
 
@@ -165,16 +172,7 @@ fn a_lab_goes_back_to_its_points() {
         bench.open("create-user");
         assert_eq!(bench.grade("create-user")["points"], 0.0);
     }
-    let points = bench
-        .fake
-        .state()
-        .machines
-        .values()
-        .next()
-        .unwrap()
-        .points
-        .len();
-    assert_eq!(points, 1);
+    assert_eq!(kept(), 1);
 }
 
 #[test]
