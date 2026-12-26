@@ -140,6 +140,23 @@ fn the_exercises_of_a_scenario_follow_their_order() {
     assert_eq!(other.unwrap_err().code, Code::OtherVersion);
 }
 
+/// As in Oracle, where it would be waited for until the time ended.
+#[test]
+fn a_machine_that_only_seems_to_be_on_is_turned_off_and_on() {
+    let bench = bench("lost");
+    bench.open("create-user");
+    bench.create_user();
+    let starts = {
+        let mut state = bench.fake.state();
+        state.without_own_stop = true;
+        let machine = state.machine("");
+        machine.is_mute = true;
+        machine.starts
+    };
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    assert_eq!(bench.fake.state().machine("").starts, starts + 1);
+}
+
 #[test]
 fn a_lab_goes_back_to_its_points() {
     let bench = bench("points");

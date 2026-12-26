@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -41,6 +42,9 @@ const SHAPE: &str = "VM.Standard.A1.Flex";
 const SYSTEMS: [&str; 2] = ["Canonical Ubuntu", "Oracle Linux"];
 /// The speed of the disks that are free.
 const SPEED: u64 = 10;
+/// Time in which a machine that the learner is restarting answers again.
+const RESTART: Duration = Duration::from_secs(60);
+const PAUSE: Duration = Duration::from_secs(2);
 /// Time without an answer after which a machine is believed to have turned itself off. The cloud goes on
 /// saying that it is on.
 const SILENCE: Duration = Duration::from_secs(5 * 60);
@@ -1076,6 +1080,22 @@ impl Provider for Oracle {
             cloud.order(text(&found, "id"), "SOFTSTOP")?;
         }
         Ok(true)
+    }
+
+    fn is_lost(&self, machine: &str) -> Result<bool> {
+        let found = self.cloud()?.all(MACHINE, machine)?;
+        let found = found.iter().find(|found| name_of(found) == machine);
+        if !found.is_some_and(|found| self.power(found) == Power::On) {
+            return Ok(false);
+        }
+        let start = Instant::now();
+        while !self.answers(machine) {
+            if start.elapsed() > RESTART {
+                return Ok(true);
+            }
+            thread::sleep(PAUSE);
+        }
+        Ok(false)
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {

@@ -645,7 +645,7 @@
   "connection.cloud:oci.step-1": "Enter Oracle Cloud as an administrator and open Cloud Shell, in the developer tools of the bar at the top.",
   "connection.cloud:oci.step-2": "Copy the script and paste it there. It makes a compartment and a user only for the labs, and quotas so that Oracle refuses what is not free.",
   "connection.cloud:oci.step-3": "At the end it shows a line between braces. Copy it and paste it here.",
-  "connection.cloud:oci.limits": "The key is made on this computer and its secret part does not leave it. If this computer stops answering, the machines turn themselves off after half an hour.",
+  "connection.cloud:oci.limits": "The key is made on this computer and its secret part does not leave it. If this computer stops answering, the machines turn themselves off after half an hour, but Oracle goes on counting them as on until you open the application again.",
   "connection.cloud:oci.undo": "Delete the labs, paste it in Cloud Shell and then disconnect the account here.",
   "connection.cloud:oci.forget": "The key is deleted from this computer. To undo what was prepared in your account, use its script.",
   "connection.cloud:oci.answer": "Line that the script shows",

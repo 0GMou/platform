@@ -536,6 +536,22 @@ impl Amazon {
         })
     }
 
+    /// Waits until a copy is no longer being made, whether it ends well or not.
+    fn wait_copy(cloud: &Aws, id: &str) -> Result<()> {
+        until(|| {
+            let found = cloud.machines("DescribeSnapshots", &[("SnapshotId.1", id)]);
+            let found = match found {
+                Err(error) if is_missing(&error) => return Ok(Ok(())),
+                found => found?,
+            };
+            let copy = &found["snapshotSet"][0];
+            Ok(match copy["status"] == "pending" {
+                true => Err(format!("{id}: {}", copy["progress"])),
+                false => Ok(()),
+            })
+        })
+    }
+
     fn point_file(&self, machine: &str, point: &str) -> Result<PathBuf> {
         Ok(self
             .way
@@ -625,13 +641,17 @@ impl Amazon {
         for (kind, action, field) in [
             (CARD, "DeleteNetworkInterface", "NetworkInterfaceId"),
             (VOLUME, "DeleteVolume", "VolumeId"),
-            (COPY, "DeleteSnapshot", "SnapshotId"),
             (GROUP, "DeleteSecurityGroup", "GroupId"),
             (PART, "DeleteSubnet", "SubnetId"),
         ] {
             for (id, _) in Self::named(cloud, &kind, prefix)? {
                 gone(cloud.machines(action, &[(field, &id)]))?;
             }
+        }
+        for (copy, _) in Self::named(cloud, &COPY, prefix)? {
+            // The disk of one that is deleted before it ends stays in the account for hours.
+            Self::wait_copy(cloud, &copy)?;
+            gone(cloud.machines("DeleteSnapshot", &[("SnapshotId", &copy)]))?;
         }
         let networks = Self::named(cloud, &NETWORK, prefix)?;
         for (door, _) in Self::named(cloud, &DOOR, prefix)? {
@@ -1108,6 +1128,10 @@ impl Provider for Amazon {
             ("Filter.2.Value.1", point),
         ];
         for copy in cloud.all("DescribeSnapshots", &fields, "snapshotSet")? {
+            // Its disk could not be deleted for hours. This one is deleted with the lab.
+            if copy["status"] == "pending" {
+                continue;
+            }
             let id = copy["snapshotId"].as_str().unwrap_or_default();
             gone(cloud.machines("DeleteSnapshot", &[("SnapshotId", id)]))?;
         }

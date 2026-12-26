@@ -214,6 +214,8 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     for name in names {
         amazon.remove_point(name, "two").unwrap();
     }
+    // They are still being made, so they are left for the end.
+    assert_eq!(bench.everything()["DescribeSnapshots"], 8);
     for _ in 0..2 {
         amazon.restore_point(&names, "one").unwrap();
         assert_eq!(bench.power("web"), Power::Off);
@@ -222,7 +224,7 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
         amazon.start(&names, true).unwrap();
     }
     amazon.remove_point(names[0], "one").unwrap();
-    assert_eq!(bench.everything()["DescribeSnapshots"], 2);
+    assert_eq!(bench.everything()["DescribeSnapshots"], 6);
 
     // Off, only its disks are left.
     amazon.save(&names).unwrap();

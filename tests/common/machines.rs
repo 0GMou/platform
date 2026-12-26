@@ -234,6 +234,8 @@ pub struct State {
     pub without_internet: bool,
     pub without_console: bool,
     pub without_network_start: bool,
+    /// It goes on saying that a machine that turned itself off is on.
+    pub without_own_stop: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// They are containers, and not whole computers.
@@ -689,6 +691,11 @@ impl Provider for Fake {
             self.change(machine, |made| made.power = Power::Saved)?;
         }
         Ok(())
+    }
+
+    fn is_lost(&self, machine: &str) -> Result<bool> {
+        let mut state = self.state();
+        Ok(state.without_own_stop && state.machine(machine).is_mute)
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
