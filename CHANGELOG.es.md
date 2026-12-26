@@ -26,6 +26,7 @@
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
 - **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`.
 - **Instalador de Windows:** ahora es un MSI, hecho con lo que ya trae Windows. Hyper-V lo prepara la aplicación, con un botón, cuando un laboratorio lo necesita.
+- **Programa de las máquinas:** el que responde a la aplicación desde dentro es ahora un solo programa pequeño para Linux y Windows. Ya no necesita Python, ni que Windows lo compile en su primer arranque.
 - **Menos código de otros:** desaparece una de cada cuatro librerías que llevaba el programa, y se construye con versiones fijas de fuentes oficiales.
 
 Corregido al probar la aplicación con certificaciones hechas para romperla:

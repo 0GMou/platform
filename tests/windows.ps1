@@ -43,7 +43,9 @@ Add-LocalGroupMember -SID S-1-5-32-544 -Member learner
 ssh-keygen -q -t ed25519 -N '""' -f "$disc\host_key"
 ssh-keygen -q -t ed25519 -N '""' -f "$disc\learner_key"
 Copy-Item "$disc\learner_key.pub" "$disc\authorized_keys"
-Copy-Item "$guest\agent.cs" $disc
+# The one that the application has inside, which is left there when it is made.
+$made = Get-ChildItem (Join-Path $PSScriptRoot '..\target') -Recurse -File -Filter guest-windows-x86-64 | Sort-Object LastWriteTime | Select-Object -Last 1
+Copy-Item $made.FullName "$disc\agent.exe"
 @{ name = 'trial'; secret = 'secret'; 'agent-port' = 1000; 'access-port' = 1022 } | ConvertTo-Json | Set-Content "$disc\agent.json"
 Set-Content "$disc\start.ps1" (Get-Content "$guest\start.ps1" -Raw).Replace('@name@', 'trial')
 Set-Content "$disc\sshd_config" @"
@@ -67,7 +69,7 @@ Expect 'the program to enter is the expected one' ((Get-FileHash "$disc\ssh.zip"
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$disc\start.ps1"
 if (Test-Path "$folder\start.log") { Get-Content "$folder\start.log" }
-Expect 'the program is made' (Test-Path "$folder\agent.exe")
+Expect 'the program is in its place' (Test-Path "$folder\agent.exe")
 Start-Service trial-agent -ErrorAction Continue
 Start-Sleep 5
 Expect 'the service goes on' ((Get-Service trial-agent).Status -eq 'Running')
@@ -75,19 +77,22 @@ if (Test-Path "$folder\agent.log") { Get-Content "$folder\agent.log" }
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2); Level = 2 } -ErrorAction SilentlyContinue | Select-Object -First 3 | Format-List Message
 
 # What the application would ask it, without the channel.
-$program = [Reflection.Assembly]::LoadFile("$folder\agent.exe")
-$hidden = [Reflection.BindingFlags]'Static, NonPublic'
-$type = $program.GetType('Agent')
-$do = $type.GetMethod('Do', $hidden)
-Add-Type -AssemblyName System.Web.Extensions
-$json = New-Object Web.Script.Serialization.JavaScriptSerializer
+$ask = "`"$folder\agent.exe`" ask < `"$disc\asked`" > `"$disc\answered`""
+function Write-Asked($requests) {
+    $lines = $requests | ForEach-Object { ($_ | ConvertTo-Json -Compress -Depth 5) + "`n" }
+    [IO.File]::WriteAllText("$disc\asked", -join $lines)
+}
+function Read-Answered {
+    foreach ($said in Get-Content "$disc\answered" -Encoding UTF8) {
+        Write-Host "        $($said.Substring(0, [Math]::Min(600, $said.Length)))"
+        $said | ConvertFrom-Json
+    }
+}
 function Ask($request, $content = '') {
-    $facts = $json.Deserialize(($request | ConvertTo-Json -Compress -Depth 5), [Collections.Generic.Dictionary[string, object]])
-    try { $answer = $do.Invoke($null, @($facts, [Text.Encoding]::UTF8.GetBytes($content))) }
-    catch { $answer = @{ error = $_.Exception.InnerException.ToString() } }
-    $said = $json.Serialize($answer)
-    Write-Host "        $($request.do): $($said.Substring(0, [Math]::Min(600, $said.Length)))"
-    $said | ConvertFrom-Json
+    if ($content) { $request.content = $content }
+    Write-Asked $request
+    cmd.exe /c "`"$ask`""
+    Read-Answered
 }
 $found = Ask @{ do = 'run'; command = "'ñandú'"; timeout = 60 }
 Expect 'a command says what it writes' ($found.code -eq 0 -and $found.output.Trim() -eq 'ñandú')
@@ -111,32 +116,20 @@ Expect 'a port is reached' ((Ask @{ do = 'reach'; address = '127.0.0.1'; port = 
 Expect 'a port is not reached' (-not (Ask @{ do = 'reach'; address = '127.0.0.1'; port = 9 }).open)
 Ask @{ do = 'write'; path = 'C:\Archive\a.txt' } 'text' | Out-Null
 $found = Ask @{ do = 'file'; path = 'C:\Archive\a.txt'; content = $true }
-Expect 'a file is written and read' ($found.type -eq 'file')
+Expect 'a file is written and read' ($found.type -eq 'file' -and $found.content -eq 'text')
 Expect 'there is memory' ((Ask @{ do = 'memory' })."available-mib" -gt 100)
 Expect 'the disk is written' (-not (Ask @{ do = 'sync' }).error)
 
 # As the service would: what is done as the learner needs the rights of the system.
-$task = @'
-$program = [Reflection.Assembly]::LoadFile('FOLDER\agent.exe')
-$hidden = [Reflection.BindingFlags]'Static, NonPublic'
-$do = $program.GetType('Agent').GetMethod('Do', $hidden)
-$json = New-Object Web.Script.Serialization.JavaScriptSerializer
-$kind = [Collections.Generic.Dictionary[string, object]]
-Get-Content 'DISC\asked' | ForEach-Object {
-    try { $json.Serialize($do.Invoke($null, @($json.Deserialize($_, $kind), [byte[]]::new(0)))) }
-    catch { $json.Serialize(@{ error = $_.Exception.ToString() }) }
-} | Set-Content 'DISC\answered' -Encoding UTF8
-'@
 function Ask-System($requests) {
-    $requests | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content "$disc\asked"
-    ('Add-Type -AssemblyName System.Web.Extensions; ' + $task.Replace('FOLDER', $folder).Replace('DISC', "$disc")) | Set-Content "$disc\task.ps1"
-    $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $disc\task.ps1"
+    Write-Asked $requests
+    $action = New-ScheduledTaskAction -Execute cmd.exe -Argument "/c `"$ask`""
     Remove-Item "$disc\answered" -ErrorAction SilentlyContinue
     Register-ScheduledTask trial -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask trial
     Start-Sleep 2
     while ((Get-ScheduledTask trial).State -eq 'Running') { Start-Sleep 1 }
-    Get-Content "$disc\answered" -Encoding UTF8 | ForEach-Object { Write-Host "        $_"; $_ | ConvertFrom-Json }
+    Read-Answered
 }
 $found = @(Ask-System @(
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = $password },

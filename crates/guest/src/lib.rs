@@ -1,0 +1,54 @@
+//! What the application also uses of the program that goes inside the machines.
+
+/// The one of the application and the one of a machine have to be the same.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The program that reads a script, with its argument, as its first line says.
+pub fn interpreter(script: &[u8]) -> Vec<String> {
+    let first = script.split(|byte| *byte == b'\n').next();
+    let first = String::from_utf8_lossy(first.unwrap_or_default());
+    let Some(line) = first.strip_prefix("#!") else {
+        return vec!["/bin/sh".into()];
+    };
+    // Everything after the program is only one argument, as the system does.
+    let mut words = line.trim().splitn(2, char::is_whitespace);
+    let words = [words.next(), words.next()].into_iter().flatten();
+    words.map(|word| word.trim().to_string()).collect()
+}
+
+/// Whether someone waits in a port, from the lists of sockets of the kernel for a protocol.
+pub fn is_open(sockets: &str, protocol: &str, port: u64) -> bool {
+    // The state 0A is a socket that listens. In UDP there is no such thing, only sockets without a peer.
+    let wanted = if protocol == "udp" { "07" } else { "0A" };
+    sockets.lines().any(|line| {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let [_, local, _, state, ..] = parts[..] else {
+            return false;
+        };
+        let own = local.rsplit(':').next();
+        let own = own.and_then(|own| u64::from_str_radix(own, 16).ok());
+        state == wanted && own == Some(port)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_says_who_reads_it() {
+        assert_eq!(interpreter(b"echo one"), ["/bin/sh"]);
+        assert_eq!(interpreter(b"#!/bin/bash\necho"), ["/bin/bash"]);
+        let several = interpreter(b"#! /usr/bin/env  python3 -u\n");
+        assert_eq!(several, ["/usr/bin/env", "python3 -u"]);
+    }
+
+    #[test]
+    fn a_port_is_open_when_something_listens() {
+        let lines = "  sl  local_address rem_address   st\n   0: 00000000:1F90 00000000:0000 0A 0\n\
+                     \x20  1: 0100007F:0050 0100007F:9999 01 0\n";
+        assert!(is_open(lines, "tcp", 8080));
+        assert!(!is_open(lines, "tcp", 80));
+        assert!(!is_open(lines, "udp", 8080));
+    }
+}

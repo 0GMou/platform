@@ -12,12 +12,14 @@ use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Found, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, console, container, windows};
+use super::{AGENT_PORT, Work, agent, console, container, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
 /// Extra time to answer, apart from what each order takes.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// Time to send its program to a machine that does not have it, by any connection to the internet.
+const INSTALL_LIMIT: Duration = Duration::from_secs(300);
 pub const START_LIMIT: Duration = Duration::from_secs(300);
 /// The first start of Windows does much more, and that of a new domain too.
 const WINDOWS_START_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -97,22 +99,22 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Err(Error::new(Code::NotSupported, &self.machine.id));
         }
-        let silent = |detail: &dyn std::fmt::Display| {
-            Error::new(Code::NoAnswer, format!("{}: {detail}", self.machine.id))
-        };
+        let silent = |detail: &dyn std::fmt::Display| self.silent(detail);
         let mut request = request.clone();
         request["size"] = json!(content.len());
         request["secret"] = json!(self.machine.secret);
         let limit = Duration::from_secs(request["timeout"].as_u64().unwrap_or(0));
-        let key = self.machine.key.as_deref().unwrap_or_default();
-        let mut stream = self.provider.connect(key, AGENT_PORT, limit + PATIENCE)?;
-        let message = [request.to_string().as_bytes(), b"\n", content].concat();
-        let sent = stream.write_all(&message).and_then(|()| stream.flush());
-        sent.map_err(|error| silent(&error))?;
-        let mut answer = String::new();
-        let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
-        read.map_err(|error| silent(&error))?;
-        let answer: Value = serde_json::from_str(&answer).map_err(|error| silent(&error))?;
+        let answer = self.say(&request.to_string(), content, limit + PATIENCE)?;
+        if answer["missing"] == true {
+            let program = agent::linux(self.provider.architecture());
+            self.say(
+                &format!("install {}", program.len()),
+                program,
+                INSTALL_LIMIT,
+            )?;
+            // It is still starting.
+            return Err(silent(&"its program has just been put"));
+        }
         match answer["error"].as_str() {
             Some(error) => Err(Error::new(
                 Code::StepFailed,
@@ -120,6 +122,23 @@ impl<'a> Guest<'a> {
             )),
             None => Ok(answer),
         }
+    }
+
+    fn silent(&self, detail: &dyn std::fmt::Display) -> Error {
+        Error::new(Code::NoAnswer, format!("{}: {detail}", self.machine.id))
+    }
+
+    /// Says a line and what goes with it, and returns what is answered.
+    fn say(&self, line: &str, content: &[u8], limit: Duration) -> Result<Value> {
+        let key = self.machine.key.as_deref().unwrap_or_default();
+        let mut stream = self.provider.connect(key, AGENT_PORT, limit)?;
+        let message = [line.as_bytes(), b"\n", content].concat();
+        let sent = stream.write_all(&message).and_then(|()| stream.flush());
+        sent.map_err(|error| self.silent(&error))?;
+        let mut answer = String::new();
+        let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
+        read.map_err(|error| self.silent(&error))?;
+        serde_json::from_str(&answer).map_err(|error| self.silent(&error))
     }
 
     /// Identifier of the current start, which changes every time the machine starts.
@@ -351,18 +370,12 @@ impl<'a> Guest<'a> {
             cards.collect::<Vec<_>>()
         };
         let cards = hardware(old).into_iter().zip(hardware(self.machine));
-        let changes = json!({
+        self.tell(json!({
+            "do": "renew",
             "cards": cards.collect::<Vec<_>>(),
             "keys": keys,
             "folders": ["/etc", super::seed::folder(), format!("~{}/.ssh", self.machine.learner)],
-        });
-        let request = json!({
-            "do": "script",
-            "timeout": 60,
-            "environment": { "CHANGES": changes.to_string() },
-        });
-        let facts = self.ask(&request, super::seed::RENEW.as_bytes())?;
-        self.expect_success("renew", &facts)?;
+        }))?;
         for (name, content) in [("host_key", host), ("secret", secret)] {
             let path = format!("{}/{name}", super::seed::folder());
             let request = json!({ "do": "write", "path": path, "mode": "600" });
@@ -379,26 +392,46 @@ impl<'a> Guest<'a> {
         Ok(self.ask(&json!({ "do": "hello" }), &[])?["records"] == true)
     }
 
+    /// Puts the program of this version in a machine that was made with another one.
+    fn update(&self) -> Result<()> {
+        let is_current = || {
+            let known = self.ask(&json!({ "do": "hello" }), &[]);
+            known.map(|known| known["version"] == agent::VERSION)
+        };
+        if self.is_windows() || self.is_container() || is_current()? {
+            return Ok(());
+        }
+        let new = format!("{}.new", agent::path());
+        let (channel, lease) = (self.provider.channel(), self.provider.lease());
+        let service = agent::own_service(channel, lease);
+        let program = agent::linux(self.provider.architecture());
+        let unit = format!("/etc/systemd/system/{}", agent::unit());
+        for (path, mode, content) in [(&new, "755", program), (&unit, "644", service.as_bytes())] {
+            self.ask(
+                &json!({ "do": "write", "path": path, "mode": mode }),
+                content,
+            )?;
+        }
+        self.launch(&agent::replace(&new))?;
+        let start = Instant::now();
+        while !is_current().unwrap_or(false) {
+            if start.elapsed() > PATIENCE {
+                return Err(self.silent(&"its program is not the one of this version"));
+            }
+            thread::sleep(PAUSE);
+        }
+        Ok(())
+    }
+
     /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
     pub fn record(&self, on: bool) -> Result<()> {
         if self.is_device() {
             return Ok(());
         }
-        if !self.can_record()? {
-            if !on {
-                return Ok(());
-            }
-            let request = json!({ "do": "write", "path": super::seed::agent_path() });
-            self.ask(&request, super::seed::AGENT.as_bytes())?;
-            self.launch(&format!("systemctl restart {}", super::seed::agent_unit()))?;
-            let start = Instant::now();
-            while !self.can_record().unwrap_or(false) {
-                if start.elapsed() > PATIENCE {
-                    let detail = format!("{}: it does not record", self.machine.id);
-                    return Err(Error::new(Code::NoAnswer, detail));
-                }
-                thread::sleep(PAUSE);
-            }
+        if on {
+            self.update()?;
+        } else if !self.can_record()? {
+            return Ok(());
         }
         self.ask(&json!({ "do": "record", "on": on }), &[])
             .map(drop)
@@ -476,9 +509,8 @@ impl<'a> Guest<'a> {
             // It does not notice what happens to them when it starts.
             return Ok(());
         }
-        let request = json!({ "do": "script", "timeout": 60 });
-        let facts = self.ask(&request, super::seed::LINKS.as_bytes())?;
-        self.expect_success("links", &facts)
+        self.update()?;
+        self.tell(json!({ "do": "links", "timeout": 60 }))
     }
 
     /// Puts its clock right, which stopped while the machine was saved.

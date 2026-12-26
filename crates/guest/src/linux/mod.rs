@@ -1,0 +1,286 @@
+//! What is different in the machines with Linux.
+
+mod facts;
+mod links;
+mod netlink;
+mod record;
+mod renew;
+mod run;
+
+use std::fmt::Display;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::net::Shutdown;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+use std::{env, mem, thread};
+
+use serde_json::{Value, json};
+
+use crate::Result;
+use crate::agent::Agent;
+use crate::lease::Lease;
+use crate::line::Lines;
+use record::Record;
+
+/// A conversation with another program of the machine.
+pub type Talk = UnixStream;
+/// What is given at once, before whoever carries it writes it as text.
+pub const CHUNK: usize = 512 * 1024;
+/// Where the one that believes to talk with the agent of QEMU does it.
+const PORT: &str = "/dev/virtio-ports/org.qemu.guest_agent.0";
+
+pub struct System {
+    record: Arc<Record>,
+}
+
+pub fn start() -> Result<()> {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    match arguments[..] {
+        // A place is a port of the internal channel, or a file if it is another program that brings what
+        // is said. The seconds are those that a machine of another computer stays on without hearing from
+        // the application.
+        ["agent", folder, place] => serve(Path::new(folder), place, None),
+        ["agent", folder, place, seconds] => {
+            serve(Path::new(folder), place, Some(seconds.parse()?))
+        }
+        ["line", folder] => carry(Path::new(folder)),
+        ["pipe", place] => join(Path::new(place)),
+        // It is for the tests.
+        ["ask", folder] => agent(Path::new(folder), None).ask(),
+        _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place>".into()),
+    }
+}
+
+/// The system keeps it in its record.
+pub fn complain(error: &dyn Display) {
+    eprintln!("{error}");
+}
+
+/// `off` or `restart`.
+pub fn power(how: &str) -> Result<()> {
+    let order = match how {
+        "restart" => "reboot",
+        _ => "poweroff",
+    };
+    Command::new("systemctl").arg(order).status()?;
+    Ok(())
+}
+
+/// What a tool of the system says, if it ends well.
+fn said(program: &str, arguments: &[&str]) -> Result<Option<String>> {
+    let done = Command::new(program)
+        .args(arguments)
+        .env("PATH", run::PATH)
+        .env("LC_ALL", "C.UTF-8")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| format!("{program}: {error}"))?;
+    let said = String::from_utf8_lossy(&done.stdout).trim().to_string();
+    Ok(done.status.success().then_some(said))
+}
+
+impl System {
+    fn new(folder: &Path) -> Self {
+        System {
+            record: Record::new(folder),
+        }
+    }
+
+    pub fn answer(&self, action: &str, request: &Value, content: &[u8]) -> Result<Value> {
+        match action {
+            "hello" => {
+                let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+                Ok(json!({ "boot": boot.trim(), "records": true, "version": guest::VERSION }))
+            }
+            "run" => run::command(request),
+            "script" => run::script(request, content),
+            "write" => facts::write(request, content),
+            "file" => facts::file(request),
+            "user" => facts::user(request),
+            "group" => facts::group(request),
+            "service" => facts::service(request),
+            "port" => facts::port(request),
+            "reach" => facts::reach(request),
+            "record" => {
+                match request["on"] == true {
+                    true => self.record.start()?,
+                    false => self.record.stop()?,
+                }
+                Ok(json!({}))
+            }
+            "procedure" => {
+                let programs = request["programs"].as_array();
+                let used = self.record.read(programs.map_or(&[], Vec::as_slice))?;
+                Ok(json!({ "used": used }))
+            }
+            "links" => {
+                links::wait()?;
+                Ok(json!({}))
+            }
+            "renew" => {
+                renew::renew(request)?;
+                Ok(json!({}))
+            }
+            other => Err(format!("{other} is not known").into()),
+        }
+    }
+}
+
+fn agent(folder: &Path, limit: Option<u64>) -> Agent {
+    let turn_off = || drop(power("off").inspect_err(|error| complain(error)));
+    Agent {
+        secret: fs::read_to_string(folder.join("secret")).unwrap_or_default(),
+        lease: Lease::new(limit.map(Duration::from_secs), turn_off),
+        system: System::new(folder),
+    }
+}
+
+fn serve(folder: &Path, place: &str, limit: Option<u64>) -> Result<()> {
+    let agent = Arc::new(agent(folder, limit));
+    let next: Box<dyn Fn() -> io::Result<Option<UnixStream>>> = match place.parse() {
+        Ok(port) => {
+            let listener = listen_to_the_computer(port)?;
+            Box::new(move || accept_from_the_computer(&listener))
+        }
+        Err(_) => {
+            let listener = listen_in(Path::new(place))?;
+            Box::new(move || Ok(Some(listener.accept()?.0)))
+        }
+    };
+    loop {
+        if let Some(connection) = next()? {
+            let agent = agent.clone();
+            thread::spawn(move || {
+                if let Err(error) = agent.attend(connection) {
+                    complain(&error);
+                }
+            });
+        }
+    }
+}
+
+/// Only the administrator of the machine can use it.
+fn listen_in(place: &Path) -> io::Result<UnixListener> {
+    fs::create_dir_all(place.parent().unwrap_or(Path::new("/")))?;
+    if place.symlink_metadata().is_ok() {
+        fs::remove_file(place)?;
+    }
+    // SAFETY: it only changes how the files of this process are made.
+    let before = unsafe { libc::umask(0o177) };
+    let listener = UnixListener::bind(place);
+    // SAFETY: as before.
+    unsafe { libc::umask(before) };
+    listener
+}
+
+/// A socket of the kernel, of a kind that the library does not know.
+fn socket(family: i32, kind: i32, protocol: i32) -> io::Result<OwnedFd> {
+    // SAFETY: it only makes a descriptor, which belongs to nobody else.
+    unsafe {
+        let made = libc::socket(family, kind | libc::SOCK_CLOEXEC, protocol);
+        checked(made)?;
+        Ok(OwnedFd::from_raw_fd(made))
+    }
+}
+
+fn checked(code: i32) -> io::Result<i32> {
+    match code {
+        -1 => Err(io::Error::last_os_error()),
+        code => Ok(code),
+    }
+}
+
+fn listen_to_the_computer(port: u32) -> io::Result<OwnedFd> {
+    let listener = socket(libc::AF_VSOCK, libc::SOCK_STREAM, 0)?;
+    // SAFETY: the address is whole and lives until the calls end.
+    unsafe {
+        let mut address: libc::sockaddr_vm = mem::zeroed();
+        address.svm_family = libc::AF_VSOCK as libc::sa_family_t;
+        address.svm_cid = libc::VMADDR_CID_ANY;
+        address.svm_port = port;
+        let size = size_of_val(&address) as libc::socklen_t;
+        checked(libc::bind(
+            listener.as_raw_fd(),
+            (&raw const address).cast(),
+            size,
+        ))?;
+        checked(libc::listen(listener.as_raw_fd(), 16))?;
+    }
+    Ok(listener)
+}
+
+/// Only the computer that runs the machine can give orders, never someone inside it.
+fn accept_from_the_computer(listener: &OwnedFd) -> io::Result<Option<UnixStream>> {
+    // SAFETY: the address and its size live until the call ends, and the descriptor is new.
+    let (connection, computer) = unsafe {
+        let mut address: libc::sockaddr_vm = mem::zeroed();
+        let mut size = size_of_val(&address) as libc::socklen_t;
+        let accepted = libc::accept4(
+            listener.as_raw_fd(),
+            (&raw mut address).cast(),
+            &raw mut size,
+            libc::SOCK_CLOEXEC,
+        );
+        (OwnedFd::from_raw_fd(checked(accepted)?), address.svm_cid)
+    };
+    // Reading, writing and closing are the same in both kinds.
+    Ok((computer == libc::VMADDR_CID_HOST).then(|| UnixStream::from(connection)))
+}
+
+/// `folder` is where the programs of the application listen, each one in a file with the number of its port.
+fn carry(folder: &Path) -> Result<()> {
+    let folder = folder.to_path_buf();
+    loop {
+        let mut lines = Lines::new(|port| UnixStream::connect(folder.join(port.to_string())));
+        let port = OpenOptions::new().read(true).write(true).open(PORT);
+        if let Err(error) = port.and_then(|mut port| lines.attend(&mut port)) {
+            complain(&error);
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Joins whoever enters with a program of the machine that listens in a file.
+fn join(place: &Path) -> Result<()> {
+    let program = UnixStream::connect(place)?;
+    let sending = program.try_clone()?;
+    // SAFETY: nothing else in this process uses them.
+    let (mut input, mut output) = unsafe { (File::from_raw_fd(0), File::from_raw_fd(1)) };
+    thread::spawn(move || {
+        let _ = io::copy(&mut input, &mut &sending);
+        let _ = sending.shutdown(Shutdown::Write);
+    });
+    io::copy(&mut &program, &mut output)?;
+    Ok(())
+}
+
+/// A file that only this process has, and that ends with it.
+fn scratch() -> io::Result<File> {
+    let place = temporary()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&place)?;
+    fs::remove_file(place)?;
+    Ok(file)
+}
+
+/// A name that nothing has, among the temporary files.
+fn temporary() -> io::Result<PathBuf> {
+    let id = random()?;
+    Ok(Path::new("/tmp").join(format!("lab-{id}")))
+}
+
+fn random() -> io::Result<String> {
+    let mut bytes = [0; 8];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}

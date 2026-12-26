@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use guest::{interpreter, is_open};
 use serde_json::{Value, json};
 
 use super::engine::{Engine, Said};
@@ -261,25 +262,6 @@ pub fn answer(engine: Engine, machine: &str, request: &Value, content: &[u8]) ->
     }
 }
 
-/// Program that reads a script, from its first line.
-fn interpreter(script: &[u8]) -> Vec<String> {
-    let first = script.split(|byte| *byte == b'\n').next();
-    let first = text(first.unwrap_or_default());
-    match first.strip_prefix("#!") {
-        // Everything after the program is only one argument, as the system does.
-        Some(line) => {
-            let line = line.trim();
-            let (program, argument) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            let words = [program, argument.trim()].into_iter();
-            words
-                .filter(|word| !word.is_empty())
-                .map(str::to_string)
-                .collect()
-        }
-        None => vec!["/bin/sh".into()],
-    }
-}
-
 /// What a command did, from what `RUN` writes.
 fn outcome(said: &[u8], is_late: bool) -> Option<Value> {
     let end = said.iter().position(|byte| *byte == b'\n')?;
@@ -376,20 +358,6 @@ impl Accounts {
     }
 }
 
-/// The state 0A is a socket that listens. In UDP there is no such thing, only sockets without a peer.
-fn is_open(lines: &str, protocol: &str, port: u64) -> bool {
-    let wanted = if protocol == "udp" { "07" } else { "0A" };
-    lines.lines().any(|line| {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        let [_, local, _, state, ..] = parts[..] else {
-            return false;
-        };
-        let own = local.rsplit(':').next();
-        let own = own.and_then(|own| u64::from_str_radix(own, 16).ok());
-        state == wanted && own == Some(port)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,22 +408,5 @@ mod tests {
         assert_eq!(read("137 0\n", true)["code"], Value::Null);
         assert_eq!(read("137 0\n", false)["code"], 137);
         assert!(outcome(b"0 9\none", false).is_none());
-    }
-
-    #[test]
-    fn a_script_says_who_reads_it() {
-        assert_eq!(interpreter(b"echo one"), ["/bin/sh"]);
-        assert_eq!(interpreter(b"#!/bin/bash\necho"), ["/bin/bash"]);
-        let several = interpreter(b"#! /usr/bin/env  python3 -u\n");
-        assert_eq!(several, ["/usr/bin/env", "python3 -u"]);
-    }
-
-    #[test]
-    fn a_port_is_open_when_something_listens() {
-        let lines = "  sl  local_address rem_address   st\n   0: 00000000:1F90 00000000:0000 0A 0\n\
-                     \x20  1: 0100007F:0050 0100007F:9999 01 0\n";
-        assert!(is_open(lines, "tcp", 8080));
-        assert!(!is_open(lines, "tcp", 80));
-        assert!(!is_open(lines, "udp", 8080));
     }
 }

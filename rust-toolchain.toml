@@ -3,3 +3,5 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
+# Those of the program that goes inside the machines, whatever computer the application is made in.
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu"]

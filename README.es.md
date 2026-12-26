@@ -148,7 +148,7 @@ La aplicación no sabe nada de ninguna certificación concreta. Todos los catál
 
 ## Compilar
 
-Requiere Git, [Rust](https://www.rust-lang.org/tools/install) con rustup, que descarga la versión de `rust-toolchain.toml`, y un compilador de C. En Windows es el de las Build Tools de Visual Studio, que ofrece el instalador de Rust; en Debian y Ubuntu, `sudo apt install build-essential`.
+Requiere Git, [Rust](https://www.rust-lang.org/tools/install) con rustup, que descarga la versión de `rust-toolchain.toml`, y un compilador de C. En Windows es el de las Build Tools de Visual Studio, que ofrece el instalador de Rust; en Debian y Ubuntu, `sudo apt install build-essential gcc-mingw-w64-x86-64`, donde lo segundo es para el programa que va dentro de las máquinas con Windows.
 
 ```sh
 git clone https://github.com/0GMou/platform

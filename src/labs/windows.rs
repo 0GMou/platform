@@ -25,7 +25,6 @@ const FINISH: &str = include_str!("../../guest/windows/finish.ps1");
 const GENERALIZE: &str = include_str!("../../guest/windows/generalize.xml");
 const START: &str = include_str!("../../guest/windows/start.xml");
 const START_SCRIPT: &str = include_str!("../../guest/windows/start.ps1");
-const AGENT: &str = include_str!("../../guest/windows/agent.cs");
 /// It is sent when the machine already answers.
 pub const SETTLE: &str = include_str!("../../guest/windows/settle.ps1");
 pub const LICENSE: &str = include_str!("../../guest/windows/license.ps1");
@@ -158,7 +157,6 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         (ANSWERS, answers.clone()),
         (LATER_ANSWERS, answers),
         ("start.ps1", START_SCRIPT.replace("@name@", name())),
-        ("agent.cs", AGENT.into()),
         ("agent.json", agent.to_string()),
     ];
     if has_access(lab, machine) {

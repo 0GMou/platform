@@ -14,7 +14,7 @@ use standard::certification::{list, strings};
 use super::lab::{Lab, Machine};
 use super::making::Groups;
 use super::provider::Provider;
-use super::{Work, given, images, room, seed, windows};
+use super::{Work, agent, given, images, room, windows};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, unique, write_private};
@@ -101,7 +101,7 @@ fn id(
         parts.push(format!("{name} {}", images::id(source, provider.name())));
     }
     let mut sum = Sha256::new();
-    sum.update(seed::AGENT);
+    sum.update(agent::linux(provider.architecture()));
     for name in ["scripts", "files"] {
         add_folder(&version.join(name), &mut sum)?;
     }

@@ -2,6 +2,7 @@
 
 mod account;
 mod actions;
+mod agent;
 pub mod aws;
 pub mod clean;
 mod cloud;

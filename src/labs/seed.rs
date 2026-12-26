@@ -1,24 +1,25 @@
 //! What a new machine reads in its first start: its user, the way in for the learner and the program
 //! that answers the application.
 
+use std::io::Write;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 
 use super::guest::is_device;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
-use super::{ACCESS_PORT, AGENT_PORT, iso, windows};
+use super::{AGENT_PORT, agent, iso, windows};
 use crate::embedded::BRAND;
 use crate::paths::{hexadecimal, random_bytes};
 
-pub const AGENT: &str = include_str!("../../guest/agent.py");
-const LINE: &str = include_str!("../../guest/line.py");
-const PIPE: &str = include_str!("../../guest/pipe.py");
+/// How the application enters a machine of a cloud.
+const ENTER: &str = include_str!("../../guest/enter.sh");
 const WAY: &str = include_str!("../../guest/way.sh");
-/// It is sent when it is needed, so that the machines of any version can run it.
-pub const LINKS: &str = include_str!("../../guest/links.py");
 pub const CONSOLE: &str = include_str!("../../guest/console.sh");
-/// The same with what changes a machine that comes from one that was kept.
-pub const RENEW: &str = include_str!("../../guest/renew.py");
 
 /// Address of the card by which a machine is reached, when it does not go to the internet.
 pub const ENTRANCE: &str = "02FFFFFFFFFF";
@@ -27,17 +28,9 @@ pub fn name() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }
 
-/// Where a machine has the programs of the application, and what they need.
+/// Where a machine has what the program of the application needs.
 pub fn folder() -> String {
     format!("/usr/local/lib/{}", name())
-}
-
-pub fn agent_path() -> String {
-    format!("{}/agent.py", folder())
-}
-
-pub fn agent_unit() -> String {
-    format!("{}-agent.service", name())
 }
 
 /// Command that ends the sessions of the learner, and does not let new ones begin even if the machine
@@ -118,20 +111,9 @@ pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
 }
 
 fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Value {
-    let (channel, lease) = (provider.channel(), provider.lease());
+    let channel = provider.channel();
     let (name, folder) = (name(), folder());
-    let lease = lease.map(|lease| format!(" {}", lease.as_secs()));
-    let lease = lease.unwrap_or_default();
-    // Where the programs listen when it is another one that carries what they say.
-    let sockets = format!("/run/{name}");
-    let (agent, access) = match channel {
-        Channel::Direct(_) => (AGENT_PORT.to_string(), format!("vsock::{ACCESS_PORT}")),
-        Channel::Line => (
-            format!("{sockets}/{AGENT_PORT}"),
-            format!("{sockets}/{ACCESS_PORT}"),
-        ),
-        Channel::Entrance => (format!("{sockets}/{AGENT_PORT}"), ACCESS_PORT.to_string()),
-    };
+    let (own_place, access) = agent::places(channel);
     let has_access = declared["learner-access"] != false;
     let mut user = json!({
         "name": machine.learner,
@@ -146,40 +128,29 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
         user["sudo"] = json!("ALL=(ALL) NOPASSWD:ALL");
     }
     let file = |path: String, permissions: &str, content: String| json!({ "path": path, "permissions": permissions, "content": content });
-    let mut files = vec![
-        file(agent_path(), "0644", AGENT.into()),
-        file(
-            format!("/etc/systemd/system/{}", agent_unit()),
-            "0644",
-            format!(
-                "[Service]\n\
-                 ExecStart=/usr/bin/python3 {folder}/agent.py {agent}{lease}\n\
-                 Restart=always\n\
-                 RestartSec=1\n\
-                 [Install]\n\
-                 WantedBy=multi-user.target\n"
-            ),
-        ),
-    ];
+    let mut files = vec![file(
+        format!("/etc/systemd/system/{}", agent::unit()),
+        "0644",
+        agent::own_service(channel, provider.lease()),
+    )];
+    // It does not fit in what a cloud admits, so there the application puts it later.
+    if channel != Channel::Entrance {
+        let program = packed(agent::linux(provider.architecture()));
+        let mut program = file(agent::path(), "0755", program);
+        program["encoding"] = json!("gz+b64");
+        files.push(program);
+    }
     if let Some(secret) = &machine.secret {
         files.push(file(format!("{folder}/secret"), "0600", secret.clone()));
     }
     let mut commands = Vec::new();
-    let mut units = vec![agent_unit()];
+    let mut units = vec![agent::unit()];
     if channel == Channel::Line {
         let unit = format!("{name}-line.service");
-        files.push(file(format!("{folder}/line.py"), "0644", LINE.into()));
         files.push(file(
             format!("/etc/systemd/system/{unit}"),
             "0644",
-            format!(
-                "[Service]\n\
-                 ExecStart=/usr/bin/python3 {folder}/line.py {sockets}\n\
-                 Restart=always\n\
-                 RestartSec=1\n\
-                 [Install]\n\
-                 WantedBy=multi-user.target\n"
-            ),
+            agent::service(&format!("line {}", agent::sockets())),
         ));
         // There is only one line, and the one of QEMU would want it if the image had it.
         commands.push(vec![
@@ -204,7 +175,7 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
             format!("{name}-application.service"),
         );
         files.extend([
-            file(format!("{folder}/pipe.py"), "0644", PIPE.into()),
+            file(format!("{folder}/enter.sh"), "0644", ENTER.into()),
             file(format!("{folder}/way.sh"), "0644", WAY.into()),
             service(way.clone(), format!("/bin/sh {folder}/way.sh")),
             // The application enters as the administrator, and can only talk with its own program.
@@ -227,7 +198,9 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
                 format!("{folder}/application_keys"),
                 "0644",
                 format!(
-                    "restrict,command=\"/usr/bin/python3 {folder}/pipe.py {agent}\" {}\n",
+                    "restrict,command=\"/bin/sh {folder}/enter.sh {} {} {own_place}\" {}\n",
+                    agent::path(),
+                    agent::unit(),
                     keys.learner
                 ),
             ),
@@ -315,6 +288,14 @@ fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Pr
         "write_files": files,
         "runcmd": commands,
     })
+}
+
+/// As the first start of a machine admits what is not text.
+fn packed(content: &[u8]) -> String {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::best());
+    // Nothing can fail in the memory.
+    let _ = packed.write_all(content);
+    STANDARD.encode(packed.finish().unwrap_or_default())
 }
 
 fn networks(machine: &Machine, provider: &dyn Provider) -> Value {

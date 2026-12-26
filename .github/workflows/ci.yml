@@ -23,6 +23,9 @@ jobs:
         with:
           repository: 0GMou/mocks
           path: mocks
+      # The application has inside the program for the machines with Windows too.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -66,9 +69,10 @@ jobs:
         with:
           repository: 0GMou/mocks
           path: mocks
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64
       - if: matrix.test == 'kvm'
         run: |
-          sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
           # The system gives it its own permissions a moment later, and would undo the next ones.
@@ -97,7 +101,6 @@ jobs:
       # Something that behaves like Cisco Modeling Labs, with real routers. Once is enough.
       - if: matrix.test == 'podman' && matrix.os == 'ubuntu-24.04'
         run: |
-          sudo apt-get update
           sudo apt-get install --yes --no-install-recommends frr iproute2 iputils-ping
           sudo systemctl disable --now frr
           sudo python3 ../mocks/servers/cml/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
@@ -106,7 +109,6 @@ jobs:
       # The key goes to a store as the one of any desktop.
       - if: matrix.test == 'proxmox'
         run: |
-          sudo apt-get update
           sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools qemu-utils
           # The machines of the tests need more room than what is left.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
@@ -121,7 +123,6 @@ jobs:
       # Moto answers instead of Amazon, and the machines are real.
       - if: matrix.test == 'cloud'
         run: |
-          sudo apt-get update
           sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools \
             qemu-system-x86 qemu-utils dnsmasq-base socat python3-venv
           sudo chmod 666 /dev/kvm

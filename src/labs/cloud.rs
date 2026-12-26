@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::lab::{self, host, mark, written_hardware};
 use super::provider::{NewMachine, Outside, Stream};
-use super::seed;
+use super::{agent, seed};
 use crate::client::{self, Trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
@@ -139,7 +139,7 @@ pub fn first(new: &NewMachine, cards: &str) -> Result<String> {
         .replace("@cards@", cards.trim_end())
         .replace("@files@", &Value::Object(files).to_string())
         .replace("@addresses@", &Value::Object(addresses).to_string())
-        .replace("@agent@", &seed::agent_unit())
+        .replace("@agent@", &agent::unit())
         .replace(
             "@access@",
             &written_hardware(new.internet.unwrap_or(seed::ENTRANCE)),

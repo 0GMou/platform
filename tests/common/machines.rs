@@ -926,7 +926,12 @@ impl Read for Line {
                 }
                 match request["do"].as_str() {
                     Some("hello") if is_old => json!({ "boot": made.starts.to_string() }),
-                    Some("hello") => json!({ "boot": made.starts.to_string(), "records": true }),
+                    Some("hello") => json!({
+                        "boot": made.starts.to_string(),
+                        "records": true,
+                        "version": env!("CARGO_PKG_VERSION"),
+                    }),
+                    Some("links" | "renew") => json!({}),
                     Some("procedure") if is_old => json!({ "error": "KeyError: 'procedure'" }),
                     _ => made.inside.answer(&request),
                 }

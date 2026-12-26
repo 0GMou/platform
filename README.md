@@ -148,7 +148,7 @@ The application knows nothing about any specific certification. Every catalog, i
 
 ## Build
 
-Requires Git, [Rust](https://www.rust-lang.org/tools/install) with rustup, which downloads the version of `rust-toolchain.toml`, and a C compiler. On Windows it is the one in the Visual Studio Build Tools, which the installer of Rust offers; on Debian and Ubuntu, `sudo apt install build-essential`.
+Requires Git, [Rust](https://www.rust-lang.org/tools/install) with rustup, which downloads the version of `rust-toolchain.toml`, and a C compiler. On Windows it is the one in the Visual Studio Build Tools, which the installer of Rust offers; on Debian and Ubuntu, `sudo apt install build-essential gcc-mingw-w64-x86-64`, where the second one is for the program that goes inside the machines with Windows.
 
 ```sh
 git clone https://github.com/0GMou/platform

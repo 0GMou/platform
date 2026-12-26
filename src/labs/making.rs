@@ -14,7 +14,7 @@ use super::guest::{Guest, START_LIMIT, is_device};
 use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, cml, given, images, keys, room, seed, unattended, windows};
+use super::{Work, agent, cml, given, images, keys, room, seed, unattended, windows};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -235,10 +235,9 @@ impl App {
                 .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
                 let server = server.as_deref().filter(|_| windows::is(lab, machine));
-                let more: Vec<_> = server
-                    .map(|server| ("ssh.zip", server))
-                    .into_iter()
-                    .collect();
+                let server = server.map(|server| ("ssh.zip", server));
+                let program = windows::is(lab, machine).then_some(("agent.exe", agent::WINDOWS));
+                let more: Vec<_> = program.into_iter().chain(server).collect();
                 write_private(&disc, &seed::disc(files, &more))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);

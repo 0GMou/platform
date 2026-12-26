@@ -26,6 +26,7 @@
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
 - **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
 - **Installer of Windows:** it is now an MSI, made with what Windows already has. The application prepares Hyper-V, with a button, when a lab needs it.
+- **Program of the machines:** the one that answers the application from inside is now a single small program for Linux and Windows. It no longer needs Python, nor Windows to compile it in its first start.
 - **Less code of others:** one in four of the libraries that the program contained are gone, and it is built with fixed versions of official sources.
 
 Fixed after trying the application with certifications made to break it:
