@@ -103,8 +103,9 @@ impl Camera {
 fn until(app: &App, mut is_ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !is_ready() {
+        // Each change in the machines copies all the data, which takes long in a computer with a slow disk.
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(180),
             "it does not finish: {:?}",
             platform::activity::list(&app.store)
                 .unwrap()
