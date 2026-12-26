@@ -13,14 +13,14 @@ use sha2::{Digest, Sha256, Sha512};
 use standard::certification::{list, strings};
 
 use super::device::Shell;
-use super::disk::Format;
 use super::kept::{self, Kept};
 use super::lab::Lab;
 use super::provider::Provider;
-use super::{Work, computer, disk, own, proxmox, unattended, windows};
+use super::{Work, computer, own, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, hexadecimal, key, patiently, remove_folder, unique};
+use disk::Format;
 
 /// Longest silence of a server before giving up.
 const SILENCE: Duration = Duration::from_secs(60);

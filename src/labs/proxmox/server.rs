@@ -16,8 +16,8 @@ use ureq::http::Request;
 use crate::client::{self, Fingerprint, Trust, encode};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
-use crate::paths::Whole;
 use crate::system::keys::Secret;
+use disk::Whole;
 
 /// Longest silence to something that is answered at once. The largest files go apart.
 const PATIENCE: Duration = Duration::from_secs(60);

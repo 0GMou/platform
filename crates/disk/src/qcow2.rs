@@ -1,0 +1,321 @@
+//! The disks of QEMU.
+
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+use flate2::read::DeflateDecoder;
+
+use crate::{BLOCK, DEPENDS, Growing, MIB, Result, SECTOR, SIZE_LIMIT, fill, invalid};
+
+const CLUSTER_BITS: u32 = 16;
+const CLUSTER: usize = 1 << CLUSTER_BITS;
+/// Only one place of the disk uses it, so it is changed there.
+const COPIED: u64 = 1 << 63;
+
+/// Fails if a disk of QEMU is not whole by itself.
+pub fn check(disk: &Path) -> Result<()> {
+    Qcow2::open(disk).map(drop)
+}
+
+/// A growing disk of QEMU: only the clusters with something take space. Its tables go after them.
+pub struct NewQcow2 {
+    file: File,
+    /// Where each cluster is.
+    table: Vec<u64>,
+    /// Clusters that have been written, with the header.
+    clusters: u64,
+}
+
+impl NewQcow2 {
+    pub fn create(path: &Path) -> Result<Self> {
+        let mut file = File::create(path)?;
+        file.write_all(&[0; CLUSTER])?;
+        Ok(NewQcow2 {
+            file,
+            table: Vec::new(),
+            clusters: 1,
+        })
+    }
+
+    /// Writes some numbers in whole clusters, and returns where they begin.
+    fn add_table<const SIZE: usize>(
+        &mut self,
+        numbers: impl Iterator<Item = [u8; SIZE]>,
+    ) -> Result<u64> {
+        let mut content: Vec<u8> = numbers.flatten().collect();
+        content.resize(content.len().next_multiple_of(CLUSTER), 0);
+        self.file.write_all(&content)?;
+        let start = self.clusters * CLUSTER as u64;
+        self.clusters += (content.len() / CLUSTER) as u64;
+        Ok(start)
+    }
+}
+
+impl Growing for NewQcow2 {
+    fn write(&mut self, index: u64, block: &[u8]) -> Result<()> {
+        if (index + 1) * BLOCK as u64 > SIZE_LIMIT {
+            return Err(invalid("larger than 2040 GiB"));
+        }
+        self.table.resize(index as usize * (BLOCK / CLUSTER), 0);
+        for cluster in block.chunks(CLUSTER) {
+            if cluster.iter().all(|byte| *byte == 0) {
+                self.table.push(0);
+                continue;
+            }
+            self.file.write_all(cluster)?;
+            self.table.push((self.clusters * CLUSTER as u64) | COPIED);
+            self.clusters += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self: Box<Self>, size: u64) -> Result<()> {
+        if size == 0 {
+            return Err(invalid("empty disk"));
+        }
+        let size = size.next_multiple_of(MIB);
+        let entries = CLUSTER / 8;
+        let mut table = std::mem::take(&mut self.table);
+        table.resize((size as usize).div_ceil(CLUSTER), 0);
+        let mut first = Vec::new();
+        for part in table.chunks(entries) {
+            first.push(match part.iter().all(|at| *at == 0) {
+                true => 0,
+                false => self.add_table(part.iter().map(|at| at.to_be_bytes()))? | COPIED,
+            });
+        }
+        let first_at = self.add_table(first.iter().map(|at| at.to_be_bytes()))?;
+        // How many times each cluster is used: once, also those that say it.
+        let counted = CLUSTER as u64 / 2;
+        let mut counts = 0;
+        let list = loop {
+            let list = (counts * 8u64).div_ceil(CLUSTER as u64);
+            let needed = (self.clusters + counts + list).div_ceil(counted);
+            if needed == counts {
+                break list;
+            }
+            counts = needed;
+        };
+        let total = self.clusters + counts + list;
+        let counts_at = self.add_table((0..total).map(|_| 1u16.to_be_bytes()))?;
+        let places = (0..counts).map(|index| counts_at + index * CLUSTER as u64);
+        let list_at = self.add_table(places.map(u64::to_be_bytes))?;
+
+        let mut header = [0; 104];
+        let mut put = |at: usize, value: &[u8]| header[at..at + value.len()].copy_from_slice(value);
+        put(0, b"QFI\xfb");
+        put(4, &3u32.to_be_bytes());
+        put(20, &CLUSTER_BITS.to_be_bytes());
+        put(24, &size.to_be_bytes());
+        put(36, &(first.len() as u32).to_be_bytes());
+        put(40, &first_at.to_be_bytes());
+        put(48, &list_at.to_be_bytes());
+        put(56, &(list as u32).to_be_bytes());
+        put(96, &4u32.to_be_bytes());
+        put(100, &104u32.to_be_bytes());
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&header)?;
+        Ok(self.file.sync_all()?)
+    }
+}
+
+/// Reader of the disks of QEMU, versions 2 and 3.
+pub struct Qcow2 {
+    file: File,
+    pub size: u64,
+    cluster_bits: u32,
+    /// Where each part of the second table is.
+    first: Vec<u64>,
+    second: Vec<u64>,
+    second_at: u64,
+}
+
+const OFFSET: u64 = 0x00ff_ffff_ffff_fe00;
+const COMPRESSED: u64 = 1 << 62;
+const ZERO: u64 = 1;
+
+impl Qcow2 {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut file = File::open(path)?;
+        let mut header = [0; 104];
+        fill(&mut file, &mut header)?;
+        let small = |at: usize| u32::from_be_bytes(header[at..at + 4].try_into().unwrap());
+        let large = |at: usize| u64::from_be_bytes(header[at..at + 8].try_into().unwrap());
+        let version = small(4);
+        if &header[..4] != b"QFI\xfb" || !(2..=3).contains(&version) {
+            return Err(invalid("not a qcow2 disk"));
+        }
+        // It could make the application read another file of the learner.
+        if large(8) != 0 {
+            return Err(invalid(DEPENDS));
+        }
+        let cluster_bits = small(20);
+        let size = large(24);
+        // The first feature only says that it was not closed well.
+        let features = if version == 3 { large(72) & !1 } else { 0 };
+        if small(32) != 0 || features != 0 {
+            return Err(invalid(format!(
+                "encrypted or with unknown features ({features:x})"
+            )));
+        }
+        if !(12..=21).contains(&cluster_bits) || size == 0 || size > SIZE_LIMIT {
+            return Err(invalid(format!(
+                "size {size}, clusters of 2^{cluster_bits}"
+            )));
+        }
+        let needed = size.div_ceil(1 << (2 * cluster_bits - 3));
+        let first = read_table(&mut file, large(40), needed as usize)?;
+        Ok(Qcow2 {
+            file,
+            size,
+            cluster_bits,
+            first,
+            second: Vec::new(),
+            second_at: 0,
+        })
+    }
+
+    /// Fills the block with what the disk has from an offset, and with zeros after its end.
+    pub fn read(&mut self, offset: u64, block: &mut [u8]) -> Result<()> {
+        let cluster = 1usize << self.cluster_bits;
+        for (index, part) in block.chunks_mut(cluster).enumerate() {
+            self.read_cluster(offset + (index * cluster) as u64, part)?;
+        }
+        Ok(())
+    }
+
+    fn read_cluster(&mut self, offset: u64, part: &mut [u8]) -> Result<()> {
+        part.fill(0);
+        let bits = self.cluster_bits;
+        let entries = bits - 3;
+        let Some(first) = self.first.get((offset >> (bits + entries)) as usize) else {
+            return Ok(());
+        };
+        let second_at = first & OFFSET;
+        if second_at == 0 {
+            return Ok(());
+        }
+        if second_at != self.second_at {
+            self.second = read_table(&mut self.file, second_at, 1 << entries)?;
+            self.second_at = second_at;
+        }
+        let entry = self.second[(offset >> bits) as usize & ((1 << entries) - 1)];
+        if entry & COMPRESSED != 0 {
+            let split = 62 - (bits - 8);
+            let at = entry & ((1 << split) - 1);
+            let sectors = ((entry & !(3 << 62)) >> split) + 1;
+            self.file.seek(SeekFrom::Start(at))?;
+            let packed = (&self.file).take(sectors * SECTOR as u64 - at % SECTOR as u64);
+            fill(&mut DeflateDecoder::new(BufReader::new(packed)), part)?;
+        } else if entry & OFFSET != 0 && entry & ZERO == 0 {
+            self.file.seek(SeekFrom::Start(entry & OFFSET))?;
+            fill(&mut self.file, part)?;
+        }
+        Ok(())
+    }
+}
+
+fn read_table(file: &mut File, at: u64, entries: usize) -> Result<Vec<u64>> {
+    let mut content = vec![0; entries * 8];
+    file.seek(SeekFrom::Start(at))?;
+    if fill(file, &mut content)? != content.len() {
+        return Err(invalid("a table is cut"));
+    }
+    let (entries, _) = content.as_chunks();
+    Ok(entries
+        .iter()
+        .map(|entry| u64::from_be_bytes(*entry))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{Folder, nothing};
+    use crate::vhd::tests::read_vhd;
+    use crate::{Error, Format, from_qcow2, from_raw};
+
+    #[test]
+    fn a_raw_disk_is_the_same_as_one_of_qemu() {
+        let folder = Folder::new();
+        let mut content = vec![0; 3 * BLOCK + 5];
+        content[10] = 1;
+        content[BLOCK + CLUSTER..BLOCK + 3 * CLUSTER].fill(3);
+        content[3 * BLOCK + 4] = 2;
+        let target = folder.0.join("disk.qcow2");
+        from_raw(&mut &content[..], &target, Format::Qcow2, nothing).unwrap();
+        // The header, four clusters, the two tables and the two that count.
+        assert_eq!(target.metadata().unwrap().len(), 9 * CLUSTER as u64);
+        let mut disk = Qcow2::open(&target).unwrap();
+        assert_eq!(disk.size, (content.len() as u64).next_multiple_of(MIB));
+        let mut read = vec![7; 4 * BLOCK];
+        disk.read(0, &mut read).unwrap();
+        assert!(read[..content.len()] == content);
+        assert!(read[content.len()..].iter().all(|byte| *byte == 0));
+        assert!(from_raw(&mut &[][..], &target, Format::Qcow2, nothing).is_err());
+
+        // Whoever knows best, if it is here.
+        from_raw(&mut &content[..], &target, Format::Qcow2, nothing).unwrap();
+        let tool = std::process::Command::new("qemu-img")
+            .arg("check")
+            .arg(&target)
+            .output();
+        if let Ok(tool) = tool {
+            assert!(tool.status.success(), "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn a_qcow2_disk_is_read_and_cannot_depend_on_another() {
+        use flate2::{Compression, write::DeflateEncoder};
+        let cluster = 1usize << 16;
+        let mut header = vec![0; cluster];
+        let mut put = |at: usize, value: &[u8]| header[at..at + value.len()].copy_from_slice(value);
+        put(0, b"QFI\xfb");
+        put(4, &3u32.to_be_bytes());
+        put(20, &16u32.to_be_bytes());
+        put(24, &(4 * cluster as u64).to_be_bytes());
+        put(36, &1u32.to_be_bytes());
+        put(40, &(cluster as u64).to_be_bytes());
+        // The first table, the second one, a cluster as it is and another one compressed.
+        let mut first = vec![0; cluster];
+        first[..8].copy_from_slice(&((2 * cluster as u64) | (1 << 63)).to_be_bytes());
+        let packed = {
+            let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
+            packed.write_all(&vec![9; cluster]).unwrap();
+            packed.finish().unwrap()
+        };
+        let at = 4 * cluster as u64 + 100;
+        let sectors = (at % 512 + packed.len() as u64 - 1) / 512;
+        let entries = [
+            (3 * cluster as u64) | (1 << 63),
+            0,
+            COMPRESSED | (sectors << 54) | at,
+            (3 * cluster as u64) | ZERO,
+        ];
+        let mut second = vec![0; cluster];
+        for (index, entry) in entries.iter().enumerate() {
+            second[index * 8..index * 8 + 8].copy_from_slice(&entry.to_be_bytes());
+        }
+        let mut last = vec![0; 100];
+        last.extend(packed);
+        last.resize(cluster, 0);
+        let mut content = [header, first, second, vec![5; cluster], last].concat();
+
+        let folder = Folder::new();
+        let (source, target) = (folder.0.join("disk.qcow2"), folder.0.join("disk.vhd"));
+        std::fs::write(&source, &content).unwrap();
+        from_qcow2(&source, &target, nothing).unwrap();
+        let disk = read_vhd(&target);
+        for (index, expected) in [5, 0, 9, 0].into_iter().enumerate() {
+            let part = &disk[index * cluster..(index + 1) * cluster];
+            assert!(part.iter().all(|byte| *byte == expected), "{index}");
+        }
+
+        content[8..16].copy_from_slice(&200u64.to_be_bytes());
+        std::fs::write(&source, &content).unwrap();
+        let refused = from_qcow2(&source, &target, nothing).unwrap_err();
+        assert!(matches!(refused, Error::Invalid(_)));
+    }
+}

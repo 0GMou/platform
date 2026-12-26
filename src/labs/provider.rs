@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
-use super::disk::Format;
 use crate::error::{Code, Error, Result};
+use disk::Format;
 
 pub trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}

@@ -1,0 +1,15 @@
+[package]
+name = "disk"
+description = "Unpacks, recognises, checks and writes the disks of virtual machines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+flate2.workspace = true
+tar = { version = "0.4", default-features = false }
+xz = { path = "../xz" }
+zip.workspace = true

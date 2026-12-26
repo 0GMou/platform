@@ -1,0 +1,263 @@
+//! The disks of virtual machines: what a file has inside, whether it is whole by itself, and copies of it in
+//! the format that another program can import. Nothing is ever mounted in the computer.
+
+mod qcow2;
+mod unpack;
+mod vhd;
+mod vhdx;
+
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+
+pub use qcow2::check as check_qcow2;
+use qcow2::{NewQcow2, Qcow2};
+pub use unpack::{Whole, unpack};
+use vhd::Vhd;
+
+const KIB: u64 = 1024;
+const MIB: u64 = 1024 * KIB;
+/// Largest disk of the VHD format, and so of any.
+const SIZE_LIMIT: u64 = 2040 * 1024 * MIB;
+/// What is read and written at once.
+const BLOCK: usize = 2 * MIB as usize;
+const SECTOR: usize = 512;
+const DEPENDS: &str = "it depends on another disk";
+
+/// Why a file cannot be used.
+#[derive(Debug)]
+pub enum Error {
+    /// It is not what it should be, or not whole.
+    Invalid(String),
+    /// Nobody could start a machine with it.
+    NotADisk,
+    /// It is packed, so there is still something to do with it.
+    Packed,
+    Files(io::Error),
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::Invalid(what) => f.write_str(what),
+            Error::NotADisk => f.write_str("it is not a disk"),
+            Error::Packed => f.write_str("it is packed"),
+            Error::Files(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Error::Files(error)
+    }
+}
+
+fn invalid(detail: impl fmt::Display) -> Error {
+    Error::Invalid(detail.to_string())
+}
+
+/// A kind of disk that an environment can import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Vhd,
+    Qcow2,
+}
+
+/// A disk that is being written, from its beginning to its end.
+trait Growing {
+    fn write(&mut self, index: u64, block: &[u8]) -> Result<()>;
+    fn finish(self: Box<Self>, size: u64) -> Result<()>;
+}
+
+/// Copies a disk without format, whose size is only known at its end.
+/// `check` is asked before each block, and can end it with an error of its own.
+pub fn from_raw<E: From<Error> + From<io::Error>>(
+    source: &mut dyn Read,
+    target: &Path,
+    format: Format,
+    mut check: impl FnMut() -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let mut disk: Box<dyn Growing> = match format {
+        Format::Vhd => Box::new(Vhd::create(target)?),
+        Format::Qcow2 => Box::new(NewQcow2::create(target)?),
+    };
+    let mut block = vec![0; BLOCK];
+    let mut size = 0;
+    loop {
+        check()?;
+        let read = fill(source, &mut block)?;
+        block[read..].fill(0);
+        disk.write(size / BLOCK as u64, &block)?;
+        size += read as u64;
+        if read < BLOCK {
+            return Ok(disk.finish(size)?);
+        }
+    }
+}
+
+/// Copies a disk of QEMU into one of the VHD format. `check` does the same as above.
+pub fn from_qcow2<E: From<Error>>(
+    source: &Path,
+    target: &Path,
+    mut check: impl FnMut() -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let mut source = Qcow2::open(source)?;
+    let mut disk = Vhd::create(target)?;
+    let mut block = vec![0; BLOCK];
+    for index in 0..source.size.div_ceil(BLOCK as u64) {
+        check()?;
+        source.read(index * BLOCK as u64, &mut block)?;
+        disk.write(index, &block)?;
+    }
+    Ok(Box::new(disk).finish(source.size)?)
+}
+
+/// What a file has inside, whatever its name says.
+pub struct Recognised {
+    /// It is `iso` in an installer, which is not a disk yet.
+    pub format: &'static str,
+    /// Bytes of the disk, which are more than those of the file when it grows.
+    pub size: u64,
+}
+
+/// Fails if a file is neither a whole disk that a machine can start nor an installer.
+pub fn recognise(path: &Path) -> Result<Recognised> {
+    /// Where the discs say what they are.
+    const DISC: usize = 32769;
+    // Opening something else, as a pipe, could never end.
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(Error::NotADisk);
+    }
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut start = [0; DISC + 5];
+    fill(&mut file, &mut start)?;
+    let mut end = [0; 8];
+    file.seek(SeekFrom::Start(length.saturating_sub(SECTOR as u64)))?;
+    fill(&mut file, &mut end)?;
+
+    let packed: [&[u8]; 6] = [
+        b"\x1f\x8b",
+        b"\xfd7zXZ",
+        b"PK\x03\x04",
+        b"7z\xbc\xaf",
+        b"\x28\xb5\x2f\xfd",
+        b"BZh",
+    ];
+    if packed.iter().any(|mark| start.starts_with(mark)) {
+        return Err(Error::Packed);
+    }
+    let (format, size) = if start.ends_with(b"CD001") {
+        // It can also be started from a disk, so it has the mark of the disks too.
+        ("iso", length)
+    } else if start.starts_with(b"QFI\xfb") {
+        ("qcow2", Qcow2::open(path)?.size)
+    } else if start.starts_with(b"vhdxfile") {
+        ("vhdx", check_vhd(path, true)?)
+    } else if start.starts_with(b"conectix") || end == *b"conectix" {
+        ("vhd", check_vhd(path, false)?)
+    } else if start[510..512] == [0x55, 0xaa] {
+        // Without format, it begins with the table of its parts.
+        ("raw", length)
+    } else {
+        return Err(Error::NotADisk);
+    };
+    Ok(Recognised { format, size })
+}
+
+/// Fails if a disk of Hyper-V is not whole by itself. Opening one that depends on another is enough for
+/// the system to look for the other one, wherever it says that it is. Gives the bytes of the disk.
+pub fn check_vhd(disk: &Path, is_new: bool) -> Result<u64> {
+    let mut file = File::open(disk)?;
+    let mut start = [0; SECTOR];
+    fill(&mut file, &mut start)?;
+    // The system looks at what a disk has inside, and not at its name.
+    if start.starts_with(b"vhdxfile") != is_new {
+        return Err(invalid("it is not of the format that it says"));
+    }
+    match is_new {
+        true => vhdx::check(&mut file),
+        false => vhd::check(&mut file, &start),
+    }
+}
+
+/// Reads until the block is full or the source ends.
+fn fill(source: &mut dyn Read, block: &mut [u8]) -> io::Result<usize> {
+    let mut done = 0;
+    while done < block.len() {
+        match source.read(&mut block[done..])? {
+            0 => break,
+            read => done += read,
+        }
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vhd::random;
+    use crate::vhdx::tests::vhdx;
+
+    /// A check that lets everything go on.
+    pub fn nothing() -> Result<()> {
+        Ok(())
+    }
+
+    /// One for a test, that is deleted with it.
+    pub struct Folder(pub std::path::PathBuf);
+
+    impl Folder {
+        pub fn new() -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("disk-{:x}", u64::from_be_bytes(random())));
+            std::fs::create_dir_all(&folder).unwrap();
+            Folder(folder)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_file_is_recognised_by_what_it_has_inside() {
+        let folder = Folder::new();
+        let path = folder.0.join("disk.qcow2");
+        let recognise = |content: &[u8]| {
+            std::fs::write(&path, content).unwrap();
+            let found = super::recognise(&path);
+            found
+                .map(|found| (found.format, found.size))
+                .map_err(|error| error.to_string())
+        };
+        let not_a_disk = Err(Error::NotADisk.to_string());
+        let mut raw = vec![0; 3 * MIB as usize];
+        assert_eq!(recognise(&raw), not_a_disk.clone());
+        raw[510..512].copy_from_slice(&[0x55, 0xaa]);
+        assert_eq!(recognise(&raw), Ok(("raw", 3 * MIB)));
+        raw[32769..32774].copy_from_slice(b"CD001");
+        assert_eq!(recognise(&raw), Ok(("iso", 3 * MIB)));
+        assert_eq!(recognise(&vhdx(0, [0; 16], 0)), Ok(("vhdx", 3 * MIB)));
+        assert_eq!(
+            recognise(b"\xfd7zXZ\0 and more"),
+            Err(Error::Packed.to_string())
+        );
+        assert_eq!(recognise(b""), not_a_disk.clone());
+
+        raw[32769..32774].fill(0);
+        for (format, name) in [(Format::Vhd, "vhd"), (Format::Qcow2, "qcow2")] {
+            from_raw(&mut &raw[..], &path, format, nothing).unwrap();
+            let content = std::fs::read(&path).unwrap();
+            assert_eq!(recognise(&content), Ok((name, 3 * MIB)));
+        }
+    }
+}

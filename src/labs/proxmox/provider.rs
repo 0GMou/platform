@@ -16,12 +16,12 @@ use super::{
     SHUTDOWN, START, STOP, console,
 };
 use crate::error::{Code, Error, Result};
-use crate::labs::disk::Format;
 use crate::labs::lab::{self, mark, written_hardware};
 use crate::labs::provider::{
     Capacity, Channel, Found, Installer, Inventory, NewMachine, Outside, Power, Provider, Stream,
 };
 use crate::paths::{random_bytes, write_synced};
+use disk::Format;
 
 impl Provider for Proxmox {
     fn name(&self) -> &'static str {

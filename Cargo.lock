@@ -184,6 +184,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "disk"
+version = "0.9.0"
+dependencies = [
+ "flate2",
+ "tar",
+ "xz",
+ "zip",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -493,6 +503,7 @@ version = "0.9.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
+ "disk",
  "flate2",
  "guest",
  "httparse",
@@ -507,11 +518,9 @@ dependencies = [
  "serde_json",
  "sha2",
  "standard",
- "tar",
  "ureq",
  "windows-sys 0.61.2",
  "winresource",
- "xz",
  "zip",
 ]
 

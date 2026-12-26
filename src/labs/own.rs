@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
 use super::provider::Inventory;
-use super::{Work, disk, images};
+use super::{Work, images};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::markdown;

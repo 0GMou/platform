@@ -176,6 +176,18 @@ impl From<std::io::Error> for Error {
     }
 }
 
+impl From<disk::Error> for Error {
+    fn from(error: disk::Error) -> Self {
+        let code = match error {
+            disk::Error::Invalid(_) => Code::InvalidImage,
+            disk::Error::NotADisk => Code::NotADisk,
+            disk::Error::Packed => Code::PackedImage,
+            disk::Error::Files(_) => Code::Files,
+        };
+        Error::new(code, error)
+    }
+}
+
 impl From<serde_json::Error> for Error {
     fn from(error: serde_json::Error) -> Self {
         Error::new(Code::InvalidRequest, error)

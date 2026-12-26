@@ -11,7 +11,6 @@ mod computer;
 pub mod console;
 pub mod container;
 pub mod device;
-pub mod disk;
 pub mod environments;
 mod erase;
 mod exams;
