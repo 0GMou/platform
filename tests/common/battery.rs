@@ -564,6 +564,7 @@ struct Program {
 
 /// The one with three machines asks for little here, because the tests make many labs at once.
 const SEVERAL: [(&str, &str, &str); 3] = [
+    ONE_PROCESSOR,
     (
         "small-network/labs/network.toml",
         "ideal = 1024",
@@ -574,12 +575,12 @@ const SEVERAL: [(&str, &str, &str); 3] = [
         "ideal = 2048",
         "ideal = 512",
     ),
-    (
-        "small-network/labs/network.toml",
-        "ideal = 2 }",
-        "ideal = 1 }",
-    ),
 ];
+const ONE_PROCESSOR: (&str, &str, &str) = (
+    "small-network/labs/network.toml",
+    "ideal = 2 }",
+    "ideal = 1 }",
+);
 
 /// A certification and one of its exercises.
 /// The learner has seen what it costs.
@@ -588,7 +589,12 @@ const OPEN: &str = r#"{"accepts-cost":true}"#;
 fn target(folder: &Path, several: bool) -> (Bench, String) {
     let (bench, exercise) = match several {
         true => {
-            let catalog = changed_catalog(folder, &SEVERAL);
+            // The large systems need all their memory.
+            let changes = match own_disk() {
+                Some(_) => &[ONE_PROCESSOR][..],
+                None => &SEVERAL,
+            };
+            let catalog = changed_catalog(folder, changes);
             (
                 Bench::open_with(folder, &catalog, "small-network"),
                 "publish-notice",
@@ -695,7 +701,7 @@ impl Drop for Program {
 fn a_forced_close_leaves_nothing() {
     let _turn = with_others();
     // Half of them have three machines.
-    let lines = if computer::free_memory_mib() > 16 * 1024 {
+    let lines = if computer::free_memory_mib() > 16 * 1024 && own_disk().is_none() {
         8
     } else {
         4
@@ -806,7 +812,10 @@ fn a_complete_lab_survives_a_forced_close() {
     let _turn = with_others();
     let operations = ["again", "point", "stop", "delete", "restore"];
     // Each one has several machines, and all of them start at the same time.
-    let together = thread::available_parallelism().map_or(1, |all| all.get() / 2);
+    let together = match own_disk() {
+        Some(_) => 1,
+        None => thread::available_parallelism().map_or(1, |all| all.get() / 2),
+    };
     for group in operations.chunks(together.max(1)) {
         thread::scope(|scope| {
             for &name in group {
