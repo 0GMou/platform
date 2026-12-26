@@ -30,6 +30,8 @@ const MOST_EXTRA: i64 = 100;
 const TICK: Duration = Duration::from_millis(250);
 /// How often it is written until when the clock has gone on.
 const KEEPING: Duration = Duration::from_secs(30);
+/// Time after which a machine that is held opens by itself.
+const HELD_LIMIT: Duration = Duration::from_secs(60);
 
 impl App {
     // Before.
@@ -1036,10 +1038,39 @@ impl App {
         match exam::read(&self.store, open.id)?.state.phase {
             Phase::Running | Phase::Resting => {
                 self.watch_exam(open.id);
+                let app = self.clone();
+                thread::spawn(move || app.let_in(open.id));
                 Ok(())
             }
             Phase::Grading => self.hand_in(open.id),
             _ => Ok(()),
+        }
+    }
+
+    /// Opens the machines of the current task, which stay held if the application was killed while it
+    /// got them ready. One that was starting takes a while to answer.
+    fn let_in(&self, id: i64) {
+        let start = Instant::now();
+        while !self.closing.load(Ordering::Relaxed) && start.elapsed() < HELD_LIMIT {
+            let Ok(attempt) = exam::read(&self.store, id) else {
+                return;
+            };
+            // Whatever the learner has asked for meanwhile opens them when it ends.
+            let place = exam_place(&attempt.certification, &attempt.exam);
+            if attempt.state.phase != Phase::Running || self.is_reserved(&place) {
+                return;
+            }
+            let give = || {
+                let labs = self.exam_labs(id)?;
+                let Some(lab) = labs.iter().find(|lab| lab.current.is_some()) else {
+                    return Ok(true);
+                };
+                self.give_access(lab, &self.machines_on(lab)?)
+            };
+            if give().is_ok_and(|is_done| is_done) {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
         }
     }
 

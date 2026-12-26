@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -740,6 +740,30 @@ impl App {
         })
     }
 
+    /// Lets the learner enter in the machines that go on in an exam. Those that were already on could
+    /// be held, if the application was killed before they were ready. If the learner has broken what
+    /// this needs, that is not a failure. Returns whether all of them have done it.
+    pub(super) fn give_access(&self, lab: &Lab, machines: &[Machine]) -> Result<bool> {
+        let provider = self.provider_of(lab)?;
+        let folder = lab.folder(&self.paths);
+        let consoles = lab.consoles();
+        let can_enter = |machine: &&Machine| {
+            !consoles.contains(&machine.id)
+                && seed::declared(lab, machine)["learner-access"] != false
+        };
+        let is_silent = AtomicBool::new(false);
+        in_each(machines.iter().filter(can_enter), |machine| {
+            if Guest::new(provider, lab, machine, &folder)
+                .give_access()
+                .is_err()
+            {
+                is_silent.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        })?;
+        Ok(!is_silent.into_inner())
+    }
+
     /// Names of the machines that will start from nothing.
     pub(super) fn off(&self, lab: &Lab) -> Result<Vec<String>> {
         let found = self.found(lab)?.into_iter();
@@ -810,12 +834,9 @@ impl App {
                 let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
             }
         }
-        in_each(answering(), |machine| {
-            if is_held(machine) {
-                let _ = Guest::new(provider, lab, machine, &folder).give_access();
-            }
-            Ok(())
-        })?;
+        if lab.exam.is_some() {
+            self.give_access(lab, &answering().cloned().collect::<Vec<_>>())?;
+        }
         self.renew_expiry(lab, &ready)
     }
 
