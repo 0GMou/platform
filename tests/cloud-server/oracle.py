@@ -750,7 +750,6 @@ class Oracle:
             account, _, _ = asked["who"].split("/")
             self.keys[asked["who"]] = asked["public"]
             self.accounts[asked["place"]] = account
-            self.quotas[asked["place"]] = dict(FREE)
         elif what == "others":
             self.others[asked["account"]] = asked["used"]
         elif what == "quotas":
