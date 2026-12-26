@@ -10,6 +10,9 @@ mkdir -p "$folder/work" "$folder/answers"
 [ -f "$folder/disk.raw" ] || curl --fail --silent --show-error --location "$image" | tar --extract --xz --directory "$folder" disk.raw
 python3 -m venv "$folder/moto"
 "$folder/moto/bin/pip" install --quiet 'moto[ec2,iam,server,sts]==5.2.7' 'botocore==1.45.8' 'oci==2.195.1'
+# Apart, because it asks for another version of what they share. The script for the account uses it.
+python3 -m venv "$folder/command"
+"$folder/command/bin/pip" install --quiet 'awscli==1.46.3'
 serve() {
     setsid "$folder/moto/bin/python" "$here/$1.py" "$2" "$folder/$3" "$4" > "$folder/$3.log" 2>&1 < /dev/null &
     tries=0

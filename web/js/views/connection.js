@@ -10,7 +10,6 @@ import { lastProblem, working } from "../labs.js";
 import { dialog, empty, failed, toast } from "../ui.js";
 import { copying } from "./connections.js";
 
-const AMAZON = "cloud:aws";
 const CISCO = "simulator:cml";
 
 // What each one asks for: its name, and whether it is secret.
@@ -18,18 +17,11 @@ const FIELDS = {
   proxmox: [["address"], ["token"], ["key", true]],
   [CISCO]: [["address"], ["user"], ["key", true]],
   "cloud:oci": [["answer"]],
-  [AMAZON]: [["id"], ["key", true], ["region"]],
+  "cloud:aws": [["answer"]],
 };
 // Where the terminal is in which its script is pasted, if everyone has it in the same place.
-const TERMINALS = { "cloud:oci": "https://cloud.oracle.com/" };
+const TERMINALS = { "cloud:oci": "https://cloud.oracle.com/", "cloud:aws": "https://console.aws.amazon.com/cloudshell/home" };
 
-// Those that every account has from the beginning. Any other one can be written.
-const REGIONS = [
-  "eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3",
-  "us-east-1", "us-east-2", "us-west-1", "us-west-2", "ca-central-1", "sa-east-1",
-  "ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2",
-];
-const USERS = "https://console.aws.amazon.com/iam/home#/users";
 const SIMULATOR = "https://mkto.cisco.com/cml-free.html";
 const LICENSE = "https://www.cisco.com/go/eula";
 
@@ -61,35 +53,31 @@ function home({ name, home: view }) {
 }
 
 function steps({ name, texts }) {
-  const count = name === AMAZON ? 4 : 3;
   const text = (index) => h("li", {}, t(`connection.${name}.step-${index + 1}`));
   const link = (text, href) => href && h("a", { class: "button", href, target: "_blank", rel: "noopener noreferrer" }, text);
   const tools = () => {
     if (name === CISCO) return link(t("connection.simulator"), SIMULATOR);
-    if (texts.prepare) return [copying(t("connection.script.copy"), texts.prepare), link(t("connection.terminal"), TERMINALS[name])];
-    return [copying(t("connection.policy.copy"), texts.policy), link(t("connection.users"), USERS)];
+    return [copying(t("connection.script.copy"), texts.prepare), link(t("connection.terminal", { name: nameOf(name) }), TERMINALS[name])];
   };
   return card(
-    { title: t(name === AMAZON ? "connection.make-key" : name === CISCO ? "connection.elsewhere" : "connection.prepare"), image: "practice", size: "grows" },
-    h("ol", { class: "steps" }, Array.from({ length: count }, (_, index) => text(index))),
+    { title: t(name === CISCO ? "connection.elsewhere" : "connection.prepare"), image: "practice", size: "grows" },
+    h("ol", { class: "steps" }, [0, 1, 2].map(text)),
     h("div", { class: "buttons" }, tools()),
     h("p", { class: "small soft" }, t(`connection.${name}.limits`)),
   );
 }
 
 function form({ name, settings }) {
-  const known = { region: REGIONS[2], ...settings };
   const field = ([id, isSecret]) => {
     const input = h("input", {
       class: "input",
       id: `connection-${id}`,
       name: id,
       type: isSecret ? "password" : "text",
-      value: isSecret ? "" : (known[id] ?? ""),
+      value: isSecret ? "" : (settings?.[id] ?? ""),
       required: true,
       autocomplete: "off",
       spellcheck: "false",
-      list: id === "region" ? "regions" : null,
     });
     return h("div", { class: "field" }, h("label", { for: input.id }, t(`connection.${name}.${id}`)), input);
   };
@@ -121,7 +109,6 @@ function form({ name, settings }) {
       "form",
       { class: "stack", onsubmit },
       FIELDS[name].map(field),
-      name === AMAZON && h("datalist", { id: "regions" }, REGIONS.map((region) => h("option", { value: region }))),
       h("p", { class: "small soft" }, t("connection.kept")),
       send,
     ),

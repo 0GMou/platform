@@ -5,18 +5,19 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
-use platform::aws::{Aws, Key};
+use platform::aws::{Aws, IDENTITIES, Key};
 use platform::connections::Connections;
 use platform::error::Code;
-use platform::labs::aws::{Amazon, NAME};
+use platform::labs::aws::{Amazon, NAME, scripts, try_settings_in};
 use platform::labs::environments::Environments;
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
 use platform::paths::Paths;
@@ -450,8 +451,8 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     let places = app.connections().unwrap();
     let mut places = places.as_array().unwrap().iter();
     let amazon = places.find(|place| place["name"] == NAME).unwrap();
-    let policy = amazon["texts"]["policy"].to_string();
-    assert!(policy.contains("role/learning-platform-*"), "{policy}");
+    let script = amazon["texts"]["prepare"].to_string();
+    assert!(script.contains("role/learning-platform-*"), "{script}");
 
     let look_at = |app: &App, exercise: &str| {
         common::wait(app);
@@ -595,4 +596,79 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
         .machines("DeleteVpc", &[("VpcId", &mine)])
         .unwrap();
     assert_eq!(bench.everything(), before);
+}
+
+/// Pastes a text in something that behaves like the terminal of the cloud. Returns what it says.
+fn paste(script: &Value, endpoint: &str) -> (bool, String) {
+    let shell = Command::new("bash")
+        .args(["-c", script.as_str().unwrap()])
+        .env("AWS_ENDPOINT_URL", endpoint)
+        .env("AWS_REGION", "eu-south-2")
+        .env("AWS_ACCESS_KEY_ID", "administrator")
+        .env("AWS_SECRET_ACCESS_KEY", "administrator")
+        .output()
+        .unwrap();
+    let said = [shell.stdout, shell.stderr].concat();
+    (
+        shell.status.success(),
+        String::from_utf8_lossy(&said).into(),
+    )
+}
+
+#[test]
+#[ignore = "needs Moto and the command of AWS"]
+fn the_script_gives_a_key_and_takes_everything_away() {
+    let endpoint = env::var("MOTO").expect("the address of Moto");
+    let services = BTreeSet::from(["s3".to_string()]);
+    let enter = || {
+        let texts = scripts(&services).unwrap();
+        let (is_done, said) = paste(&texts["prepare"], &endpoint);
+        assert!(is_done, "{said}");
+        let written = json!({ "answer": said });
+        let (settings, key) = try_settings_in(&written, Some(&endpoint)).unwrap();
+        // Nobody who looks at the terminal has the key.
+        assert!(!said.contains(key.reveal()));
+        assert_eq!(settings["region"], "eu-south-2");
+        assert_eq!(settings["account"], "123456789012");
+        let used = Key {
+            id: settings["id"].as_str().unwrap().into(),
+            secret: key,
+            session: None,
+        };
+        Aws::new(used, "eu-south-2", Some(&endpoint))
+    };
+    enter();
+    // Again, the first key is of no use.
+    let cloud = enter();
+    let user = [("UserName", "learning-platform")];
+    let keys = cloud.ask(IDENTITIES, "ListAccessKeys", &user).unwrap();
+    let keys = &keys["ListAccessKeysResult"]["AccessKeyMetadata"];
+    assert_eq!(list(keys).len(), 1, "{keys}");
+
+    let fields = [
+        ("CidrBlock", "10.9.0.0/16"),
+        ("TagSpecification.1.ResourceType", "vpc"),
+        ("TagSpecification.1.Tag.1.Key", "Name"),
+        (
+            "TagSpecification.1.Tag.1.Value",
+            "learning-platform-0a1b2c3f-_space",
+        ),
+    ];
+    let lab = cloud.machines("CreateVpc", &fields).unwrap();
+    let remove = || paste(&scripts(&services).unwrap()["remove"], &endpoint);
+    let (is_done, said) = remove();
+    assert!(!is_done && said.contains("There are still labs"), "{said}");
+    let network = [("VpcId", lab["vpc"]["vpcId"].as_str().unwrap())];
+    cloud.machines("DeleteVpc", &network).unwrap();
+    // The other tests have labs in the same account for a while.
+    let start = Instant::now();
+    let said = loop {
+        let (is_done, said) = remove();
+        if is_done || start.elapsed() > Duration::from_secs(240) {
+            break said;
+        }
+    };
+    assert!(said.contains("Nothing is left"), "{said}");
+    let gone = cloud.ask(IDENTITIES, "GetUser", &user).unwrap_err();
+    assert!(gone.detail.contains("NoSuchEntity"), "{gone:?}");
 }

@@ -42,13 +42,11 @@ impl App {
             "prepare": proxmox::script("prepare"),
             "remove": proxmox::script("remove"),
         });
-        let policy = aws::policy(&self.managed_services()?);
-        let policy = serde_json::to_string_pretty(&policy)?;
         Ok(json!([
             view(proxmox::NAME, scripts),
             view(cml::NAME, json!({})),
             view(oci::NAME, oci::scripts()?),
-            view(aws::NAME, json!({ "policy": policy })),
+            view(aws::NAME, aws::scripts(&self.managed_services()?)?),
         ]))
     }
 

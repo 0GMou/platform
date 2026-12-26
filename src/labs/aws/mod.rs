@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use super::access::{self, Access};
 use super::cloud::{self, Way, entrance_range, insist, insist_for, prefix, until};
 use super::lab::{host, mark};
 use super::provider::{
@@ -73,33 +74,39 @@ fn brand() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }
 
-/// Enters with what the learner has written, and returns what to keep.
-pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
-    let text = |name: &str| written[name].as_str().unwrap_or_default().trim();
-    let is_plain = |text: &str, others: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || others.contains(c))
-    };
-    for (name, others) in [("id", ""), ("key", "+/="), ("region", "-")] {
-        if !is_plain(text(name), others) {
-            return Err(Error::new(Code::InvalidRequest, name));
-        }
-    }
-    let mut settings = json!({ "id": text("id"), "region": text("region") });
-    let key = Secret::new(text("key"));
-    let cloud = enter(&settings, key.clone());
-    let (account, _) = cloud.identity()?;
-    // It also says whether the region exists and is on in the account.
-    cloud.machines("DescribeAvailabilityZones", &[])?;
-    settings["account"] = json!(account);
-    Ok((settings, key))
+static ACCESS: Access = Access::new(include_str!("../../../guest/aws.sh"));
+
+/// The texts to paste: one prepares the account, and the other one leaves it as it was. `services` are
+/// those of the labs that happen in it.
+pub fn scripts(services: &BTreeSet<String>) -> Result<Value> {
+    ACCESS.scripts(&[("@policy@", policy(services).to_string())])
 }
 
-/// What the key needs to do, to write it in the account. `services` are those of the labs that happen in
-/// it.
-pub fn policy(services: &BTreeSet<String>) -> Value {
+/// Enters with what the text has answered, and returns what to keep.
+pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
+    try_settings_in(written, None)
+}
+
+/// The same, where something behaves like the cloud.
+pub fn try_settings_in(written: &Value, endpoint: Option<&str>) -> Result<(Value, Secret)> {
+    let names = ["account", "id", "key", "region"];
+    ACCESS.enter(written, &names, |mut settings, secret| {
+        let closed = settings["key"].take();
+        let key = access::open(&secret, closed.as_str().unwrap_or_default())?;
+        if let Value::Object(settings) = &mut settings {
+            settings.remove("key");
+            settings.extend(endpoint.map(|endpoint| ("endpoint".into(), json!(endpoint))));
+        }
+        let cloud = enter(&settings, key.clone());
+        let recent = [Code::NoCloudAccess, Code::NoCloudPermission];
+        // It also says whether the region is on in the account.
+        access::insist(&recent, || cloud.machines("DescribeAvailabilityZones", &[]))?;
+        Ok((settings, key))
+    })
+}
+
+/// What the key needs to do.
+fn policy(services: &BTreeSet<String>) -> Value {
     let allow = |actions: &[&str]| json!({ "Effect": "Allow", "Action": actions, "Resource": "*" });
     let mut all = vec![allow(&["ec2:*", "pricing:GetProducts"])];
     if !services.is_empty() {
