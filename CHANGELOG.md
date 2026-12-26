@@ -57,6 +57,14 @@ Fixed after closing it, unplugging it and filling its disk in the worst moments:
 - **Backups:** with the clock wrong for a while, the daily ones stopped being made.
 - **Other programs:** a web server of yours in this same computer could close the session of the application in your browser.
 
+Fixed after reviewing the known bugs of the libraries:
+
+- **Uploads to Proxmox:** if the file became shorter while it was sent, the upload never ended.
+- **Slow connections:** with IPv6 badly set up, or if Windows could not ask whether a certificate is revoked, a catalog or an image could seem offline.
+- **Terminal of a machine in a cloud:** in Windows it could stay open after finishing.
+- **Backups:** some marks with decimals came back with a tiny difference.
+- **Images:** a TAR that ends before its disk is rejected, instead of giving an incomplete disk.
+
 ## 0.9.0
 
 Security review, installers and a complete author kit.

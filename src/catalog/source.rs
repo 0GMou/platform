@@ -9,7 +9,9 @@ use standard::catalog::{CATALOG, INDEX};
 use standard::diagnostic::Language;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::transport::DefaultConnector;
 
+use crate::client::{InTurns, PATIENCE_TO_TRUST};
 use crate::error::{Code, Error, Result};
 
 const INDEX_LIMIT: u64 = 20 * 1024 * 1024;
@@ -168,12 +170,16 @@ fn agent(https_only: bool) -> Agent {
     let mut config = Agent::config_builder()
         .https_only(https_only)
         .tls_config(tls)
-        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_connect(Some(PATIENCE_TO_TRUST))
         .timeout_global(Some(Duration::from_secs(120)));
     if !https_only {
         config = config.proxy(None).max_redirects(0);
     }
-    config.build().into()
+    Agent::with_parts(
+        config.build(),
+        DefaultConnector::default(),
+        InTurns::default(),
+    )
 }
 
 #[cfg(test)]
