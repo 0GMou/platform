@@ -142,6 +142,8 @@ impl Bench {
             by_network: false,
         });
         assert_eq!(made.unwrap(), name);
+        // Its name has been seen, and the cloud stops showing it once more.
+        assert!(self.amazon.list(&name).unwrap().machines.is_empty());
     }
 
     fn power(&self, name: &str) -> Power {

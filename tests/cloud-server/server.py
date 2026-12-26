@@ -574,6 +574,16 @@ def main(image, folder, port="5000"):
 
     # Regions in which a machine has just been asked to turn on, and nobody has been told no yet.
     turning_on = set()
+    # Whether each of the next questions about the machines of a region is answered without them.
+    hidden = {}
+
+    def is_hidden(environment, action):
+        """The cloud can stop showing for a moment what it has just made, even after having shown it."""
+        region = environment.get("HTTP_AUTHORIZATION", "//").split("/")[2]
+        if action == "RunInstances":
+            hidden[region] = [True, False, True]
+        return action == "DescribeInstances" and bool(hidden.get(region)) and hidden[region].pop(0)
+
     # When the disks of each machine were last copied.
     copied = {}
 
@@ -614,6 +624,9 @@ def main(image, folder, port="5000"):
                 return refuse(start, "UnknownParameter", problem)
             if is_too_soon(environment, fields["Action"][0]):
                 return refuse(start, "IncorrectInstanceState", "The instance is pending.")
+            if is_hidden(environment, fields["Action"][0]):
+                start("200 OK", [("Content-Type", "text/xml")])
+                return [b"<DescribeInstancesResponse><reservationSet/></DescribeInstancesResponse>"]
             if is_too_often(fields):
                 return refuse(start, "SnapshotCreationPerVolumeRateExceeded", "Too many copies.")
         with cloud.lock:
