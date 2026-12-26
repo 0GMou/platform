@@ -25,7 +25,10 @@ const PAGE: &str = "100";
 const MISSING: &str = "NotAuthorizedOrNotFound";
 const NO_ROOM: &str = "Out of host capacity";
 /// Of what is refused because of what each thing is, and not of how it is now.
-const NEVER: &str = "can only be attached to";
+const NEVER: [&str; 2] = [
+    "can only be attached to",
+    "in Stopped state, when it was expected to be in Running state",
+];
 
 /// Who answers, by the start of its address, and the version of its questions.
 #[derive(Clone, Copy)]
@@ -244,7 +247,8 @@ pub fn is_missing(error: &Error) -> bool {
 /// Whether something is changing, or another thing still needs it. What will never be admitted is also
 /// refused like that.
 pub fn is_occupied(error: &Error) -> bool {
-    error.detail.split(": ").nth(1) == Some("409") && !error.detail.contains(NEVER)
+    error.detail.split(": ").nth(1) == Some("409")
+        && !NEVER.iter().any(|never| error.detail.contains(never))
 }
 
 /// Something that has no content.
@@ -276,7 +280,11 @@ mod tests {
         let missing = refused(404, MISSING, "");
         assert!(missing.code == Code::NoCloudPermission && is_missing(&missing));
         assert!(is_occupied(&refused(409, "IncorrectState", "")));
-        let never = "It can only be attached to its parent instance.";
-        assert!(!is_occupied(&refused(409, "Conflict", never)));
+        for never in [
+            "It can only be attached to its parent instance.",
+            "Instance (id) is in Stopped state, when it was expected to be in Running state",
+        ] {
+            assert!(!is_occupied(&refused(409, "Conflict", never)), "{never}");
+        }
     }
 }

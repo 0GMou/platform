@@ -187,6 +187,25 @@ impl Bench {
             .power
     }
 
+    /// The names of the disks that a machine has at hand, without the first one.
+    fn joined(&self, machine: &str) -> Vec<String> {
+        let machines = self.all("/instances");
+        let machine = machines.iter().find(|one| one["displayName"] == machine);
+        let place = [
+            ("compartmentId", self.place.as_str()),
+            ("instanceId", machine.unwrap()["id"].as_str().unwrap()),
+        ];
+        let links = self.cloud.all(CORE, "/volumeAttachments", &place).unwrap();
+        let joined = links
+            .iter()
+            .filter(|link| link["lifecycleState"] == "ATTACHED");
+        let joined: Vec<_> = joined.map(|link| &link["volumeId"]).collect();
+        let mut disks = self.all("/volumes");
+        disks.retain(|disk| joined.contains(&&disk["id"]));
+        let names = disks.iter().map(|disk| disk["displayName"].as_str());
+        names.map(|name| name.unwrap().to_string()).collect()
+    }
+
     fn remove(&self, prefix: &str) {
         for machine in self.oracle.list(prefix).unwrap().machines {
             self.oracle
@@ -272,7 +291,12 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
         assert_eq!(bench.power("web"), Power::Off);
         let wanted = ["web", "web_disk1", "store"].map(|name| (bench.name(name), true));
         assert_eq!(disks(&bench), wanted.into());
+        // It has not been on with its new disks, and the point has all of them.
+        oracle.remove_point(names[0], "one").unwrap();
+        oracle.add_point(&names[..1], "one").unwrap();
+        assert_eq!(bench.all("/volumeBackups").len(), 1);
         oracle.start(&names, true).unwrap();
+        assert_eq!(bench.joined(names[0]), [bench.name("web_disk1")]);
     }
     // There is no place for another one like that.
     let error = oracle.add_point(&names, "two").unwrap_err();
