@@ -12,7 +12,6 @@ use crate::paths::key;
 
 /// Most that a certification can take, without its system images.
 pub const SIZE_LIMIT: u64 = 1024 * 1024 * 1024;
-const FILES_LIMIT: usize = 20_000;
 
 pub struct Index {
     pub title: String,
@@ -141,7 +140,7 @@ impl Entry {
             let detail = format!("{}, {} bytes", file.path, file.size);
             return Err(Error::new(Code::TooLarge, detail));
         }
-        if self.size() > SIZE_LIMIT || self.files.len() > FILES_LIMIT {
+        if self.size() > SIZE_LIMIT || self.files.len() > folder::FILES_LIMIT {
             let detail = format!("{} files, {} bytes", self.files.len(), self.size());
             return Err(Error::new(Code::TooLarge, detail));
         }
@@ -297,6 +296,10 @@ mod tests {
             let index = index(|entry| entry["files"] = json!([file(path, size)])).unwrap();
             assert_eq!(index.entries[0].check().is_ok(), is_right, "{path} {size}");
         }
+        let many = (0..=folder::FILES_LIMIT).map(|number| file(&format!("files/{number}"), 1));
+        let many = json!(many.collect::<Vec<_>>());
+        let many = index(|entry| entry["files"] = many.clone()).unwrap();
+        assert_eq!(many.entries[0].check().unwrap_err().code, Code::TooLarge);
     }
 
     #[test]

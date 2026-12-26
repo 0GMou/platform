@@ -117,14 +117,24 @@ fn download(source: &Source, entry: &Entry, target: &Path, task: &Task) -> Resul
             });
         }
         drop(sender);
+        // The record is written about a hundred times, whatever the number of files.
+        let together = entry.files.len().div_ceil(100);
+        let mut lines = Vec::new();
         for (done, file) in receiver.iter().enumerate() {
-            task.log(&format!(
+            lines.push(format!(
                 "{} · {} B · SHA-256 {}",
                 file.path,
                 file.size,
                 &file.digest[..12]
             ));
+            if lines.len() == together {
+                task.log_all(&lines);
+                lines.clear();
+            }
             task.progress(done + 1, entry.files.len());
+        }
+        if !lines.is_empty() {
+            task.log_all(&lines);
         }
     });
     match failure.into_inner().unwrap() {
