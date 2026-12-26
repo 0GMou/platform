@@ -188,6 +188,27 @@ impl From<disk::Error> for Error {
     }
 }
 
+impl From<signatures::Error> for Error {
+    fn from(error: signatures::Error) -> Self {
+        let code = match error {
+            signatures::Error::NotMade => Code::NoKeyStore,
+            signatures::Error::BadKey(_) => Code::NoKey,
+        };
+        Error::new(code, error)
+    }
+}
+
+impl From<web_server::Error> for Error {
+    fn from(error: web_server::Error) -> Self {
+        let code = match error {
+            web_server::Error::TooLarge(_) => Code::TooLarge,
+            web_server::Error::Invalid(_) => Code::InvalidRequest,
+            web_server::Error::Files(_) => Code::Files,
+        };
+        Error::new(code, error)
+    }
+}
+
 impl From<serde_json::Error> for Error {
     fn from(error: serde_json::Error) -> Self {
         Error::new(Code::InvalidRequest, error)

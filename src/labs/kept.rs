@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -17,7 +18,7 @@ use super::provider::Provider;
 use super::{Work, agent, given, images, room, windows};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, hexadecimal, key, patiently, unique, write_private};
+use crate::paths::{Paths, key, patiently, unique, write_private};
 
 const RECORD: &str = "lab.json";
 

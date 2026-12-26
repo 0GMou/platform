@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use codes::encode;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::roles::{self, Roles};
 use super::{Amazon, KINDS, NAME, NETWORK};
 use crate::aws::{Aws, IDENTITIES, Key, RESOURCES, SESSIONS, TYPES, gone, inside, is_missing, tag};
-use crate::client::{self, Trust, encode};
+use crate::client::{self, Trust};
 use crate::error::{Code, Error, Result};
 use crate::labs::account::{Name, gives_keys, manages_keys};
 use crate::labs::lab::mark;

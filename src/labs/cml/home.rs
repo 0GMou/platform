@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use codes::hexadecimal;
 use serde_json::{Value, json};
 
 use super::NAME;
@@ -25,7 +26,7 @@ use crate::labs::lab::{self, Lab, Machine};
 use crate::labs::provider::{Inventory, Kind, Power, Provider};
 use crate::labs::{SIMULATOR_PORT, Work};
 use crate::library::Content;
-use crate::paths::{hexadecimal, random_bytes};
+use crate::paths::random_bytes;
 use crate::system::keys::Secret;
 
 /// The lab, in the complete form of a certification.

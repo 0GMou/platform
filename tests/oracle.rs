@@ -18,11 +18,12 @@ use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::labs::oci::{NAME, Oracle, texts, try_settings_in};
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
-use platform::oci::signature::{Signer, make_key};
 use platform::oci::{CORE, Oci};
 use platform::paths::Paths;
 use platform::system::Own;
+use platform::system::keys::Secret;
 use serde_json::{Value, json};
+use signatures::oracle::{Signer, make_key};
 
 struct Bench {
     endpoint: String,
@@ -82,7 +83,9 @@ impl Bench {
             "place": place, "endpoint": endpoint,
         });
         let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
-        connections.save(NAME, settings, &secret).unwrap();
+        connections
+            .save(NAME, settings, &Secret::new(&secret))
+            .unwrap();
         let cloud = Oci::new(
             Signer::new(who, &secret).unwrap(),
             "eu-madrid-1",

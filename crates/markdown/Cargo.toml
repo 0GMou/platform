@@ -1,0 +1,13 @@
+[package]
+name = "markdown"
+description = "Turns the texts of a certification into HTML that is safe to insert in a page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pulldown-cmark.workspace = true
+standard.workspace = true

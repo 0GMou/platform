@@ -16,12 +16,12 @@ use platform::app::App;
 use platform::connections::Connections;
 use platform::embedded::BRAND;
 use platform::error::Result;
-use platform::http::{self, Response};
 use platform::labs::environments::Environments;
 use platform::paths::{Paths, key};
 use platform::system::keys::{KeyStore, Secret};
 use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
+use web_server::Response;
 
 /// Copy of the test catalog, served on this computer.
 pub struct Catalog {
@@ -49,12 +49,12 @@ impl Catalog {
         fs::copy(original.join("catalog.toml"), folder.join("catalog.toml")).unwrap();
         fs::copy(original.join(INDEX), folder.join(INDEX)).unwrap();
 
-        let listener = http::bind(0).unwrap();
+        let listener = web_server::bind(0).unwrap();
         let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let online = Arc::new(AtomicBool::new(true));
         let (root, is_online) = (folder.clone(), online.clone());
         thread::spawn(move || {
-            http::serve(listener, move |request| {
+            web_server::serve(listener, move |request| {
                 let failure = |status| Response {
                     status,
                     ..Response::new("text/plain", "")

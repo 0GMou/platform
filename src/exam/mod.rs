@@ -6,6 +6,7 @@ pub mod score;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
+use markdown::render;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +18,6 @@ use crate::engine::{checks, procedure, questions};
 use crate::error::{Code, Error, Result};
 use crate::exercise::objectives_view;
 use crate::library::Content;
-use crate::markdown::render;
 use crate::paths::{clock_offset, now, random_bytes, unique};
 use crate::practice::{Closed, question_view};
 use crate::store::Store;

@@ -8,16 +8,16 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use codes::hexadecimal;
 use md5::{Digest, Md5};
 use serde_json::{Value, json};
+use signatures::oracle::{Signer, make_key};
 use standard::certification::list;
 
 use super::{Cloud, MACHINE, free, hold, text};
 use crate::error::{Code, Error, Result};
 use crate::labs::lab::mark;
-use crate::oci::signature::{Signer, make_key};
 use crate::oci::{IDENTITIES, Oci};
-use crate::paths::hexadecimal;
 use crate::system::keys::Secret;
 
 /// Time that the cloud can take to know a new key. Those who automate it have seen minutes:
@@ -51,7 +51,10 @@ pub fn texts() -> Result<Value> {
     let mut waiting = hold(&WAITING);
     let (_, public) = match &mut *waiting {
         Some(known) => known,
-        none => none.insert(make_key()?),
+        none => {
+            let (secret, public) = make_key()?;
+            none.insert((Secret::new(secret), public))
+        }
     };
     let name = name();
     Ok(json!({
@@ -206,7 +209,7 @@ pub fn check(cloud: &Cloud) -> Result<()> {
 pub fn enter(settings: &Value, secret: &Secret) -> Result<Cloud> {
     let [account, user, fingerprint] =
         ["account", "user", "fingerprint"].map(|name| text(settings, name));
-    let signer = Signer::new(format!("{account}/{user}/{fingerprint}"), secret)?;
+    let signer = Signer::new(format!("{account}/{user}/{fingerprint}"), secret.reveal())?;
     let endpoint = settings["endpoint"].as_str();
     Ok(Cloud {
         oci: Oci::new(signer, text(settings, "region"), endpoint),

@@ -1,103 +1,35 @@
 //! A console of the server. It goes by a web socket, as the one of its own page.
 
-use std::io::{self, ErrorKind, Read, Write};
-use std::time::{Duration, Instant};
+use std::io::{self, Read, Write};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use websocket::TEXT;
 
-use crate::labs::console::is_silence;
-use crate::labs::frames::{CLOSE, PING, PONG, TEXT, frame, take_frame, wrong};
 use crate::labs::provider::Stream;
 use crate::paths::random_bytes;
 
-const PATIENCE_TO_OPEN: Duration = Duration::from_secs(10);
-/// Longest header of an answer.
-const HEADER_LIMIT: usize = 16 * 1024;
-
 pub struct Socket {
-    stream: Box<dyn Stream>,
-    /// What has come and is not a whole message yet.
-    left: Vec<u8>,
-    arrived: io::Cursor<Vec<u8>>,
+    inner: websocket::Socket<Box<dyn Stream>>,
     /// The start of a letter whose rest has not been written yet.
     waiting: Vec<u8>,
-    is_over: bool,
 }
 
 impl Socket {
     /// `stream` is already connected with the server. It can be silent for less than it takes to open.
     pub fn open(mut stream: Box<dyn Stream>, host: &str, path: &str) -> io::Result<Self> {
-        let key = STANDARD.encode(random_bytes::<16>());
-        let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
-        );
+        let headers = websocket::headers(random_bytes());
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n");
         stream.write_all(request.as_bytes())?;
         stream.flush()?;
-        let mut left = Vec::new();
-        let start = Instant::now();
-        let end = loop {
-            if let Some(end) = left.windows(4).position(|part| part == b"\r\n\r\n") {
-                break end + 4;
-            }
-            let mut chunk = [0; 1024];
-            let is_late = left.len() > HEADER_LIMIT || start.elapsed() > PATIENCE_TO_OPEN;
-            match stream.read(&mut chunk) {
-                Err(error) if is_silence(&error) && !is_late => {}
-                Ok(size) if size > 0 && !is_late => left.extend(&chunk[..size]),
-                Err(error) => return Err(error),
-                Ok(_) => return Err(wrong("the server does not open the console")),
-            }
-        };
-        let header: Vec<_> = left.drain(..end).collect();
-        let header = String::from_utf8_lossy(&header);
-        let first = header.lines().next().unwrap_or_default();
-        if first.split(' ').nth(1) != Some("101") {
-            return Err(wrong(first));
-        }
         Ok(Socket {
-            stream,
-            left,
-            arrived: io::Cursor::default(),
+            inner: websocket::Socket::open(stream, random_bytes)?,
             waiting: Vec::new(),
-            is_over: false,
         })
-    }
-
-    fn say(&mut self, kind: u8, content: &[u8]) -> io::Result<()> {
-        self.stream.write_all(&frame(kind, content, random_bytes()))
     }
 }
 
 impl Read for Socket {
     fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let size = self.arrived.read(target)?;
-            if size > 0 || self.is_over || target.is_empty() {
-                return Ok(size);
-            }
-            if let Some((kind, content)) = take_frame(&mut self.left)? {
-                match kind {
-                    CLOSE => self.is_over = true,
-                    PING => {
-                        self.say(PONG, &content)?;
-                        self.stream.flush()?;
-                    }
-                    PONG => {}
-                    _ => self.arrived = io::Cursor::new(content),
-                }
-                continue;
-            }
-            let mut chunk = [0; 16 * 1024];
-            match self.stream.read(&mut chunk) {
-                Ok(0) => self.is_over = true,
-                Ok(size) => self.left.extend(&chunk[..size]),
-                // It went away without saying it.
-                Err(error) if error.kind() == ErrorKind::UnexpectedEof => self.is_over = true,
-                Err(error) => return Err(error),
-            }
-        }
+        self.inner.read(target)
     }
 }
 
@@ -116,12 +48,12 @@ impl Write for Socket {
         };
         let text: Vec<_> = self.waiting.drain(..whole).collect();
         if !text.is_empty() {
-            self.say(TEXT, &text)?;
+            self.inner.send(TEXT, &text)?;
         }
         Ok(content.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
+        self.inner.stream.flush()
     }
 }

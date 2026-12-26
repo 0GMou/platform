@@ -9,13 +9,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::SUPPORTED_STANDARD;
 use standard::certification::list;
+use web_server::{Body, Request, Response};
 
-use super::{Body, Request, Response};
 use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
-use crate::{activity, backup, exam, exercise, install, markdown, practice, progress};
+use crate::{activity, backup, exam, exercise, install, practice, progress};
 
 /// The secret, in the address that opens the application.
 const SESSION: &str = "session";
@@ -52,7 +52,7 @@ impl Server {
 
     pub fn respond(&self, request: &Request) -> Response {
         let response = self.route(request);
-        let response = response.unwrap_or_else(|error| Response::error(&error));
+        let response = response.unwrap_or_else(|error| failure(&error));
         let has = |name| response.headers.iter().any(|(known, _)| *known == name);
         let (policy, cache) = (has("Content-Security-Policy"), has("Cache-Control"));
         let mut response = response
@@ -299,7 +299,7 @@ impl Server {
             }
             _ => return Err(Error::new(Code::NotFound, path.join("/"))),
         };
-        Ok(Response::json(&result))
+        Ok(as_json(&result))
     }
 
     /// What can be done with an attempt of practice, of questions or of an exercise.
@@ -410,6 +410,17 @@ impl Server {
             true => response.with("Content-Disposition", "attachment"),
             false => response.part(request.header("range")),
         })
+    }
+}
+
+fn as_json(value: &Value) -> Response {
+    Response::new("application/json", value.to_string())
+}
+
+fn failure(error: &Error) -> Response {
+    Response {
+        status: error.code.status(),
+        ..as_json(&error.view())
     }
 }
 

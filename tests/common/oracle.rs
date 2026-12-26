@@ -8,12 +8,12 @@ use std::{env, fs, thread};
 use platform::app::App;
 use platform::labs::environments::Environments;
 use platform::labs::oci::{NAME, Oracle};
-use platform::oci::signature::{Signer, make_key};
 use platform::oci::{CORE, Oci};
 use platform::paths::Paths;
 use platform::system::Own;
 use platform::system::keys::Secret;
 use serde_json::{Value, json};
+use signatures::oracle::{Signer, make_key};
 
 #[path = "terminal.rs"]
 mod terminal;
@@ -49,12 +49,12 @@ fn secret() -> &'static Secret {
         let asked = json!({ "place": PLACE, "statements": super::common::copied("quotas") });
         let address = format!("{}/test/quotas", endpoint());
         agent.post(address).send(asked.to_string()).unwrap();
-        secret
+        Secret::new(secret)
     })
 }
 
 fn cloud() -> Oci {
-    let signer = Signer::new(WHO.into(), secret()).unwrap();
+    let signer = Signer::new(WHO.into(), secret().reveal()).unwrap();
     Oci::new(signer, REGION, Some(&endpoint()))
 }
 

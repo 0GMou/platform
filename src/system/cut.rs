@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use std::{io, mem, ptr, thread};
 
+use codes::hexadecimal;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_CONDITION_FLAG_IS_LOOPBACK, FWP_CONDITION_VALUE0,
@@ -23,7 +24,7 @@ use windows_sys::core::GUID;
 
 use super::{Cut, administrator};
 use crate::error::{Code, Error, Result};
-use crate::paths::{hexadecimal, random_bytes};
+use crate::paths::random_bytes;
 
 /// Option with which the application starts the process that cuts. It is not for people.
 pub const OPTION: &str = "--cut-internet";

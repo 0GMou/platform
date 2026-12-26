@@ -899,7 +899,7 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
 
 #[test]
 fn only_the_files_that_the_certification_admits_are_used() {
-    let admitted = platform::paths::hexadecimal(&Sha256::digest(small_disk(1)));
+    let admitted = codes::hexadecimal(&Sha256::digest(small_disk(1)));
     let source = format!(
         "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
          url = \"https://example.com/\"\nformat = \"qcow2\"\ninstructions = \"Sign in.\"\n\

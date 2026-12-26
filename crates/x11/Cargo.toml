@@ -1,0 +1,9 @@
+[package]
+name = "x11"
+description = "A small window above the others in the desktops of Linux, without any library of the system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false

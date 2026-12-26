@@ -8,9 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use signatures::moment::stamp;
 
 use super::{Cloud, hold};
-use crate::aws::signature::stamp;
 use crate::error::{Code, Error, Result};
 use crate::labs::provider::Needs;
 use crate::oci::LIMITS;

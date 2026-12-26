@@ -15,12 +15,12 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use codes::encode;
 use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::lab::{self, Lab, mark};
 use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
-use crate::client::encode;
 use crate::connections::{Connections, Entered, kept_trust, trust, written_trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, write_synced, write_whole};

@@ -5,15 +5,15 @@ use std::sync::Mutex;
 
 use super::Clock;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod windows;
-#[cfg(target_os = "linux")]
-mod x11;
 
+#[cfg(target_os = "linux")]
+pub use linux::{is_possible, show};
 #[cfg(windows)]
 pub use windows::show;
-#[cfg(target_os = "linux")]
-pub use x11::{is_possible, show};
 
 /// Size at 96 points per inch, and distance to the edges of the screen.
 const WIDTH: i32 = 148;

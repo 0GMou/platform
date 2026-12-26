@@ -1,19 +1,19 @@
 //! Asks the cloud of Oracle, with the key of the learner. Only the application does it: neither the
 //! certifications nor the machines receive the key.
 
-pub mod signature;
-
 use std::time::{Duration, Instant};
 use std::{fmt, thread};
 
+use codes::{form, hexadecimal};
 use serde_json::{Value, json};
+use signatures::moment;
+use signatures::oracle::{self, Signer};
 use ureq::Agent;
 use ureq::http::Request;
 
-use crate::client::{self, Trust, encode};
+use crate::client::{self, Trust};
 use crate::error::{Code, Error, Result};
-use crate::paths::{hexadecimal, now, random_bytes};
-use signature::Signer;
+use crate::paths::{now, random_bytes};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// How long it goes on asking when the answer is to ask later.
@@ -136,9 +136,7 @@ impl Oci {
         fields: Fields,
         body: Option<&Value>,
     ) -> Result<Answer> {
-        let fields = fields.iter();
-        let fields = fields.map(|(name, value)| format!("{}={}", encode(name), encode(value)));
-        let question = fields.collect::<Vec<_>>().join("&");
+        let question = form(fields);
         let mark = if question.is_empty() { "" } else { "?" };
         let whole = format!("/{}{path}{mark}{question}", service.version);
         let body = body.map(|body| match body.is_null() {
@@ -173,8 +171,8 @@ impl Oci {
             None => format!("https://{}", service.host.replace("{}", &self.region)),
         };
         let host = address.split("//").nth(1).unwrap_or_default();
-        let date = signature::date(now());
-        let proof = self.signer.sign(&signature::Request {
+        let date = moment::date(now());
+        let proof = self.signer.sign(&oracle::Request {
             method,
             host,
             path,
@@ -194,7 +192,7 @@ impl Oci {
             Some(body) => {
                 let request = request
                     .header("content-type", "application/json")
-                    .header("x-content-sha256", signature::digest(body));
+                    .header("x-content-sha256", oracle::digest(body));
                 let request = match method {
                     "POST" => request.header("opc-retry-token", once),
                     _ => request,

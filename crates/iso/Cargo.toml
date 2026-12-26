@@ -1,0 +1,9 @@
+[package]
+name = "iso"
+description = "Writes small discs that every system reads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false

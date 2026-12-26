@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use codes::hexadecimal;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
@@ -15,8 +16,6 @@ use super::provider::Inventory;
 use super::{Work, images};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::markdown;
-use crate::paths::hexadecimal;
 use crate::store::Store;
 use crate::{exam, library};
 

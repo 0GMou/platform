@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use markdown::{has_title, render};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
@@ -9,7 +10,6 @@ use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
 use crate::labs::support;
 use crate::library::{Content, in_block, sorted, version_state};
-use crate::markdown::{has_title, render};
 use crate::paths::now;
 use crate::practice::{open_attempts, question_name};
 use crate::store::Store;

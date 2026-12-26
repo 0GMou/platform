@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
+use codes::hexadecimal;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
@@ -16,7 +17,7 @@ use super::{ACCESS_PORT, AGENT_PORT, Work};
 use crate::catalog::source;
 use crate::engine::random::Random;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, hexadecimal, patiently, unique, write_synced};
+use crate::paths::{Paths, patiently, unique, write_synced};
 
 const INSTALL: &str = include_str!("../../guest/windows/install.xml");
 const INSTALL_COMMAND: &str = include_str!("../../guest/windows/install.cmd");

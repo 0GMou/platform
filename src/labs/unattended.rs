@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::lab::Lab;
 use super::provider::{Installer, Power, Provider};
-use super::{Work, computer, iso, windows};
+use super::{Work, computer, windows};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
 

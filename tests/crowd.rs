@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use common::machines::bench;
 use common::wait;
-use platform::http::routes::{HEARTBEAT, Server};
-use platform::http::{Body, Request};
 use platform::labs::lab;
+use platform::routes::{HEARTBEAT, Server};
 use platform::{exam, paths};
 use serde_json::{Value, json};
+use web_server::{Body, Request};
 
 #[test]
 fn asking_for_everything_at_once_leaves_nothing_wrong() {

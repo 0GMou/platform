@@ -9,8 +9,15 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/0GMou/platform"
 
 [workspace.dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23"
 flate2 = "1.1"
+libc = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# Without this feature, a decimal can change a little each time that it is read.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
+standard = { git = "https://github.com/0GMou/standard", rev = "28a6d8f8edbba6eca885a7fc828a09cb46b43373" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [package]
@@ -24,28 +31,35 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
-base64 = "0.23"
+aws-lc-rs.workspace = true
+base64.workspace = true
+codes = { path = "crates/codes" }
 disk = { path = "crates/disk" }
 flate2.workspace = true
 guest = { path = "crates/guest" }
-httparse = "1.10"
+iso = { path = "crates/iso" }
+markdown = { path = "crates/markdown" }
 md-5 = "0.11"
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
-# Without this feature, a decimal can change a little each time that it is read.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json.workspace = true
 sha2.workspace = true
-standard = { git = "https://github.com/0GMou/standard", rev = "28a6d8f8edbba6eca885a7fc828a09cb46b43373" }
+signatures = { path = "crates/signatures" }
+standard.workspace = true
 ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
+web-server = { path = "crates/web-server" }
+websocket = { path = "crates/websocket" }
+xml = { path = "crates/xml" }
 zip.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11 = { path = "crates/x11" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -72,7 +86,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [build-dependencies]
-serde_json = "1"
+serde_json.workspace = true
 winresource = { version = "0.1.34", default-features = false }
 
 [profile.release]

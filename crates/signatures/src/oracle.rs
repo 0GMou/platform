@@ -9,13 +9,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 
-use crate::aws::signature::stamp;
-use crate::error::{Code, Error, Result};
-use crate::system::keys::Secret;
+use crate::{Error, Result};
 
 /// A new key: the part that stays here, and the one that is given, as everyone writes it.
-pub fn make_key() -> Result<(Secret, String)> {
-    let failed = |_| Error::new(Code::NoKeyStore, "RSA");
+pub fn make_key() -> Result<(String, String)> {
+    let failed = |_| Error::NotMade;
     let pair = KeyPair::generate(KeySize::Rsa2048).map_err(failed)?;
     let secret: Pkcs8V1Der = pair.as_der().map_err(failed)?;
     let public: PublicKeyX509Der = aws_lc_rs::signature::KeyPair::public_key(&pair)
@@ -29,7 +27,7 @@ pub fn make_key() -> Result<(Secret, String)> {
         lines.join("\n")
     );
     // Without anything around it, it fits in the credential store of any system.
-    Ok((Secret::new(STANDARD.encode(secret.as_ref())), public))
+    Ok((STANDARD.encode(secret.as_ref()), public))
 }
 
 pub struct Signer {
@@ -54,9 +52,9 @@ pub fn digest(body: &str) -> String {
 }
 
 impl Signer {
-    pub fn new(who: String, secret: &Secret) -> Result<Self> {
-        let refused = |detail: &dyn std::fmt::Display| Error::new(Code::NoKey, detail);
-        let key = STANDARD.decode(secret.reveal());
+    pub fn new(who: String, secret: &str) -> Result<Self> {
+        let refused = |detail: &dyn std::fmt::Display| Error::BadKey(detail.to_string());
+        let key = STANDARD.decode(secret);
         let key = key.map_err(|error| refused(&error))?;
         let pair = KeyPair::from_pkcs8(&key).map_err(|error| refused(&error))?;
         Ok(Signer { who, pair })
@@ -90,7 +88,7 @@ impl Signer {
                 text.as_bytes(),
                 &mut signature,
             )
-            .map_err(|_| Error::new(Code::NoKey, &self.who))?;
+            .map_err(|_| Error::BadKey(self.who.clone()))?;
         Ok(format!(
             "Signature version=\"1\",keyId=\"{}\",algorithm=\"rsa-sha256\",headers=\"{}\",signature=\"{}\"",
             self.who,
@@ -100,27 +98,6 @@ impl Signer {
     }
 }
 
-/// A moment, in seconds, as the web writes it: `Sun, 06 Nov 1994 08:49:37 GMT`.
-pub fn date(seconds: i64) -> String {
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let day = DAYS[seconds.div_euclid(86_400).rem_euclid(7) as usize];
-    let whole = stamp(seconds);
-    let part = |from: usize, size: usize| &whole[from..from + size];
-    let month = part(4, 2).parse::<usize>().unwrap_or(1) - 1;
-    format!(
-        "{day}, {} {} {} {}:{}:{} GMT",
-        part(6, 2),
-        MONTHS[month],
-        part(0, 4),
-        part(9, 2),
-        part(11, 2),
-        part(13, 2)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
@@ -128,17 +105,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moments_are_written_as_the_web_does() {
-        assert_eq!(date(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
-        assert_eq!(date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
-        assert_eq!(date(1_798_203_757), "Fri, 25 Dec 2026 13:02:37 GMT");
-    }
-
-    #[test]
     fn whoever_has_the_public_part_can_check_a_request() {
         let (secret, public) = make_key().unwrap();
         // The credential store of Windows does not admit more.
-        assert!(secret.reveal().len() < 2560);
+        assert!(secret.len() < 2560);
         let signer = Signer::new("account/user/key".into(), &secret).unwrap();
         let request = Request {
             method: "POST",
@@ -165,6 +135,6 @@ mod tests {
         let public = STANDARD.decode(public).unwrap();
         let public = UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, public);
         public.verify(text.as_bytes(), &signature).unwrap();
-        assert!(Signer::new(String::new(), &Secret::new("other")).is_err());
+        assert!(Signer::new(String::new(), "other").is_err());
     }
 }

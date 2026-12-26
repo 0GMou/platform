@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
+use codes::hexadecimal;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
@@ -21,7 +22,7 @@ use crate::engine::variables::{self, Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::install;
 use crate::library::Content;
-use crate::paths::{hexadecimal, now, random_bytes, write_private, write_synced};
+use crate::paths::{now, random_bytes, write_private, write_synced};
 
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;

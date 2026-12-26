@@ -15,9 +15,8 @@ use common::machines::Desk;
 use common::{Catalog, open, open_on, start, wait, workspace};
 use platform::app::App;
 use platform::error::Code;
-use platform::http;
-use platform::http::routes::{HEARTBEAT, Server};
 use platform::labs::environments::Environments;
+use platform::routes::{HEARTBEAT, Server};
 use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
@@ -424,7 +423,7 @@ fn only_the_page_of_the_application_can_use_it() {
     let (app, catalog, _) = start("session");
     let key = catalog.key(THEORY);
     bring(&app, &key);
-    let listener = http::bind(0).unwrap();
+    let listener = web_server::bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let session = "secret".to_string();
     let heartbeat = HEARTBEAT;
@@ -434,7 +433,7 @@ fn only_the_page_of_the_application_can_use_it() {
         session,
         heartbeat,
     };
-    thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
+    thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
 
     let own = format!("127.0.0.1:{port}");
     let ask = |method: &str, path: &str, host: &str, extra: &str| {
@@ -514,7 +513,7 @@ fn only_the_page_of_the_application_can_use_it() {
 #[test]
 fn closing_the_last_page_is_noticed_without_any_event() {
     let app = open(&workspace("pages").join("app"));
-    let listener = http::bind(0).unwrap();
+    let listener = web_server::bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = Server {
         app: app.clone(),
@@ -522,7 +521,7 @@ fn closing_the_last_page_is_noticed_without_any_event() {
         session: "secret".to_string(),
         heartbeat: Duration::from_millis(20),
     };
-    thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
+    thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let page = || {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let host = format!("Host: 127.0.0.1:{port}\r\nCookie: platform-session=secret");
@@ -551,7 +550,7 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
     let desk = Desk::default();
     let folder = workspace("prepare-hyper-v");
     let app = open_on(&folder, Environments::default(), Box::new(desk.clone()));
-    let listener = http::bind(0).unwrap();
+    let listener = web_server::bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = Server {
         app,
@@ -559,7 +558,7 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
         session: "secret".to_string(),
         heartbeat: HEARTBEAT,
     };
-    thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
+    thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let own = format!("127.0.0.1:{port}");
     let prepare = || {
         let mut stream = TcpStream::connect(&own).unwrap();

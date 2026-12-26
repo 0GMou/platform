@@ -16,7 +16,6 @@ use super::{keys, seed};
 use crate::app::App;
 use crate::engine::variables::fill_with;
 use crate::error::{Code, Error, Result};
-use crate::http;
 
 /// The pages of a machine, with the values of the lab.
 pub fn of(lab: &Lab, machine: &Machine) -> Value {
@@ -52,7 +51,7 @@ impl App {
 
     /// Takes everyone who connects to a new port of this computer to one of a machine.
     fn serve(self: &Arc<Self>, id: &str, machine: &str, target: u64) -> Result<u16> {
-        let listener = http::bind(0)?;
+        let listener = web_server::bind(0)?;
         let port = listener.local_addr()?.port();
         let (app, id, machine) = (self.clone(), id.to_string(), machine.to_string());
         thread::spawn(move || {

@@ -14,10 +14,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use codes::encode;
 use serde_json::Value;
 
 use super::line::{self, Line};
-use crate::client::encode;
 use crate::connections::{Connections, Entered, kept_trust, trust, written_trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;

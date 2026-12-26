@@ -3,24 +3,23 @@
 
 use serde_json::{Map, Value};
 
-/// Names of the elements that are the parts of a list.
-const PARTS: [&str; 2] = ["item", "member"];
 /// None of the answers is so deep.
 const DEPTH: usize = 64;
 
-/// What is inside the first element: a text, a list or its elements by their names.
-pub fn read(text: &str) -> Option<Value> {
+/// What is inside the first element: a text, a list or its elements by their names. `parts` are the names
+/// of those that are the parts of a list.
+pub fn read(text: &str, parts: &[&str]) -> Option<Value> {
     let mut left = text.trim_start();
     // What is before says how it is written.
     while left.starts_with("<?") || left.starts_with("<!") {
         left = left.split_once('>')?.1.trim_start();
     }
-    let (_, value, _) = element(left, 0)?;
+    let (_, value, _) = element(left, parts, 0)?;
     Some(value)
 }
 
 /// The name of an element, what it has and what goes after it.
-fn element(text: &str, depth: usize) -> Option<(&str, Value, &str)> {
+fn element<'a>(text: &'a str, listed: &[&str], depth: usize) -> Option<(&'a str, Value, &'a str)> {
     let (inside, mut left) = text.strip_prefix('<')?.split_once('>')?;
     let is_empty = inside.ends_with('/');
     let name = inside.trim_end_matches('/').split_whitespace().next()?;
@@ -42,8 +41,8 @@ fn element(text: &str, depth: usize) -> Option<(&str, Value, &str)> {
             left = rest.split_once('>')?.1;
             break;
         }
-        let (name, value, rest) = element(left, depth + 1)?;
-        match PARTS.contains(&name) {
+        let (name, value, rest) = element(left, listed, depth + 1)?;
+        match listed.contains(&name) {
             true => parts.push(value),
             false => drop(fields.insert(name.to_string(), value)),
         }
@@ -94,6 +93,8 @@ mod tests {
 
     use super::*;
 
+    const LISTED: [&str; 1] = ["item"];
+
     #[test]
     fn an_answer_is_read_with_its_lists() {
         let text = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -105,10 +106,10 @@ mod tests {
         let wanted = json!({
             "requestId": "1", "set": [{ "id": "a" }, { "id": "b & <c" }], "none": null, "blank": null,
         });
-        assert_eq!(read(text), Some(wanted));
+        assert_eq!(read(text, &LISTED), Some(wanted));
         for wrong in ["", "text", "<a>", "<a><b></a>", "<a", "<a>&"] {
-            assert_eq!(read(wrong), None, "{wrong}");
+            assert_eq!(read(wrong, &LISTED), None, "{wrong}");
         }
-        assert_eq!(read(&"<a>".repeat(100_000)), None);
+        assert_eq!(read(&"<a>".repeat(100_000), &LISTED), None);
     }
 }

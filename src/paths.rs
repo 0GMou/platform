@@ -8,6 +8,7 @@ use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, fs, io, thread};
 
+use codes::hexadecimal;
 use sha2::{Digest, Sha256};
 
 use crate::embedded::BRAND;
@@ -162,10 +163,6 @@ pub fn folder_size(folder: &Path) -> u64 {
 
 pub fn digest(content: &[u8]) -> String {
     hexadecimal(&Sha256::digest(content))
-}
-
-pub fn hexadecimal(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Short and stable name for something identified by its texts, valid in a path and in an address.

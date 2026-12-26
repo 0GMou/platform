@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 use common::machines::{Bench, Desk, Fake, bench, reopen_with};
 use common::{copy, wait};
 use platform::app::App;
-use platform::http::routes::{HEARTBEAT, Server};
-use platform::http::{Body, Request};
 use platform::labs::environments::Environments;
+use platform::routes::{HEARTBEAT, Server};
 use platform::{backup, exam};
 use serde_json::{Value, json};
+use web_server::{Body, Request};
 
 /// What is left of a file, or nothing if it is gone.
 type Damage = fn(&[u8]) -> Option<Vec<u8>>;

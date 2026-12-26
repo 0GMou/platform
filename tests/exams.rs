@@ -14,10 +14,10 @@ use platform::app::App;
 use platform::engine::questions::right_answer;
 use platform::error::Code;
 use platform::exam::{self, Phase};
-use platform::http::routes::{HEARTBEAT, Server};
-use platform::http::{Body, Request};
 use platform::labs::provider::Power;
+use platform::routes::{HEARTBEAT, Server};
 use serde_json::{Value, json};
+use web_server::{Body, Request};
 
 const ACCOUNTS: &str = "certifications/single-server/exams/accounts.toml";
 const NETWORK: &str = "certifications/small-network/exams/network.toml";

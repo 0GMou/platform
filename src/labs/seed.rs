@@ -5,6 +5,7 @@ use std::io::Write;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use codes::hexadecimal;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde_json::{Value, json};
@@ -12,9 +13,9 @@ use serde_json::{Value, json};
 use super::guest::is_device;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
-use super::{AGENT_PORT, agent, iso, windows};
+use super::{AGENT_PORT, agent, windows};
 use crate::embedded::BRAND;
-use crate::paths::{hexadecimal, random_bytes};
+use crate::paths::random_bytes;
 
 /// How the application enters a machine of a cloud.
 const ENTER: &str = include_str!("../../guest/enter.sh");

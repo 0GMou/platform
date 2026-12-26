@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use markdown::render;
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -11,7 +12,6 @@ use crate::engine::{checks, procedure};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
 use crate::labs::lab::Lab;
-use crate::markdown::render;
 use crate::paths::now;
 use crate::store::Store;
 

@@ -13,8 +13,8 @@ use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::error::{Code, Error, Result};
-use platform::http::routes::{HEARTBEAT, Server};
-use platform::{http, paths};
+use platform::paths;
+use platform::routes::{HEARTBEAT, Server};
 
 const HELP: &str = "\
 Usage: platform [options]
@@ -290,17 +290,17 @@ fn run(root: &Path, options: &Options) -> Result<()> {
     let _ = fs::remove_file(root.join(CLOSE_REQUEST));
 
     let app = App::open(root)?;
-    let listener = http::bind(options.port)?;
+    let listener = web_server::bind(options.port)?;
     let server = Server {
         app: app.clone(),
         port: listener.local_addr()?.port(),
-        session: paths::hexadecimal(&paths::random_bytes::<32>()),
+        session: codes::hexadecimal(&paths::random_bytes::<32>()),
         heartbeat: HEARTBEAT,
     };
     let address = server.entry();
     // The address gives access to the application.
     paths::write_private(&address_file, address.as_bytes())?;
-    thread::spawn(move || http::serve(listener, move |request| server.respond(request)));
+    thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     show(&address);
     app.watch_remote();
     app.watch_folders();

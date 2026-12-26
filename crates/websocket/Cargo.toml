@@ -1,0 +1,12 @@
+[package]
+name = "websocket"
+description = "Talks with a server by a WebSocket, over a connection that is already open"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true

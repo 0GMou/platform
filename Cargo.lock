@@ -115,6 +115,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codes"
+version = "0.9.0"
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -338,6 +342,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "iso"
+version = "0.9.0"
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -436,6 +444,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "markdown"
+version = "0.9.0"
+dependencies = [
+ "pulldown-cmark",
+ "standard",
+]
+
+[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -503,13 +519,14 @@ version = "0.9.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
+ "codes",
  "disk",
  "flate2",
  "guest",
- "httparse",
+ "iso",
  "libc",
+ "markdown",
  "md-5",
- "pulldown-cmark",
  "regex",
  "rusqlite",
  "rustls",
@@ -517,10 +534,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "signatures",
  "standard",
  "ureq",
+ "web-server",
+ "websocket",
  "windows-sys 0.61.2",
  "winresource",
+ "x11",
+ "xml",
  "zip",
 ]
 
@@ -836,6 +858,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signatures"
+version = "0.9.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "codes",
+ "sha2",
+]
+
+[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1110,12 +1142,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-server"
+version = "0.9.0"
+dependencies = [
+ "codes",
+ "httparse",
+ "libc",
+]
+
+[[package]]
 name = "webpki-root-certs"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "websocket"
+version = "0.9.0"
+dependencies = [
+ "base64",
 ]
 
 [[package]]
@@ -1225,6 +1273,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
 dependencies = [
  "version_check",
+]
+
+[[package]]
+name = "x11"
+version = "0.9.0"
+
+[[package]]
+name = "xml"
+version = "0.9.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

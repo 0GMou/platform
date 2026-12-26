@@ -121,3 +121,30 @@ fn descriptor(kind: u8, label: &str, sectors: usize, table: u32, folder: usize) 
     put(881, &[1]);
     sector
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_written_is_found_by_its_long_name() {
+        let files: [(&str, &[u8]); 2] = [("user-data", b"one"), ("meta-data", &[7; 3000])];
+        let disc = build("cidata", &files);
+        let number = |at: usize| u32::from_le_bytes(disc[at..at + 4].try_into().unwrap()) as usize;
+        let joliet = 17 * SECTOR;
+        assert_eq!(disc[joliet..joliet + 6], *b"\x02CD001");
+        assert_eq!(disc[joliet + 40..][..12], *wide("cidata"));
+        assert_eq!(number(joliet + 80) * SECTOR, disc.len());
+        let mut at = number(joliet + 156 + 2) * SECTOR;
+        let mut found = Vec::new();
+        while disc[at] > 0 {
+            let name = &disc[at + 33..][..usize::from(disc[at + 32])];
+            let content = &disc[number(at + 2) * SECTOR..][..number(at + 10)];
+            found.push((name.to_vec(), content));
+            at += usize::from(disc[at]);
+        }
+        // The first two are the folder itself and the one that has it.
+        let wanted = files.map(|(name, content)| (wide(name), content));
+        assert_eq!(found[2..], wanted);
+    }
+}

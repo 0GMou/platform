@@ -8,12 +8,13 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use codes::{encode, form};
 use serde_json::Value;
 use standard::certification::list;
 use ureq::Agent;
 use ureq::http::Request;
 
-use crate::client::{self, Fingerprint, Trust, encode};
+use crate::client::{self, Fingerprint, Trust};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::system::keys::Secret;
@@ -97,12 +98,6 @@ pub fn parse_address(written: &str) -> Result<String> {
         Ok(_) => Ok(url),
         Err(_) => Err(invalid()),
     }
-}
-
-fn form(fields: Fields) -> String {
-    let fields = fields.iter();
-    let fields = fields.map(|(name, value)| format!("{}={}", encode(name), encode(value)));
-    fields.collect::<Vec<_>>().join("&")
 }
 
 /// Everything of the application there has this name.
@@ -354,7 +349,7 @@ impl Server {
         content: &Path,
         say: impl FnMut(u64) -> Result<()>,
     ) -> Result<()> {
-        let edge = crate::paths::hexadecimal(&crate::paths::random_bytes::<16>());
+        let edge = codes::hexadecimal(&crate::paths::random_bytes::<16>());
         let start = format!(
             "--{edge}\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\n{kind}\r\n\
              --{edge}\r\nContent-Disposition: form-data; name=\"filename\"; filename=\"{file}\"\r\n\

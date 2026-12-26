@@ -8,6 +8,7 @@ use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use codes::hexadecimal;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 use standard::certification::{list, strings};
@@ -19,7 +20,7 @@ use super::provider::Provider;
 use super::{Work, computer, own, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, hexadecimal, key, patiently, remove_folder, unique};
+use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique};
 use disk::Format;
 
 /// Longest silence of a server before giving up.
@@ -466,18 +467,19 @@ pub(super) fn remove_all(folder: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use web_server::Response;
+
     use super::*;
     use crate::app::App;
-    use crate::http::{self, Response};
 
     #[test]
     fn a_download_is_only_accepted_if_it_is_the_announced_one() {
         let content = vec![7; 3 * 1024 * 1024];
-        let listener = http::bind(0).unwrap();
+        let listener = web_server::bind(0).unwrap();
         let url = format!("http://{}/disk", listener.local_addr().unwrap());
         let served = content.clone();
         thread::spawn(move || {
-            http::serve(listener, move |_| {
+            web_server::serve(listener, move |_| {
                 Response::new("application/octet-stream", served.clone())
             })
         });

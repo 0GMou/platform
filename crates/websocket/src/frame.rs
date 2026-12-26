@@ -1,20 +1,18 @@
-//! The frames of a WebSocket, which is how some servers give the console of a machine.
+//! What goes by a WebSocket, as RFC 6455 writes it.
 
 use std::io;
+
+use crate::wrong;
 
 /// Longest frame that is accepted.
 const FRAME_LIMIT: u64 = 1024 * 1024;
 
-// Kinds of frames, as RFC 6455 numbers them.
+// Kinds of frames.
 pub const TEXT: u8 = 1;
 pub const BINARY: u8 = 2;
 pub const CLOSE: u8 = 8;
 pub const PING: u8 = 9;
 pub const PONG: u8 = 10;
-
-pub fn wrong(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, what)
-}
 
 /// One whole frame. Those that go to a server are mixed with a mask.
 pub fn frame(kind: u8, content: &[u8], mask: [u8; 4]) -> Vec<u8> {

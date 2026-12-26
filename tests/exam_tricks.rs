@@ -11,10 +11,10 @@ use common::wait;
 use platform::app::App;
 use platform::error::Code;
 use platform::exam;
-use platform::http::routes::{HEARTBEAT, Server};
-use platform::http::{Body, Request};
 use platform::paths::now;
+use platform::routes::{HEARTBEAT, Server};
 use serde_json::{Value, json};
+use web_server::{Body, Request};
 
 const HOUR: i64 = 3600;
 

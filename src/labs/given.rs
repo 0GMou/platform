@@ -13,9 +13,9 @@ use super::lab::{self, Lab};
 use crate::app::App;
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
+use crate::library;
 use crate::paths::unique;
 use crate::system::keys::Secret;
-use crate::{library, markdown};
 
 /// Of each value, in bytes. The store of Windows does not admit much more.
 const LENGTH_LIMIT: usize = 1024;

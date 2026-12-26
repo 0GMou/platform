@@ -14,14 +14,12 @@ pub mod device;
 pub mod environments;
 mod erase;
 mod exams;
-mod frames;
 pub mod given;
 pub mod guest;
 #[cfg(windows)]
 pub mod hyperv;
 pub mod images;
-pub mod iso;
-mod kept;
+pub mod kept;
 mod keys;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod kvm;

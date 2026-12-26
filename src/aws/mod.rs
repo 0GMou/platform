@@ -1,16 +1,15 @@
 //! Asks the cloud of Amazon, with the key of the learner. Only the application does it: neither the
 //! certifications nor the machines receive the key.
 
-pub mod signature;
-mod xml;
-
 use std::time::{Duration, Instant};
 use std::{fmt, thread};
 
+use codes::form;
 use serde_json::{Value, json};
+use signatures::{aws, moment};
 use ureq::Agent;
 
-use crate::client::{self, Trust, encode};
+use crate::client::{self, Trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::now;
 use crate::system::keys::Secret;
@@ -21,6 +20,9 @@ const INSISTENCE: Duration = Duration::from_secs(60);
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 /// Where what belongs to no region is.
 const CENTRE: &str = "us-east-1";
+
+/// Names of the elements that are the parts of a list in the answers.
+const PARTS: [&str; 2] = ["item", "member"];
 
 /// Who asks.
 #[derive(Clone, Debug)]
@@ -132,13 +134,11 @@ impl Aws {
     /// Asks one of the services that answer in XML.
     pub fn ask(&self, service: Service, action: &str, fields: Fields) -> Result<Value> {
         let own = [("Action", action), ("Version", service.version)];
-        let pairs = own.iter().chain(fields);
-        let pairs = pairs.map(|(name, value)| format!("{}={}", encode(name), encode(value)));
-        let body = pairs.collect::<Vec<_>>().join("&");
+        let body = form(own.iter().chain(fields));
         let kind = "application/x-www-form-urlencoded; charset=utf-8";
         self.insist(action, || {
             let (status, text) = self.send(service, action, &[("content-type", kind)], &body)?;
-            let answer = xml::read(&text);
+            let answer = xml::read(&text, &PARTS);
             if status == 200 {
                 return answer.ok_or_else(|| wrong(action, "answer", &text));
             }
@@ -192,18 +192,22 @@ impl Aws {
     ) -> Result<(u16, String)> {
         let (address, region) = self.address(service);
         let host = address.split("//").nth(1).unwrap_or_default();
-        let time = signature::stamp(now());
+        let time = moment::stamp(now());
         let mut signed: Vec<(&str, &str)> = headers.to_vec();
         signed.extend([("host", host), ("x-amz-date", time.as_str())]);
         if let Some(session) = &self.key.session {
             signed.push(("x-amz-security-token", session.reveal()));
         }
-        let place = signature::Place {
+        let key = aws::Key {
+            id: &self.key.id,
+            secret: self.key.secret.reveal(),
+        };
+        let place = aws::Place {
             time: &time,
             region,
             service: service.name,
         };
-        let proof = signature::sign(&self.key, &place, ("POST", "/", ""), &signed, body);
+        let proof = aws::sign(&key, &place, ("POST", "/", ""), &signed, body);
         let mut request = self.agent.post(format!("{address}/"));
         // The client writes the host itself.
         for (name, value) in signed.iter().filter(|(name, _)| *name != "host") {
