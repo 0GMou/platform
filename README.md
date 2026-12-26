@@ -69,7 +69,7 @@ A **container** starts in a moment and takes very little, but it is not a whole 
 
 **Proxmox**, **Cisco Modeling Labs**, **Oracle Cloud** and **AWS** are connected in **Servers and cloud**, which says what to do step by step. On Linux the key needs a credential store such as GNOME Keyring or KWallet, and `secret-tool`.
 
-- **Keys:** they are only in the credential store of the system. They are not in the backups or in the records, and no certification receives them. Those of Proxmox and Oracle Cloud only manage what their script prepares for the labs.
+- **Keys:** they are only in the credential store of the system. They are not in the backups or in the records, and no certification receives them. Those of Proxmox and Oracle Cloud only manage what you have prepared for the labs.
 - **Choice:** this computer is used first, then your server, and the cloud only if nothing else can do the exercise. You can choose another order in the same page.
 - **Cost:** before making anything that is paid you see what it costs in your region, on and off, and nothing is made until you accept. There is no limit of expense. What goes on being paid is always in sight in the top bar.
 - **Free in Oracle Cloud:** 2 processors, 12 GB of memory, 200 GB of disk and 5 copies of disks, all the labs and everything else in the account together. Before making or turning on anything it asks the cloud how much is taken, and what does not fit is not made. A lab that is off goes on counting until you delete it. The labs that need more, or a machine in two networks, say why they cannot be there. It does not know what the account used earlier in the month: the free hours are for 2 processors on all the time.
@@ -90,7 +90,7 @@ In the cloud, a machine that is saved keeps its files but not what was running, 
 
 **Not tested in a physical server yet:** Proxmox VE has only been tested in a server made for the tests, inside a container. If something does not work in yours, open an issue.
 
-**AWS and Oracle Cloud, not tested in a real account yet:** what is asked to AWS and Oracle Cloud has only been tested against something that behaves like them, with real virtual machines behind it. Until it is, look in the console of each one that nothing is left.
+**AWS and Oracle Cloud, tested in real accounts:** one of AWS in Ireland and one of Oracle Cloud in Madrid, on Windows. Making, entering, grading, going back to a point, turning off and on, and deleting, also closing the application by force halfway, without leaving anything in the account. Several machines at once in Oracle Cloud, other regions, connecting from Linux, and the labs that have machines and resources of the account at once have only been tested against something that behaves like them.
 
 **Windows.** The exercises with Windows ask for the ISO that the certification says, which is chosen in “Images”, and they work in Hyper-V, KVM and Proxmox VE. The first time, the application installs it by itself in a few minutes.
 

@@ -26,23 +26,6 @@ pub enum Kind {
     Container,
 }
 
-/// The keys that a machine needs when it starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Space,
-    Enter,
-}
-
-impl Key {
-    /// How QEMU calls it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Key::Space => "spc",
-            Key::Enter => "ret",
-        }
-    }
-}
-
 /// The way in to a machine that does not use the networks of its lab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
@@ -225,8 +208,9 @@ pub trait Provider: Send + Sync {
     fn has_nosy_firmware(&self) -> bool {
         false
     }
-    /// Presses a key of a machine, as the disc of Windows asks to start from it.
-    fn press_key(&self, machine: &str, _key: Key) -> Result<()> {
+    /// Presses the key of Enter of a machine. The disc of Windows asks for any to start from it, and this
+    /// one also goes on from the menu that another key opens.
+    fn press_enter(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Whether it can show the screen of a machine.

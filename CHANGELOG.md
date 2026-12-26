@@ -33,7 +33,26 @@ Fixed after trying the application with certifications made to break it:
 - **What a certification asks for:** if its license, its labs or its images do not match what the catalog said once it is downloaded, it is not installed.
 - **Networks:** a lab cannot use reserved addresses, such as those of the computer itself.
 
+Fixed after trying the labs in real accounts of AWS and Oracle Cloud:
+
+- **AWS, turning on:** a machine could turn on without an address, or not be found just after being made.
+- **AWS, points:** two points saved in a row failed, and a disk deleted while it was being copied stayed in the account for hours.
+- **Oracle Cloud, points:** a lab with a second disk could not go back to a point, nor start an exercise again if you had saved one of your own.
+- **Oracle Cloud, turning off:** a machine that turns itself off is recovered when it is needed. The quotas of the account also limit the whole region, so copy them again if you had already connected it.
+- **Connecting Oracle Cloud:** you copy and paste in its web, as in AWS, without running any script. The steps are in “Servers and cloud” and, if something is missing, the application says which one to check.
+
 A certification that is already installed and does not respect the new limits is shown with its mistakes.
+
+Fixed after closing it, unplugging it and filling its disk in the worst moments:
+
+- **Opening it again:** closing it by force while a mock exam was being graded, or restoring a damaged backup, could leave it unable to open.
+- **Power cuts:** a certification that had just been installed could be left empty, and the machines of a lab without anyone to delete them.
+- **Damaged files:** the machines of a lab whose record cannot be read are found and deleted. A damaged backup is rejected before changing anything.
+- **Clock of the computer:** changing it during a mock exam neither gives nor takes time.
+- **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again.
+- **Mock exams:** while one is open, the answers of what you practised in its certification cannot be looked up. Starting it twice at once no longer brings the internet back.
+- **Backups:** with the clock wrong for a while, the daily ones stopped being made.
+- **Other programs:** a web server of yours in this same computer could close the session of the application in your browser.
 
 ## 0.9.0
 

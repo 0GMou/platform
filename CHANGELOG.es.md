@@ -33,7 +33,26 @@ Corregido al probar la aplicación con certificaciones hechas para romperla:
 - **Lo que pide una certificación:** si al descargarla no coinciden su licencia, sus laboratorios o sus imágenes con lo que decía el catálogo, no se instala.
 - **Redes:** un laboratorio no puede usar direcciones reservadas, como las del propio equipo.
 
+Corregido tras probar los laboratorios en cuentas reales de AWS y Oracle Cloud:
+
+- **AWS, encender:** una máquina podía encenderse sin dirección, o no encontrarse recién creada.
+- **AWS, puntos:** guardar dos puntos seguidos fallaba, y un disco borrado mientras se copiaba seguía horas en la cuenta.
+- **Oracle Cloud, puntos:** un laboratorio con un segundo disco no podía volver a un punto, ni volver a empezar un ejercicio si habías guardado uno propio.
+- **Oracle Cloud, apagar:** una máquina que se apaga sola se recupera cuando hace falta. Las cuotas de la cuenta también limitan toda la región, así que cópialas otra vez si ya la habías conectado.
+- **Conectar Oracle Cloud:** se copia y se pega en su web, como en AWS, sin ejecutar ningún script. Los pasos están en «Servidores y nube» y, si falta algo, la aplicación dice cuál revisar.
+
 Una certificación ya instalada que no cumpla los límites nuevos aparece con sus errores.
+
+Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
+
+- **Volver a abrirla:** cerrarla a la fuerza mientras se corregía un simulacro, o restaurar una copia dañada, podía dejarla sin poder abrirse.
+- **Apagones:** una certificación recién instalada podía quedar vacía, y las máquinas de un laboratorio sin nadie que las borrara.
+- **Archivos dañados:** las máquinas de un laboratorio cuyo registro no se puede leer se encuentran y se borran. Una copia dañada se rechaza antes de cambiar nada.
+- **Reloj del equipo:** cambiarlo durante un simulacro no da ni quita tiempo.
+- **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo.
+- **Simulacros:** mientras hay uno abierto no se pueden consultar las respuestas de lo que practicaste de su certificación. Empezarlo dos veces a la vez ya no devuelve internet.
+- **Copias de seguridad:** con el reloj mal durante un tiempo, dejaban de hacerse las diarias.
+- **Otros programas:** un servidor web tuyo en este mismo equipo podía cerrar la sesión de la aplicación en el navegador.
 
 ## 0.9.0
 

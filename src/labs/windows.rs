@@ -16,7 +16,7 @@ use super::{ACCESS_PORT, AGENT_PORT, Work};
 use crate::catalog::source;
 use crate::engine::random::Random;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, hexadecimal, patiently, unique};
+use crate::paths::{Paths, hexadecimal, patiently, unique, write_synced};
 
 const INSTALL: &str = include_str!("../../guest/windows/install.xml");
 const INSTALL_COMMAND: &str = include_str!("../../guest/windows/install.cmd");
@@ -259,7 +259,7 @@ pub fn server(paths: &Paths, work: &Work) -> Result<Vec<u8>> {
         return Err(Error::new(Code::ChangedContent, SERVER));
     }
     let new = paths.staging.join(unique());
-    fs::write(&new, &content)?;
+    write_synced(&new, &content)?;
     patiently(|| fs::rename(&new, &kept))?;
     Ok(content)
 }

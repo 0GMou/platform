@@ -4,6 +4,7 @@ pub mod choice;
 pub mod score;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -16,12 +17,16 @@ use crate::error::{Code, Error, Result};
 use crate::exercise::objectives_view;
 use crate::library::Content;
 use crate::markdown::render;
-use crate::paths::{now, random_bytes};
+use crate::paths::{clock_offset, now, random_bytes, unique};
 use crate::practice::{Closed, question_view};
 use crate::store::Store;
 use score::Points;
 
 const KIND: &str = "exam";
+/// This run of the application.
+static RUN: LazyLock<String> = LazyLock::new(unique);
+/// No moment nor length of an attempt is beyond this.
+const FAR: i64 = 1 << 40;
 /// What is said of a task whose machines are not ready yet.
 const HEADING: [&str; 4] = ["kind", "id", "title", "section"];
 
@@ -80,6 +85,74 @@ pub struct State {
     pub score: Value,
     /// What the learner has checked of each written work.
     pub review: Value,
+    pub anchor: Option<Anchor>,
+}
+
+/// How the clock of the system was the last time that the attempt changed.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Anchor {
+    pub run: String,
+    /// How much it goes ahead of the one that nobody changes, in milliseconds.
+    pub offset: i64,
+    pub seen: i64,
+}
+
+impl State {
+    /// If the clock of the system has been put at another time, the moments of the attempt move with it,
+    /// so nobody gains nor loses time.
+    fn follow_clock(&mut self) {
+        let mut anchor = Anchor {
+            run: RUN.clone(),
+            offset: clock_offset(),
+            seen: now(),
+        };
+        let moved = match &self.anchor {
+            Some(old) if old.run == anchor.run => {
+                let moved = (anchor.offset - old.offset) / 1000;
+                // What is less than a second is not lost.
+                anchor.offset = old.offset + moved * 1000;
+                moved
+            }
+            // While it was closed nobody was looking, but the time does not go back.
+            Some(old) => (anchor.seen - old.seen).min(0),
+            None => 0,
+        };
+        let moments = [&mut self.deadline, &mut self.held, &mut self.rested];
+        for moment in moments.into_iter().flatten() {
+            *moment += moved;
+        }
+        self.anchor = Some(anchor);
+    }
+
+    fn is_sound(&self) -> bool {
+        let anchor = self.anchor.as_ref();
+        let moments = [
+            self.deadline,
+            self.held,
+            self.rested,
+            self.left,
+            self.handed,
+        ];
+        let moments = moments.into_iter().flatten();
+        let all = moments.chain([self.beyond, self.extra]);
+        let mut all = all.chain(anchor.map(|anchor| anchor.seen));
+        all.all(|one| (-FAR..FAR).contains(&one))
+            && anchor
+                .is_none_or(|anchor| anchor.offset.checked_abs().is_some_and(|o| o < FAR * 1000))
+    }
+}
+
+fn read_state(text: &str) -> Result<State> {
+    let mut state: State = serde_json::from_str(text)?;
+    state.follow_clock();
+    Ok(state)
+}
+
+/// Whether an attempt that comes from outside can be read, with its content and its state as texts.
+pub fn is_sound(content: &Value, state: &str) -> bool {
+    let items = list(&content["items"]).len();
+    let state: Option<State> = serde_json::from_str(state).ok();
+    state.is_some_and(|state| state.place < items && state.is_sound())
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -174,7 +247,7 @@ pub fn clock(store: &Store, id: i64) -> Result<Option<Clock>> {
     let Some(state) = state.optional()? else {
         return Ok(None);
     };
-    let state: State = serde_json::from_str(&state)?;
+    let state = read_state(&state)?;
     Ok(Some(Clock {
         phase: state.phase,
         deadline: state.deadline,
@@ -268,7 +341,7 @@ fn read_from(connection: &Connection, id: i64) -> Result<Attempt> {
     let found = found.optional()?;
     let (mut attempt, content, state) = found.ok_or_else(|| Error::new(Code::NotFound, id))?;
     attempt.content = serde_json::from_str(&content)?;
-    attempt.state = serde_json::from_str(&state)?;
+    attempt.state = read_state(&state)?;
     Ok(attempt)
 }
 
@@ -312,7 +385,8 @@ impl Attempt {
     }
 
     fn section_of(&self, position: usize) -> &Value {
-        &self.items()[position]["section"]
+        let item = self.items().get(position);
+        item.map_or(&Value::Null, |item| &item["section"])
     }
 
     /// Whether going to an item leaves behind a section to which there is no way back.

@@ -16,7 +16,7 @@ use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
+    Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
     Resource, Stream,
 };
 use platform::system::{Clock, Cut, Desktop};
@@ -175,6 +175,7 @@ impl Inside {
     }
 }
 
+#[derive(Clone)]
 pub struct Made {
     pub id: String,
     pub power: Power,
@@ -274,7 +275,11 @@ pub struct State {
     pub kept: Vec<Inside>,
     /// It is a cloud, which only has what is made in the account of the learner.
     pub account: Option<Space>,
+    /// Called before and after anything changes in each machine or network.
+    pub moment: Option<Moment>,
 }
+
+pub type Moment = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What there is in an account. Each resource goes with its name.
 #[derive(Default)]
@@ -332,6 +337,33 @@ impl Fake {
         Ok(work(
             machine.ok_or_else(|| Error::new(Code::Hypervisor, name))?,
         ))
+    }
+
+    /// The same machines and networks, apart from these.
+    pub fn copy(&self) -> Self {
+        let state = self.state();
+        Fake(Arc::new(Mutex::new(State {
+            machines: state.machines.clone(),
+            networks: state.networks.clone(),
+            kept: state.kept.clone(),
+            ..State::default()
+        })))
+    }
+
+    /// Lets the test look at how everything is.
+    fn moment(&self, name: &str) {
+        let moment = self.state().moment.clone();
+        if let Some(moment) = moment {
+            moment(name);
+        }
+    }
+
+    /// Changes a machine as the environment does, which can be cut before or after it.
+    fn alter<T>(&self, what: &str, name: &str, work: impl FnOnce(&mut Made) -> T) -> Result<T> {
+        self.moment(what);
+        let result = self.change(name, work);
+        self.moment(what);
+        result
     }
 
     /// Something that the learner does in the only machine.
@@ -529,11 +561,14 @@ impl Provider for Fake {
     }
 
     fn create_network(&self, name: &str, _: &str) -> Result<()> {
+        self.moment("create_network");
         self.state().networks.insert(name.into());
+        self.moment("create_network");
         Ok(())
     }
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
+        self.moment("create_machine");
         let mut state = self.state();
         let is_file = |path: Option<&Path>| path.is_some_and(Path::is_file);
         match machine.by_network {
@@ -556,6 +591,8 @@ impl Provider for Fake {
         state.mute = state.mute.saturating_sub(1);
         let id = made.id.clone();
         assert!(state.machines.insert(machine.name.into(), made).is_none());
+        drop(state);
+        self.moment("create_machine");
         Ok(id)
     }
 
@@ -596,7 +633,7 @@ impl Provider for Fake {
         !self.state().is_container
     }
 
-    fn press_key(&self, machine: &str, _: Key) -> Result<()> {
+    fn press_enter(&self, machine: &str) -> Result<()> {
         self.state().keys.insert(machine.into());
         Ok(())
     }
@@ -653,7 +690,7 @@ impl Provider for Fake {
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         for machine in machines {
             let free = self.state().free_memory();
-            self.change(machine, |made| {
+            self.alter("start", machine, |made| {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);
                 if made.power == Power::Off {
@@ -668,7 +705,7 @@ impl Provider for Fake {
 
     fn cut_internet(&self, machines: &[&str]) -> Result<()> {
         for machine in machines {
-            self.change(machine, |made| {
+            self.alter("cut_internet", machine, |made| {
                 assert!(made.has_internet && made.power == Power::On);
                 made.is_offline = true;
             })?;
@@ -677,7 +714,7 @@ impl Provider for Fake {
     }
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
-        self.change(machine, |made| {
+        self.alter("resize", machine, |made| {
             assert!(made.power != Power::Saved);
             made.memory_mib = memory_mib;
             if made.power == Power::On {
@@ -688,7 +725,7 @@ impl Provider for Fake {
 
     fn save(&self, machines: &[&str]) -> Result<()> {
         for machine in machines {
-            self.change(machine, |made| made.power = Power::Saved)?;
+            self.alter("save", machine, |made| made.power = Power::Saved)?;
         }
         Ok(())
     }
@@ -699,7 +736,7 @@ impl Provider for Fake {
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
-        self.change(machine, |made| made.power = Power::Off)
+        self.alter("cut_power", machine, |made| made.power = Power::Off)
     }
 
     fn has_network_start(&self) -> bool {
@@ -707,7 +744,7 @@ impl Provider for Fake {
     }
 
     fn press_button(&self, machine: &str) -> Result<()> {
-        self.change(machine, |made| {
+        self.alter("press_button", machine, |made| {
             assert!(made.is_empty);
             made.pressed += 1;
             made.power = Power::Off;
@@ -721,7 +758,7 @@ impl Provider for Fake {
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
-            self.change(machine, |made| {
+            self.alter("add_point", machine, |made| {
                 let is_off = made.power == Power::Off;
                 made.points
                     .insert(point.into(), (made.inside.clone(), is_off));
@@ -732,7 +769,7 @@ impl Provider for Fake {
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
-            self.change(machine, |made| {
+            self.alter("restore_point", machine, |made| {
                 let (inside, is_off) = made.points[point].clone();
                 made.inside = inside;
                 made.power = if is_off { Power::Off } else { Power::Saved };
@@ -744,19 +781,25 @@ impl Provider for Fake {
     }
 
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
-        self.change(machine, |made| drop(made.points.remove(point)))
+        self.alter("remove_point", machine, |made| {
+            drop(made.points.remove(point))
+        })
     }
 
     fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
         if self.state().is_unreachable {
             return Err(Error::new(Code::Unreachable, machine));
         }
+        self.moment("remove_machine");
         self.state().machines.remove(machine);
+        self.moment("remove_machine");
         Ok(())
     }
 
     fn remove_network(&self, name: &str) -> Result<()> {
+        self.moment("remove_network");
         self.state().networks.remove(name);
+        self.moment("remove_network");
         Ok(())
     }
 

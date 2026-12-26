@@ -69,7 +69,7 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 
 **Proxmox**, **Cisco Modeling Labs**, **Oracle Cloud** y **AWS** se conectan en **Servidores y nube**, que dice paso a paso qué hacer. En Linux la clave necesita un almacén de credenciales como GNOME Keyring o KWallet, y `secret-tool`.
 
-- **Claves:** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. Las de Proxmox y Oracle Cloud solo gestionan lo que su script prepara para los laboratorios.
+- **Claves:** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. Las de Proxmox y Oracle Cloud solo gestionan lo que has preparado para los laboratorios.
 - **Elección:** primero se usa este equipo, después tu servidor, y la nube solo si nada más puede hacer el ejercicio. En la misma página puedes elegir otro orden.
 - **Coste:** antes de crear algo de pago ves lo que cuesta en tu región, encendido y apagado, y no se crea nada hasta que lo aceptas. No hay tope de gasto. Lo que sigue costando está siempre a la vista en la barra de arriba.
 - **Gratis en Oracle Cloud:** 2 procesadores, 12 GB de memoria, 200 GB de disco y 5 copias de disco, entre todos los laboratorios y todo lo demás que haya en la cuenta. Antes de crear o encender algo pregunta a la nube cuánto está ocupado, y lo que no cabe no se crea. Un laboratorio apagado sigue contando hasta que lo borras. Los laboratorios que necesitan más, o una máquina en dos redes, dicen por qué no pueden hacerse ahí. No sabe lo que la cuenta gastó antes en el mes: las horas gratuitas son para 2 procesadores encendidos todo el tiempo.
@@ -90,7 +90,7 @@ En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en
 
 **Todavía sin probar en un servidor físico:** Proxmox VE solo se ha probado en un servidor creado para las pruebas, dentro de un contenedor. Si algo no funciona en el tuyo, abre una incidencia.
 
-**AWS y Oracle Cloud, todavía sin probar en una cuenta real:** lo que se les pide a AWS y Oracle Cloud solo se ha probado con algo que se comporta como ellas, con máquinas virtuales reales detrás. Hasta entonces, mira en la consola de cada una que no quede nada.
+**AWS y Oracle Cloud, probados en cuentas reales:** una de AWS en Irlanda y una de Oracle Cloud en Madrid, desde Windows. Crear, entrar, corregir, volver a un punto, apagar, encender y borrar, también cerrando la aplicación a la fuerza a mitad, sin dejar nada en la cuenta. Varias máquinas a la vez en Oracle Cloud, otras regiones, conectarse desde Linux y los laboratorios con máquinas y recursos de la cuenta a la vez solo se han probado con algo que se comporta como ellas.
 
 **Windows.** Los ejercicios con Windows piden la ISO que diga la certificación, que se elige en «Imágenes», y funcionan en Hyper-V, KVM y Proxmox VE. La primera vez, la aplicación la instala sola en unos minutos.
 

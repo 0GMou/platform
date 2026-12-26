@@ -29,7 +29,7 @@ use crate::aws::{Aws, Key, gone, is_missing, tag};
 use crate::connections::Connections;
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, key};
+use crate::paths::{Paths, key, write_synced};
 use crate::system::keys::Secret;
 use crate::system::package;
 use sizes::Size;
@@ -879,7 +879,7 @@ impl Provider for Amazon {
             "place": found["rootDeviceName"],
             "least": least,
         });
-        fs::write(&target, kept.to_string())?;
+        write_synced(&target, kept.to_string().as_bytes())?;
         Ok(target)
     }
 
@@ -1110,7 +1110,10 @@ impl Provider for Amazon {
             if copies.len() != places.len() {
                 return Err(Error::new(Code::Cloud, format!("{name}: {copies:?}")));
             }
-            fs::write(self.point_file(name, point)?, json!(copies).to_string())?;
+            write_synced(
+                &self.point_file(name, point)?,
+                json!(copies).to_string().as_bytes(),
+            )?;
         }
         Ok(())
     }

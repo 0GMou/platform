@@ -21,7 +21,7 @@ use crate::engine::variables::{self, Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::install;
 use crate::library::Content;
-use crate::paths::{hexadecimal, now, random_bytes, write_private};
+use crate::paths::{hexadecimal, now, random_bytes, write_private, write_synced};
 
 /// First position that the application gives to a machine in a network.
 const FIRST_ADDRESS: u128 = 10;
@@ -391,7 +391,7 @@ impl App {
             let key = machine.key.as_deref().unwrap_or_default();
             provider.proxy(key, super::ACCESS_PORT)
         });
-        Ok(fs::write(folder.join("ssh"), access)?)
+        Ok(write_synced(&folder.join("ssh"), access.as_bytes())?)
     }
 
     /// There is no way to keep how an account is, so the machines that go with one only go back to their

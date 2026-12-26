@@ -2,10 +2,12 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::{env, fs};
+use std::time::Duration;
+use std::{env, fs, thread};
 
 use platform::app::App;
 use platform::aws::{Aws, Key, tag};
+use platform::error::Error;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
 use platform::paths::Paths;
@@ -112,8 +114,11 @@ pub fn remove_machine(_: &Path, name: &str) {
     let machines = machines();
     let (_, machine) = machines.iter().find(|(own, _)| own == name).unwrap();
     let id = machine["instanceId"].as_str().unwrap();
-    let asked = cloud().machines("TerminateInstances", &[("InstanceId.1", id)]);
-    asked.unwrap();
+    let ask = || cloud().machines("TerminateInstances", &[("InstanceId.1", id)]);
+    let is_copying = |error: &Error| error.detail.contains("UnfinishedCopy");
+    while ask().is_err_and(|error| is_copying(&error) || panic!("{error:?}")) {
+        thread::sleep(Duration::from_secs(1));
+    }
 }
 
 /// Nothing of this computer changes.
