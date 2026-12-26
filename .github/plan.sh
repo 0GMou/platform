@@ -8,26 +8,22 @@
 set -euo pipefail
 platform=$1 mocks=$2
 
-# Test, system and part. The slowest ones go first, because GitHub does not run all of them at once.
+# Test, system and part. They are not more than 20, which is what GitHub runs at once for free: with one
+# more, the slowest could be the one that waits.
 jobs() {
-    for part in killed rest long; do
-        echo "hyper-v windows-2022 $part"
-        for test in proxmox cloud kvm; do
-            echo "$test ubuntu-26.04 $part"
-            echo "$test ubuntu-24.04 $part"
-        done
-    done
-    # Once is enough for these.
-    echo "cml ubuntu-24.04 all"
-    echo "cml-machine ubuntu-24.04 all"
+    printf 'hyper-v windows-2022 %s\n' killed long rest
     for system in ubuntu-24.04 ubuntu-26.04; do
-        echo "podman $system all"
-        echo "docker $system all"
+        printf "proxmox $system %s\n" killed long rest
+        printf "cloud $system %s\n" killed others
+        printf "kvm $system %s\n" killed others
+        echo "containers $system all"
     done
+    # Once is enough.
+    echo "cml ubuntu-24.04 all"
 }
 
-# The functions of `tests/common/battery.rs` that each part runs. The rest are all those that no other part
-# has, so a new one is never forgotten.
+# The functions of `tests/common/battery.rs` that each part runs. `rest` and `others` are all
+# those that the other parts do not have, so a new one is never forgotten.
 killed=(a_complete_lab_survives_a_forced_close)
 long=(what_an_author_writes_is_tried_and_seen the_life_of_a_lab the_exercises_of_several_machines_are_linked)
 filter() {
@@ -35,6 +31,7 @@ filter() {
         killed) echo "${killed[*]}" ;;
         long) echo "${long[*]}" ;;
         rest) printf -- '--skip %s ' "${killed[@]}" "${long[@]}" ;;
+        others) printf -- '--skip %s ' "${killed[@]}" ;;
     esac
 }
 
@@ -49,33 +46,33 @@ owners='
 installer/
 web/
 src/labs/hyperv/       hyper-v
-src/labs/kvm/          kvm cml cml-machine
+src/labs/kvm/          kvm cml
 src/labs/proxmox/      proxmox
-src/labs/container/    podman docker
-src/labs/cml/          cml cml-machine
+src/labs/container/    containers
+src/labs/cml/          cml
 src/labs/aws/          cloud
 src/labs/oci/          cloud
 src/aws/               cloud
 src/oci/               cloud
 guest/proxmox.sh       proxmox
-guest/simulator.       cml cml-machine
+guest/simulator.       cml
 guest/aws.py           cloud
 guest/oci.py           cloud
 tests/
-tests/common/          hyper-v kvm proxmox cloud podman docker cml cml-machine
+tests/common/          hyper-v kvm proxmox cloud containers cml
 tests/common/server.rs proxmox
 tests/common/cloud.rs  cloud
 tests/common/oracle.rs cloud
 tests/real.rs          hyper-v kvm
 tests/proxmox.rs       proxmox
-tests/containers.rs    podman docker
-tests/cml.rs           cml cml-machine
+tests/containers.rs    containers
+tests/cml.rs           cml
 tests/aws.rs           cloud
 tests/cloud.rs         cloud
 tests/oracle.rs        cloud
 mocks/servers/proxmox/ proxmox
 mocks/servers/cloud/   cloud
-mocks/servers/cml/     cml cml-machine
+mocks/servers/cml/     cml
 '
 
 files=$(git -C "$platform" ls-tree -r HEAD; git -C "$mocks" ls-tree -r HEAD | sed 's|\t|\tmocks/|')

@@ -114,7 +114,7 @@ jobs:
           path: mocks
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64
-      - if: matrix.test == 'kvm' || matrix.test == 'cml-machine'
+      - if: matrix.test == 'kvm'
         run: |
           sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
@@ -124,23 +124,18 @@ jobs:
       # Those with Windows need its installers, which only whoever accepts their license can have.
       - if: matrix.test == 'kvm'
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 ${{ matrix.functions }} --skip windows_
-      # The same as below, inside a machine in which the application installs it.
-      - if: matrix.test == 'cml-machine'
-        run: |
-          sudo apt-get install --yes --no-install-recommends xorriso
-          ../mocks/servers/cml/files.sh "$RUNNER_TEMP/files"
-          CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture
       # These two need the switch that gives internet, which a Windows Server does not have. A computer
       # with Windows runs them, and the others do without it.
       - if: matrix.test == 'hyper-v'
         env:
           WITHOUT_INTERNET: 1
         run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 ${{ matrix.functions }} --skip windows_ --skip an_exam_from_beginning_to_end --skip two_labs_live_together
-      # The first one that answers is used.
-      - if: matrix.test == 'docker'
-        run: sudo mv /usr/bin/podman /usr/bin/podman-away
-      - if: matrix.test == 'podman' || matrix.test == 'docker'
-        run: cargo test --locked --test containers -- --ignored --nocapture ${{ matrix.functions }}
+      # With Podman, and then with Docker. The first one that answers is used.
+      - if: matrix.test == 'containers'
+        run: |
+          cargo test --locked --test containers -- --ignored --nocapture ${{ matrix.functions }}
+          sudo mv /usr/bin/podman /usr/bin/podman-away
+          cargo test --locked --test containers -- --ignored --nocapture ${{ matrix.functions }}
       # Something that behaves like Cisco Modeling Labs, with real routers.
       - if: matrix.test == 'cml'
         run: |
@@ -149,6 +144,15 @@ jobs:
           sudo python3 ../mocks/servers/cml/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
           timeout 30 sh -c 'until curl --insecure --silent https://127.0.0.1:9443 > /dev/null; do sleep 1; done'
           CML=https://127.0.0.1:9443 cargo test --locked --test cml -- --ignored --nocapture --test-threads=1 ${{ matrix.functions }} --skip a_real_machine
+      # The same, inside a machine in which the application installs it.
+      - if: matrix.test == 'cml'
+        run: |
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso
+          sudo modprobe vhost_vsock
+          sudo udevadm settle
+          sudo chmod 666 /dev/kvm /dev/vhost-vsock
+          ../mocks/servers/cml/files.sh "$RUNNER_TEMP/files"
+          CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture
       # The key goes to a store as the one of any desktop.
       - if: matrix.test == 'proxmox'
         run: |
