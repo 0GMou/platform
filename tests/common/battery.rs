@@ -1875,3 +1875,33 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     assert_eq!(points[1].0, 0.0);
     assert_nothing_left(&bench.folder);
 }
+
+/// Temporary: turns the same machines on many times.
+#[test]
+#[ignore = "needs real machines"]
+fn stalls() {
+    let _turn = with_others();
+    let mut names = Vec::new();
+    let mut benches = Vec::new();
+    for number in 0..4 {
+        let folder = other_folder(&format!("stalls-{number}"));
+        let bench = Bench::open_with(&folder, &mocks(), "broken-start");
+        bench.delete_labs();
+        let view = bench.open_exercise("recover-root");
+        let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
+        names.push(lab.machines[0].name.clone());
+        benches.push(bench);
+    }
+    let status = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-File",
+            "tests/stalls.ps1",
+            &names.join(","),
+            "75",
+            "stalls",
+        ])
+        .status();
+    println!("{status:?}");
+    benches.iter().for_each(Bench::delete_labs);
+}
