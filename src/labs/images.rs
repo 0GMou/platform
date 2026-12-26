@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 use standard::certification::{list, strings};
 
+use super::device::Shell;
 use super::disk::Format;
 use super::kept::{self, Kept};
 use super::lab::Lab;
@@ -45,7 +46,7 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
 
 /// Whether the application knows how to prepare the machines of an image.
 pub fn can_prepare(image: &Value) -> bool {
-    image["os"] == "linux" && image["initialization"] == "cloud-init"
+    (image["os"] == "linux" && image["initialization"] == "cloud-init") || Shell::is_in(image)
 }
 
 /// Whether the learner has to give the disk of an image for an environment.
@@ -79,6 +80,10 @@ fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Val
             let service = provider.strip_prefix("cloud:");
             service.is_some_and(|service| source["service"] == service)
         }
+        Some("simulator") => {
+            let service = provider.strip_prefix("simulator:");
+            service.is_some_and(|service| source["service"] == service)
+        }
         _ => false,
     })
 }
@@ -87,8 +92,9 @@ fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Val
 /// another computer is not the same as the one that is in this one. One that is installed also depends on
 /// how.
 pub fn id(source: &Value, provider: &str) -> String {
-    let own = source["checksum"].as_str().or(source["reference"].as_str());
-    let own = own.unwrap_or_default();
+    let own = ["checksum", "reference", "node"].iter();
+    let mut own = own.filter_map(|name| source[name].as_str());
+    let own = own.next().unwrap_or_default();
     match provider {
         proxmox::NAME => key(&[own, provider]),
         _ if source["format"] == "iso" => key(&[own, &source["installation"].to_string()]),
@@ -179,8 +185,11 @@ fn bring(
         Ok(ready)
     };
     let own = id(source, provider.name());
-    if source["kind"] == "container" || source["kind"] == "cloud" {
-        let reference = text("reference");
+    if ["container", "cloud", "simulator"].contains(&text("kind")) {
+        let reference = match text("kind") {
+            "simulator" => text("node"),
+            _ => text("reference"),
+        };
         work.stage("download");
         // The program that downloads it would take it as one of its options.
         if reference.starts_with('-') {

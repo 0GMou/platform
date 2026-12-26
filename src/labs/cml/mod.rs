@@ -1,0 +1,761 @@
+//! Network devices in the Cisco Modeling Labs of the learner. The license of Cisco only lets its images
+//! run there, so everything is asked to its interface: the devices, their cables and their consoles.
+//!
+//! A device has no memory that can be kept. What there is of it in a point is its configuration, as it
+//! writes it, and it goes back to it by starting again as new with that text.
+
+pub mod home;
+pub mod server;
+mod socket;
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use standard::certification::list;
+
+use super::lab::{self, Lab, mark};
+use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
+use crate::client::{Fingerprint, Trust, encode};
+use crate::connections::Connections;
+use crate::error::{Code, Error, Result};
+use crate::paths::{Paths, write_whole};
+use crate::system::keys::Secret;
+use server::{Address, Server, Way};
+
+pub const NAME: &str = "simulator:cml";
+const MIB: u64 = 1024 * 1024;
+/// What joins several machines, and what takes one to the internet. The license does not count them.
+const SWITCH: &str = "unmanaged_switch";
+const OUTSIDE: &str = "external_connector";
+/// How long a device can take to stop.
+const STOP_LIMIT: Duration = Duration::from_secs(2 * 60);
+const PAUSE: Duration = Duration::from_millis(500);
+/// Extension of the file that says where an image is in the server.
+const RECORD: &str = "cml";
+/// Extension of the file of a network that is only a cable, with the end that is already plugged.
+const CABLE: &str = "cable";
+/// Extension of the files with the configuration of a machine.
+const CONFIGURATION: &str = "configuration";
+/// Name of the one that has not been put in a point yet.
+const LATEST: &str = "latest";
+/// Space between the machines in the page of the server.
+const STEP: usize = 200;
+
+pub struct Cml {
+    labs: PathBuf,
+    connections: Arc<Connections>,
+    /// The environments of this computer, in one of which it can be.
+    computers: Vec<Arc<dyn Provider>>,
+    /// The server in which it has entered, and with which settings.
+    server: Mutex<Option<(Value, Arc<Server>)>>,
+}
+
+struct Node {
+    id: String,
+    name: String,
+    definition: String,
+    power: Power,
+    is_wiped: bool,
+    memory_mib: u64,
+}
+
+impl Node {
+    fn is_machine(&self) -> bool {
+        self.definition != SWITCH && self.definition != OUTSIDE
+    }
+}
+
+/// A lab as the server has it.
+struct Place {
+    path: String,
+    /// The start of the name of everything that it has.
+    prefix: String,
+    nodes: Vec<Node>,
+}
+
+impl Place {
+    fn find(&self, name: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.name == name)
+    }
+
+    fn node(&self, name: &str) -> Result<&Node> {
+        self.find(name)
+            .ok_or_else(|| Error::new(Code::MissingMachine, name))
+    }
+
+    fn path(&self, node: &Node, rest: &str) -> String {
+        format!("{}/nodes/{}{rest}", self.path, node.id)
+    }
+}
+
+/// Tries to enter with what the learner has written, and returns what to keep. If the system does not
+/// trust the certificate of the server, the learner has to have compared it before.
+pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
+    let text = |name: &str| written[name].as_str().unwrap_or_default();
+    let url = server::parse_address(text("address"))?;
+    for name in ["user", "key"] {
+        if text(name).trim().is_empty() {
+            return Err(Error::new(Code::InvalidRequest, name));
+        }
+    }
+    let trust = match (
+        Server::unknown_certificate(&url)?,
+        text("fingerprint").trim(),
+    ) {
+        (None, _) => None,
+        (Some(shown), accepted) if Fingerprint::parse(accepted) == Some(shown) => Some(shown),
+        (Some(shown), _) => {
+            let error = Error::new(Code::UnknownCertificate, shown);
+            return Err(error.with(json!({ "fingerprint": shown.to_string() })));
+        }
+    };
+    let settings = json!({
+        "address": url,
+        "user": text("user").trim(),
+        "fingerprint": trust.map(|shown| shown.to_string()),
+    });
+    let key = Secret::new(text("key"));
+    Server::enter(address(&settings)?, key.clone())?;
+    Ok((settings, key))
+}
+
+fn address(settings: &Value) -> Result<Address> {
+    let text = |name: &str| settings[name].as_str().unwrap_or_default().to_string();
+    let trust = match settings["fingerprint"].as_str() {
+        None => Trust::System,
+        Some(written) => {
+            let shown = Fingerprint::parse(written);
+            Trust::Exact(shown.ok_or_else(|| Error::new(Code::UnknownCertificate, written))?)
+        }
+    };
+    Ok(Address {
+        way: Way::Network(text("address"), trust),
+        user: text("user"),
+    })
+}
+
+fn power(state: &str) -> Power {
+    match state {
+        "STARTED" | "BOOTED" => Power::On,
+        "STOPPED" | "DEFINED_ON_CORE" => Power::Off,
+        _ => Power::Moving,
+    }
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+/// The identifier of what has just been made.
+fn made(answer: &Value) -> Result<String> {
+    match answer["id"].as_str() {
+        Some(id) => Ok(id.to_string()),
+        None => Err(Error::new(Code::Hypervisor, answer)),
+    }
+}
+
+impl Cml {
+    pub fn new(
+        paths: &Paths,
+        connections: Arc<Connections>,
+        computers: Vec<Arc<dyn Provider>>,
+    ) -> Self {
+        Cml {
+            computers,
+            labs: paths.labs.clone(),
+            connections,
+            server: Mutex::default(),
+        }
+    }
+
+    fn server(&self) -> Result<Arc<Server>> {
+        let settings = self.connections.settings(NAME);
+        let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
+        let mut known = self
+            .server
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        if let Some((used, server)) = &*known
+            && *used == settings
+        {
+            return Ok(server.clone());
+        }
+        let address = match settings["lab"].is_string() {
+            true => home::address(&self.labs, &self.computers, &settings)?,
+            false => address(&settings)?,
+        };
+        let server = Server::enter(address, self.connections.key(NAME)?)?;
+        let server = Arc::new(server);
+        *known = Some((settings, server.clone()));
+        Ok(server)
+    }
+
+    /// Whether it is the one that the application has installed in this computer, which is only on while
+    /// it is used.
+    fn is_home(&self) -> bool {
+        let settings = self.connections.settings(NAME);
+        settings.is_some_and(|settings| settings["lab"].is_string())
+    }
+
+    /// What there is in the one of this computer while it is off.
+    fn asleep(&self, prefix: &str) -> Result<Inventory> {
+        let mut all = Inventory::default();
+        for folder in fs::read_dir(&self.labs)?.flatten() {
+            let Ok(lab) = Lab::read(&folder.path()) else {
+                continue;
+            };
+            let own = lab.machines.into_iter();
+            let own = own.filter(|one| lab.environment == NAME && one.name.starts_with(prefix));
+            all.machines.extend(own.map(|machine| Found {
+                name: machine.name,
+                id: machine.key.unwrap_or_default(),
+                power: Power::Off,
+                memory_mib: 0,
+                points: Vec::new(),
+            }));
+        }
+        Ok(all)
+    }
+
+    /// The labs of the server that have something whose name begins like this, or could have it.
+    fn places(server: &Server, prefix: &str) -> Result<Vec<Place>> {
+        let mut places = Vec::new();
+        for id in list(&server.get("labs")?).iter().filter_map(Value::as_str) {
+            let path = format!("labs/{}", encode(id));
+            let facts = match server.get(&path) {
+                // Another one was being deleted at the same time.
+                Err(error) if error.code == Code::MissingMachine => continue,
+                facts => facts?,
+            };
+            let own = format!("{}-", facts["lab_title"].as_str().unwrap_or_default());
+            let is_own = own.starts_with(&mark());
+            if is_own && (own.starts_with(prefix) || prefix.starts_with(&own)) {
+                match Self::read(server, path, own) {
+                    Err(error) if error.code == Code::MissingMachine => {}
+                    place => places.push(place?),
+                }
+            }
+        }
+        Ok(places)
+    }
+
+    fn read(server: &Server, path: String, prefix: String) -> Result<Place> {
+        let content = server.get(&format!("{path}/topology?exclude_configurations=true"))?;
+        let states = server.get(&format!("{path}/lab_element_state"))?;
+        let nodes = list(&content["nodes"]).iter().map(|facts| {
+            let id = text(&facts["id"]);
+            let state = states["nodes"][&id].as_str().unwrap_or_default();
+            Node {
+                name: text(&facts["label"]),
+                definition: text(&facts["node_definition"]),
+                power: power(state),
+                is_wiped: state == "DEFINED_ON_CORE",
+                memory_mib: facts["ram"].as_u64().unwrap_or(0),
+                id,
+            }
+        });
+        Ok(Place {
+            nodes: nodes.collect(),
+            path,
+            prefix,
+        })
+    }
+
+    /// The lab of the server in which something is, by its name.
+    fn place(server: &Server, name: &str) -> Result<Place> {
+        let mut places = Self::places(server, name)?;
+        places.retain(|place| name.starts_with(&place.prefix));
+        places
+            .pop()
+            .ok_or_else(|| Error::new(Code::MissingMachine, name))
+    }
+
+    /// The same, making it if it is the first thing of the lab.
+    fn ensure(&self, server: &Server, name: &str) -> Result<Place> {
+        match Self::place(server, name) {
+            Err(error) if error.code == Code::MissingMachine => {}
+            place => return place,
+        }
+        let folder = lab::folder_of(&self.labs, name)?;
+        let id = folder.file_name().unwrap_or_default().to_string_lossy();
+        let title = format!("{}{id}", mark());
+        server.ask("POST", "labs", Some(&json!({ "title": title })))?;
+        Self::place(server, name)
+    }
+
+    /// Makes something in a lab, and returns its identifier.
+    fn make(server: &Server, place: &Place, name: &str, kind: &str, line: usize) -> Result<String> {
+        let mut wanted = json!({
+            "label": name,
+            "node_definition": kind,
+            "x": place.nodes.iter().filter(|node| node.is_machine() == (line == 0)).count() * STEP,
+            "y": line * STEP,
+        });
+        if kind == OUTSIDE {
+            // Behind the address of the server, so that nobody of outside reaches the lab.
+            wanted["configuration"] = json!("NAT");
+        }
+        let path = format!("{}/nodes?populate_interfaces=true", place.path);
+        made(&server.ask("POST", &path, Some(&wanted))?)
+    }
+
+    /// The first ends of a machine, in their order.
+    fn ends(server: &Server, place: &Place, node: &str, amount: usize) -> Result<Vec<String>> {
+        let path = format!("{}/nodes/{node}/interfaces?data=true", place.path);
+        let read = || -> Result<Vec<(u64, String)>> {
+            let found = server.get(&path)?;
+            // Those that are not of a cable have no place.
+            let found = list(&found).iter();
+            let found = found.filter_map(|end| Some((end["slot"].as_u64()?, text(&end["id"]))));
+            let mut found: Vec<_> = found.collect();
+            found.sort();
+            Ok(found)
+        };
+        let mut found = read()?;
+        if found.len() < amount {
+            let wanted = json!({ "node": node, "slot": amount - 1 });
+            server.ask("POST", &format!("{}/interfaces", place.path), Some(&wanted))?;
+            found = read()?;
+        }
+        match found.len() < amount {
+            true => Err(Error::new(Code::NotSupported, format!("{node}: {amount}"))),
+            false => Ok(found.into_iter().take(amount).map(|(_, id)| id).collect()),
+        }
+    }
+
+    /// An end of a switch that nothing uses.
+    fn free_end(server: &Server, place: &Place, switch: &Node) -> Result<String> {
+        let content = server.get(&format!(
+            "{}/topology?exclude_configurations=true",
+            place.path
+        ))?;
+        let links = list(&content["links"]).iter();
+        let used: Vec<_> = links
+            .flat_map(|link| [text(&link["interface_a"]), text(&link["interface_b"])])
+            .collect();
+        let mut amount = 1;
+        loop {
+            let ends = Self::ends(server, place, &switch.id, amount)?;
+            if let Some(end) = ends.into_iter().find(|end| !used.contains(end)) {
+                return Ok(end);
+            }
+            amount += 1;
+        }
+    }
+
+    fn join(server: &Server, place: &Place, one: &str, other: &str) -> Result<()> {
+        let wanted = json!({ "src_int": one, "dst_int": other });
+        let made = server.ask("POST", &format!("{}/links", place.path), Some(&wanted));
+        made.map(drop)
+    }
+
+    /// Pulls the plug of some machines, and waits until all of them are off.
+    fn stop_all(server: &Server, names: &[&str]) -> Result<()> {
+        let Some(first) = names.first() else {
+            return Ok(());
+        };
+        let start = Instant::now();
+        let mut is_asked = false;
+        loop {
+            let place = Self::place(server, first)?;
+            let mut on = 0;
+            for name in names {
+                let node = place.node(name)?;
+                if node.power == Power::Off {
+                    continue;
+                }
+                on += 1;
+                if !is_asked {
+                    server.put(&place.path(node, "/state/stop"))?;
+                }
+            }
+            is_asked = true;
+            if on == 0 {
+                return Ok(());
+            }
+            if start.elapsed() > STOP_LIMIT {
+                return Err(Error::new(
+                    Code::Hypervisor,
+                    format!("{first}: it does not stop"),
+                ));
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
+    /// Turns on or off what takes some machines to the internet.
+    fn connect_outside(server: &Server, place: &Place, names: &[&str], on: bool) -> Result<()> {
+        for name in names {
+            let Some(node) = place.find(&outside(name)) else {
+                continue;
+            };
+            match (on, node.power) {
+                (true, Power::Off) => server.put(&place.path(node, "/state/start"))?,
+                (false, Power::On | Power::Moving) => {
+                    server.put(&place.path(node, "/state/stop"))?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the configuration of a machine is kept.
+    fn file(&self, machine: &str, point: &str) -> Result<PathBuf> {
+        let folder = lab::folder_of(&self.labs, machine)?;
+        Ok(folder.join(format!("{machine}.{point}.{CONFIGURATION}")))
+    }
+
+    /// Whether the server has what is needed to start a kind of device.
+    fn has_device(server: &Server, kind: &str) -> Result<bool> {
+        let path = format!("node_definitions/{}/image_definitions", encode(kind));
+        match server.get(&path) {
+            Ok(images) => Ok(!list(&images).is_empty()),
+            Err(error) if error.code == Code::MissingMachine => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Name of what takes a machine to the internet.
+fn outside(machine: &str) -> String {
+    format!("{machine}-internet")
+}
+
+impl Provider for Cml {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn is_remote(&self) -> bool {
+        true
+    }
+
+    fn is_set_up(&self) -> bool {
+        self.connections.settings(NAME).is_some()
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.is_home() {
+            // It is turned on when it is needed.
+            return Ok(());
+        }
+        self.server()?.check()
+    }
+
+    fn capacity(&self, _: &Path) -> Result<Capacity> {
+        let facts = self.server().and_then(|server| server.get("system_stats"));
+        let facts = match facts {
+            Err(error) if error.code == Code::Unreachable && self.is_home() => Value::Null,
+            facts => facts?,
+        };
+        let facts = &facts["all"];
+        // It is the server that decides. What it does not say does not stop anyone.
+        let free = |part: &str| {
+            facts[part]["free"]
+                .as_u64()
+                .map_or(1 << 30, |free| free / MIB)
+        };
+        Ok(Capacity {
+            memory_mib: free("memory"),
+            processors: facts["cpu"]["count"].as_u64().unwrap_or(1 << 10),
+            disk_mib: free("disk"),
+        })
+    }
+
+    fn import(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
+        Err(Error::new(Code::NotSupported, NAME))
+    }
+
+    fn pull(
+        &self,
+        reference: &str,
+        target: &Path,
+        _: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<PathBuf> {
+        if !Self::has_device(&*self.server()?, reference)? {
+            return Err(Error::new(Code::NoDevice, reference));
+        }
+        // The image stays in the server. This only says which one it is.
+        let target = target.with_extension(RECORD);
+        fs::write(&target, reference)?;
+        Ok(target)
+    }
+
+    fn has(&self, base: &Path) -> Result<bool> {
+        Self::has_device(&*self.server()?, &fs::read_to_string(base)?)
+    }
+
+    fn check_internet(&self) -> Result<()> {
+        // It is the one of the server.
+        Ok(())
+    }
+
+    fn create_network(&self, name: &str, range: &str) -> Result<()> {
+        let server = self.server()?;
+        let place = self.ensure(&server, name)?;
+        if range.is_empty() {
+            let folder = lab::folder_of(&self.labs, name)?;
+            return Ok(fs::write(folder.join(format!("{name}.{CABLE}")), "")?);
+        }
+        Self::make(&server, &place, name, SWITCH, 1).map(drop)
+    }
+
+    fn create_machine(&self, new: &NewMachine) -> Result<String> {
+        let server = self.server()?;
+        let place = self.ensure(&server, new.name)?;
+        let kind = fs::read_to_string(new.base.ok_or(Code::NotSupported)?)?;
+        let node = Self::make(&server, &place, new.name, &kind, 0)?;
+        let amount = new.cards.len() + usize::from(new.internet.is_some());
+        let ends = match amount {
+            0 => Vec::new(),
+            amount => Self::ends(&server, &place, &node, amount)?,
+        };
+        for (card, end) in new.cards.iter().zip(&ends) {
+            let cable = new.folder.join(format!("{}.{CABLE}", card.network));
+            let other = match fs::read_to_string(&cable) {
+                Ok(other) => other,
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    let switch = place.node(card.network)?;
+                    let free = Self::free_end(&server, &place, switch)?;
+                    Self::join(&server, &place, end, &free)?;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            match other.as_str() {
+                "" => fs::write(&cable, end)?,
+                // A cable has two ends.
+                "both" => return Err(Error::new(Code::InvalidCertification, card.network)),
+                other => {
+                    Self::join(&server, &place, end, other)?;
+                    fs::write(&cable, "both")?;
+                }
+            }
+        }
+        if let (Some(_), Some(end)) = (new.internet, ends.last()) {
+            let name = outside(new.name);
+            let outside = Self::make(&server, &place, &name, OUTSIDE, 2)?;
+            let other = Self::ends(&server, &place, &outside, 1)?;
+            Self::join(&server, &place, end, &other[0])?;
+        }
+        Ok(node)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Inventory> {
+        let mut all = Inventory::default();
+        let places = self.server();
+        let places = places.and_then(|server| Self::places(&server, prefix));
+        let places = match places {
+            Err(error) if error.code == Code::Unreachable && self.is_home() => {
+                return self.asleep(prefix);
+            }
+            places => places?,
+        };
+        for place in places {
+            if place.nodes.is_empty() && place.prefix.starts_with(prefix) {
+                all.networks.push(format!("{}lab", place.prefix));
+            }
+            let own = place.nodes.into_iter();
+            for node in own.filter(|node| node.name.starts_with(prefix)) {
+                match node.is_machine() {
+                    true => all.machines.push(Found {
+                        name: node.name,
+                        id: node.id,
+                        power: node.power,
+                        memory_mib: node.memory_mib,
+                        points: Vec::new(),
+                    }),
+                    false => all.networks.push(node.name),
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
+        let Some(first) = machines.first() else {
+            return Ok(());
+        };
+        let server = self.server()?;
+        let place = Self::place(&server, first)?;
+        let switches = place.nodes.iter().filter(|node| node.definition == SWITCH);
+        let own = machines.iter().map(|name| place.node(name));
+        let own: Vec<_> = own.collect::<Result<_>>()?;
+        for node in switches.chain(own) {
+            if node.power == Power::Off {
+                server.put(&place.path(node, "/state/start"))?;
+            }
+        }
+        Self::connect_outside(&server, &place, machines, internet)
+    }
+
+    fn cut_internet(&self, machines: &[&str]) -> Result<()> {
+        let Some(first) = machines.first() else {
+            return Ok(());
+        };
+        let server = self.server()?;
+        let place = Self::place(&server, first)?;
+        Self::connect_outside(&server, &place, machines, false)
+    }
+
+    /// Their configuration has already been kept.
+    fn save(&self, machines: &[&str]) -> Result<()> {
+        Self::stop_all(&*self.server()?, machines)
+    }
+
+    fn cut_power(&self, machine: &str) -> Result<()> {
+        Self::stop_all(&*self.server()?, &[machine])
+    }
+
+    fn eject(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    /// The server gives each one what its maker says.
+    fn resize(&self, _: &str, _: u64) -> Result<()> {
+        Ok(())
+    }
+
+    fn keep_configuration(&self, machine: &str, configuration: &str) -> Result<()> {
+        let file = self.file(machine, LATEST)?;
+        Ok(write_whole(&file, configuration.as_bytes())?)
+    }
+
+    fn give_configuration(&self, machine: &str) -> Result<()> {
+        self.restore_point(&[machine], LATEST)
+    }
+
+    fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        for machine in machines {
+            let latest = self.file(machine, LATEST)?;
+            if !latest.is_file() {
+                return Err(Error::new(Code::NoAnswer, machine));
+            }
+            fs::copy(latest, self.file(machine, point)?)?;
+        }
+        Ok(())
+    }
+
+    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        let mut kept = Vec::new();
+        for machine in machines {
+            kept.push(fs::read_to_string(self.file(machine, point)?)?);
+        }
+        let server = self.server()?;
+        Self::stop_all(&server, machines)?;
+        for (machine, configuration) in machines.iter().zip(kept) {
+            let place = Self::place(&server, machine)?;
+            let node = place.node(machine)?;
+            server.put(&place.path(node, "/wipe_disks"))?;
+            let configuration = json!({ "configuration": configuration });
+            server.ask("PATCH", &place.path(node, ""), Some(&configuration))?;
+        }
+        Ok(())
+    }
+
+    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
+        match fs::remove_file(self.file(machine, point)?) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
+        let server = self.server()?;
+        let place = match Self::place(&server, machine) {
+            Err(error) if error.code == Code::MissingMachine => return Ok(()),
+            place => place?,
+        };
+        // It is always for all of them, and together they take the same as one.
+        server.put(&format!("{}/stop", place.path))?;
+        for name in [machine, &outside(machine)] {
+            let Some(node) = place.find(name) else {
+                continue;
+            };
+            Self::stop_all(&server, &[name])?;
+            if !node.is_wiped {
+                server.put(&place.path(node, "/wipe_disks"))?;
+            }
+            server.ask("DELETE", &place.path(node, ""), None)?;
+        }
+        Ok(())
+    }
+
+    fn remove_network(&self, name: &str) -> Result<()> {
+        self.remove_machine(name, Path::new(""))
+    }
+
+    fn remove_rest(&self, prefix: &str) -> Result<()> {
+        let server = self.server()?;
+        for place in Self::places(&server, prefix)? {
+            // One whose prefix is longer than its own is not of this lab.
+            if !place.prefix.starts_with(prefix) {
+                continue;
+            }
+            let names: Vec<_> = place.nodes.iter().map(|node| node.name.as_str()).collect();
+            Self::stop_all(&server, &names)?;
+            server.put(&format!("{}/wipe", place.path))?;
+            server.ask("DELETE", &place.path, None)?;
+        }
+        Ok(())
+    }
+
+    /// What joins the machines is of no use without them.
+    fn rest(&self, prefix: &str) -> Result<()> {
+        let server = self.server()?;
+        for place in Self::places(&server, prefix)? {
+            let is_idle = |node: &Node| !node.is_machine() || node.power == Power::Off;
+            let is_on = |node: &Node| node.power == Power::On;
+            if place.nodes.iter().all(is_idle) && place.nodes.iter().any(is_on) {
+                server.put(&format!("{}/stop", place.path))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn connect(&self, id: &str, _: u32, _: Duration) -> Result<Box<dyn Stream>> {
+        Err(Error::new(Code::NotSupported, id))
+    }
+
+    fn proxy(&self, machine: &str, _: u32) -> String {
+        machine.to_string()
+    }
+
+    fn has_console(&self) -> bool {
+        true
+    }
+
+    fn console(&self, machine: &str, wait: Duration) -> Result<Box<dyn Stream>> {
+        let server = self.server()?;
+        let place = Self::place(&server, machine)?;
+        let node = place.node(machine)?;
+        if node.power != Power::On {
+            return Err(Error::new(Code::NoAnswer, machine));
+        }
+        let key = server.get(&place.path(node, "/keys/console"));
+        // It has none until it has begun to start.
+        let key = key.map_err(|error| Error::new(Code::NoAnswer, error.detail))?;
+        let key = key.as_str().or(key["console_key"].as_str());
+        let socket = server.console(key.unwrap_or_default(), wait)?;
+        Ok(Box::new(socket))
+    }
+
+    fn keeps_memory(&self) -> bool {
+        false
+    }
+
+    fn keeps_work(&self) -> bool {
+        true
+    }
+}

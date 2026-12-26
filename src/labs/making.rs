@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::{Guest, START_LIMIT};
+use super::guest::{Guest, START_LIMIT, is_device};
 use super::kept::Kept;
 use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, given, images, keys, room, seed, unattended};
+use super::{Work, cml, given, images, keys, room, seed, unattended};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -86,7 +86,7 @@ impl App {
     }
 
     /// Decides everything about the lab before touching the environment.
-    fn describe_lab(
+    pub(super) fn describe_lab(
         &self,
         content: &Content,
         exercise: &str,
@@ -173,7 +173,7 @@ impl App {
         Ok(lab)
     }
 
-    fn make_lab(
+    pub(super) fn make_lab(
         &self,
         content: &Content,
         lab: &mut Lab,
@@ -181,6 +181,7 @@ impl App {
         limit: Duration,
         work: &Work,
     ) -> Result<()> {
+        self.wake_simulator(provider, work)?;
         let folder = lab.folder(&self.paths);
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
         for name in ["scripts", "files"] {
@@ -225,15 +226,18 @@ impl App {
             provider.create_network(&network.name, range)?;
         }
         let is_computer = provider.kind() == Kind::Computer;
-        let keys = is_computer.then(|| keys::create(&folder)).transpose()?;
+        let has_access = lab.machines.iter().any(|one| !is_device(lab, one));
+        let keys = (is_computer && has_access).then(|| keys::create(&folder));
+        let keys = keys.transpose()?;
         for index in 0..lab.machines.len() {
             work.check()?;
             let machine = &lab.machines[index];
             let declared = seed::declared(lab, machine);
             let disc = folder.join(format!("{}.iso", machine.id));
+            // A device would not read it, and what it has is not for the learner.
             let files = keys
                 .as_ref()
-                .filter(|_| !machine.is_empty)
+                .filter(|_| !machine.is_empty && !is_device(lab, machine))
                 .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
                 write_private(&disc, &seed::disc(files))?;
@@ -265,7 +269,7 @@ impl App {
                 host: &machine.id,
                 folder: &folder,
                 base: disks.first().map(PathBuf::as_path),
-                seed: (!machine.is_empty).then_some(&*disc),
+                seed: files.as_ref().map(|_| &*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
                 memory_limit_mib: room::limits(declared).1,
@@ -317,7 +321,7 @@ impl App {
             if lab.may_use_console(&machine.id) {
                 guest.show_start()?;
             }
-            if is_computer {
+            if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
                 fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
             }
@@ -421,6 +425,13 @@ impl App {
     pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
+        if lab.is_simulator() {
+            let settings = self.connections.settings(cml::NAME);
+            if settings.is_some_and(|settings| settings["lab"] == lab.id) {
+                self.connections.remove(cml::NAME)?;
+            }
+        }
+        self.wake_simulator(provider, work)?;
         if let Err(error) = self.release(lab, work) {
             work.log(&error.to_string());
         }

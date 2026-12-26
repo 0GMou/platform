@@ -45,6 +45,9 @@ fn secret() -> &'static Secret {
         let agent = ureq::Agent::new_with_defaults();
         let address = format!("{}/test/keys", endpoint());
         agent.post(address).send(asked.to_string()).unwrap();
+        let asked = json!({ "place": PLACE, "statements": super::common::quotas() });
+        let address = format!("{}/test/quotas", endpoint());
+        agent.post(address).send(asked.to_string()).unwrap();
         secret
     })
 }

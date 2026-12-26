@@ -22,17 +22,29 @@ const addressOf = ({ name }) => `/connections/${name}`;
 
 function missing(one) {
   return card(
-    { title: nameOf(one.name), image: "connections", side: tag(t("connection.none")) },
+    { title: nameOf(one.name), image: "connections", side: one.home?.busy ? tag(t("activity.state.running"), "", "running") : tag(t("connection.none")) },
     h("p", {}, t(`connection.${one.name}.help`)),
     h("a", { class: "button main", href: addressOf(one) }, t("connection.connect")),
   );
 }
 
+// The one that is in a machine of this computer, which is looked after as any other lab.
+function inside({ name, labs, home }) {
+  return card(
+    { title: nameOf(name), image: "connections" },
+    h("p", {}, t("connection.home.ready")),
+    facts([[t("connections.where"), t("connection.home.here")], [t("menu.labs"), labs > 0 ? h("a", { href: "/labs" }, `${labs}`) : "0"]]),
+    h("div", { class: "buttons last" }, h("a", { class: "button", href: `/labs/${home.lab}` }, t("connection.home.see"))),
+  );
+}
+
 function known(one) {
+  if (one.settings.lab) return inside(one);
   const { name, settings, labs, texts } = one;
   const forget = () => confirm(t("connection.forget"), t(`connection.${name}.forget`), t("connection.forget"), () => remove(`connections/${name}`), "danger");
   const list = [
     settings.address && [t("connection.address"), settings.address],
+    settings.user && [t("connection.user"), settings.user],
     settings.token && [t("connection.token"), settings.token],
     settings.account && [t("connection.account"), settings.account],
     settings.region && [t("connection.region"), settings.region],

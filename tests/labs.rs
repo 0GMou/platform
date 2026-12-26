@@ -1401,7 +1401,10 @@ run = "echo '{{resource.far}}' > /far""#,
 
     // Without a connection, what is in this computer is deleted, and the rest later.
     let lab = bench.lab();
-    assert_eq!(bench.app.connections().unwrap()[2]["labs"], 1);
+    let known = bench.app.connections().unwrap();
+    let mut known = known.as_array().unwrap().iter();
+    let account = known.find(|one| one["name"] == "cloud:aws").unwrap();
+    assert_eq!(account["labs"], 1);
     cloud.state().is_unreachable = true;
     bench.app.delete_lab(&lab).unwrap();
     let left = bench.labs()[0].clone();

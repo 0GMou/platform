@@ -260,8 +260,8 @@ class Oracle:
 
     # What is free.
 
-    def count(self, account):
-        places = {account} | {place for place, own in self.accounts.items() if own == account}
+    def amount(self, places):
+        """What some parts of the account have, and what is left of it without the machines that are off."""
         used = dict.fromkeys(FREE, 0)
         on = dict(used)
         for thing in self.things.values():
@@ -278,6 +278,10 @@ class Oracle:
                 used["copies"] += 1
         for name in ("disk", "copies"):
             on[name] = used[name]
+        return used, on
+
+    def count(self, account):
+        used, on = self.amount({account} | {place for place, own in self.accounts.items() if own == account})
         for name, amount in self.others.get(account, {}).items():
             used[name] += amount
             on[name] += amount
@@ -405,8 +409,12 @@ class Oracle:
 
     LIMITS = {
         "standard-a1-core-count": ("compute", "AD", "processors"), "standard-a1-memory-count": ("compute", "AD", "memory"),
+        "standard-a1-core-regional-count": ("compute", "REGION", "processors"),
+        "standard-a1-memory-regional-count": ("compute", "REGION", "memory"),
         "total-storage-gb": ("block-storage", "AD", "disk"), "backup-count": ("block-storage", "REGION", "copies"),
     }  # fmt: skip
+    # How a quota calls what each of them limits.
+    FAMILIES = {"processors": "compute-core", "memory": "compute-memory", "disk": "block-storage", "copies": "block-storage"}
 
     def get_limitDefinitions(self, _, query, __):
         return [
@@ -420,7 +428,7 @@ class Oracle:
         if service != known or (scope == "AD") != ("availabilityDomain" in query):
             raise Refused(400, "InvalidParameter", "availabilityDomain")
         if query["compartmentId"] in self.accounts:
-            quota = self.quota(query["compartmentId"], name, what)
+            quota = self.quota(query["compartmentId"], name)
             return {"used": 0, "available": 1000} | ({} if quota is None else {"effectiveQuotaValue": float(quota)})
         if query["compartmentId"] not in self.accounts.values():
             raise missing()
@@ -429,16 +437,39 @@ class Oracle:
         used = self.known_use(query["compartmentId"])[what] if is_here else 0
         return {"used": int(used), "available": 1000, "fractionalUsage": float(used)}
 
-    def quota(self, place, name, what):
-        """The one that the tests have said, or the one that the account has for that part of it."""
+    def read_quota(self, statement):
+        """The part of the account that it is for, and what it leaves of each thing."""
+        if found := re.fullmatch(r"zero (\S+) quotas in compartment (\S+)", statement):
+            names = [name for name, (_, _, what) in self.LIMITS.items() if self.FAMILIES[what] == found[1]]
+            if names:
+                return found[2], dict.fromkeys(names, 0)
+        elif found := re.fullmatch(r"set (\S+) quota (\S+) to (\d+) in compartment (\S+)", statement):
+            if found[2] in self.LIMITS and self.FAMILIES[self.LIMITS[found[2]][2]] == found[1]:
+                return found[4], {found[2]: int(found[3])}
+        raise Refused(400, "InvalidParameter", statement)
+
+    def quota(self, place, name):
+        """What the statements for a part of the account leave of something. The last one wins."""
         if place in self.quotas:
-            return self.quotas[place].get(what)
-        own = re.escape(self.look("Compartment", place).facts["name"])
+            return self.quotas[place].get(name)
+        own, left = self.look("Compartment", place).facts["name"], {}
         for quota in self.all("Quota"):
-            for statement in quota.facts["statements"]:
-                if found := re.fullmatch(rf"set [a-z-]+ quota {name} to (\d+) in compartment {own}", statement):
-                    return int(found[1])
-        return None
+            for part, limits in map(self.read_quota, quota.facts["statements"]):
+                left.update(limits if part == own else {})
+        return left.get(name)
+
+    def check_quota(self, place, **asked):
+        """Those that are off also count."""
+        self.move()
+        used, _ = self.amount({place})
+        beyond = []
+        for name, (_, _, what) in self.LIMITS.items():
+            quota = self.quota(place, name)
+            more = used[what] + asked.get(what, 0) - (used[what] if quota is None else quota)
+            if quota is not None and asked.get(what) and more > 0:
+                beyond.append(f"{name} by {more:g}")
+        if beyond:
+            raise Refused(400, "QuotaExceeded", f"Your request exceeds the quota of this compartment: {', '.join(beyond)}.")
 
     # Networks.
 
@@ -571,6 +602,9 @@ class Oracle:
             raise Refused(400, "InvalidParameter", "bootVolumeSizeInGBs")
         if len(json.dumps(body.get("metadata", {}))) > 32000:
             raise Refused(400, "InvalidParameter", "metadata")
+        self.check_quota(
+            body["compartmentId"], processors=shape["ocpus"], memory=shape["memoryInGBs"], disk=disk["bootVolumeSizeInGBs"]
+        )
         full = self.full.get(body["compartmentId"], {})
         how = full.get(body["availabilityDomain"][-1])
         if how == "refuses":
@@ -627,6 +661,7 @@ class Oracle:
             facts["sourceDetails"] = source
         if not size or size < 50:
             raise Refused(400, "InvalidParameter", "sizeInGBs")
+        self.check_quota(body["compartmentId"], disk=size)
         return self.add(kind, {**facts, "sizeInGBs": size}, "PROVISIONING", "AVAILABLE").facts
 
     def post_volumes(self, _, __, body):
@@ -664,6 +699,7 @@ class Oracle:
     def copy_disk(self, kind, body):
         field = kind[0].lower() + kind[1:] + "Id"
         disk = self.alive(kind, body[field])
+        self.check_quota(disk.facts["compartmentId"], copies=1)
         facts = {
             **self.common(body), "compartmentId": disk.facts["compartmentId"], field: disk.id, "sizeInGBs": disk.facts["sizeInGBs"],
             "type": body.get("type", "INCREMENTAL"),
@@ -688,7 +724,9 @@ class Oracle:
         elif what == "others":
             self.others[asked["account"]] = asked["used"]
         elif what == "quotas":
-            self.quotas[asked["place"]] = asked["quotas"]
+            self.quotas[asked["place"]] = {}
+            for _, limits in map(self.read_quota, asked["statements"]):
+                self.quotas[asked["place"]].update(limits)
         elif what == "full":
             self.full[asked["place"]] = asked["domains"]
 
@@ -723,6 +761,8 @@ class Oracle:
         return self.named("Policy", body)
 
     def post_quotas(self, _, __, body):
+        for statement in body["statements"]:
+            self.read_quota(statement)
         return self.named("Quota", body)
 
     def get_quotas(self, _, query, __, own=None):

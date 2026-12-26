@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 
+use super::lab::Lab;
 use super::{images, lab};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -33,14 +34,12 @@ impl App {
     pub fn erase(self: &Arc<Self>) -> Result<()> {
         // What the last run left halfway is already being deleted.
         self.wait();
-        for lab in lab::all(&self.paths)? {
-            let title = lab.content["title"].as_str().unwrap_or(&lab.id);
-            self.operate("lab-delete", lab.place(), title.into(), {
-                let lab = lab.clone();
-                move |app, work| app.close_lab(&lab, work)
-            })?;
-        }
-        self.wait();
+        let (homes, labs) = lab::all(&self.paths)?
+            .into_iter()
+            .partition::<Vec<_>, _>(Lab::is_simulator);
+        self.delete_labs(labs)?;
+        // The devices of the others were in it.
+        self.delete_labs(homes)?;
         if let Some(left) = lab::all(&self.paths)?.first() {
             return Err(Error::new(Code::LabsExist, &left.id));
         }
@@ -50,6 +49,18 @@ impl App {
         for name in self.connections.names() {
             self.connections.remove(&name)?;
         }
+        Ok(())
+    }
+
+    fn delete_labs(self: &Arc<Self>, labs: Vec<Lab>) -> Result<()> {
+        for lab in labs {
+            let title = lab.content["title"].as_str().unwrap_or(&lab.id);
+            self.operate("lab-delete", lab.place(), title.into(), {
+                let lab = lab.clone();
+                move |app, work| app.close_lab(&lab, work)
+            })?;
+        }
+        self.wait();
         Ok(())
     }
 }

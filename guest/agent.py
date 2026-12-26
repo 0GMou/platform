@@ -75,7 +75,8 @@ def do_script(request, content):
 def do_write(request, content):
     path = request["path"]
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as file:
+    # A large one comes in several parts.
+    with open(path, "ab" if request.get("append") else "wb") as file:
         file.write(content)
     if request.get("mode"):
         os.chmod(path, int(request["mode"], 8))

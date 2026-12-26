@@ -657,9 +657,9 @@ impl Oracle {
         Ok(cloud)
     }
 
-    /// Fails if something else does not fit in what is free, with everything that the account has now, or
-    /// if Oracle would not refuse it.
-    fn claim(&self, cloud: &Cloud, asked: Amount) -> Result<()> {
+    /// Fails if `asked` does not fit in what is free, with everything that the account has now, or if
+    /// Oracle would not refuse it. `known` is the part of it that the account already has.
+    fn claim(&self, cloud: &Cloud, asked: Amount, known: Amount) -> Result<()> {
         free::check_quotas(cloud)?;
         let patience = match cloud.oci.is_simulated() {
             true => Duration::from_secs(10),
@@ -668,11 +668,8 @@ impl Oracle {
         self.others.check(asked, patience, || {
             let own = cloud.own()?;
             let all = own.amount(|_| true);
-            // Those that are off keep their disks, and leave the rest.
-            let off = own.machines.iter().filter(|machine| is_off(machine));
-            let off = off.map(size_of).fold(Amount::default(), Amount::plus);
             let settled = own.amount(free::is_settled);
-            Ok([all, settled, all.minus(off), free::everything(cloud)?])
+            Ok([all, settled, all.minus(known), free::everything(cloud)?])
         })
     }
 
@@ -752,7 +749,7 @@ impl Provider for Oracle {
 
     fn check_room(&self, machines: &[Needs]) -> Result<()> {
         let _turn = hold(&self.room);
-        self.claim(&*self.cloud()?, free::of(machines))
+        self.claim(&*self.cloud()?, free::of(machines), Amount::default())
     }
 
     fn is_scarce(&self) -> bool {
@@ -894,7 +891,8 @@ impl Provider for Oracle {
             },
         });
         let _turn = hold(&self.room);
-        self.claim(&cloud, free::of(std::slice::from_ref(&needs)))?;
+        let asked = free::of(std::slice::from_ref(&needs));
+        self.claim(&cloud, asked, Amount::default())?;
         let machine = cloud.launch(&with(named(&cloud, new.name), body))?;
         for (index, size) in needs.extra_disks_gib.iter().enumerate() {
             cloud.add_disk(&machine, index + 1, free::disk(*size), None)?;
@@ -943,7 +941,9 @@ impl Provider for Oracle {
         let off: Vec<_> = found?.into_iter().filter(is_off).collect();
         if !off.is_empty() {
             let asked = off.iter().map(size_of);
-            self.claim(&cloud, asked.fold(Amount::default(), Amount::plus))?;
+            let asked = asked.fold(Amount::default(), Amount::plus);
+            // Someone else can have taken their place, or can be paying for it.
+            self.claim(&cloud, asked, asked)?;
             for machine in &off {
                 // Until it is known again, the machine is not on.
                 self.way.forget_address(name_of(machine))?;
@@ -1033,7 +1033,7 @@ impl Provider for Oracle {
             copies: disks.len() as u64,
             ..Amount::default()
         };
-        self.claim(&cloud, copies)?;
+        self.claim(&cloud, copies, Amount::default())?;
         let mut made = Vec::new();
         for (name, place, disk) in &disks {
             let (kind, field) = match place {

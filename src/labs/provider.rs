@@ -292,6 +292,20 @@ pub trait Provider: Send + Sync {
     fn keeps_memory(&self) -> bool {
         true
     }
+    /// Whether an exam can leave a machine and come back to it. Without its memory, it has to be enough
+    /// with what it has kept.
+    fn keeps_work(&self) -> bool {
+        self.keeps_memory()
+    }
+    /// Receives the configuration that a device has now. Without its memory, it is all that a point has
+    /// of it.
+    fn keep_configuration(&self, machine: &str, _configuration: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Gives a device that is off the last configuration that was received from it, as if it was new.
+    fn give_configuration(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
     /// The account in which there can be labs without machines.
     fn account(&self) -> Option<&dyn Account> {
         None

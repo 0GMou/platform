@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 
+use super::guest::is_device;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
 use super::{ACCESS_PORT, AGENT_PORT, iso};
@@ -84,9 +85,10 @@ pub struct Keys {
 /// What `cloud-init` reads: each file with its content.
 pub type Files = [(&'static str, String); 3];
 
-pub fn disc(files: &Files) -> Vec<u8> {
-    let files = files.each_ref();
+pub fn disc(files: &[(&str, String)]) -> Vec<u8> {
+    let files = files.iter();
     let files = files.map(|(name, content)| (*name, content.as_bytes()));
+    let files: Vec<_> = files.collect();
     iso::build("cidata", &files)
 }
 
@@ -370,7 +372,9 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
 pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
     let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
     let accessible = lab.systems().filter(|machine| {
-        declared(lab, machine)["learner-access"] != false && machine.key.is_some()
+        declared(lab, machine)["learner-access"] != false
+            && machine.key.is_some()
+            && !is_device(lab, machine)
     });
     let hosts = accessible.map(|machine| {
         format!(

@@ -33,6 +33,7 @@ export const OPERATIONS = [
   "point-add",
   "point-restore",
   "point-remove",
+  "simulator-install",
   "image-choose",
 ];
 
@@ -144,7 +145,8 @@ export function powers(lab) {
   const isInUse = lab.machines.some(isActive);
   return [
     !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
-    isInUse && change("saved", "labs.save"),
+    // What is in a simulator is kept by its devices, so turning it off is enough.
+    isInUse && !lab.simulator && change("saved", "labs.save"),
     isInUse && change("restart", "labs.restart"),
     isInUse && change("off", "labs.stop"),
   ];
@@ -163,7 +165,7 @@ export function machines(lab, side) {
     const { id, power, addresses } = machine;
     const name = t(`power.${power}`);
     const title = power === "moving" ? [id, " ", h("span", { class: "small soft" }, name)] : id;
-    const text = Object.values(addresses).join(" · ");
+    const text = Object.values(addresses).filter(Boolean).join(" · ");
     return line({ image: lamp(POWERS[power], name), title, text, side: side(machine) });
   };
   return lines(lab.machines.map(one), "brief");

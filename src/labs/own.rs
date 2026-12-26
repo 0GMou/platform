@@ -22,7 +22,7 @@ use crate::{exam, library};
 
 const MIB: u64 = 1024 * 1024;
 /// Endings of the files that can be a disk or an installer.
-const ENDINGS: [&str; 6] = ["qcow2", "vhdx", "vhd", "raw", "img", "iso"];
+pub const ENDINGS: &[&str] = &["qcow2", "vhdx", "vhd", "raw", "img", "iso"];
 /// Environments that can start a disk of the learner.
 const PROVIDERS: [&str; 3] = ["hyper-v", "kvm", "proxmox"];
 
@@ -306,9 +306,9 @@ fn own_path(text: &str) -> Result<PathBuf> {
     }
 }
 
-/// The folders and the disks of a folder, so that the learner can look for theirs. Without one, it is
+/// The folders of a folder and its files with these endings, so that the learner can look for theirs. Without one, it is
 /// that of the downloads.
-pub fn browse(folder: Option<&str>) -> Result<Value> {
+pub fn browse(folder: Option<&str>, endings: &[&str]) -> Result<Value> {
     let folder = match folder {
         Some("") => {
             return Ok(json!({ "folder": "", "parent": null, "folders": roots(), "files": [] }));
@@ -330,7 +330,7 @@ pub fn browse(folder: Option<&str>) -> Result<Value> {
         let path = entry.path().display().to_string();
         if about.is_dir() {
             folders.push(json!({ "name": name, "path": path }));
-        } else if ENDINGS
+        } else if endings
             .iter()
             .any(|known| ending.as_deref() == Some(known.as_ref()))
         {

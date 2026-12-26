@@ -281,6 +281,11 @@ impl Lab {
         paths.labs.join(&self.id)
     }
 
+    /// Whether it is where the devices of other labs are, and not of a certification.
+    pub fn is_simulator(&self) -> bool {
+        self.certification.is_empty() && self.content["lab"].is_object()
+    }
+
     /// Start of the names of everything it has outside its folder.
     pub fn prefix(&self) -> String {
         format!("{}{}-", mark(), self.id)
@@ -382,6 +387,17 @@ impl Lab {
         let own = exercise.map_or(&Value::Null, |id| &self.exercise(id)["variables"]);
         let shared = ["lab", "scenario"].map(|name| strings(&self.content[name]["variables"]));
         self.values_of(shared.into_iter().flatten().chain(strings(own)))
+    }
+
+    /// Users and passwords that the exercises give to a machine, any of which it could have now.
+    pub fn credentials(&self, machine: &str) -> Vec<Value> {
+        let exercises = self.content["exercises"].as_object().into_iter().flatten();
+        let own = exercises.flat_map(|(id, exercise)| {
+            let mut own = exercise["credentials"].clone();
+            fill_with(&mut own, &self.lookup(&self.values_for(Some(id))));
+            list(&own).to_vec()
+        });
+        own.filter(|own| own["machine"] == machine).collect()
     }
 
     pub fn address(&self, machine: &str) -> Option<String> {

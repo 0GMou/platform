@@ -311,11 +311,7 @@ impl Provider for HyperV {
 
     fn connect(&self, id: &str, port: u32, wait: Duration) -> Result<Box<dyn Stream>> {
         let stream = socket::connect(id, port, PATIENCE_TO_CONNECT)
-            .and_then(|stream| {
-                stream.set_read_timeout(Some(wait))?;
-                stream.set_write_timeout(Some(wait))?;
-                Ok(stream)
-            })
+            .and_then(|stream| socket::Line::new(stream, wait))
             .map_err(|error| Error::new(Code::NoAnswer, error))?;
         Ok(Box::new(stream))
     }
