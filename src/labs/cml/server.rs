@@ -153,6 +153,9 @@ impl Server {
                 self.agent
                     .run(request.body(body.to_string()).map_err(wrong)?)
             }
+            // Without a size, an order would be sent in pieces, with an end that the server could take
+            // for another request.
+            None if method == "PUT" => self.agent.run(request.body("").map_err(wrong)?),
             None => self.agent.run(request.body(()).map_err(wrong)?),
         };
         let mut response = sent.map_err(unreachable)?;
