@@ -32,6 +32,8 @@ const FIRST_LIMIT: usize = 16 * 1024;
 const ADDRESS: &str = "address";
 /// Time without the application after which a machine turns itself off.
 pub const LEASE: Duration = Duration::from_secs(30 * 60);
+/// Time that a cloud can take to show everywhere what it has just made.
+pub const SETTLING: Duration = Duration::from_secs(60);
 const TASK_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// Each time it waits longer to ask again, up to the last one.
 const FIRST_PAUSE: Duration = Duration::from_millis(250);

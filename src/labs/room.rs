@@ -7,6 +7,7 @@ use std::{slice, thread};
 
 use serde_json::{Value, json};
 
+use super::cloud::{SETTLING, insist_for};
 use super::guest::Guest;
 use super::lab::{self, Lab, mark, minimum};
 use super::provider::{Found, Power, Provider};
@@ -228,6 +229,20 @@ impl App {
         Ok(())
     }
 
+    /// Every machine of a lab. A cloud may not show for a moment one that it has just made.
+    fn machines_of(&self, provider: &dyn Provider, lab: &Lab) -> Result<Vec<Found>> {
+        let look = || {
+            let found = provider.list(&lab.prefix())?.machines;
+            let is_shown = |name: &&str| found.iter().any(|found| found.name == *name);
+            match lab.names().into_iter().find(|name| !is_shown(name)) {
+                Some(name) => Err(Error::new(Code::MissingMachine, name)),
+                None => Ok(found),
+            }
+        };
+        let patience = provider.lease().map_or(Duration::ZERO, |_| SETTLING);
+        insist_for(patience, look, |error| error.code == Code::MissingMachine)
+    }
+
     /// Turns on the machines of a lab that are not, each one with the memory that it can have now.
     /// Returns their names.
     pub(super) fn start_machines(&self, lab: &Lab, work: &Work) -> Result<Vec<String>> {
@@ -238,11 +253,11 @@ impl App {
             .room
             .lock()
             .unwrap_or_else(|broken| broken.into_inner());
-        let found = provider.list(&lab.prefix())?.machines;
+        let found = self.machines_of(provider, lab)?;
         let mut starting = Vec::new();
         for machine in &lab.machines {
             let found = found.iter().find(|found| found.name == machine.name);
-            let found = found.ok_or_else(|| Error::new(Code::MissingMachine, &machine.name))?;
+            let found = found.ok_or(Code::MissingMachine)?;
             let declared = seed::declared(lab, machine);
             let (least, most) = limits(declared);
             let needed = match found.power {
