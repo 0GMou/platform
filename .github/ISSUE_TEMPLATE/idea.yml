@@ -1,0 +1,13 @@
+name: Idea
+description: Something new, or a change. / Algo nuevo, o un cambio.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need to do and cannot / Qué necesitas hacer y no puedes
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How you would like it to be / Cómo te gustaría que fuera

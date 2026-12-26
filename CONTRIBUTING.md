@@ -7,7 +7,7 @@ These rules apply to the four repositories: [platform](https://github.com/0GMou/
 - Application code: `platform`.
 - The format of certifications, its validator and its conformance tests: `standard`.
 - Real certifications: `certs`, or your own repository.
-- Fictional certifications for testing: `mocks`.
+- Fictional certifications for testing, and what answers instead of a cloud or a server in the tests: `mocks`.
 
 ## Rules
 

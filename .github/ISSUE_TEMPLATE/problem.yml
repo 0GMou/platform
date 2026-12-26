@@ -1,0 +1,37 @@
+name: Problem / Problema
+description: Something does not work as it should. / Algo no funciona como debería.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        In English or Spanish. Do not write here about security: use the private form of SECURITY.md. /
+        En inglés o en español. No escribas aquí sobre seguridad: usa el formulario privado de SECURITY.md.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did and what happened / Qué hiciste y qué pasó
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: What you expected / Qué esperabas
+  - type: input
+    id: version
+    attributes:
+      label: Version / Versión
+      description: It is in Settings. / Está en Ajustes.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and environment of the lab / Sistema y entorno del laboratorio
+      placeholder: Windows 11 Pro, Hyper-V
+    validations:
+      required: true
+  - type: textarea
+    id: record
+    attributes:
+      label: Record / Registro
+      description: The one of the operation, in Activity. Remove anything private. / El de la operación, en Actividad. Quita lo que sea privado.
