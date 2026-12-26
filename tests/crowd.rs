@@ -174,7 +174,7 @@ fn asking_for_everything_at_once_leaves_nothing_wrong() {
     if let Some(open) = exam::open(&app.store).unwrap() {
         match exam::read(&app.store, open.id).unwrap().state.phase {
             exam::Phase::Ready => app.discard_exam(open.id).unwrap(),
-            exam::Phase::Grading => {}
+            // Even one whose grading was cancelled, which waits for the learner to ask for it again.
             _ => app.hand_in(open.id).unwrap(),
         }
         while exam::open(&app.store).unwrap().is_some() {
