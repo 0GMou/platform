@@ -62,6 +62,9 @@ fn until(mut is_ready: impl FnMut() -> bool) {
 #[test]
 fn changing_the_clock_gives_no_time_and_takes_none() {
     let (bench, id) = sit("trick-clock", &[]);
+    // Here only the difference moves, and not the clock: whoever watches the time would see its end.
+    bench.app.stop_labs().unwrap();
+    until(|| !bench.app.has_exam_running());
     for hours in [-24, 24, -1, 1, 24 * 365, -24 * 365] {
         let wall = left(&bench.app, id);
         move_clock(&bench.app, id, hours * HOUR);
