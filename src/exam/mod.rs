@@ -562,3 +562,33 @@ pub fn history(store: &Store, certification: &str) -> Result<Vec<Value>> {
 pub fn is_one(store: &Store, id: i64) -> Result<bool> {
     attempts::is_of(store, KIND, id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_answered_without_time() {
+        let can_go_on = |phase, deadline: Option<i64>| {
+            let attempt = Attempt {
+                id: 1,
+                certification: String::new(),
+                exam: String::new(),
+                version: String::new(),
+                content: Value::Null,
+                started: 0,
+                finished: None,
+                state: State {
+                    phase,
+                    deadline,
+                    ..State::default()
+                },
+            };
+            attempt.check_running().is_ok()
+        };
+        assert!(can_go_on(Phase::Running, Some(now() + 60)));
+        assert!(!can_go_on(Phase::Running, Some(now() - 1)));
+        assert!(!can_go_on(Phase::Running, None));
+        assert!(!can_go_on(Phase::Ready, Some(now() + 60)));
+    }
+}
