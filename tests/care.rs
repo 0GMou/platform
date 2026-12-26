@@ -1,0 +1,320 @@
+//! What is of the learner is neither deleted nor lost, and nothing leaves them without a way out.
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+
+use common::machines::{bench_with, reopen};
+use common::{connections, open, wait, workspace};
+use platform::app::App;
+use platform::connections::{Connections, Entered};
+use platform::exam::{self, Phase};
+use platform::labs::lab;
+use platform::paths::Paths;
+use platform::routes::{HEARTBEAT, Server};
+use platform::system::keys::{KeyStore, Secret};
+use platform::{activity, backup};
+use serde_json::{Value, json};
+use web_server::{Body, Request};
+
+fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
+    let server = Server {
+        app: app.clone(),
+        port: 1,
+        session: "s".into(),
+        heartbeat: HEARTBEAT,
+    };
+    let headers = [
+        ("Host", "127.0.0.1:1"),
+        ("Origin", "http://127.0.0.1:1"),
+        ("Cookie", "platform-session=s"),
+    ];
+    let answer = server.respond(&Request {
+        method: method.into(),
+        path: path.split('/').map(str::to_string).collect(),
+        query: Vec::new(),
+        headers: headers
+            .map(|(name, value)| (name.into(), value.into()))
+            .into(),
+        content: Vec::new().into(),
+    });
+    let content = match answer.body {
+        Body::Whole(content) => serde_json::from_slice(&content).unwrap_or_default(),
+        _ => Value::Null,
+    };
+    (answer.status, content)
+}
+
+fn write(place: &Path, content: &str) {
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    fs::write(place, content).unwrap();
+}
+
+fn is_done(folder: &Path, option: &str) -> bool {
+    let program = Command::new(env!("CARGO_BIN_EXE_platform"))
+        .args([option, "--folder"])
+        .arg(folder)
+        .output();
+    program.unwrap().status.success()
+}
+
+#[test]
+fn a_folder_of_the_learner_is_neither_used_nor_erased() {
+    // Names that the application also uses.
+    for name in ["data/thesis.txt", "labs/photos/a.jpg", "staging/work/b.txt"] {
+        let folder = workspace("care-taken").join("own");
+        let own = folder.join(name);
+        write(&own, "mine");
+        assert!(!is_done(&folder, "--no-browser"), "{name}");
+        assert!(!is_done(&folder, "--erase"), "{name}");
+        let refused = Paths::create(&folder).err().map(|error| error.code.name());
+        assert_eq!(refused, Some("folder-taken"), "{name}");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
+        // Nothing is left in it either.
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "{name}");
+    }
+}
+
+#[test]
+fn what_is_not_its_own_inside_its_folder_stays() {
+    let folder = workspace("care-inside").join("app");
+    drop(open(&folder));
+    let others = ["labs/photos/a.jpg", "staging/work/b.txt"];
+    let others = others.map(|name| folder.join(name));
+    others.iter().for_each(|place| write(place, "mine"));
+    let app = open(&folder);
+    wait(&app);
+    assert!(others.iter().all(|place| place.is_file()));
+}
+
+#[test]
+fn what_is_done_is_copied_and_comes_back() {
+    let folder = workspace("care-copies").join("app");
+    let app = open(&folder);
+    let paths = app.paths.clone();
+    // The one of its start, unless something has changed.
+    app.save_copy();
+    let before = backup::list(&paths).unwrap().len();
+    app.save_copy();
+    assert_eq!(backup::list(&paths).unwrap().len(), before);
+    app.change_settings(&json!({ "memory-reserve-mib": 777 }))
+        .unwrap();
+    app.save_copy();
+    assert_eq!(backup::list(&paths).unwrap().len(), before + 1);
+    assert!(app.warnings().is_empty());
+    drop(app);
+
+    fs::write(paths.data.join("data.sqlite"), "this is not a database").unwrap();
+    let app = open(&folder);
+    assert_eq!(app.settings().unwrap()["memory-reserve-mib"], 777);
+    assert_eq!(
+        ask(&app, "GET", "api/state").1["warnings"],
+        json!(["recovered"])
+    );
+}
+
+#[test]
+fn a_copy_that_cannot_be_kept_is_said() {
+    let app = open(&workspace("care-full").join("app"));
+    fs::remove_dir_all(&app.paths.backups).unwrap();
+    fs::write(&app.paths.backups, "").unwrap();
+    for _ in 0..2 {
+        app.change_settings(&json!({ "theme": "light" })).unwrap();
+        app.save_copy();
+    }
+    assert_eq!(app.warnings(), ["no-copy"]);
+    // Only once, however many times it is tried.
+    let said = activity::list(&app.store).unwrap();
+    let said = said.iter().filter(|one| json!(one)["kind"] == "copy");
+    assert_eq!(said.count(), 1);
+    fs::remove_file(&app.paths.backups).unwrap();
+    fs::create_dir(&app.paths.backups).unwrap();
+    app.save_copy();
+    assert!(app.warnings().is_empty());
+}
+
+#[test]
+fn a_huge_reserve_is_not_admitted() {
+    let app = open(&workspace("care-reserve").join("app"));
+    let huge = json!({ "memory-reserve-mib": u64::MAX });
+    assert!(app.change_settings(&huge).is_err());
+}
+
+#[test]
+fn a_damaged_record_of_connections_does_not_forget_them() {
+    let folder = workspace("care-connections");
+    let kept = connections(&folder);
+    let key = || Secret::new("k");
+    for name in ["aws", "proxmox"] {
+        kept.save(name, json!({ "a": 1 }), &key()).unwrap();
+    }
+    let data = Paths::create(&folder).unwrap().data;
+    let file = data.join("connections.json");
+    let good = fs::read(&file).unwrap();
+    fs::write(&file, &good[..good.len() / 2]).unwrap();
+    assert!(kept.names().is_err());
+    assert!(kept.save("cml", json!({ "a": 1 }), &key()).is_err());
+    fs::write(&file, &good).unwrap();
+    assert_eq!(kept.names().unwrap(), ["aws", "proxmox"]);
+
+    // When it opens, it is set aside.
+    fs::write(&file, "[").unwrap();
+    let aside = kept.repair().unwrap().unwrap();
+    assert_eq!(fs::read_to_string(aside).unwrap(), "[");
+    assert!(kept.names().unwrap().is_empty() && kept.repair().unwrap().is_none());
+}
+
+/// The store of the system is the same one for every folder.
+#[derive(Clone, Default)]
+struct Shared(Arc<common::Pocket>);
+
+impl KeyStore for Shared {
+    fn check(&self) -> platform::error::Result<()> {
+        self.0.check()
+    }
+    fn read(&self, name: &str) -> platform::error::Result<Option<Secret>> {
+        self.0.read(name)
+    }
+    fn write(&self, name: &str, secret: &Secret) -> platform::error::Result<()> {
+        self.0.write(name, secret)
+    }
+    fn remove(&self, name: &str) -> platform::error::Result<()> {
+        self.0.remove(name)
+    }
+}
+
+#[test]
+fn two_folders_do_not_share_their_keys() {
+    let folder = workspace("care-keys");
+    let store = Shared::default();
+    let [one, other] = ["one", "other"].map(|name| {
+        let paths = Paths::create(&folder.join(name)).unwrap();
+        Connections::new(&paths, Box::new(store.clone()))
+    });
+    for (connections, key) in [(&one, "first"), (&other, "second")] {
+        let settings = json!({ "a": 1 });
+        connections
+            .save("aws", settings, &Secret::new(key))
+            .unwrap();
+    }
+    other.remove("aws").unwrap();
+    let enter = |from: &Connections| {
+        let entered = Entered::default();
+        from.enter("aws", &entered, |_, key| Ok(key.reveal().to_string()))
+    };
+    assert_eq!(*enter(&one).unwrap(), "first");
+    assert!(enter(&other).is_err());
+}
+
+#[test]
+fn a_copy_of_any_shape_is_refused() {
+    let shapes = [
+        "",
+        "null",
+        "[]",
+        r#""x""#,
+        r#"{"tables":[]}"#,
+        r#"{"tables":{"catalogs":{}}}"#,
+        r#"{"tables":{"catalogs":[1]}}"#,
+    ];
+    let app = open(&workspace("care-shapes").join("app"));
+    for text in shapes {
+        let copy = backup::from_outside(text.as_bytes());
+        let done = copy.and_then(|copy| app.import(&copy));
+        let code = done.expect_err(text).code.name();
+        assert_eq!(code, "invalid-backup", "{text}");
+    }
+}
+
+#[test]
+fn only_the_files_that_a_text_gives_can_be_downloaded() {
+    let place = "certifications/single-server/files";
+    let statement = "certifications/single-server/exercises/create-group.toml";
+    let files = ["answer.sh", "guide.txt", "after.txt"].map(|name| format!("{place}/{name}"));
+    let [answer, guide, after] = files.each_ref().map(|file| (file.as_str(), "", "text"));
+    let bench = bench_with(
+        "care-files",
+        "single-server",
+        &[
+            (
+                "certifications/single-server/certification.toml",
+                "standard = \"0.2\"",
+                "standard = \"0.3\"",
+            ),
+            answer,
+            guide,
+            after,
+            (
+                statement,
+                "statement = \"",
+                "statement = \"Read the [guide](files/guide.txt), not `files/answer.sh`. ",
+            ),
+            (
+                statement,
+                "solution = \"",
+                "solution = \"And [this](files/after.txt). ",
+            ),
+        ],
+    );
+    let app = &bench.app;
+    let status = |name: &str| ask(app, "GET", &format!("content/{}/files/{name}", bench.key)).0;
+    let all = || ["answer.sh", "guide.txt", "after.txt"].map(status);
+    assert_eq!(all(), [404, 200, 200]);
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    app.begin_exam(id, false, 0).unwrap();
+    wait(app);
+    assert_eq!(all(), [404, 200, 404]);
+}
+
+#[test]
+fn an_exam_that_cannot_be_graded_can_be_ended() {
+    let bench = bench_with("care-ungraded", "single-server", &[]);
+    let app = &bench.app;
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    // Before handing it in there is nothing to give up.
+    assert!(app.give_up_grading(id).is_err());
+    app.begin_exam(id, false, 0).unwrap();
+    wait(app);
+    assert_eq!(ask(app, "GET", "api/backup").0, 409);
+    // Someone deletes its machines from outside.
+    bench.fake.state().machines.clear();
+    app.hand_in(id).unwrap();
+    let start = std::time::Instant::now();
+    let has_failed = || {
+        let all = activity::list(&app.store).unwrap();
+        all.iter()
+            .map(|one| json!(one))
+            .any(|one| one["kind"] == "exam-grade" && one["state"] == "failed")
+    };
+    while !has_failed() {
+        assert!(start.elapsed().as_secs() < 30);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    wait(app);
+    assert_eq!(
+        exam::read(&app.store, id).unwrap().state.phase,
+        Phase::Grading
+    );
+    // Its answers are not a secret any more.
+    assert_eq!(ask(app, "GET", "api/backup").0, 200);
+
+    app.give_up_grading(id).unwrap();
+    wait(app);
+    let view = exam::view(&app.store, id).unwrap();
+    assert_eq!(view["phase"], "done");
+    assert_eq!(view["result"]["partial"], true);
+    assert!(view["result"].get("score").is_none(), "{view}");
+    assert!(lab::all(&app.paths).unwrap().is_empty());
+    let history = exam::history(&app.store, &bench.key).unwrap();
+    assert!(history[0]["points"].is_null() && history[0]["passed"].is_null());
+    // It does not get in the way of the next one, nor of the next start.
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    assert!(exam::open(&app.store).unwrap().is_none());
+    app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(&app);
+}

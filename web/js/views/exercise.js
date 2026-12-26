@@ -71,7 +71,7 @@ async function before(item, start, certification, cost) {
     plan?.again && t("exercise.starts-over"),
   ].filter(Boolean);
   const loses = plan?.abandons || plan?.again;
-  const ask = () => confirm(t("exercise.start"), warnings.join(" "), t("exercise.start"), start);
+  const ask = () => confirm(t("exercise.start"), lab?.space ? deleted(lab, warnings.join(" ")) : warnings.join(" "), t("exercise.start"), start);
   const attempts = (await attemptsOf(certification.key)).filter(({ exercise }) => exercise === item.id);
   const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
   return {

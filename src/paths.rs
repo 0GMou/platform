@@ -12,11 +12,19 @@ use codes::hexadecimal;
 use sha2::{Digest, Sha256};
 
 use crate::embedded::BRAND;
+use crate::error::{Code, Error, Result};
 use crate::system::package;
+
+/// The file that says that a folder is of the application. It also tells it apart from any other one.
+const MARK: &str = "folder";
+/// The data of the learner, in its own folder.
+pub const DATA: &str = "data.sqlite";
 
 /// The learner's data never goes in the same folder as the certifications.
 #[derive(Clone, Debug)]
 pub struct Paths {
+    /// Tells this folder apart from any other one that the learner has.
+    pub id: String,
     pub data: PathBuf,
     pub backups: PathBuf,
     pub certifications: PathBuf,
@@ -31,17 +39,20 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn create(root: &Path) -> io::Result<Self> {
+    /// Opens the folder of the application, or makes it its own if it is new.
+    pub fn create(root: &Path) -> Result<Self> {
         // Other programs receive these paths, and compare them.
-        let root = std::path::absolute(root)?;
-        let paths = Paths {
-            data: root.join("data"),
-            backups: root.join("backups"),
-            certifications: root.join("certifications"),
-            staging: root.join("staging"),
-            labs: root.join("labs"),
-            images: root.join("images"),
-            cache: root.join("cache"),
+        let mut paths = Paths::at(&std::path::absolute(root)?);
+        paths.admit()?;
+        fs::create_dir_all(paths.root())?;
+        paths.id = match paths.read_mark()? {
+            Some(id) => id,
+            None => {
+                let id = unique();
+                let mark = format!("{}{id}", owner());
+                write_whole(&paths.root().join(MARK), mark.as_bytes())?;
+                id
+            }
         };
         for folder in paths.all() {
             fs::create_dir_all(folder)?;
@@ -50,6 +61,51 @@ impl Paths {
             fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         }
         Ok(paths)
+    }
+
+    fn at(root: &Path) -> Self {
+        Paths {
+            id: String::new(),
+            data: root.join("data"),
+            backups: root.join("backups"),
+            certifications: root.join("certifications"),
+            staging: root.join("staging"),
+            labs: root.join("labs"),
+            images: root.join("images"),
+            cache: root.join("cache"),
+        }
+    }
+
+    fn admit(&self) -> Result<bool> {
+        // The mark can be damaged, and the first versions had none.
+        if self.read_mark()?.is_some() || self.data.join(DATA).is_file() {
+            return Ok(true);
+        }
+        let is_free = |path: &Path| match fs::read_dir(path) {
+            Ok(mut inside) => inside.next().is_none(),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        };
+        let mark = self.root().join(MARK);
+        let mut names = self.all().into_iter().chain([mark.as_path()]);
+        match names.find(|path| !is_free(path)) {
+            None => Ok(false),
+            Some(taken) => Err(Error::new(Code::FolderTaken, taken.display())),
+        }
+    }
+
+    /// Nothing if there is none, or if it is damaged.
+    fn read_mark(&self) -> io::Result<Option<String>> {
+        let mark = match patiently(|| fs::read(self.root().join(MARK))) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            mark => String::from_utf8_lossy(&mark?).into_owned(),
+        };
+        let id = mark.strip_prefix(&owner()).map(str::trim);
+        Ok(id.filter(|id| is_unique(id)).map(str::to_string))
+    }
+
+    /// Says that the folder is no longer of the application, when nothing of it is left inside.
+    pub fn leave(&self) -> io::Result<()> {
+        fs::remove_file(self.root().join(MARK))
     }
 
     /// The folder that has the others.
@@ -68,6 +124,17 @@ impl Paths {
             &self.cache,
         ]
     }
+}
+
+/// How the mark of a folder begins.
+fn owner() -> String {
+    format!("{} ", BRAND["identifier"].as_str().unwrap_or_default())
+}
+
+/// Whether a folder is already of the application. It fails with one in which someone else has something with
+/// the names that the application uses: it would end up deleting it.
+pub fn admit(root: &Path) -> Result<bool> {
+    Paths::at(&std::path::absolute(root)?).admit()
 }
 
 /// Folder that each system reserves for the data of a program.
@@ -130,16 +197,20 @@ pub fn patiently<T>(operation: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let mut wait = Duration::from_millis(20);
     loop {
         match operation() {
-            Err(error)
-                if error.kind() == io::ErrorKind::PermissionDenied
-                    && wait < Duration::from_secs(2) =>
-            {
+            Err(error) if is_held(&error) && wait < Duration::from_secs(2) => {
                 thread::sleep(wait);
                 wait *= 2;
             }
             result => return result,
         }
     }
+}
+
+/// Whether another program has it. Depending on how it does, Windows says it in two ways.
+fn is_held(error: &io::Error) -> bool {
+    const IN_USE: i32 = 32;
+    let is_in_use = cfg!(windows) && error.raw_os_error() == Some(IN_USE);
+    is_in_use || error.kind() == io::ErrorKind::PermissionDenied
 }
 
 pub fn remove_folder(path: &Path) -> io::Result<()> {
@@ -181,6 +252,16 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     aws_lc_rs::rand::fill(&mut bytes).expect("the system gives random numbers");
     bytes
+}
+
+/// Whether a text is one of those that `hexadecimal` makes, of a length.
+pub fn is_code(text: &str, length: usize) -> bool {
+    text.len() == length && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Whether it is a name that `unique` has made.
+pub fn is_unique(name: &str) -> bool {
+    is_code(name, 16)
 }
 
 /// Seconds since 1970.

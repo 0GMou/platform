@@ -16,6 +16,7 @@ use common::{Catalog, open, open_on, start, wait, workspace};
 use platform::app::App;
 use platform::error::Code;
 use platform::labs::environments::Environments;
+use platform::paths::unique;
 use platform::routes::{HEARTBEAT, Server};
 use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
@@ -382,8 +383,9 @@ fn an_interrupted_run_is_repaired() {
                   VALUES ('install', 'x', 'running', '', 0)";
     app.store.lock().execute(insert, []).unwrap();
     drop(app);
-    fs::create_dir_all(paths.staging.join("half/lessons")).unwrap();
-    let orphan = paths.certifications.join(&key).join("2.0.0-orphan");
+    fs::create_dir_all(paths.staging.join(unique()).join("lessons")).unwrap();
+    let orphan = format!("2.0.0-{}", unique());
+    let orphan = paths.certifications.join(&key).join(orphan);
     fs::create_dir_all(&orphan).unwrap();
 
     let app = open(&folder.join("app"));

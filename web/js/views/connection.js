@@ -26,7 +26,7 @@ const STEPS = {
   proxmox: ["prepare", "made", "shown"],
   [CISCO]: ["download", "install", "write"],
   [ORACLE]: ["place", "quotas", "group", "user", "policy", "key", "write"],
-  [AMAZON]: ["user", "policy", "key", "write"],
+  [AMAZON]: ["policy", "user", "key", "write"],
 };
 // The step that is wrong when it cannot be connected.
 const CAUSES = {

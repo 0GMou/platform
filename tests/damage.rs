@@ -391,10 +391,12 @@ fn copies_from_the_future_do_not_stop_the_daily_ones() {
     let app = common::open(&folder);
     let now = platform::paths::now();
     let year = 365 * 24 * 3600;
-    let only = backup::list(&app.paths).unwrap()[0];
+    app.save_copy();
     let place = |date: i64| app.paths.backups.join(format!("{date}.json"));
-    let content = fs::read_to_string(place(only)).unwrap();
-    fs::remove_file(place(only)).unwrap();
+    let own = backup::list(&app.paths).unwrap();
+    let content = fs::read_to_string(place(own[0])).unwrap();
+    own.iter()
+        .for_each(|date| fs::remove_file(place(*date)).unwrap());
     // The newest one is the last that was made.
     for (date, name) in [
         (now - 5 * 24 * 3600, "old"),
@@ -407,7 +409,7 @@ fn copies_from_the_future_do_not_stop_the_daily_ones() {
         )
         .unwrap();
     }
-    backup::save_daily(&app.store, &app.paths).unwrap();
+    backup::save_changes(&app.store, &app.paths).unwrap();
     let dates = backup::list(&app.paths).unwrap();
     let names: Vec<_> = dates
         .iter()

@@ -5,6 +5,8 @@ pub mod score;
 mod state;
 mod view;
 
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -81,6 +83,16 @@ pub fn open(store: &Store) -> Result<Option<Open>> {
 pub fn refuse_open(store: &Store, certification: Option<&str>) -> Result<()> {
     match open(store)? {
         Some(open) if certification.is_none_or(|key| key == open.certification) => {
+            Err(Error::new(Code::ExamOpen, open.exam))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Fails while there is an exam that can still be answered.
+pub fn refuse_unanswered(store: &Store) -> Result<()> {
+    match open(store)? {
+        Some(open) if clock(store, open.id)?.is_some_and(|clock| clock.phase != Phase::Grading) => {
             Err(Error::new(Code::ExamOpen, open.exam))
         }
         _ => Ok(()),
@@ -449,17 +461,28 @@ impl Attempt {
         true
     }
 
-    /// Calculates the result, once every exercise is graded.
-    pub fn finish(&mut self) {
+    /// Calculates the result. The exercises without a grading were never opened, unless they are in
+    /// `ungraded`: then nobody knows how they were, and there is no score.
+    pub fn finish(&mut self, ungraded: &BTreeSet<usize>) {
         for (position, _) in exercises(&self.content.clone()) {
-            let blank = || blank(&self.content["items"][position]["exercise"]);
-            self.state.results.entry(position).or_insert_with(blank);
+            let is_known = !ungraded.contains(&position);
+            let missing = || missing(&self.content["items"][position]["exercise"], is_known);
+            self.state.results.entry(position).or_insert_with(missing);
         }
         let points: Vec<Points> = (0..self.items().len()).map(|at| self.points(at)).collect();
         let failed = procedure::fails(&json!(self.breaches()));
-        self.state.score = score::score(&self.content, &points, failed).view();
+        self.state.score = match self.is_partial() {
+            true => Value::Null,
+            false => score::score(&self.content, &points, failed).view(),
+        };
         self.state.phase = Phase::Done;
         self.finished = Some(now());
+    }
+
+    /// Whether some exercise could not be graded.
+    fn is_partial(&self) -> bool {
+        let mut results = self.state.results.values();
+        results.any(|graded| graded.result["ungraded"] == true)
     }
 
     fn breaches(&self) -> Vec<Value> {
@@ -483,18 +506,23 @@ impl Attempt {
     }
 }
 
-/// The grading of an exercise that the learner has not even opened.
-fn blank(exercise: &Value) -> Graded {
+/// What takes the place of the grading of an exercise that the learner has not even opened, or that
+/// could not be graded.
+fn missing(exercise: &Value, is_known: bool) -> Graded {
     let objectives = list(&exercise["objectives"]).iter();
     let results: Vec<_> = objectives
-        .map(|objective| checks::is_supported(objective).then_some(false))
+        .map(|objective| (is_known && checks::is_supported(objective)).then_some(false))
         .collect();
     let (points, maximum) = checks::score(exercise, &results);
     let objectives = results
         .iter()
         .map(|result| result.map(|achieved| json!({ "achieved": achieved, "reasons": [] })));
     Graded {
-        result: json!({ "objectives": objectives.collect::<Vec<_>>(), "blank": true }),
+        result: json!({
+            "objectives": objectives.collect::<Vec<_>>(),
+            "blank": is_known,
+            "ungraded": !is_known,
+        }),
         points,
         maximum,
     }

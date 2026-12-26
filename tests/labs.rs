@@ -1491,6 +1491,10 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(problem["error"], "cost-not-accepted");
     assert_eq!(problem["facts"]["environment"], Value::Null);
     assert_eq!(problem["facts"]["account"], "cloud:aws");
+    // What the certification makes by itself is also seen before.
+    let made = problem["facts"]["made"].as_array().unwrap().iter();
+    let made: Vec<_> = made.map(|one| one["name"].as_str().unwrap()).collect();
+    assert_eq!(made, ["far", "near"]);
     assert_eq!(fake.names(), Vec::<String>::new());
 
     let begin = |id: &str| {
@@ -1528,6 +1532,34 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(fake.state().machine("-server").points.len(), 1);
     let refused = bench.app.save_point(&bench.lab(), "one").unwrap_err();
     assert_eq!(refused.code, Code::NotSupported);
+
+    // To begin with the values of another attempt, everything is made again. What was accepted is not
+    // asked again, and what was not, is asked before deleting anything.
+    bench.ask(id, None);
+    let attempt = bench.exercise(id)["attempt"]["id"].as_i64();
+    let lab = bench.lab();
+    let change = |offer: bool| {
+        let mut kept = bench.app.lab(&bench.lab()).unwrap();
+        kept.values.clear();
+        kept.offer = kept.offer.filter(|_| offer);
+        kept.save(&bench.app.paths).unwrap();
+    };
+    change(false);
+    bench.ask(id, attempt);
+    let problem = bench.exercise(id)["problem"].clone();
+    assert_eq!(problem["error"], "cost-not-accepted");
+    assert_eq!(problem["facts"]["changed"], true);
+    assert_eq!((bench.lab(), resources().len()), (lab.clone(), 2));
+    let opened = bench.app.open_exercise(&bench.key, id, "es", attempt, true);
+    opened.unwrap();
+    assert!(bench.exercise(id)["problem"].is_null());
+    assert_ne!(bench.lab(), lab);
+    let lab = bench.lab();
+    change(true);
+    bench.ask(id, bench.exercise(id)["attempt"]["id"].as_i64());
+    assert!(bench.exercise(id)["problem"].is_null());
+    assert_ne!(bench.lab(), lab);
+    begin("create-user");
 
     // Without a connection, what is in this computer is deleted, and the rest later.
     let lab = bench.lab();

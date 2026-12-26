@@ -48,7 +48,10 @@ impl App {
             view(proxmox::NAME, scripts),
             view(cml::NAME, json!({})),
             view(oci::NAME, oci::texts()?),
-            view(aws::NAME, json!({ "policy": policy })),
+            view(
+                aws::NAME,
+                json!({ "policy": policy, "place": aws::policy_name() })
+            ),
         ]))
     }
 

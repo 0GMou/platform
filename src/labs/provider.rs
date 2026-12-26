@@ -402,7 +402,7 @@ pub struct Needs<'a> {
 
 /// In dollars, before taxes. What goes in and out to the internet is not here, because nobody knows it
 /// before.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Cost {
     /// Everything on, for an hour.
@@ -411,6 +411,17 @@ pub struct Cost {
     pub off_month: f64,
     /// Each GiB that is kept in a point, for a month.
     pub copy_month: f64,
+}
+
+impl Cost {
+    /// Whether it is not more than another one in anything.
+    pub fn is_within(&self, other: &Cost) -> bool {
+        // The sums are not exact.
+        let is_within = |new: f64, old: f64| new <= old + 1e-9;
+        is_within(self.on_hour, other.on_hour)
+            && is_within(self.off_month, other.off_month)
+            && is_within(self.copy_month, other.copy_month)
+    }
 }
 
 pub struct NewMachine<'a> {

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -10,13 +11,15 @@ use serde_json::{Value, json};
 
 use crate::client::{Fingerprint, Trust};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, write_whole};
+use crate::paths::{Paths, now, patiently, write_whole};
 use crate::system::keys::{KeyStore, Secret};
 
 const RECORD: &str = "connections.json";
 
 pub struct Connections {
     file: PathBuf,
+    /// Two folders of the same learner have different keys, even if they are called the same.
+    owner: String,
     store: Box<dyn KeyStore>,
     /// Asking the system for a key takes a while, and each question to a server needs it.
     keys: Mutex<BTreeMap<String, Secret>>,
@@ -66,23 +69,49 @@ impl Connections {
     pub fn new(paths: &Paths, store: Box<dyn KeyStore>) -> Self {
         Connections {
             file: paths.data.join(RECORD),
+            owner: paths.id.clone(),
             store,
             keys: Mutex::default(),
         }
     }
 
-    fn all(&self) -> BTreeMap<String, Value> {
-        let content = fs::read(&self.file).unwrap_or_default();
-        serde_json::from_slice(&content).unwrap_or_default()
+    /// It fails if they cannot be read, which is not the same as having none: the next one that is kept
+    /// would delete the others.
+    fn all(&self) -> Result<BTreeMap<String, Value>> {
+        let content = match patiently(|| fs::read(&self.file)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            content => content?,
+        };
+        let all = serde_json::from_slice(&content);
+        all.map_err(|error| Error::new(Code::Storage, format!("{RECORD}: {error}")))
+    }
+
+    /// Sets the record aside if it is damaged, so that there can be another one. It says where it is.
+    pub fn repair(&self) -> Result<Option<PathBuf>> {
+        match self.all() {
+            Err(error) if error.code == Code::Storage => {
+                let aside = self
+                    .file
+                    .with_file_name(format!("damaged-{}-{RECORD}", now()));
+                patiently(|| fs::rename(&self.file, &aside))?;
+                Ok(Some(aside))
+            }
+            all => all.map(|_| None),
+        }
     }
 
     /// What is known of a connection, without its key.
     pub fn settings(&self, name: &str) -> Option<Value> {
-        self.all().remove(name)
+        self.all().ok()?.remove(name)
     }
 
-    pub fn names(&self) -> Vec<String> {
-        self.all().into_keys().collect()
+    pub fn names(&self) -> Result<Vec<String>> {
+        Ok(self.all()?.into_keys().collect())
+    }
+
+    /// How the store of the system calls the key of a connection.
+    fn place(&self, name: &str) -> String {
+        format!("{}/{name}", self.owner)
     }
 
     pub fn key(&self, name: &str) -> Result<Secret> {
@@ -93,7 +122,7 @@ impl Connections {
         if let Some(key) = keys.get(name) {
             return Ok(key.clone());
         }
-        let key = self.store.read(name)?;
+        let key = self.store.read(&self.place(name))?;
         let key = key.ok_or_else(|| Error::new(Code::NoKey, name))?;
         keys.insert(name.to_string(), key.clone());
         Ok(key)
@@ -106,7 +135,7 @@ impl Connections {
         entered: &Entered<T>,
         enter: impl FnOnce(&Value, Secret) -> Result<T>,
     ) -> Result<Arc<T>> {
-        let settings = self.settings(name);
+        let settings = self.all()?.remove(name);
         let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, name))?;
         let mut known = entered
             .0
@@ -129,8 +158,10 @@ impl Connections {
 
     /// Keeps a connection that has already been tried.
     pub fn save(&self, name: &str, settings: Value, key: &Secret) -> Result<()> {
+        // Without this, there would be a key of which nothing is known.
+        self.all()?;
         self.store.check()?;
-        self.store.write(name, key)?;
+        self.store.write(&self.place(name), key)?;
         let mut keys = self
             .keys
             .lock()
@@ -140,7 +171,8 @@ impl Connections {
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {
-        self.store.remove(name)?;
+        self.all()?;
+        self.store.remove(&self.place(name))?;
         let mut keys = self
             .keys
             .lock()
@@ -150,7 +182,7 @@ impl Connections {
     }
 
     fn change(&self, change: impl FnOnce(&mut BTreeMap<String, Value>)) -> Result<()> {
-        let mut all = self.all();
+        let mut all = self.all()?;
         change(&mut all);
         Ok(write_whole(&self.file, &serde_json::to_vec_pretty(&all)?)?)
     }

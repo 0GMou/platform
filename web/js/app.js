@@ -96,7 +96,7 @@ async function paint(turn) {
   const { notice, side } = result;
   const content = h("div", { class: "board" }, result.content);
   const read = side ? main.querySelector(".side")?.scrollTop : 0;
-  redraw(main, header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
+  redraw(main, state.warnings.map(warning), header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
   layOut({ moved });
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {
@@ -108,6 +108,9 @@ async function paint(turn) {
   else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
 }
+
+// What has to be known in any screen, for as long as it is so.
+const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`warning.${name}`));
 
 // Where the learner is. The text of some screens already begins with its own title.
 function heading({ title, titled, trail = [] }) {
@@ -196,9 +199,11 @@ function changed(what) {
     const changes = [...pending];
     pending.clear();
     const { language } = state.settings;
+    const warnings = state.warnings.join();
     if (changes.includes("settings")) state = await get("state");
     // Another language changes everything.
     if (state.settings.language !== language) return start();
+    if (state.warnings.join() !== warnings) draw();
     if (shown.live?.some((name) => changes.includes(name))) draw();
     changes.forEach(look);
     if (changes.includes("activity")) announce();

@@ -117,6 +117,8 @@ codes! {
     InvalidBackup "invalid-backup" 400
     NewerData "newer-data" 409
     // This computer.
+    FolderTaken "folder-taken" 409
+    Unexpected "unexpected" 500
     Storage "storage" 500
     Files "files" 500
     Interrupted "interrupted" 500
@@ -144,6 +146,13 @@ impl Error {
 
     pub fn with(self, facts: Value) -> Self {
         Error { facts, ..self }
+    }
+
+    /// From a failure of the program itself, with what it says.
+    pub fn from_panic(panic: &(dyn std::any::Any + Send)) -> Self {
+        let text = panic.downcast_ref::<String>().map(String::as_str);
+        let text = text.or_else(|| panic.downcast_ref::<&str>().copied());
+        Error::new(Code::Unexpected, text.unwrap_or_default())
     }
 
     /// As the interface receives it.

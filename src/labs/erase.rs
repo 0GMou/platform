@@ -46,7 +46,7 @@ impl App {
         for image in images::list_ready(&self.paths)? {
             self.remove_image(image["id"].as_str().unwrap_or_default())?;
         }
-        for name in self.connections.names() {
+        for name in self.connections.names()? {
             self.connections.remove(&name)?;
         }
         Ok(())

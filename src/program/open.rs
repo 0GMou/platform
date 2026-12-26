@@ -7,7 +7,7 @@ use std::process::ChildStdin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use std::{fs, thread};
+use std::{env, fs, thread};
 
 use codes::hexadecimal;
 
@@ -15,12 +15,15 @@ use super::folder::{ADDRESS, CLOSE_REQUEST, HANDOVER, lock};
 use super::options::Options;
 use super::{guard, start_again};
 use crate::app::App;
+use crate::embedded::{languages, text};
 use crate::error::{Code, Error, Result};
 use crate::routes::{HEARTBEAT, Server};
 use crate::{paths, system};
 
 /// Time without any open page after which the application closes.
 const PATIENCE: Duration = Duration::from_secs(120);
+/// How often what has changed is copied. It is the most that a damaged disk could take.
+const COPIES: Duration = Duration::from_secs(10 * 60);
 /// Where a failure is said when there is no page.
 pub const FAILURE: &str = "failure.txt";
 
@@ -83,6 +86,8 @@ fn serve(root: &Path, options: &Options) -> Result<()> {
     let _ = app.refresh();
     let guard = wait(&app, options.no_browser, root);
     let _ = fs::remove_file(&address_file);
+    // First of all, because saving the machines can take longer than the system waits when it goes off.
+    app.save_copy();
     let result = app.stop_labs();
     // Without a goodbye, the guard goes on with what could not be done.
     if let Some(mut guard) = guard
@@ -112,6 +117,7 @@ fn answers(address: &str) -> bool {
 fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> {
     let mut guard = None;
     let mut last_seen = Instant::now();
+    let mut copied = Instant::now();
     let request = root.join(CLOSE_REQUEST);
     while !app.closing.load(Ordering::Relaxed) && !request.exists() {
         thread::sleep(Duration::from_millis(200));
@@ -120,6 +126,10 @@ fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> 
         }
         if guard.is_none() && app.has_labs() {
             guard = guard::start(root);
+        }
+        if copied.elapsed() > COPIES {
+            app.save_copy();
+            copied = Instant::now();
         }
         if last_seen.elapsed() > PATIENCE {
             return guard;
@@ -137,10 +147,19 @@ fn show_page(target: &str) {
     }
 }
 
-/// Without a page or a console, a file is the only way to say what has happened.
+/// Without a page or a console, a file is the only way to say what has happened. Nobody knows yet which
+/// language the learner wants.
 fn show_failure(root: &Path, error: &Error) {
-    let file = root.join(FAILURE);
-    if fs::write(&file, format!("{error}\r\n")).is_ok() {
+    // Nothing is written in a folder of someone else.
+    let is_own = paths::admit(root).unwrap_or(false);
+    let file = match is_own {
+        true => root.join(FAILURE),
+        false => env::temp_dir().join(FAILURE),
+    };
+    let name = format!("error.{}", error.code.name());
+    let said = languages().map(|language| text(language, &name) + "\r\n\r\n");
+    let said = said.collect::<String>();
+    if fs::write(&file, format!("{said}{error}\r\n")).is_ok() {
         show_page(&file.to_string_lossy());
     }
 }

@@ -91,34 +91,110 @@ pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
     Ok((settings, key))
 }
 
+/// Name that the policy of the key has to have in the account: it is also the limit of the keys that the
+/// application makes for the labs.
+pub fn policy_name() -> &'static str {
+    brand()
+}
+
+/// What makes something new, or changes what cannot have a name of its own.
+const MAKES: [&str; 17] = [
+    "AllocateAddress",
+    "AssociateAddress",
+    "AssociateVpcCidrBlock",
+    "AttachInternetGateway",
+    "AuthorizeSecurityGroupEgress",
+    "AuthorizeSecurityGroupIngress",
+    "CreateInternetGateway",
+    "CreateRoute",
+    "CreateSecurityGroup",
+    "CreateSnapshots",
+    "CreateSubnet",
+    "CreateVolume",
+    "CreateVpc",
+    "DisassociateAddress",
+    "ModifyVpcAttribute",
+    "RevokeSecurityGroupEgress",
+    "RevokeSecurityGroupIngress",
+];
+/// What stops, changes or deletes something that is already there. Only what has the name of a lab.
+const CHANGES: [&str; 16] = [
+    "AttachVolume",
+    "DeleteInternetGateway",
+    "DeleteNetworkInterface",
+    "DeleteSecurityGroup",
+    "DeleteSnapshot",
+    "DeleteSubnet",
+    "DeleteVolume",
+    "DeleteVpc",
+    "DetachInternetGateway",
+    "DetachVolume",
+    "ModifyInstanceAttribute",
+    "ModifyInstanceMetadataOptions",
+    "ReleaseAddress",
+    "StartInstances",
+    "StopInstances",
+    "TerminateInstances",
+];
+
 /// What the key needs to do, to write it in the account. `services` are those of the labs that happen in
-/// it.
+/// it. Whoever stole the key could do little more than what the application does.
 pub fn policy(services: &BTreeSet<String>) -> Value {
-    let allow = |actions: &[&str]| json!({ "Effect": "Allow", "Action": actions, "Resource": "*" });
-    let mut all = vec![allow(&["ec2:*", "pricing:GetProducts"])];
+    let allow = |actions: Value, resource: &str| json!({ "Effect": "Allow", "Action": actions, "Resource": resource });
+    let own = |actions: &[&str]| -> Value {
+        actions
+            .iter()
+            .map(|action| format!("ec2:{action}"))
+            .collect()
+    };
+    let machines = "arn:aws:ec2:*:*:instance/*";
+    let sizes: Vec<_> = sizes::ALL.iter().map(|size| size.name).collect();
+    let mut changes = allow(own(&CHANGES), "*");
+    changes["Condition"] =
+        json!({ "StringLike": { "aws:ResourceTag/Name": format!("{}*", mark()) } });
+    let mut names = allow(own(&["CreateTags"]), "*");
+    // Only while making something, so nothing else can be made to look like that of a lab.
+    names["Condition"] = json!({ "Null": { "ec2:CreateAction": "false" } });
+    let mut run = allow(own(&["RunInstances"]), machines);
+    run["Condition"] = json!({ "StringEquals": { "ec2:InstanceType": sizes } });
+    let mut all = vec![
+        allow(json!(["ec2:Describe*", "pricing:GetProducts"]), "*"),
+        allow(own(&MAKES), "*"),
+        changes,
+        names,
+        run,
+        json!({ "Effect": "Allow", "Action": "ec2:RunInstances", "NotResource": machines }),
+    ];
     if !services.is_empty() {
-        let services = services.iter().map(|service| format!("{service}:*"));
-        let services: Vec<_> = services.collect();
-        let mut actions: Vec<_> = services.iter().map(String::as_str).collect();
-        actions.extend([
-            "cloudformation:DescribeType",
-            "cloudformation:ListResources",
-            "cloudformation:GetResource",
-            "cloudformation:DeleteResource",
-            "cloudformation:GetResourceRequestStatus",
-        ]);
-        all.push(allow(&actions));
-        // The key of each lab.
-        let mut keys = allow(&[
-            "iam:CreateRole",
-            "iam:PutRolePolicy",
-            "iam:DeleteRolePolicy",
-            "iam:DeleteRole",
-            "sts:AssumeRole",
-        ]);
-        keys["Resource"] = json!(format!("arn:aws:iam::*:role/{}*", mark()));
-        all.push(keys);
-        all.push(allow(&["iam:ListRoles"]));
+        let each = |what: &str| {
+            services
+                .iter()
+                .map(|service| format!("{service}:{what}"))
+                .collect()
+        };
+        let mut actions: Vec<String> = each("*");
+        let makes = [
+            "CreateResource",
+            "DeleteResource",
+            "DescribeType",
+            "GetResource",
+            "GetResourceRequestStatus",
+            "ListResources",
+        ];
+        actions.extend(makes.map(|action| format!("cloudformation:{action}")));
+        all.push(allow(json!(actions), "*"));
+        // What is paid for years at once.
+        let purchases: Vec<String> = each("Purchase*");
+        all.push(json!({ "Effect": "Deny", "Action": purchases, "Resource": "*" }));
+        // The key of each lab, which can never do more than this one.
+        let keys = format!("arn:aws:iam::*:role/{}*", mark());
+        let mut makes = allow(json!(["iam:CreateRole", "iam:PutRolePolicy"]), &keys);
+        let limit = format!("arn:aws:iam::*:policy/{}", policy_name());
+        makes["Condition"] = json!({ "ArnLike": { "iam:PermissionsBoundary": limit } });
+        all.push(makes);
+        let ends = ["iam:DeleteRolePolicy", "iam:DeleteRole", "sts:AssumeRole"];
+        all.push(allow(json!(ends), &keys));
+        all.push(allow(json!(["iam:ListRoles"]), "*"));
     }
     json!({ "Version": "2012-10-17", "Statement": all })
 }
@@ -193,3 +269,107 @@ const KINDS: [Kind; 8] = [NETWORK, PART, GROUP, DOOR, ADDRESSES, CARD, VOLUME, C
 const SPACE: &str = "_space";
 const OUTSIDE: &str = "_outside";
 const NAMELESS: &str = "without an identifier";
+
+#[cfg(test)]
+mod tests {
+    use standard::certification::{list, strings};
+
+    use super::*;
+
+    /// What a policy lets do, with the statement that does it.
+    fn allowed(policy: &Value) -> Vec<(String, &Value)> {
+        let mut all = Vec::new();
+        for statement in list(&policy["Statement"]) {
+            if statement["Effect"] == "Allow" {
+                let one = statement["Action"].as_str();
+                let actions = one.into_iter().chain(strings(&statement["Action"]));
+                all.extend(actions.map(|action| (action.to_string(), statement)));
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_key_can_do_what_the_application_asks_and_little_more() {
+        let policy = policy(&BTreeSet::new());
+        let allowed = allowed(&policy);
+        let sources = [
+            include_str!("disks.rs"),
+            include_str!("network.rs"),
+            include_str!("provider.rs"),
+            include_str!("requests.rs"),
+        ];
+        // It is part of the name of a field.
+        let is_field = |text: &&str| *text == "DeleteOnTermination";
+        let verbs = [
+            "Allocate",
+            "Associate",
+            "Attach",
+            "Authorize",
+            "Create",
+            "Delete",
+            "Detach",
+            "Disassociate",
+            "Modify",
+            "Release",
+            "Revoke",
+            "Run",
+            "Start",
+            "Stop",
+            "Terminate",
+        ];
+        let texts = sources
+            .iter()
+            .flat_map(|source| source.split('"').skip(1).step_by(2));
+        let is_action = |text: &&str| {
+            verbs.iter().any(|verb| {
+                text.strip_prefix(verb)
+                    .is_some_and(|rest| rest.starts_with(char::is_uppercase))
+            }) && text.chars().all(char::is_alphanumeric)
+        };
+        let asked: BTreeSet<_> = texts
+            .filter(|text| is_action(text) && !is_field(text))
+            .map(|action| format!("ec2:{action}"))
+            .collect();
+        assert!(asked.len() > 25, "{asked:?}");
+        let changes = allowed.iter().map(|(action, _)| action.clone());
+        let changes: BTreeSet<_> = changes
+            .filter(|action| !action.ends_with('*') && action.starts_with("ec2:"))
+            .collect();
+        let mut wanted = asked;
+        wanted.insert("ec2:CreateTags".into());
+        assert_eq!(changes, wanted);
+        for (action, statement) in &allowed {
+            let ends = ["ec2:Delete", "ec2:Terminate", "ec2:Stop"];
+            if ends.iter().any(|start| action.starts_with(start)) {
+                assert!(statement["Condition"].is_object(), "{action}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_key_of_a_lab_cannot_do_more_than_the_one_of_the_learner() {
+        let policy = policy(&["ec2".to_string(), "s3".to_string()].into());
+        for (action, statement) in allowed(&policy) {
+            if ["iam:CreateRole", "iam:PutRolePolicy"].contains(&action.as_str()) {
+                let limit = &statement["Condition"]["ArnLike"]["iam:PermissionsBoundary"];
+                assert!(
+                    limit
+                        .as_str()
+                        .unwrap()
+                        .ends_with(&format!("policy/{}", policy_name()))
+                );
+            } else if action.starts_with("iam:") || action.starts_with("sts:") {
+                let is_harmless = [
+                    "iam:ListRoles",
+                    "iam:DeleteRole",
+                    "iam:DeleteRolePolicy",
+                    "sts:AssumeRole",
+                ];
+                assert!(is_harmless.contains(&action.as_str()), "{action}");
+            }
+        }
+        // The most that the cloud admits, without counting the spaces.
+        assert!(policy.to_string().len() < 6144);
+    }
+}

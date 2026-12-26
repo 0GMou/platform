@@ -411,9 +411,20 @@ function grading(attempt) {
       await post(`attempts/${attempt.id}/finish`);
       await draw();
     });
+  // It can be impossible forever, such as without its machines.
+  const hasFailed = !attempt.busy && lastProblem(attempt);
+  const giveUp = () =>
+    confirm(t("exam.give-up"), t("exam.give-up.question"), t("exam.give-up"), async () => {
+      await post(`attempts/${attempt.id}/give-up`);
+      await draw({ moved: true });
+    });
   return {
-    notice: !attempt.busy && lastProblem(attempt),
-    content: card({ title: t("exam.handed"), image: "exam" }, h("p", {}, t("exam.grading")), button(t("exam.grade-again"), again, "main", { disabled: attempt.busy })),
+    notice: hasFailed,
+    content: card(
+      { title: t("exam.handed"), image: "exam" },
+      h("p", {}, t("exam.grading")),
+      h("div", { class: "buttons" }, button(t("exam.grade-again"), again, "main", { disabled: attempt.busy }), hasFailed && button(t("exam.give-up"), giveUp)),
+    ),
   };
 }
 
@@ -440,7 +451,7 @@ function done(attempt) {
     side: [
       card(
         { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
-        result.score === undefined ? h("p", {}, t("exam.no-score")) : score(rules.pass, result.score, result.passed),
+        result.score === undefined ? h("p", {}, t(result.partial ? "exam.partial" : "exam.no-score")) : score(rules.pass, result.score, result.passed),
         h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       ),
       repeating(t("exam.repeat.help"), again),
@@ -468,11 +479,11 @@ function corrected(item, index, total, attempt) {
     );
   }
   const { points, maximum } = item;
-  const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
+  const worth = item.ungraded ? t("exam.ungraded") : maximum ? t("question.points", { points, maximum }) : t("question.no-points");
   return fold(
     `corrected ${attempt.id} ${index}`,
     { class: "card flush wide", open: points < maximum },
-    [icon("practice"), h("h2", {}, item.title), h("div", { class: "row end" }, tag(worth, points >= maximum ? "good" : "bad"))],
+    [icon("practice"), h("h2", {}, item.title), h("div", { class: "row end" }, tag(worth, item.ungraded ? "notice" : points >= maximum ? "good" : "bad"))],
     h(
       "div",
       { class: "inside stack" },

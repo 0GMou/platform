@@ -1,6 +1,7 @@
 //! Everything the application can do, for whoever serves the interface.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,12 +21,11 @@ use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
 use crate::labs::{given, lab, own};
 use crate::library::{self, Content, Library, Record};
-use crate::paths::{Paths, now};
+use crate::paths::{DATA, Paths, now};
 use crate::store::Store;
 use crate::system::{self, Cut, Desktop};
 use crate::{backup, exam, exercise, install, practice, progress};
 
-const DATA: &str = "data.sqlite";
 /// Settings with their initial values, as JSON.
 const SETTINGS: [(&str, &str); 7] = [
     // Null follows the browser.
@@ -71,12 +71,25 @@ pub struct App {
     pub(crate) cut: Mutex<Option<Box<dyn Cut>>>,
     /// Clocks that are running.
     pub(crate) exam_runs: AtomicUsize,
+    /// What the learner has to know in any screen, by its name in the texts of the interface.
+    warnings: Mutex<BTreeSet<&'static str>>,
     pub closing: AtomicBool,
     /// Whether the learner has deleted everything, so its folder goes after the application closes.
     pub is_erased: AtomicBool,
 }
 
 const EVERYTHING: &str = "";
+
+/// The most memory that can be left free, in MiB. No computer that this is for has more.
+const RESERVE_LIMIT: u64 = 1024 * 1024;
+
+/// The data was damaged, and that of the last copy has taken its place.
+const RECOVERED: &str = "recovered";
+/// The record of the servers and accounts was damaged.
+const NO_CONNECTIONS: &str = "no-connections";
+/// What the learner does is not being copied.
+const NO_COPY: &str = "no-copy";
+pub const WARNINGS: [&str; 3] = [RECOVERED, NO_CONNECTIONS, NO_COPY];
 
 /// Something that is happening.
 #[derive(Default)]
@@ -115,7 +128,8 @@ impl App {
         desktop: Box<dyn Desktop>,
     ) -> Result<Arc<Self>> {
         let paths = Paths::create(root)?;
-        let store = Arc::new(open_store(&paths)?);
+        let (store, is_recovered) = open_store(&paths)?;
+        let store = Arc::new(store);
         let app = Arc::new(App {
             paths,
             store,
@@ -134,10 +148,16 @@ impl App {
             exams: Mutex::default(),
             cut: Mutex::default(),
             exam_runs: AtomicUsize::new(0),
+            warnings: Mutex::default(),
             closing: AtomicBool::new(false),
             is_erased: AtomicBool::new(false),
         });
         activity::recover(&app.store)?;
+        app.warn(RECOVERED, is_recovered);
+        if let Some(aside) = app.connections.repair()? {
+            app.warn(NO_CONNECTIONS, true);
+            activity::note(&app.store, "recover", &aside.display())?;
+        }
         install::sweep(&app.paths)?;
         library::recover(&app.store, &app.paths)?;
         if app.store.setting("started")?.is_null() {
@@ -147,7 +167,7 @@ impl App {
             app.store.set_setting("started", &json!(now()))?;
         }
         // With the disk full it is not possible, and the learner has to open it to make room.
-        let _ = backup::save_daily(&app.store, &app.paths);
+        app.save_copy();
         app.recover_exams()?;
         app.recover_labs()?;
         Ok(app)
@@ -233,7 +253,10 @@ impl App {
         work: impl FnOnce(&Task) -> Result<()>,
     ) -> Result<()> {
         let task = Task::start(&self.store, &self.events, kind, subject)?;
-        let result = work(&task).map_err(|error| Error {
+        // A failure of the program itself does not leave the operation without an end.
+        let result = catch_unwind(AssertUnwindSafe(|| work(&task)));
+        let result = result.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
+        let result = result.map_err(|error| Error {
             detail: task.cover(&error.detail),
             ..error
         });
@@ -264,7 +287,7 @@ impl App {
             "current-certification" => value.is_null() || value.is_string(),
             "automatic-updates" => value.is_boolean(),
             "labs-on-close" => value == "save" || value == "keep",
-            "memory-reserve-mib" => value.is_u64(),
+            "memory-reserve-mib" => value.as_u64().is_some_and(|mib| mib <= RESERVE_LIMIT),
             "environment" => {
                 let mut names = self.environments.iter().map(|one| one.name());
                 value.is_null() || names.any(|name| value == name)
@@ -573,7 +596,41 @@ impl App {
         Ok(Value::Array(items))
     }
 
+    /// Whether the learner can have now a file of a certification.
+    pub fn gives_file(&self, key: &str, path: &str) -> Result<bool> {
+        let in_exam = exam::refuse_open(&self.store, Some(key)).is_err();
+        self.library.gives(&self.paths, key, path, in_exam)
+    }
+
     // Copies of the data.
+
+    /// Keeps a copy of what has changed. If it cannot, the learner has to know it.
+    pub fn save_copy(&self) {
+        let result = backup::save_changes(&self.store, &self.paths);
+        if self.warn(NO_COPY, result.is_err()) && result.is_err() {
+            let task = Task::start(&self.store, &self.events, "copy", "");
+            let _ = task.map(|task| task.finish(&result));
+        }
+    }
+
+    pub fn warnings(&self) -> Vec<&'static str> {
+        let warnings = self.warnings.lock().unwrap();
+        warnings.iter().copied().collect()
+    }
+
+    /// Whether it has changed.
+    fn warn(&self, what: &'static str, is_so: bool) -> bool {
+        let mut warnings = self.warnings.lock().unwrap();
+        let has_changed = match is_so {
+            true => warnings.insert(what),
+            false => warnings.remove(what),
+        };
+        drop(warnings);
+        if has_changed {
+            self.events.changed("settings");
+        }
+        has_changed
+    }
 
     pub fn import(self: &Arc<Self>, copy: &Value) -> Result<()> {
         exam::refuse_open(&self.store, None)?;
@@ -595,11 +652,12 @@ impl App {
     }
 }
 
-/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place.
-fn open_store(paths: &Paths) -> Result<Store> {
+/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place. It says
+/// whether it was.
+fn open_store(paths: &Paths) -> Result<(Store, bool)> {
     let file = paths.data.join(DATA);
     let error = match Store::open(&file) {
-        Ok(store) => return Ok(store),
+        Ok(store) => return Ok((store, false)),
         Err(error) => error,
     };
     if !is_damaged(&file) {
@@ -608,7 +666,13 @@ fn open_store(paths: &Paths) -> Result<Store> {
     let aside = paths.data.join(format!("damaged-{}.sqlite", now()));
     fs::rename(&file, &aside)?;
     for extra in ["-wal", "-shm"] {
-        let _ = fs::remove_file(paths.data.join(format!("{DATA}{extra}")));
+        // The first one can have the last things that were done. In its place it would damage the new one.
+        let old = paths.data.join(format!("{DATA}{extra}"));
+        let mut new = aside.clone().into_os_string();
+        new.push(extra);
+        if fs::rename(&old, new).is_err() {
+            let _ = fs::remove_file(old);
+        }
     }
     let store = Store::open(&file)?;
     for date in backup::list(paths)? {
@@ -617,12 +681,9 @@ fn open_store(paths: &Paths) -> Result<Store> {
             break;
         }
     }
-    store.lock().execute(
-        "INSERT INTO activity (kind, subject, state, log, started_at, finished_at)
-         VALUES ('recover', '', 'done', ?1, ?2, ?2)",
-        (format!("{error}\n{}\n", aside.display()), now()),
-    )?;
-    Ok(store)
+    let detail = format_args!("{error}\n{}", aside.display()).to_string();
+    activity::note(&store, "recover", &detail)?;
+    Ok((store, true))
 }
 
 /// Whether the file itself is wrong, and not something passing such as a full disk.

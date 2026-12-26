@@ -8,9 +8,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::Work;
 use super::lab::{Lab, place};
 use super::making::{complete_values, content_of, copy_folder};
+use super::{Work, consent};
 use crate::app::App;
 use crate::author::is_own;
 use crate::error::{Code, Error, Result};
@@ -89,7 +89,12 @@ impl App {
 
     /// Gives a lab what its author has changed since it was made. Returns false if it is no longer of use,
     /// because something that its machines already have is another.
-    pub(super) fn renew(&self, lab: &mut Lab, content: &Content) -> Result<bool> {
+    pub(super) fn renew(
+        &self,
+        lab: &mut Lab,
+        content: &Content,
+        accepts_cost: bool,
+    ) -> Result<bool> {
         if !is_own(&content.installed) {
             return Ok(true);
         }
@@ -106,12 +111,19 @@ impl App {
         {
             return Ok(false);
         }
+        let mut new = lab.clone();
+        let variables = &content.resolved["variables"];
+        new.values = complete_values(variables, &known, lab.values.clone())?;
+        new.content = known;
+        if self.is_paid(&new) {
+            let before = lab.offer.clone().unwrap_or_default();
+            let provider = self.provider_of(lab)?;
+            consent::accept(&mut new, provider, Some(&before), accepts_cost)?;
+        }
         for name in ["scripts", "files"] {
             copy_folder(&version.join(name), &folder.join(name))?;
         }
-        let variables = &content.resolved["variables"];
-        lab.values = complete_values(variables, &known, lab.values.clone())?;
-        lab.content = known;
+        *lab = new;
         lab.language = content.language.clone();
         lab.version = content.installed.current.version.clone();
         lab.save(&self.paths)?;

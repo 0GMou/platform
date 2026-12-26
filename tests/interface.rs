@@ -2,15 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use platform::app::WARNINGS;
 use platform::embedded::{FILES, languages};
 use platform::error::Code;
 use platform::labs::STAGES;
 use platform::labs::support::REASONS;
 
 /// Operations of the record, as they are written in the code.
-const ACTIVITIES: [&str; 30] = [
+const ACTIVITIES: [&str; 32] = [
+    "copy",
     "erase",
     "exam-discard",
+    "exam-give-up",
     "exam-grade",
     "exam-pause",
     "exam-prepare",
@@ -100,6 +103,10 @@ fn every_text_that_is_used_exists() {
             names.contains(format!("activity.{kind}").as_str()),
             "{kind}"
         );
+    }
+    for warning in WARNINGS {
+        let name = format!("warning.{warning}");
+        assert!(names.contains(name.as_str()), "{name}");
     }
     for stage in STAGES {
         assert!(names.contains(format!("stage.{stage}").as_str()), "{stage}");

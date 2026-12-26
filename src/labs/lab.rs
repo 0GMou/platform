@@ -5,19 +5,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::consent::Offer;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
 use crate::embedded::BRAND;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, now, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, random_bytes, write_whole};
 
 const RECORD: &str = "lab.json";
+/// What the identifier of a lab has, which is written with two digits for each one.
+const ID_BYTES: usize = 4;
+
+/// The identifier of a new lab.
+pub fn new_id() -> String {
+    hexadecimal(&random_bytes::<ID_BYTES>())
+}
 
 /// The only one that there was before the labs said which one was theirs.
 fn first_environment() -> String {
@@ -65,6 +74,9 @@ pub struct Lab {
     /// What it costs, as it was when it was made. A lab of which it is not known does not say it.
     #[serde(default)]
     pub cost: Option<Cost>,
+    /// What the learner accepted that it brings with it, if it is paid.
+    #[serde(default)]
+    pub offer: Option<Offer>,
     /// The one that was kept from which its machines come.
     #[serde(default)]
     pub kept: Option<String>,
@@ -472,8 +484,7 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
         let rest = name.strip_prefix(&mark()).unwrap_or_default();
         // Anyone can give a name to a machine, and this one becomes the name of a folder.
         if let Some((id, _)) = rest.split_once('-')
-            && !id.is_empty()
-            && id.chars().all(|c| c.is_ascii_hexdigit())
+            && is_id(id)
         {
             labs.entry(id.to_string()).or_default().push(name);
         }
@@ -503,8 +514,7 @@ pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
         }
     });
     let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
-    let is_own = |name: &String| !name.is_empty() && name.chars().all(|c| c.is_ascii_hexdigit());
-    Ok(names.filter(is_own).collect())
+    Ok(names.filter(|name| is_id(name)).collect())
 }
 
 /// Names of the environments in which some labs are.
@@ -512,10 +522,16 @@ pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
     labs.iter().map(|lab| lab.environment.as_str()).collect()
 }
 
+/// Whether it is the identifier of a lab. What is called in another way is not of the application.
+pub fn is_id(name: &str) -> bool {
+    is_code(name, 2 * ID_BYTES)
+}
+
 /// Folders without a record. It is written first and deleted last, so they only have files.
 pub fn sweep(paths: &Paths) -> Result<()> {
     for entry in fs::read_dir(&paths.labs)?.flatten() {
-        if !entry.path().join(RECORD).exists() {
+        let is_own = is_id(&entry.file_name().to_string_lossy());
+        if is_own && !entry.path().join(RECORD).exists() {
             let _ = crate::paths::remove_folder(&entry.path());
         }
     }
