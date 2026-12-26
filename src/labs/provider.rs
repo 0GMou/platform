@@ -146,9 +146,11 @@ pub trait Provider: Send + Sync {
     fn import(
         &self,
         disk: &Path,
-        target: &Path,
-        say: &mut dyn FnMut(u64, u64) -> Result<()>,
-    ) -> Result<PathBuf>;
+        _target: &Path,
+        _say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
+        Err(Error::new(Code::NotSupported, disk.display()))
+    }
     /// The kind of disk that it can import.
     fn format(&self) -> Format {
         Format::Vhd

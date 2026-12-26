@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod app;
+pub mod attempts;
 pub mod author;
 pub mod aws;
 pub mod backup;

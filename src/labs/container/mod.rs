@@ -288,15 +288,6 @@ impl Provider for Containers {
         Ok(left.sum())
     }
 
-    fn import(
-        &self,
-        disk: &Path,
-        _: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
-    ) -> Result<PathBuf> {
-        Err(Error::new(Code::NotSupported, disk.display()))
-    }
-
     fn pull(
         &self,
         reference: &str,

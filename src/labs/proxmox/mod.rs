@@ -17,8 +17,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::line::{self, Line};
-use crate::client::{Fingerprint, Trust, encode};
-use crate::connections::Connections;
+use crate::client::encode;
+use crate::connections::{Connections, Entered, kept_trust, trust, written_trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
 use crate::system::package;
@@ -60,7 +60,7 @@ pub struct Proxmox {
     program: PathBuf,
     connections: Arc<Connections>,
     /// The server in which it has entered, and with which settings.
-    server: Mutex<Option<(Value, Arc<Server>)>>,
+    server: Entered<Server>,
     /// Numbers of machines and networks are chosen by one at a time.
     turn: Mutex<()>,
 }
@@ -110,23 +110,12 @@ pub fn try_settings(written: &Value) -> Result<(Value, crate::system::keys::Secr
     if text("key").is_empty() || !is_plain(text("key")) {
         return Err(Error::new(Code::InvalidRequest, "key"));
     }
-    let trust = match (Server::unknown_certificate(&url)?, text("fingerprint")) {
-        (None, _) => Trust::System,
-        (Some(shown), accepted) if Fingerprint::parse(accepted) == Some(shown) => {
-            Trust::Exact(shown)
-        }
-        (Some(shown), _) => {
-            let error = Error::new(Code::UnknownCertificate, shown);
-            return Err(error.with(serde_json::json!({ "fingerprint": shown.to_string() })));
-        }
-    };
+    let shown = Server::unknown_certificate(&url)?;
+    let trust = trust(shown, text("fingerprint"))?;
     let settings = serde_json::json!({
         "address": url,
         "token": token,
-        "fingerprint": match &trust {
-            Trust::System => None,
-            Trust::Exact(shown) => Some(shown.to_string()),
-        },
+        "fingerprint": written_trust(&trust),
     });
     let key = crate::system::keys::Secret::new(text("key"));
     Server::enter(address(&settings)?, key.clone())?;
@@ -135,13 +124,7 @@ pub fn try_settings(written: &Value) -> Result<(Value, crate::system::keys::Secr
 
 fn address(settings: &Value) -> Result<Address> {
     let text = |name: &str| settings[name].as_str().unwrap_or_default().to_string();
-    let trust = match settings["fingerprint"].as_str() {
-        None => Trust::System,
-        Some(written) => {
-            let shown = Fingerprint::parse(written);
-            Trust::Exact(shown.ok_or_else(|| Error::new(Code::UnknownCertificate, written))?)
-        }
-    };
+    let trust = kept_trust(settings)?;
     Ok(Address {
         url: text("address"),
         token: text("token"),
@@ -161,27 +144,15 @@ impl Proxmox {
             labs: paths.labs.clone(),
             program,
             connections,
-            server: Mutex::default(),
+            server: Entered::default(),
             turn: Mutex::default(),
         }
     }
 
     fn server(&self) -> Result<Arc<Server>> {
-        let settings = self.connections.settings(NAME);
-        let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
-        let mut known = self
-            .server
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        if let Some((used, server)) = &*known
-            && *used == settings
-        {
-            return Ok(server.clone());
-        }
-        let server = Server::enter(address(&settings)?, self.connections.key(NAME)?)?;
-        let server = Arc::new(server);
-        *known = Some((settings, server.clone()));
-        Ok(server)
+        self.connections.enter(NAME, &self.server, |settings, key| {
+            Server::enter(address(settings)?, key)
+        })
     }
 
     fn line(server: Arc<Server>, machine: &str, port: u32, wait: Duration) -> Result<Line> {

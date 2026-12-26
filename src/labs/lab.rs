@@ -24,7 +24,7 @@ fn first_environment() -> String {
     "hyper-v".into()
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Lab {
     pub id: String,
@@ -99,7 +99,7 @@ pub struct Task {
     pub end: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Machine {
     /// Identifier in the certification.
@@ -225,43 +225,16 @@ impl Lab {
         let machine = |name: &String| Machine {
             id: name.clone(),
             name: name.clone(),
-            key: None,
-            secret: None,
-            learner: String::new(),
-            password: None,
-            expires: None,
-            memory_mib: 0,
-            processors: 0,
-            cards: Vec::new(),
-            internet: None,
-            is_empty: false,
+            ..Machine::default()
         };
         Lab {
             id: id.to_string(),
             environment: environment.to_string(),
-            certification: String::new(),
-            title: String::new(),
-            version: String::new(),
-            language: String::new(),
             // Each one can be deleted at the same time as any other.
             scenario: id.to_string(),
-            content: Value::Null,
-            values: BTreeMap::new(),
             created: now(),
-            complete: false,
             machines: names.iter().map(machine).collect(),
-            networks: Vec::new(),
-            done: Vec::new(),
-            current: None,
-            points: Vec::new(),
-            unsettled: None,
-            exam: None,
-            offline: false,
-            bare: false,
-            cost: None,
-            kept: None,
-            holds: false,
-            ground: None,
+            ..Lab::default()
         }
     }
 

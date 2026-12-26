@@ -80,15 +80,6 @@ impl Provider for Oracle {
         })
     }
 
-    fn import(
-        &self,
-        disk: &Path,
-        _: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
-    ) -> Result<PathBuf> {
-        Err(Error::new(Code::NotSupported, disk.display()))
-    }
-
     /// The image is already there. The reference is its name without its date, and each region has its
     /// own.
     fn pull(

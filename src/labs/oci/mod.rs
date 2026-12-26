@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::ACCESS_PORT;
 use super::cloud::{Way, prefix};
 use super::provider::Power;
-use crate::connections::Connections;
+use crate::connections::{Connections, Entered};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::oci::{Oci, is_missing, is_occupied};
@@ -90,7 +90,7 @@ pub struct Cloud {
 pub struct Oracle {
     way: Way,
     connections: Arc<Connections>,
-    cloud: Mutex<Option<(Value, Arc<Cloud>)>>,
+    cloud: Entered<Cloud>,
     /// Two that need room at the same time do not count on the same one.
     room: Mutex<()>,
     others: free::Others,
@@ -158,7 +158,7 @@ impl Oracle {
         Oracle {
             way: Way::new(NAME, paths, program),
             connections,
-            cloud: Mutex::default(),
+            cloud: Entered::default(),
             room: Mutex::default(),
             others: free::Others::default(),
             silent: Mutex::default(),
@@ -166,17 +166,9 @@ impl Oracle {
     }
 
     fn cloud(&self) -> Result<Arc<Cloud>> {
-        let settings = self.connections.settings(NAME);
-        let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
-        let mut known = hold(&self.cloud);
-        if let Some((used, cloud)) = &*known
-            && *used == settings
-        {
-            return Ok(cloud.clone());
-        }
-        let cloud = Arc::new(access::enter(&settings, &self.connections.key(NAME)?)?);
-        *known = Some((settings, cloud.clone()));
-        Ok(cloud)
+        self.connections.enter(NAME, &self.cloud, |settings, key| {
+            access::enter(settings, &key)
+        })
     }
 
     /// Fails if `asked` does not fit in what is free, with everything that the account has now, or if

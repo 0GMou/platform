@@ -137,21 +137,8 @@ impl App {
             values: complete_values(&resolved["variables"], &known, values)?,
             content: known,
             created: now(),
-            complete: false,
-            machines: Vec::new(),
-            networks: Vec::new(),
-            done: Vec::new(),
-            current: None,
-            points: Vec::new(),
-            unsettled: None,
-            exam: None,
-            offline: false,
-            bare: false,
-            cost: None,
-            kept: None,
-            holds: false,
-            ground: None,
             id,
+            ..Lab::default()
         };
         let prefix = lab.prefix();
         let name = |part: &str| format!("{prefix}{part}");

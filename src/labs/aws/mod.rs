@@ -13,7 +13,7 @@ mod space;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ use super::cloud::Way;
 use super::lab::mark;
 use super::provider::Power;
 use crate::aws::{Aws, Key};
-use crate::connections::Connections;
+use crate::connections::{Connections, Entered};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
@@ -37,7 +37,7 @@ const RECORD: &str = "ami";
 pub struct Amazon {
     way: Way,
     connections: Arc<Connections>,
-    cloud: Mutex<Option<(Value, Arc<Aws>)>>,
+    cloud: Entered<Aws>,
     prices: prices::Prices,
 }
 
@@ -143,26 +143,14 @@ impl Amazon {
         Amazon {
             way: Way::new(NAME, paths, program),
             connections,
-            cloud: Mutex::default(),
+            cloud: Entered::default(),
             prices: prices::Prices::default(),
         }
     }
 
     pub(super) fn cloud(&self) -> Result<Arc<Aws>> {
-        let settings = self.connections.settings(NAME);
-        let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
-        let mut known = self
-            .cloud
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        if let Some((used, cloud)) = &*known
-            && *used == settings
-        {
-            return Ok(cloud.clone());
-        }
-        let cloud = Arc::new(enter(&settings, self.connections.key(NAME)?));
-        *known = Some((settings, cloud.clone()));
-        Ok(cloud)
+        self.connections
+            .enter(NAME, &self.cloud, |settings, key| Ok(enter(settings, key)))
     }
 
     /// Takes the terminal of the learner to a port of a machine, until one of them ends.

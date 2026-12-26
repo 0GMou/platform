@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, Row};
 use serde_json::{Map, Value, json};
 use standard::certification::{list, strings};
 
+use crate::attempts::{self, New};
 use crate::engine::random::Random;
 use crate::engine::{questions, variables};
 use crate::error::{Code, Error, Result};
@@ -42,22 +43,17 @@ pub fn start(store: &Store, content: &Content, set_id: &str) -> Result<i64> {
     let mut prepared = questions::prepare(set, &values, &mut random);
     prepared["values"] = json!(values);
     close_open(store, &content.key, set_id)?;
-    let connection = store.lock();
-    connection.execute(
-        "INSERT INTO attempts (certification, kind, source, version, language, seed, content, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            &content.key,
-            KIND,
-            set_id,
-            &content.installed.current.version,
-            &content.language,
-            seed,
-            prepared.to_string(),
-            now(),
-        ),
-    )?;
-    Ok(connection.last_insert_rowid())
+    let new = New {
+        kind: KIND,
+        certification: &content.key,
+        source: set_id,
+        version: &content.installed.current.version,
+        language: &content.language,
+        seed,
+        content: &prepared,
+        result: None,
+    };
+    attempts::start(store, &new)
 }
 
 /// Starts again with the same questions, values and order as another attempt.
@@ -288,24 +284,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
 
 /// Attempts with some answer, from newest to oldest.
 pub fn history(store: &Store, certification: &str) -> Result<Vec<Value>> {
-    let connection = store.lock();
-    let mut query = connection.prepare_cached(
-        "SELECT id, source, version, started_at, finished_at, points, maximum,
-                json_extract(content, '$.title')
-         FROM attempts WHERE certification = ? AND kind = ?
-         AND EXISTS (SELECT 1 FROM answers WHERE attempt = id) ORDER BY id DESC",
-    )?;
-    let attempts = query.query_map((certification, KIND), |row| {
-        Ok(json!({
-            "id": row.get::<_, i64>(0)?,
-            "set": row.get::<_, String>(1)?,
-            "version": row.get::<_, String>(2)?,
-            "started": row.get::<_, i64>(3)?,
-            "finished": row.get::<_, Option<i64>>(4)?,
-            "points": row.get::<_, Option<f64>>(5)?,
-            "maximum": row.get::<_, Option<f64>>(6)?,
-            "title": row.get::<_, Option<String>>(7)?,
-        }))
-    })?;
-    Ok(attempts.collect::<rusqlite::Result<_>>()?)
+    let more = "source AS \"set\", points, maximum";
+    let which = "EXISTS (SELECT 1 FROM answers WHERE attempt = id)";
+    attempts::history(store, KIND, certification, more, which)
 }

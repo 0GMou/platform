@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use crate::attempts::{self, New};
 use crate::engine::{checks, procedure};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
@@ -23,21 +24,17 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
     checks::fill(&mut content, &lab.lookup(&lab.values_for(Some(id))));
     content["lab"] = json!(lab.id);
     content["values"] = json!(lab.values);
-    let connection = store.lock();
-    connection.execute(
-        "INSERT INTO attempts (certification, kind, source, version, language, seed, content, started_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-        (
-            &lab.certification,
-            KIND,
-            id,
-            &lab.version,
-            &lab.language,
-            content.to_string(),
-            now(),
-        ),
-    )?;
-    Ok(connection.last_insert_rowid())
+    let new = New {
+        kind: KIND,
+        certification: &lab.certification,
+        source: id,
+        version: &lab.version,
+        language: &lab.language,
+        seed: 0,
+        content: &content,
+        result: None,
+    };
+    attempts::start(store, &new)
 }
 
 struct Attempt {
@@ -221,33 +218,11 @@ pub fn passed(store: &Store, certification: &str) -> Result<BTreeMap<String, Opt
 
 /// Graded attempts, from newest to oldest.
 pub fn history(store: &Store, certification: &str) -> Result<Vec<Value>> {
-    let connection = store.lock();
-    let mut query = connection.prepare_cached(
-        "SELECT id, source, version, started_at, finished_at, points, maximum,
-                json_extract(content, '$.title')
-         FROM attempts WHERE certification = ? AND kind = ? AND result IS NOT NULL
-         ORDER BY id DESC",
-    )?;
-    let attempts = query.query_map((certification, KIND), |row| {
-        Ok(json!({
-            "id": row.get::<_, i64>(0)?,
-            "kind": KIND,
-            "exercise": row.get::<_, String>(1)?,
-            "version": row.get::<_, String>(2)?,
-            "started": row.get::<_, i64>(3)?,
-            "finished": row.get::<_, Option<i64>>(4)?,
-            "points": row.get::<_, Option<f64>>(5)?,
-            "maximum": row.get::<_, Option<f64>>(6)?,
-            "title": row.get::<_, Option<String>>(7)?,
-        }))
-    })?;
-    Ok(attempts.collect::<rusqlite::Result<_>>()?)
+    let more = "kind, source AS exercise, points, maximum";
+    attempts::history(store, KIND, certification, more, "result IS NOT NULL")
 }
 
 /// Whether an attempt is of an exercise, and not of a set of questions.
 pub fn is_one(store: &Store, id: i64) -> Result<bool> {
-    let connection = store.lock();
-    let sql = "SELECT kind = ? FROM attempts WHERE id = ?";
-    let found = connection.query_row(sql, (KIND, id), |row| row.get(0));
-    Ok(found.optional()?.unwrap_or(false))
+    attempts::is_of(store, KIND, id)
 }

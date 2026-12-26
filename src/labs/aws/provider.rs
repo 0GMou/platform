@@ -72,15 +72,6 @@ impl Provider for Amazon {
         })
     }
 
-    fn import(
-        &self,
-        disk: &Path,
-        _: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
-    ) -> Result<PathBuf> {
-        Err(Error::new(Code::NotSupported, disk.display()))
-    }
-
     /// The image is already there. The reference has its owner and its name, which are the same in all
     /// the regions.
     fn pull(

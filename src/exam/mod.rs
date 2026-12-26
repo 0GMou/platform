@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use crate::attempts::{self, New};
 use crate::engine::random::Random;
 use crate::engine::{checks, procedure, questions};
 use crate::error::{Code, Error, Result};
@@ -292,24 +293,17 @@ pub fn start(
         phase,
         ..State::default()
     };
-    let connection = store.lock();
-    connection.execute(
-        "INSERT INTO attempts
-             (certification, kind, source, version, language, seed, content, started_at, result)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            &content.key,
-            KIND,
-            id,
-            &content.installed.current.version,
-            &content.language,
-            seed,
-            own.to_string(),
-            now(),
-            serde_json::to_string(&state)?,
-        ),
-    )?;
-    Ok(connection.last_insert_rowid())
+    let new = New {
+        kind: KIND,
+        certification: &content.key,
+        source: id,
+        version: &content.installed.current.version,
+        language: &content.language,
+        seed,
+        content: &own,
+        result: Some(serde_json::to_string(&state)?),
+    };
+    attempts::start(store, &new)
 }
 
 /// The exercises of an attempt: their position and their id.
@@ -911,38 +905,21 @@ pub fn review(store: &Store, id: i64, checked: &Value) -> Result<()> {
 
 /// Attempts that have ended, from newest to oldest. The score is only there if the exam shows it.
 pub fn history(store: &Store, certification: &str) -> Result<Vec<Value>> {
-    let connection = store.lock();
-    let mut query = connection.prepare_cached(
-        "SELECT id, source, version, started_at, finished_at, json_extract(content, '$.title'),
-                json_extract(content, '$.pass.maximum'),
+    let more = "kind, source AS exam, json_extract(content, '$.pass.maximum') AS maximum,
                 CASE WHEN json_extract(content, '$.feedback') <> 'none'
-                     THEN json_extract(result, '$.score.score') END,
+                     THEN json_extract(result, '$.score.score') END AS points,
                 CASE WHEN json_extract(content, '$.feedback') <> 'none'
-                     THEN json_extract(result, '$.score.passed') END
-         FROM attempts WHERE certification = ? AND kind = ? AND finished_at IS NOT NULL
-         ORDER BY id DESC",
-    )?;
-    let attempts = query.query_map((certification, KIND), |row| {
-        Ok(json!({
-            "id": row.get::<_, i64>(0)?,
-            "kind": KIND,
-            "exam": row.get::<_, String>(1)?,
-            "version": row.get::<_, String>(2)?,
-            "started": row.get::<_, i64>(3)?,
-            "finished": row.get::<_, i64>(4)?,
-            "title": row.get::<_, Option<String>>(5)?,
-            "maximum": row.get::<_, Option<f64>>(6)?,
-            "points": row.get::<_, Option<f64>>(7)?,
-            "passed": row.get::<_, Option<bool>>(8)?,
-        }))
-    })?;
-    Ok(attempts.collect::<rusqlite::Result<_>>()?)
+                     THEN json_extract(result, '$.score.passed') END AS passed";
+    let which = "finished_at IS NOT NULL";
+    let mut all = attempts::history(store, KIND, certification, more, which)?;
+    for attempt in &mut all {
+        // The data has no other way to say yes or no.
+        attempt["passed"] = json!(attempt["passed"].as_i64().map(|passed| passed != 0));
+    }
+    Ok(all)
 }
 
 /// Whether an attempt is of a mock exam.
 pub fn is_one(store: &Store, id: i64) -> Result<bool> {
-    let connection = store.lock();
-    let sql = "SELECT kind = ? FROM attempts WHERE id = ?";
-    let found = connection.query_row(sql, (KIND, id), |row| row.get(0));
-    Ok(found.optional()?.unwrap_or(false))
+    attempts::is_of(store, KIND, id)
 }

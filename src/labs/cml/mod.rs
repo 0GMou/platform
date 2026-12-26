@@ -11,7 +11,7 @@ mod socket;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,8 @@ use standard::certification::list;
 
 use super::lab::{self, Lab, mark};
 use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
-use crate::client::{Fingerprint, Trust, encode};
-use crate::connections::Connections;
+use crate::client::encode;
+use crate::connections::{Connections, Entered, kept_trust, trust, written_trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, write_synced, write_whole};
 use crate::system::keys::Secret;
@@ -52,7 +52,7 @@ pub struct Cml {
     /// The environments of this computer, in one of which it can be.
     computers: Vec<Arc<dyn Provider>>,
     /// The server in which it has entered, and with which settings.
-    server: Mutex<Option<(Value, Arc<Server>)>>,
+    server: Entered<Server>,
 }
 
 struct Node {
@@ -103,21 +103,12 @@ pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
             return Err(Error::new(Code::InvalidRequest, name));
         }
     }
-    let trust = match (
-        Server::unknown_certificate(&url)?,
-        text("fingerprint").trim(),
-    ) {
-        (None, _) => None,
-        (Some(shown), accepted) if Fingerprint::parse(accepted) == Some(shown) => Some(shown),
-        (Some(shown), _) => {
-            let error = Error::new(Code::UnknownCertificate, shown);
-            return Err(error.with(json!({ "fingerprint": shown.to_string() })));
-        }
-    };
+    let shown = Server::unknown_certificate(&url)?;
+    let trust = trust(shown, text("fingerprint"))?;
     let settings = json!({
         "address": url,
         "user": text("user").trim(),
-        "fingerprint": trust.map(|shown| shown.to_string()),
+        "fingerprint": written_trust(&trust),
     });
     let key = Secret::new(text("key"));
     Server::enter(address(&settings)?, key.clone())?;
@@ -126,13 +117,7 @@ pub fn try_settings(written: &Value) -> Result<(Value, Secret)> {
 
 fn address(settings: &Value) -> Result<Address> {
     let text = |name: &str| settings[name].as_str().unwrap_or_default().to_string();
-    let trust = match settings["fingerprint"].as_str() {
-        None => Trust::System,
-        Some(written) => {
-            let shown = Fingerprint::parse(written);
-            Trust::Exact(shown.ok_or_else(|| Error::new(Code::UnknownCertificate, written))?)
-        }
-    };
+    let trust = kept_trust(settings)?;
     Ok(Address {
         way: Way::Network(text("address"), trust),
         user: text("user"),
@@ -169,30 +154,18 @@ impl Cml {
             computers,
             labs: paths.labs.clone(),
             connections,
-            server: Mutex::default(),
+            server: Entered::default(),
         }
     }
 
     fn server(&self) -> Result<Arc<Server>> {
-        let settings = self.connections.settings(NAME);
-        let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
-        let mut known = self
-            .server
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        if let Some((used, server)) = &*known
-            && *used == settings
-        {
-            return Ok(server.clone());
-        }
-        let address = match settings["lab"].is_string() {
-            true => home::address(&self.labs, &self.computers, &settings)?,
-            false => address(&settings)?,
-        };
-        let server = Server::enter(address, self.connections.key(NAME)?)?;
-        let server = Arc::new(server);
-        *known = Some((settings, server.clone()));
-        Ok(server)
+        self.connections.enter(NAME, &self.server, |settings, key| {
+            let address = match settings["lab"].is_string() {
+                true => home::address(&self.labs, &self.computers, settings)?,
+                false => address(settings)?,
+            };
+            Server::enter(address, key)
+        })
     }
 
     /// Whether it is the one that the application has installed in this computer, which is only on while
@@ -466,15 +439,6 @@ impl Provider for Cml {
             processors: facts["cpu"]["count"].as_u64().unwrap_or(1 << 10),
             disk_mib: free("disk"),
         })
-    }
-
-    fn import(
-        &self,
-        _: &Path,
-        _: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
-    ) -> Result<PathBuf> {
-        Err(Error::new(Code::NotSupported, NAME))
     }
 
     fn pull(
