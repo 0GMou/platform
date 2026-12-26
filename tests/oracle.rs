@@ -281,8 +281,19 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
         (Code::FreeLimit, &json!("copies"))
     );
     oracle.remove_point(names[0], "one").unwrap();
-    oracle.add_point(&names[..1], "two").unwrap();
+    // Each disk is only copied once at a time, and what has just been deleted is counted for a while.
+    oracle.remove_point(names[1], "one").unwrap();
+    for point in ["two", "three"] {
+        oracle.add_point(&names[..1], point).unwrap();
+    }
     oracle.remove_point(names[0], "two").unwrap();
+    oracle.add_point(&names, "four").unwrap();
+    assert_eq!(bench.all("/bootVolumeBackups").len(), 3);
+    // One alone, and without other disks that leave their room.
+    oracle.restore_point(&names[1..], "four").unwrap();
+    for name in &names {
+        oracle.remove_point(name, "four").unwrap();
+    }
     assert_eq!(bench.all("/bootVolumeBackups").len(), 1);
 
     oracle.save(&names).unwrap();
