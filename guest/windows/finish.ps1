@@ -15,6 +15,9 @@ try {
     # Creating the key with New-Item -Force would empty the one that some systems already have.
     [Microsoft.Win32.Registry]::SetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\BitLocker', 'PreventDeviceEncryption', 1)
     powercfg.exe /hibernate off
+    # A key in the start of a client takes it to its repair, which never ends if it has nothing to repair. This
+    # is what the servers have: a menu that goes on with another key.
+    bcdedit.exe /set '{default}' bootmenupolicy legacy
     # Kept only for this: the disc is not there while the system is sealed.
     $answers = "$env:windir\Temp\generalize.xml"
     Copy-Item "$PSScriptRoot\generalize.xml" $answers
