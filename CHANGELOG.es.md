@@ -21,6 +21,7 @@
 - **Preguntas:** respuestas con un número y su margen, huecos para completar, zonas de una imagen, opciones que valen una parte y casos con varias preguntas juntas.
 - **Lecciones:** vídeos y sonidos con subtítulos, avisos, archivos para descargar y enlaces a cualquier otra parte.
 - **Temario oficial:** cómo llevas cada punto, y cómo te ha ido en él en un simulacro. Al fallar un objetivo, qué repasar.
+- **Reloj de los simulacros en Linux:** también va en una ventana por encima de las demás, que puedes mover. Hace falta un escritorio con X11 o con XWayland, como GNOME.
 - **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste.
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
 - **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`.

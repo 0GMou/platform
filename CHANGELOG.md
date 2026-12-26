@@ -21,6 +21,7 @@
 - **Questions:** answers with a number and its margin, gaps to complete, areas of an image, options that are worth a part and cases with several questions together.
 - **Lessons:** videos and sounds with subtitles, notices, files to download and links to any other part.
 - **Official syllabus:** how far you are in each point, and how you did in it in a mock exam. When you fail an objective, what to review.
+- **Clock of the mock exams on Linux:** it is also in a window above the others, which you can move. It needs a desktop with X11 or with XWayland, such as GNOME.
 - **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
 - **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.

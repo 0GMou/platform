@@ -8,7 +8,7 @@ pub mod keys;
 pub mod nft;
 pub mod package;
 pub mod terminal;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod timer;
 
 use std::io;
@@ -100,10 +100,22 @@ impl Desktop for Own {
 
 #[cfg(not(windows))]
 impl Desktop for Own {
+    #[cfg(target_os = "linux")]
+    fn has_timer(&self) -> bool {
+        timer::is_possible()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn show_timer(&self, title: String, clock: Clock) {
+        std::thread::spawn(move || timer::show(&title, clock));
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn has_timer(&self) -> bool {
         false
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn show_timer(&self, _: String, _: Clock) {}
 
     #[cfg(target_os = "linux")]

@@ -1,8 +1,6 @@
-//! The clock of an exam, in a small window that stays above the others, even with a program in full
-//! screen. It can be dragged, and it never takes the keyboard from what the learner is using.
+//! It as a window of Windows.
 
 use std::cell::RefCell;
-use std::sync::Mutex;
 use std::{mem, ptr};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -27,23 +25,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::w;
 
-use super::Clock;
+use super::{CORNER, Clock, HEIGHT, MARGIN, TEXT, TICK, WIDTH, colors, text};
 
-/// Size at 96 points per inch, and distance to the edges of the screen.
-const WIDTH: i32 = 148;
-const HEIGHT: i32 = 48;
-const MARGIN: i32 = 16;
 const DIGITS: i32 = 28;
-/// How often it looks at the time, in milliseconds.
-const TICK: u32 = 200;
-/// Seconds before the end in which it changes its color.
-const HURRY: i64 = 5 * 60;
 
-// The colors of the interface, with the order that Windows uses: blue, green, red.
-const BACKGROUND: COLORREF = 0x0d0d0d;
-const TEXT: COLORREF = 0xf2f2f2;
-const EDGE: COLORREF = 0x4a4a4a;
-const ACCENT: COLORREF = 0x2d2de0;
+/// A color with the order that Windows uses: blue, green, red.
+const fn color(color: u32) -> COLORREF {
+    color.swap_bytes() >> 8
+}
 
 struct Shown {
     clock: Clock,
@@ -54,9 +43,6 @@ thread_local! {
     /// Each clock has its own thread.
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
 }
-
-/// Where the learner left the last one.
-static CORNER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
 pub fn show(title: &str, clock: Clock) {
     let Some(left) = clock() else { return };
@@ -192,9 +178,7 @@ unsafe fn tick(window: HWND) {
 /// It is drawn aside and shown at once, so that it is never seen without the time.
 unsafe fn paint(window: HWND) {
     let left = SHOWN.with_borrow(|shown| shown.as_ref().map_or(0, |shown| shown.left));
-    let (hours, minutes, seconds) = (left / 3600, left / 60 % 60, left % 60);
-    let text = format!("{hours}:{minutes:02}:{seconds:02}");
-    let mut text: Vec<u16> = text.encode_utf16().collect();
+    let mut text: Vec<u16> = text(left).encode_utf16().collect();
     // SAFETY: the window exists, and what is created here is deleted before leaving.
     unsafe {
         let dots = GetDpiForWindow(window) as i32;
@@ -208,13 +192,9 @@ unsafe fn paint(window: HWND) {
         let canvas = CreateCompatibleDC(screen);
         let sheet = CreateCompatibleBitmap(screen, width, height);
         let blank = SelectObject(canvas, sheet);
-        let is_late = left <= HURRY;
-        let (inside, edge) = match is_late {
-            true => (ACCENT, ACCENT),
-            false => (BACKGROUND, EDGE),
-        };
-        for (color, draw) in [(inside, FillRect as Draw), (edge, FrameRect as Draw)] {
-            let brush = CreateSolidBrush(color);
+        let (inside, edge) = colors(left);
+        for (shade, draw) in [(inside, FillRect as Draw), (edge, FrameRect as Draw)] {
+            let brush = CreateSolidBrush(color(shade));
             draw(canvas, &area, brush);
             DeleteObject(brush);
         }
@@ -236,7 +216,7 @@ unsafe fn paint(window: HWND) {
         );
         let previous = SelectObject(canvas, font);
         SetBkMode(canvas, TRANSPARENT as i32);
-        SetTextColor(canvas, TEXT);
+        SetTextColor(canvas, color(TEXT));
         let flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
         DrawTextW(
             canvas,
