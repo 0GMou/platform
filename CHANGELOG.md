@@ -7,6 +7,7 @@
 - **Network devices:** labs with routers and switches of Cisco, in your Cisco Modeling Labs, which the application can install on this computer from what you download from Cisco. You enter by their console, and the application configures and checks them by it. The format is ready for those of other brands.
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Systems from their ISO:** if the certification says how, the installation ISO of a system of the Red Hat family is enough. The application installs it by itself once, without a network, and uses that disk in every lab. In Hyper-V and KVM.
+- **Machines with Windows:** exercises with Windows Server and Windows 11, alone or in a domain, in Hyper-V, KVM and Proxmox VE. You give the ISO and the application installs it by itself, without asking for any key. You enter by the desktop or by a terminal, and the lab says when an evaluation stops working.
 - **Labs that take long to prepare:** if the certification asks for it, they are prepared once and the next ones begin from there, as with a cluster that is already set up. What is kept can be seen and deleted in “Images”. In Hyper-V and KVM.
 - **What only you have:** a certification can ask you for the key of a subscription, for example. It is kept in the key store of the system, only its labs receive it, and it does not appear in the records. Deleting a lab gives back what it had in your account.
 - **Machines and cloud in the same lab:** an exercise can have machines and resources in your AWS account, and grade both sides. Not in mock exams yet, and it has only been tried with something that behaves like AWS.
@@ -23,6 +24,16 @@
 - **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
 - **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
+
+Fixed after trying the application with certifications made to break it:
+
+- **Hangs:** a certification could leave the application without answering or without memory. The format now has limits, far above what a real one needs.
+- **Scores:** exams that are passed when left blank or that cannot be passed are rejected, and so are right answers that cannot be written.
+- **Catalogs:** a badly made entry no longer hides the others, and the application says which ones it cannot read.
+- **What a certification asks for:** if its license, its labs or its images do not match what the catalog said once it is downloaded, it is not installed.
+- **Networks:** a lab cannot use reserved addresses, such as those of the computer itself.
+
+A certification that is already installed and does not respect the new limits is shown with its mistakes.
 
 ## 0.9.0
 

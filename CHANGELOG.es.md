@@ -7,6 +7,7 @@
 - **Equipos de red:** laboratorios con routers y conmutadores de Cisco, en tu Cisco Modeling Labs, que la aplicación puede instalar en este equipo a partir de lo que descargas de Cisco. Se entra por su consola, y por ella los configura y corrige la aplicación. El formato sirve también para los de otras marcas.
 - **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
 - **Sistemas desde su ISO:** si la certificación dice cómo, basta con la ISO de instalación de un sistema de la familia de Red Hat. La aplicación lo instala sola una vez, sin red, y usa ese disco en todos los laboratorios. En Hyper-V y KVM.
+- **Máquinas con Windows:** ejercicios con Windows Server y Windows 11, solos o en un dominio, en Hyper-V, KVM y Proxmox VE. Tú pones la ISO y la aplicación la instala sola, sin pedir ninguna clave. Se entra por el escritorio o por un terminal, y el laboratorio dice cuándo deja de funcionar una evaluación.
 - **Laboratorios que tardan en prepararse:** si la certificación lo pide, se preparan una vez y los siguientes empiezan desde ahí, como un clúster ya montado. Lo guardado se ve y se borra en «Imágenes». En Hyper-V y KVM.
 - **Datos que solo tienes tú:** una certificación puede pedirte, por ejemplo, la clave de una suscripción. Se guarda en el almacén de claves del sistema, solo la reciben sus laboratorios y no aparece en los registros. Al borrar un laboratorio se devuelve lo que ocupaba en tu cuenta.
 - **Máquinas y nube en el mismo laboratorio:** un ejercicio puede tener máquinas y recursos en tu cuenta de AWS, y corregir los dos lados. Todavía no en los simulacros, y solo se ha probado con algo que se comporta como AWS.
@@ -23,6 +24,16 @@
 - **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste.
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
 - **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`.
+
+Corregido al probar la aplicación con certificaciones hechas para romperla:
+
+- **Bloqueos:** una certificación podía dejar la aplicación sin responder o sin memoria. El formato tiene ahora límites, muy por encima de lo que necesita una real.
+- **Notas:** se rechazan los exámenes que se aprueban en blanco o que no se pueden aprobar, y las respuestas correctas que no se pueden escribir.
+- **Catálogos:** una entrada mal hecha ya no oculta las demás, y la aplicación dice cuáles no puede leer.
+- **Lo que pide una certificación:** si al descargarla no coinciden su licencia, sus laboratorios o sus imágenes con lo que decía el catálogo, no se instala.
+- **Redes:** un laboratorio no puede usar direcciones reservadas, como las del propio equipo.
+
+Una certificación ya instalada que no cumpla los límites nuevos aparece con sus errores.
 
 ## 0.9.0
 

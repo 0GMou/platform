@@ -8,3 +8,5 @@ mod battery;
 mod common;
 #[path = "common/server.rs"]
 mod computer;
+#[path = "common/windows.rs"]
+mod windows;

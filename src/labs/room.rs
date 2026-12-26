@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use super::cloud::{SETTLING, insist_for};
 use super::guest::Guest;
-use super::lab::{self, Lab, mark, minimum};
+use super::lab::{self, Lab, Machine, mark, minimum};
 use super::provider::{Found, Power, Provider};
-use super::{Work, seed};
+use super::{Work, seed, windows};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 
@@ -33,6 +33,13 @@ pub fn check(code: Code, needed: u64, free: u64) -> Result<()> {
 /// What is left of an amount that could be negative with something more.
 fn sum(amount: i64, more: u64) -> u64 {
     amount.saturating_add_unsigned(more).max(0) as u64
+}
+
+/// Whether the memory of a machine cannot change while it is on: one that has machines inside, or whose
+/// system does not give it back.
+fn is_fixed(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
+    seed::declared(lab, machine)["nested-virtualization"] == true
+        || (windows::is(lab, machine) && !provider.resizes_windows())
 }
 
 /// Shares an amount in proportion to the most that each one takes, without passing it.
@@ -151,7 +158,7 @@ impl App {
                 };
                 let above = found.memory_mib.saturating_sub(limits(declared).0);
                 // One that has machines inside cannot change while it is on.
-                let is_fixed = declared["nested-virtualization"] == true;
+                let is_fixed = is_fixed(provider, lab, machine);
                 if above == 0 || is_fixed || found.power != Power::On {
                     continue;
                 }
@@ -259,7 +266,10 @@ impl App {
             let found = found.iter().find(|found| found.name == machine.name);
             let found = found.ok_or(Code::MissingMachine)?;
             let declared = seed::declared(lab, machine);
-            let (least, most) = limits(declared);
+            let (least, most) = match is_fixed(provider, lab, machine) && !found.points.is_empty() {
+                true => (found.memory_mib, found.memory_mib),
+                false => limits(declared),
+            };
             let needed = match found.power {
                 Power::On => continue,
                 Power::Off => least,
@@ -267,7 +277,7 @@ impl App {
                 // It is frozen, and still has its memory.
                 Power::Moving => 0,
             };
-            starting.push((found, declared, needed, most));
+            starting.push((found, machine, needed, most));
         }
         if starting.is_empty() {
             return Ok(Vec::new());
@@ -295,8 +305,8 @@ impl App {
             work.log(name);
         }
         provider.start(&names, !lab.offline)?;
-        for ((found, declared, needed, _), extra) in targets {
-            let is_fixed = declared["nested-virtualization"] == true;
+        for ((found, machine, needed, _), extra) in targets {
+            let is_fixed = is_fixed(provider, lab, machine);
             if found.power == Power::Saved && *extra > 1 && !is_fixed {
                 // It works the same without what is left over.
                 if let Err(error) = provider.resize(&found.name, (needed + extra) & !1) {

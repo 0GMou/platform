@@ -290,11 +290,16 @@ impl App {
             let cards: Vec<_> = entries
                 .map(|entry| self.card(&catalog.key, entry, language))
                 .collect();
+            let is_partial = index
+                .as_ref()
+                .is_some_and(|index| !index.unreadable.is_empty());
+            let partial = is_partial.then(|| Code::UnreadableEntries.name().to_string());
+            let problem = catalog.problem.or(partial);
             result.push(json!({
                 "key": catalog.key,
                 "address": catalog.address,
                 "refreshed": catalog.refreshed,
-                "problem": catalog.problem,
+                "problem": problem,
                 "title": index.as_ref().map(|index| &index.title),
                 "description": index.as_ref().map(|index| &index.description),
                 "certifications": cards,

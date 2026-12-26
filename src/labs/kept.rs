@@ -14,7 +14,7 @@ use standard::certification::{list, strings};
 use super::lab::{Lab, Machine};
 use super::making::Groups;
 use super::provider::Provider;
-use super::{Work, given, images, room, seed};
+use super::{Work, given, images, room, seed, windows};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, hexadecimal, key, patiently, unique, write_private};
@@ -83,7 +83,9 @@ fn id(
     provider: &dyn Provider,
     version: &Path,
 ) -> Result<Option<String>> {
-    let is_ready = images.values().all(images::can_prepare);
+    // One with Windows would not have its settings in its new cards.
+    let is_ready = |image: &Value| images::can_prepare(image) && !windows::is_system(image);
+    let is_ready = images.values().all(is_ready);
     if declared["keep-prepared"] != true || !provider.can_keep() || !is_ready {
         return Ok(None);
     }
@@ -160,7 +162,13 @@ impl App {
 
     /// Keeps the machines of a lab that has just been prepared, and leaves them on again. If it cannot,
     /// the lab goes on without it.
-    pub(super) fn keep_lab(&self, lab: &Lab, id: &str, learner: &str, work: &Work) -> Result<()> {
+    pub(super) fn keep_lab(
+        &self,
+        lab: &mut Lab,
+        id: &str,
+        learner: &str,
+        work: &Work,
+    ) -> Result<()> {
         if let Err(error) = self.check_room_to_keep(lab) {
             work.log(&error.to_string());
             return Ok(());

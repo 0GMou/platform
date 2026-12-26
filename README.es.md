@@ -92,7 +92,10 @@ En la nube, una máquina guardada conserva sus archivos pero no lo que estaba en
 
 **AWS y Oracle Cloud, todavía sin probar en una cuenta real:** lo que se les pide a AWS y Oracle Cloud solo se ha probado con algo que se comporta como ellas, con máquinas virtuales reales detrás. Hasta entonces, mira en la consola de cada una que no quede nada.
 
-Esta versión no puede hacer ejercicios con máquinas Windows: cada uno dice el motivo.
+**Windows.** Los ejercicios con Windows piden la ISO que diga la certificación, que se elige en «Imágenes», y funcionan en Hyper-V, KVM y Proxmox VE. La primera vez, la aplicación la instala sola en unos minutos.
+
+- **Entrar:** por el escritorio o por un terminal. En KVM, el escritorio necesita el visor de TigerVNC (`vncviewer`). En Proxmox VE se abre en la web del servidor, en la que tienes que haber entrado antes.
+- **Evaluación:** el laboratorio dice hasta cuándo funciona. La de Windows 11 tiene que activarse por internet desde el primer día o se apaga cada hora. La aplicación no activa nada.
 
 ### Simulacros
 

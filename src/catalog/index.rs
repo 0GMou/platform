@@ -1,5 +1,7 @@
 //! The index of a catalog. It comes from outside, so everything is checked before using it.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use standard::certification::list;
 use standard::folder;
@@ -10,13 +12,14 @@ use crate::paths::key;
 
 /// Most that a certification can take, without its system images.
 pub const SIZE_LIMIT: u64 = 1024 * 1024 * 1024;
-const FILES_LIMIT: usize = 20_000;
 
 pub struct Index {
     pub title: String,
     pub description: String,
     pub standard: String,
     pub entries: Vec<Entry>,
+    /// Those that are wrong. The others can be used without them.
+    pub unreadable: Vec<String>,
 }
 
 /// A certification of a catalog.
@@ -48,15 +51,23 @@ impl Index {
         if index["certifications"].as_array().is_none() || text("title").is_empty() {
             return Err(invalid("title, certifications"));
         }
-        let entries = list(&index["certifications"]).iter().map(|entry| {
-            let name = entry["id"].as_str().unwrap_or("?").to_string();
-            Entry::parse(address, entry).ok_or_else(|| invalid(&name))
-        });
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut unreadable = Vec::new();
+        let mut seen = BTreeSet::new();
+        for entry in list(&index["certifications"]) {
+            // With the same id they would be the same certification for the learner.
+            let parsed = Entry::parse(address, entry).filter(|entry| seen.insert(entry.id.clone()));
+            match parsed {
+                Some(entry) => entries.push(entry),
+                None => unreadable.push(entry["id"].as_str().unwrap_or("?").to_string()),
+            }
+        }
         Ok(Index {
             title: text("title"),
             description: text("description"),
             standard: text("standard"),
-            entries: entries.collect::<Result<_>>()?,
+            entries,
+            unreadable,
         })
     }
 }
@@ -75,14 +86,29 @@ impl Entry {
         }
         let files = entry["files"].as_array()?.iter().map(File::parse);
         let files: Vec<File> = files.collect::<Option<_>>()?;
+        let mut names = BTreeSet::new();
+        if !files
+            .iter()
+            .all(|file| names.insert(file.path.to_lowercase()))
+        {
+            return None;
+        }
+        let standard = text("standard").filter(|version| parts(version).len() == 2)?;
         let mut card = entry.clone();
-        card.as_object_mut()?.remove("files");
+        let own = card.as_object_mut()?;
+        own.remove("files");
+        if support(&standard) == Support::Supported {
+            is_shown(entry).then_some(())?;
+        } else {
+            // Of another version only this is known, and it cannot be installed.
+            own.retain(|name, value| CARD.contains(&name.as_str()) && value.is_string());
+        }
         Some(Entry {
             key: key(&[address, &id]),
             id,
             folder,
             version: text("version").filter(|version| parts(version).len() == 3)?,
-            standard: text("standard").filter(|version| parts(version).len() == 2)?,
+            standard,
             files,
             card,
         })
@@ -109,7 +135,12 @@ impl Entry {
             let detail = format!("{} != {SUPPORTED_STANDARD}", self.standard);
             return Err(Error::new(Code::IncompatibleStandard, detail));
         }
-        if self.size() > SIZE_LIMIT || self.files.len() > FILES_LIMIT {
+        let is_large = |file: &File| file.size > folder::largest(&file.path) as u64;
+        if let Some(file) = self.files.iter().find(|file| is_large(file)) {
+            let detail = format!("{}, {} bytes", file.path, file.size);
+            return Err(Error::new(Code::TooLarge, detail));
+        }
+        if self.size() > SIZE_LIMIT || self.files.len() > folder::FILES_LIMIT {
             let detail = format!("{} files, {} bytes", self.files.len(), self.size());
             return Err(Error::new(Code::TooLarge, detail));
         }
@@ -128,6 +159,53 @@ impl File {
             digest: digest.to_lowercase(),
         })
     }
+}
+
+/// Texts of a card.
+const CARD: [&str; 7] = [
+    "id",
+    "folder",
+    "standard",
+    "version",
+    "title",
+    "description",
+    "image",
+];
+
+/// Whether an entry has everything that the learner sees before installing it, as it is expected.
+fn is_shown(entry: &Value) -> bool {
+    let texts = |value: &Value, names: &[&str]| names.iter().all(|name| value[*name].is_string());
+    let all = |value: &Value, is_right: &dyn Fn(&Value) -> bool| {
+        value
+            .as_array()
+            .is_some_and(|items| items.iter().all(is_right))
+    };
+    let translations = entry["translations"].as_object();
+    let is_lab = |lab: &Value| {
+        let memory = &lab["memory-mib"];
+        let amounts = [
+            &lab["machines"],
+            &lab["disk-gib"],
+            &memory["minimum"],
+            &memory["ideal"],
+        ];
+        let cloud = lab.get("cloud");
+        texts(lab, &["title"])
+            && all(&lab["providers"], &Value::is_string)
+            && amounts.iter().all(|amount| amount.is_u64())
+            && cloud.is_none_or(|cloud| all(&cloud["permissions"], &Value::is_string))
+    };
+    let is_image = |image: &Value| {
+        let license = image.get("license");
+        texts(image, &["title"])
+            && all(&image["sources"], &|source| texts(source, &["kind"]))
+            && license.is_none_or(|license| texts(license, &["name"]))
+    };
+    texts(entry, &["title", "description", "language", "license"])
+        && translations.is_some_and(|all| all.values().all(|card| texts(card, &CARD[4..6])))
+        && all(&entry["modules"], &Value::is_string)
+        && all(&entry["labs"], &is_lab)
+        && all(&entry["images"], &is_image)
 }
 
 /// Whether this version can read a certification that declares some version of the standard. When it is
@@ -163,7 +241,13 @@ mod tests {
     fn index(change: impl Fn(&mut Value)) -> Result<Index> {
         let mut entry = json!({
             "id": "one", "folder": "certifications/one", "version": "1.2.0", "standard": "0.2",
-            "title": "One", "files": [{ "path": "certification.toml", "size": 1, "sha256": "a".repeat(64) }],
+            "title": "One", "description": "D", "language": "en", "license": "MIT", "translations": {},
+            "modules": ["theory"], "images": [],
+            "labs": [{
+                "title": "L", "providers": ["kvm"], "machines": 1, "disk-gib": 1,
+                "memory-mib": { "minimum": 1, "ideal": 1 }, "cloud": { "permissions": ["p"] },
+            }],
+            "files": [{ "path": "certification.toml", "size": 1, "sha256": "a".repeat(64) }],
         });
         change(&mut entry);
         let index = json!({ "title": "T", "certifications": [entry] });
@@ -171,9 +255,10 @@ mod tests {
     }
 
     #[test]
-    fn a_dangerous_index_is_rejected() {
-        assert_eq!(index(|_| ()).unwrap().entries.len(), 1);
-        let changes: [(&str, Value); 7] = [
+    fn a_dangerous_entry_is_left_out() {
+        let right = index(|_| ()).unwrap();
+        assert!(right.entries.len() == 1 && right.unreadable.is_empty());
+        let changes: [(&str, Value); 13] = [
             ("/files/0/path", json!("../../outside")),
             ("/files/0/path", json!("/etc/passwd")),
             ("/files/0/path", json!("files/con.txt")),
@@ -181,11 +266,51 @@ mod tests {
             ("/files/0/size", json!(-1)),
             ("/folder", json!("certifications/../../one")),
             ("/version", json!("1.0")),
+            ("/version", json!("99999999999999999999.0.0")),
+            ("/title", json!({ "a": 1 })),
+            ("/modules", json!(5)),
+            ("/labs/0/providers", json!(null)),
+            ("/labs/0/memory-mib", json!(null)),
+            ("/labs/0/cloud/permissions", json!("all")),
         ];
         for (pointer, value) in changes {
             let changed = index(|entry| *entry.pointer_mut(pointer).unwrap() = value.clone());
-            assert!(changed.is_err(), "{pointer} {value}");
+            let changed = changed.unwrap();
+            assert!(changed.entries.is_empty(), "{pointer} {value}");
+            assert_eq!(changed.unreadable, ["one"]);
         }
+    }
+
+    #[test]
+    fn a_file_is_only_once_and_within_its_limit() {
+        let file =
+            |path: &str, size: u64| json!({ "path": path, "size": size, "sha256": "a".repeat(64) });
+        let twice = json!([file("README.es.md", 1), file("README.ES.md", 1)]);
+        let twice = index(|entry| entry["files"] = twice.clone()).unwrap();
+        assert!(twice.entries.is_empty());
+        for (path, size, is_right) in [
+            ("files/large", 50 << 20, true),
+            ("files/large", (50 << 20) + 1, false),
+            ("certification.toml", (1 << 20) + 1, false),
+        ] {
+            let index = index(|entry| entry["files"] = json!([file(path, size)])).unwrap();
+            assert_eq!(index.entries[0].check().is_ok(), is_right, "{path} {size}");
+        }
+        let many = (0..=folder::FILES_LIMIT).map(|number| file(&format!("files/{number}"), 1));
+        let many = json!(many.collect::<Vec<_>>());
+        let many = index(|entry| entry["files"] = many.clone()).unwrap();
+        assert_eq!(many.entries[0].check().unwrap_err().code, Code::TooLarge);
+    }
+
+    #[test]
+    fn of_another_version_only_the_card_is_known() {
+        let index = index(|entry| {
+            entry["standard"] = json!("9.0");
+            entry["modules"] = json!(5);
+        });
+        let entry = &index.unwrap().entries[0];
+        assert!(entry.card["title"] == "One" && entry.card.get("modules").is_none());
+        assert_eq!(entry.check().unwrap_err().code, Code::IncompatibleStandard);
     }
 
     #[test]

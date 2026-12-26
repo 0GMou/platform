@@ -1,0 +1,11 @@
+select disk 0
+clean
+convert gpt
+create partition efi size=260
+format quick fs=fat32
+assign letter=S
+create partition msr size=16
+rem The last one, so that a machine can have a larger disk.
+create partition primary
+format quick fs=ntfs
+assign letter=W

@@ -26,13 +26,30 @@ pub enum Kind {
     Container,
 }
 
+/// The keys that a machine needs when it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Space,
+    Enter,
+}
+
+impl Key {
+    /// How QEMU calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::Space => "spc",
+            Key::Enter => "ret",
+        }
+    }
+}
+
 /// The way in to a machine that does not use the networks of its lab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     /// The one that the computer has with its machines. It can need a part of the system that has to be
     /// asked for.
     Direct(Option<&'static str>),
-    /// The one that a server has with the agent of QEMU.
+    /// The one that is for the agent of QEMU.
     Line,
     /// A card of the machine that only the computer of the learner can reach, by SSH.
     Entrance,
@@ -179,9 +196,46 @@ pub trait Provider: Send + Sync {
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
-    /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk.
-    fn create_installer(&self, machine: &Installer) -> Result<PathBuf> {
+    /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk,
+    /// or what `import` understands as it. `say` receives how much of the disc has been sent, where the
+    /// machine is in another computer, and stops it if it fails.
+    fn create_installer(
+        &self,
+        machine: &Installer,
+        _say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<PathBuf> {
         Err(Error::new(Code::NotSupported, machine.name))
+    }
+    /// Whether its machines can have Windows.
+    fn runs_windows(&self) -> bool {
+        false
+    }
+    /// Whether those are talked to by the port of the agent of QEMU, because their system does not have
+    /// what the internal channel needs.
+    fn has_line(&self) -> bool {
+        self.channel() == Channel::Line
+    }
+    /// Whether the memory of one with Windows can change while it is on. Otherwise it is always the one
+    /// with which it started first.
+    fn resizes_windows(&self) -> bool {
+        true
+    }
+    /// Whether the firmware takes as keys what is said by that port, which can open the menu of the start
+    /// of Windows. It waits there forever while it hears something.
+    fn has_nosy_firmware(&self) -> bool {
+        false
+    }
+    /// Presses a key of a machine, as the disc of Windows asks to start from it.
+    fn press_key(&self, machine: &str, _key: Key) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Whether it can show the screen of a machine.
+    fn has_screens(&self) -> bool {
+        false
+    }
+    /// Opens a window with the screen of a machine, in the desktop of the learner.
+    fn show_screen(&self, machine: &str) -> Result<()> {
+        Err(Error::new(Code::NotSupported, machine))
     }
     /// Whether it can keep the disks of a machine for others.
     fn can_keep(&self) -> bool {
@@ -390,6 +444,7 @@ pub struct NewMachine<'a> {
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,
     pub nested: bool,
+    pub is_windows: bool,
     /// Whether it starts by its networks while its disk cannot. It has no agent, and any system can be
     /// installed in it.
     pub by_network: bool,
@@ -407,6 +462,7 @@ pub struct Installer<'a> {
     pub memory_mib: u64,
     pub processors: u64,
     pub disk_gib: u64,
+    pub is_windows: bool,
 }
 
 pub struct NewCard<'a> {

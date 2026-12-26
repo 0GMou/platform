@@ -19,6 +19,10 @@ if [ "$action" = remove ]; then
         echo "There are still labs. Delete them first in the application." >&2
         exit 1
     fi
+    # The systems that were installed are kept in machines.
+    for image in $(qm list 2> /dev/null | awk -v start="installed-$name-" 'index($2, start) == 1 { print $1 }'); do
+        qm destroy "$image" --purge
+    done
     quietly systemctl disable --now "$unit"
     rm -f "$rules" "/etc/systemd/system/$unit"
     quietly pveum user delete "$user"
@@ -35,7 +39,7 @@ fi
 
 # What the key can do, and only in the places of below.
 privileges="Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate Datastore.Audit Pool.Audit \
-SDN.Use Sys.Audit VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Disk VM.Config.HWType \
+SDN.Use Sys.Audit VM.Allocate VM.Audit VM.Clone VM.Config.CDROM VM.Config.CPU VM.Config.Disk VM.Config.HWType \
 VM.Config.Memory VM.Config.Network VM.Config.Options VM.Console VM.GuestAgent.Unrestricted VM.PowerMgmt \
 VM.Snapshot VM.Snapshot.Rollback"
 quietly pveum role add "$name"

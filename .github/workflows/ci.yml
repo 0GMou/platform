@@ -32,6 +32,8 @@ jobs:
           cargo test --locked --test cut -- --ignored
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --lib the_system_keeps_a_key -- --ignored
+          # What the machines with Windows have inside, which can be tried in any computer with it.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\windows.ps1
       # Here nobody can answer the question of the system.
       - if: runner.os == 'Linux'
         run: |
@@ -72,8 +74,9 @@ jobs:
           # The system gives it its own permissions a moment later, and would undo the next ones.
           sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
+      # Those with Windows need its installers, which only whoever accepts their license can have.
       - if: matrix.test == 'kvm'
-        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1
+        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip windows_
       # The same as below, inside a machine in which the application installs it.
       - if: matrix.test == 'kvm' && matrix.os == 'ubuntu-24.04'
         run: |
@@ -85,7 +88,7 @@ jobs:
       - if: matrix.test == 'hyper-v'
         env:
           WITHOUT_INTERNET: 1
-        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip an_exam_from_beginning_to_end --skip two_labs_live_together
+        run: cargo test --locked --test real -- --ignored --nocapture --test-threads=1 --skip windows_ --skip an_exam_from_beginning_to_end --skip two_labs_live_together
       # The first one that answers is used.
       - if: matrix.test == 'docker'
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
@@ -114,7 +117,7 @@ jobs:
           dbus-run-session -- sh -c '
             printf test | gnome-keyring-daemon --unlock --components=secrets
             cargo test --locked --lib the_system_keeps_a_key -- --ignored &&
-            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1'
+            cargo test --locked --test proxmox -- --ignored --nocapture --test-threads=1 --skip windows_'
       # Moto answers instead of Amazon, and the machines are real.
       - if: matrix.test == 'cloud'
         run: |
