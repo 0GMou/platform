@@ -20,7 +20,10 @@ use crate::oci::{IDENTITIES, Oci};
 use crate::paths::hexadecimal;
 use crate::system::keys::Secret;
 
-/// Time that the cloud can take to know a new key and what it can do.
+/// Time that the cloud can take to know a new key. Those who automate it have seen minutes:
+/// <https://github.com/lacework/terraform-oci-config/pull/31>
+const KEY_PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// Time that it can take, once it knows it, to know what it can do.
 const PATIENCE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_secs(5);
 /// What the labs do in their part of the account.
@@ -93,32 +96,33 @@ pub fn try_settings_in(written: &Value, endpoint: Option<&str>) -> Result<(Value
         settings["endpoint"] = json!(endpoint);
     }
     let start = Instant::now();
-    let patience = if endpoint.is_some() { PAUSE } else { PATIENCE };
-    let recent = [
-        Code::NoCloudAccess,
-        Code::NoCloudPermission,
-        Code::NoCloudPlace,
-        Code::NoQuota,
-    ];
-    loop {
-        match find(&mut settings, &secret) {
-            Err(error) if recent.contains(&error.code) && start.elapsed() < patience => {
-                thread::sleep(PAUSE);
+    // Since when the key is accepted.
+    let mut known = start;
+    while let Err(error) = find(&mut settings, &secret) {
+        let (since, most) = match error.code {
+            Code::NoCloudAccess => {
+                known = Instant::now();
+                (start, KEY_PATIENCE)
             }
-            result => {
-                result?;
-                break;
-            }
+            Code::NoCloudPermission | Code::NoCloudPlace | Code::NoQuota => (known, PATIENCE),
+            _ => return Err(error),
+        };
+        let most = if endpoint.is_some() { PAUSE } else { most };
+        if since.elapsed() >= most {
+            return Err(error);
         }
+        thread::sleep(PAUSE);
     }
     // The next one will be another.
     *hold(&WAITING) = None;
     Ok((settings, secret))
 }
 
-/// Reads the lines of a file of settings of Oracle, with whatever else has been copied.
+/// Reads a file of settings of Oracle, with whatever else has been copied and although it is in one line.
 fn read(answer: &str) -> Result<Value> {
-    let lines = answer.lines().filter_map(|line| line.split_once('='));
+    let parts = answer
+        .split_whitespace()
+        .filter_map(|part| part.split_once('='));
     let mut settings = json!({});
     for (name, called) in [
         ("account", "tenancy"),
@@ -126,8 +130,8 @@ fn read(answer: &str) -> Result<Value> {
         ("fingerprint", "fingerprint"),
         ("region", "region"),
     ] {
-        let value = lines.clone().find(|(name, _)| name.trim() == called);
-        let value = value.map(|(_, value)| value.trim()).unwrap_or_default();
+        let value = parts.clone().find(|(name, _)| *name == called);
+        let value = value.map(|(_, value)| value).unwrap_or_default();
         let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-_:".contains(c);
         if value.is_empty() || !value.chars().all(is_plain) {
             return Err(Error::new(Code::InvalidRequest, "answer"));
@@ -209,6 +213,7 @@ mod tests {
             tenancy=ocid1.tenancy.oc1..b\r\nregion=eu-madrid-1\r\n\
             key_file=<path to your private keyfile> # TODO";
         assert_eq!(try_answer(old), Code::OldAnswer);
+        assert_eq!(read(&old.replace("\r\n", " ")).unwrap(), read(old).unwrap());
         let read = read(old).unwrap();
         assert_eq!(read["account"], "ocid1.tenancy.oc1..b");
         assert_eq!(read["region"], "eu-madrid-1");
