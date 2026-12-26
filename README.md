@@ -170,11 +170,12 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `src/store/` | The learner's data |
 | `src/http/` | Local server of the interface |
 | `installer/` | Installers of Windows and Linux, the package for the Microsoft Store and their tests |
+| `crates/` | Libraries that know nothing of the application, each one with its tests. `xz/` reads the images that are packed with it |
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
 
-`cargo test` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. These others only run when they are asked for:
+`cargo test --workspace` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. These others only run when they are asked for:
 
 | Test | What it uses |
 | --- | --- |

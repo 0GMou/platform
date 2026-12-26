@@ -21,9 +21,9 @@ These rules apply to the four repositories: [platform](https://github.com/0GMou/
 ## Before opening a pull request in `platform`
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 The tests need [mocks](https://github.com/0GMou/mocks) next to this repository, or its path in `TEST_CATALOG`.

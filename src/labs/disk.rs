@@ -6,7 +6,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use flate2::read::{DeflateDecoder, MultiGzDecoder};
-use lzma_rust2::XzReader;
+use xz::XzReader;
 
 use crate::error::{Code, Error, Result};
 
@@ -28,9 +28,9 @@ pub fn unpack<T>(
     match packaging {
         "none" => read(&mut { source }),
         "gzip" => read(&mut MultiGzDecoder::new(source)),
-        "xz" => read(&mut XzReader::new(source, true)),
+        "xz" => read(&mut XzReader::new(source)),
         "tar-gzip" => from_tar(MultiGzDecoder::new(source), read),
-        "tar-xz" => from_tar(XzReader::new(source, true), read),
+        "tar-xz" => from_tar(XzReader::new(source), read),
         "zip" => {
             let mut archive = zip::ZipArchive::new(source).map_err(invalid)?;
             let is_file = |index: &usize| {
@@ -52,6 +52,12 @@ fn from_tar<T>(source: impl Read, read: impl FnOnce(&mut dyn Read) -> Result<T>)
     for entry in archive.entries()? {
         let mut entry = entry?;
         if entry.header().entry_type().is_file() || entry.header().entry_type().is_gnu_sparse() {
+            // The library does not put the holes of this kind in their place, and does not say it either.
+            for extension in entry.pax_extensions()?.into_iter().flatten() {
+                if extension?.key_bytes().starts_with(b"GNU.sparse.") {
+                    return Err(invalid("a TAR of the POSIX format with holes"));
+                }
+            }
             return read(&mut entry);
         }
     }
@@ -658,6 +664,23 @@ mod tests {
             }
         };
         (0..blocks).flat_map(read).collect()
+    }
+
+    #[test]
+    fn a_tar_whose_holes_would_be_lost_is_rejected() {
+        let unpacked = |key: &str| {
+            let mut archive = tar::Builder::new(Vec::new());
+            archive.append_pax_extensions([(key, &b"1"[..])]).unwrap();
+            let mut header = tar::Header::new_ustar();
+            header.set_size(4);
+            archive
+                .append_data(&mut header, "disk.raw", &b"disk"[..])
+                .unwrap();
+            let archive = archive.into_inner().unwrap();
+            from_tar(&archive[..], |disk| Ok(io::read_to_string(disk)?))
+        };
+        assert_eq!(unpacked("comment").unwrap(), "disk");
+        assert!(unpacked("GNU.sparse.major").is_err());
     }
 
     #[test]
