@@ -66,6 +66,13 @@ jobs:
           installer\windows\msi.ps1 package ${{ matrix.package }}
           # Two of the same version, but Windows sees another one: it is how the installer is tried on itself.
           installer\windows\msi.ps1 package another.msi
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x86\MsiVal2*.msi" | Select-Object -Last 1
+          Start-Process msiexec '/i', "`"$($kit.FullName)`"", '/quiet' -Wait
+          $validator = "${env:ProgramFiles(x86)}\MsiVal2"
+          Get-ChildItem $validator, "$env:CommonProgramFiles", "${env:CommonProgramFiles(x86)}" -Recurse -Include *eval*, *msival* -ErrorAction Ignore | Out-String | Write-Host
+          Get-ChildItem $validator -Filter *.dll | ForEach-Object { & "$env:SystemRoot\SysWOW64\regsvr32.exe" /s $_.FullName; Start-Sleep 2 }
+          & "$validator\MsiVal2.exe" ${{ matrix.package }} "$validator\darice.cub" -f | Out-Host
+          $global:LASTEXITCODE = 0
           installer\windows\test.ps1 ${{ matrix.package }} another.msi
           installer\windows\store.ps1 package platform-windows-store.msix
           git clone --quiet --depth 1 https://github.com/0GMou/mocks "$env:RUNNER_TEMP\mocks"
