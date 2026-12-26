@@ -20,8 +20,14 @@ use crate::oci::{IDENTITIES, Oci};
 use crate::paths::hexadecimal;
 use crate::system::keys::Secret;
 
-/// Time that the cloud can take to know a new key and what it can do.
+/// Time that the cloud can take to know a new key. Those who automate it have seen minutes:
+/// <https://github.com/lacework/terraform-oci-config/pull/31>
+const KEY_PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// Time that it can take, once it knows it, to know what it can do.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// Time that everything has to go on being accepted. In a real account it refused a new key again some
+/// seconds after accepting it, as if not all of its servers knew it yet.
+const STEADY: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_secs(5);
 /// What the labs do in their part of the account.
 const MANAGED: [&str; 3] = ["instance-family", "volume-family", "virtual-network-family"];
@@ -92,33 +98,54 @@ pub fn try_settings_in(written: &Value, endpoint: Option<&str>) -> Result<(Value
     if let Some(endpoint) = endpoint {
         settings["endpoint"] = json!(endpoint);
     }
-    let start = Instant::now();
-    let patience = if endpoint.is_some() { PAUSE } else { PATIENCE };
-    let recent = [
-        Code::NoCloudAccess,
-        Code::NoCloudPermission,
-        Code::NoCloudPlace,
-        Code::NoQuota,
-    ];
-    loop {
-        match find(&mut settings, &secret) {
-            Err(error) if recent.contains(&error.code) && start.elapsed() < patience => {
-                thread::sleep(PAUSE);
-            }
-            result => {
-                result?;
-                break;
-            }
-        }
-    }
+    let times = match endpoint {
+        Some(_) => [PAUSE, PAUSE, Duration::ZERO],
+        None => [KEY_PATIENCE, PATIENCE, STEADY],
+    };
+    settle(|| find(&mut settings, &secret), times, PAUSE)?;
     // The next one will be another.
     *hold(&WAITING) = None;
     Ok((settings, secret))
 }
 
-/// Reads the lines of a file of settings of Oracle, with whatever else has been copied.
+/// Tries something with a new key until it has been right for a while. `times` are how long the cloud can
+/// take to know the key, how long to know what it can do, and how long it has to be right.
+fn settle(
+    mut attempt: impl FnMut() -> Result<()>,
+    [key, rest, steady]: [Duration; 3],
+    pause: Duration,
+) -> Result<()> {
+    let start = Instant::now();
+    // Since when the key is accepted, and since when everything is right.
+    let (mut known, mut right) = (start, None);
+    loop {
+        match attempt() {
+            Ok(()) if right.get_or_insert_with(Instant::now).elapsed() >= steady => return Ok(()),
+            Ok(()) => {}
+            Err(error) => {
+                right = None;
+                let (since, most) = match error.code {
+                    Code::NoCloudAccess => {
+                        known = Instant::now();
+                        (start, key)
+                    }
+                    Code::NoCloudPermission | Code::NoCloudPlace | Code::NoQuota => (known, rest),
+                    _ => return Err(error),
+                };
+                if since.elapsed() >= most {
+                    return Err(error);
+                }
+            }
+        }
+        thread::sleep(pause);
+    }
+}
+
+/// Reads a file of settings of Oracle, with whatever else has been copied and although it is in one line.
 fn read(answer: &str) -> Result<Value> {
-    let lines = answer.lines().filter_map(|line| line.split_once('='));
+    let parts = answer
+        .split_whitespace()
+        .filter_map(|part| part.split_once('='));
     let mut settings = json!({});
     for (name, called) in [
         ("account", "tenancy"),
@@ -126,8 +153,8 @@ fn read(answer: &str) -> Result<Value> {
         ("fingerprint", "fingerprint"),
         ("region", "region"),
     ] {
-        let value = lines.clone().find(|(name, _)| name.trim() == called);
-        let value = value.map(|(_, value)| value.trim()).unwrap_or_default();
+        let value = parts.clone().find(|(name, _)| *name == called);
+        let value = value.map(|(_, value)| value).unwrap_or_default();
         let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-_:".contains(c);
         if value.is_empty() || !value.chars().all(is_plain) {
             return Err(Error::new(Code::InvalidRequest, "answer"));
@@ -209,9 +236,43 @@ mod tests {
             tenancy=ocid1.tenancy.oc1..b\r\nregion=eu-madrid-1\r\n\
             key_file=<path to your private keyfile> # TODO";
         assert_eq!(try_answer(old), Code::OldAnswer);
+        assert_eq!(read(&old.replace("\r\n", " ")).unwrap(), read(old).unwrap());
         let read = read(old).unwrap();
         assert_eq!(read["account"], "ocid1.tenancy.oc1..b");
         assert_eq!(read["region"], "eu-madrid-1");
+    }
+
+    #[test]
+    fn a_key_that_is_only_accepted_sometimes_has_to_settle() {
+        let millis = Duration::from_millis;
+        let settle = |answers: &[Option<Code>], times: [u64; 3]| {
+            let mut tries = 0;
+            let attempt = || {
+                tries += 1;
+                match answers.get(tries - 1).copied().flatten() {
+                    Some(code) => Err(Error::new(code, "")),
+                    None => Ok(()),
+                }
+            };
+            let result = super::settle(attempt, times.map(millis), millis(20));
+            (result.map_err(|error| error.code), tries)
+        };
+        let refused = Some(Code::NoCloudAccess);
+        assert_eq!(settle(&[], [0, 0, 0]), (Ok(()), 1));
+        let (result, tries) = settle(&[refused, None, refused], [60_000, 0, 50]);
+        assert!(result.is_ok() && tries >= 6, "{tries}");
+        assert_eq!(
+            settle(&[refused], [0, 60_000, 0]).0,
+            Err(Code::NoCloudAccess)
+        );
+        let lacks = Some(Code::NoCloudPermission);
+        assert_eq!(
+            settle(&[lacks], [60_000, 0, 0]).0,
+            Err(Code::NoCloudPermission)
+        );
+        // Whatever else is said at once.
+        let other = Some(Code::Unreachable);
+        assert_eq!(settle(&[other], [60_000; 3]), (Err(Code::Unreachable), 1));
     }
 
     /// As `openssl rsa -pubin -outform DER | openssl md5 -c` says it.

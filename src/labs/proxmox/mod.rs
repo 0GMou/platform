@@ -123,6 +123,8 @@ impl Machine {
 struct Hardware<'a> {
     name: &'a str,
     is_windows: bool,
+    /// Whether it can have machines inside.
+    is_nested: bool,
     processors: u64,
     memory_mib: u64,
     memory_limit_mib: u64,
@@ -136,13 +138,19 @@ impl Hardware<'_> {
             true => ("win11", 0),
             false => ("l26", self.memory_mib),
         };
+        // In a domain, Windows would protect its keys with a hypervisor of its own, and its start does not
+        // end inside another machine. The servers before 9.1 do not have this name.
+        let processor = match self.is_windows && !self.is_nested {
+            true => "host,flags=-nested-virt",
+            false => "host",
+        };
         let fields = [
             ("name", self.name.to_string()),
             ("pool", storage.into()),
             ("ostype", system.into()),
             ("machine", "q35".into()),
             ("bios", "ovmf".into()),
-            ("cpu", "host".into()),
+            ("cpu", processor.into()),
             ("cores", self.processors.to_string()),
             ("memory", self.memory_limit_mib.to_string()),
             ("balloon", balloon.to_string()),
@@ -805,6 +813,7 @@ impl Provider for Proxmox {
         let common = Hardware {
             name: new.name,
             is_windows: new.is_windows,
+            is_nested: new.nested,
             processors: new.processors,
             memory_mib: new.memory_mib,
             memory_limit_mib: new.memory_limit_mib,
@@ -1063,6 +1072,7 @@ impl Provider for Proxmox {
         let common = Hardware {
             name: new.name,
             is_windows: new.is_windows,
+            is_nested: false,
             processors: new.processors,
             memory_mib: new.memory_mib,
             memory_limit_mib: new.memory_mib,
@@ -1208,6 +1218,7 @@ mod tests {
         let machine = |is_windows| Hardware {
             name: "one",
             is_windows,
+            is_nested: false,
             processors: 2,
             memory_mib: 1024,
             memory_limit_mib: 2048,
@@ -1220,6 +1231,8 @@ mod tests {
         // Its memory does not change while it is on.
         assert!(has(machine(true), "balloon", "0") && has(machine(false), "balloon", "1024"));
         assert!(has(machine(true), "ostype", "win11") && has(machine(false), "ostype", "l26"));
+        assert!(has(machine(true), "cpu", "host,flags=-nested-virt"));
+        assert!(has(machine(false), "cpu", "host"));
         for (settings, wanted) in [
             (
                 json!({ "sata0": "labs:9/disk" }),

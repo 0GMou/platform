@@ -111,11 +111,14 @@ function form({ name, settings }) {
     problem.textContent = text;
     problem.hidden = false;
   };
+  // The cloud can take minutes to know a new key.
+  const wait = h("p", { class: "small soft", role: "status", hidden: true }, name === ORACLE && t("connection.waiting"));
   const send = button(t("connection.connect"), null, "main", { type: "submit" });
   const connect = async (written) => {
     send.disabled = true;
     send.textContent = t("connection.trying");
     problem.hidden = true;
+    wait.hidden = name !== ORACLE;
     try {
       await put(`connections/${name}`, written);
       await go("/connections");
@@ -128,6 +131,7 @@ function form({ name, settings }) {
       else if (step) say(`${failure.message} ${t("connection.see-step", { step })}`);
       else failed(failure);
     } finally {
+      wait.hidden = true;
       send.disabled = false;
       send.textContent = t("connection.connect");
     }
@@ -145,6 +149,7 @@ function form({ name, settings }) {
       name === AMAZON && h("datalist", { id: "regions" }, REGIONS.map((region) => h("option", { value: region }))),
       h("p", { class: "small soft" }, t("connection.kept")),
       problem,
+      wait,
       send,
     ),
   );

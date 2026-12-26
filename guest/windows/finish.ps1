@@ -30,6 +30,12 @@ try {
     # A new machine would read these ones instead of those of its disc.
     Remove-Item "$env:windir\Panther\unattend*.xml", "$env:windir\Panther\Unattend\*.xml", $answers -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKLM:\SYSTEM\Setup' UnattendFile -ErrorAction SilentlyContinue
+    # Whoever runs this keeps there how far it has gone, and it is still open when the machine turns off. With
+    # half of it written, no copy could start, so it is deleted before anything reads it.
+    $manager = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    $files = @((Get-ItemProperty $manager).PendingFileRenameOperations | Where-Object { $null -ne $_ })
+    Get-ChildItem "$env:windir\Panther\commandexec" -Force | ForEach-Object { $files += "\??\$($_.FullName)", '' }
+    [Microsoft.Win32.Registry]::SetValue($manager.Replace('HKLM:', 'HKEY_LOCAL_MACHINE'), 'PendingFileRenameOperations', [string[]]$files, 'MultiString')
     Say 'installation: done'
 } catch {
     Say $_.Exception.Message
