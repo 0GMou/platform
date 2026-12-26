@@ -10,7 +10,8 @@ With `-` instead of the image there are no machines, and only what is asked is l
 It needs the library (`start.sh` says which one) and, with machines, to be root, qemu-system-aarch64 with
 its UEFI, dnsmasq, socat and ip.
 
-What is only of the tests is in `/test/`: who can ask (`keys`), what the rest of an account has
+What is only of the tests is in `/test/`: who can ask (`keys`), and what its policy lets it do if it is
+given, what the web shows when it receives a key (`preview`), what the rest of an account has
 (`others`), the quotas of a part of it (`quotas`), the parts of a region without room (`full`), and
 whether anything has gone beyond what is free at any time (`charged`).
 """
@@ -164,6 +165,7 @@ class Thing:
     def __init__(self, kind, facts, *steps):
         self.kind, self.id = kind, f"ocid1.{kind.lower()}.oc1..{uuid.uuid4().hex}"
         self.facts = {"id": self.id, "timeCreated": now(), **facts}
+        self.id = self.facts["id"]
         self.steps, self.ended, self.parent = [], None, None
         self.go(*steps)
 
@@ -197,6 +199,26 @@ PLACES = {
     "policies": ("Policy", "DELET"), "userGroupMemberships": ("UserGroupMembership", "DELET"), "quotas": ("Quota", "DELET"),
 }  # fmt: skip
 
+# What a policy has to say for each question.
+NEEDED = {
+    "instance-family": ["instances", "images", "vnicAttachments", "volumeAttachments", "bootVolumeAttachments"],
+    "volume-family": ["volumes", "bootVolumes", "volumeBackups", "bootVolumeBackups"],
+    "virtual-network-family": [
+        "vcns", "subnets", "networkSecurityGroups", "internetGateways", "vnics", "routeTables", "securityLists",
+    ],
+}  # fmt: skip
+NEEDED = {name: f"manage {family} in compartment " for family, names in NEEDED.items() for name in names} | {
+    "limitDefinitions": "read resource-availability in tenancy", "services": "read resource-availability in tenancy",
+    "compartments": "inspect compartments in tenancy", "availabilityDomains": "inspect compartments in tenancy",
+    "tenancies": "inspect tenancies in tenancy",
+}  # fmt: skip
+
+
+def fingerprint(public):
+    content = "".join(line for line in public.splitlines() if not line.startswith("-"))
+    mark = hashlib.md5(base64.b64decode(content)).hexdigest()
+    return ":".join(mark[index : index + 2] for index in range(0, 32, 2))
+
 
 class Oracle:
     """What the cloud does with what is asked. Each thing is asked for in the part of the account that has
@@ -208,6 +230,7 @@ class Oracle:
         self.things, self.keys, self.once = {}, {}, {}
         self.others, self.full, self.used, self.charged = {}, {}, {}, []
         self.accounts, self.quotas, self.asked, self.changed = {}, {}, 0, set()
+        self.policies = {}
 
     def all(self, kind, **wanted):
         found = [one for one in self.things.values() if one.kind == kind and not one.is_gone]
@@ -306,6 +329,7 @@ class Oracle:
         action = self.library.find(method, path, query, body)
         parts = path.strip("/").split("/")[1:]
         name = parts[0]
+        self.check_policy(re.search('keyId="([^"]*)"', who)[1], name)
         special = getattr(self, f"{method.lower()}_{'_'.join(re.sub('[^a-zA-Z]', '', part) for part in parts[::2])}", None)
         if once and once in self.once:
             return self.once[once]
@@ -328,6 +352,12 @@ class Oracle:
         if once:
             self.once[once] = found
         return found
+
+    def check_policy(self, who, name):
+        """Whether it can ask for something. Without a policy it is an administrator."""
+        policy = self.policies.get(who)
+        if policy is not None and not any(f" to {NEEDED.get(name)}" in statement for statement in policy):
+            raise missing()
 
     def list(self, kind, query):
         wanted = {name: value for name, value in query.items() if name not in ("limit", "page", "sortBy", "sortOrder")}
@@ -750,6 +780,16 @@ class Oracle:
             account, _, _ = asked["who"].split("/")
             self.keys[asked["who"]] = asked["public"]
             self.accounts[asked["place"]] = account
+            self.policies[asked["who"]] = asked.get("policy")
+            if (name := asked.get("name")) and asked["place"] not in self.things:
+                facts = {"id": asked["place"], "compartmentId": account, "name": name, "description": name}
+                self.add("Compartment", facts, "ACTIVE")
+        elif what == "preview":
+            # The region is the one that the web is showing.
+            return (
+                f"[DEFAULT]\nuser={asked['user']}\nfingerprint={fingerprint(asked['public'])}\ntenancy={asked['account']}\n"
+                "region=eu-frankfurt-1\nkey_file=<path to your private keyfile> # TODO"
+            )
         elif what == "others":
             self.others[asked["account"]] = asked["used"]
         elif what == "quotas":
@@ -817,9 +857,7 @@ class Oracle:
 
     def post_users_apiKeys(self, _, __, body, own):
         user = self.alive("User", own)
-        content = "".join(line for line in body["key"].splitlines() if not line.startswith("-"))
-        mark = hashlib.md5(base64.b64decode(content)).hexdigest()
-        mark = ":".join(mark[index : index + 2] for index in range(0, 32, 2))
+        mark = fingerprint(body["key"])
         who = f"{user.facts['compartmentId']}/{own}/{mark}"
         self.keys[who] = body["key"]
         return {"keyId": who, "keyValue": body["key"], "fingerprint": mark, "userId": own, "lifecycleState": "ACTIVE"}

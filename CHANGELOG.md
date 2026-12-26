@@ -38,7 +38,8 @@ Fixed after trying the labs in real accounts of AWS and Oracle Cloud:
 - **AWS, turning on:** a machine could turn on without an address, or not be found just after being made.
 - **AWS, points:** two points saved in a row failed, and a disk deleted while it was being copied stayed in the account for hours.
 - **Oracle Cloud, points:** a lab with a second disk could not go back to a point, nor start an exercise again if you had saved one of your own.
-- **Oracle Cloud, turning off:** a machine that turns itself off is recovered when it is needed. The script of the account also limits the whole region, so run it again if you had already connected it.
+- **Oracle Cloud, turning off:** a machine that turns itself off is recovered when it is needed. The quotas of the account also limit the whole region, so copy them again if you had already connected it.
+- **Connecting Oracle Cloud:** you copy and paste in its web, as in AWS, without running any script. The steps are in “Servers and cloud” and, if something is missing, the application says which one to check.
 
 A certification that is already installed and does not respect the new limits is shown with its mistakes.
 

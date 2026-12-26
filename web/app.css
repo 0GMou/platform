@@ -292,6 +292,7 @@ main[aria-busy] button.button { opacity: 0.45; transition: opacity 0s 0.15s; }
 .field > .input { width: 100%; }
 .steps { display: grid; gap: 10px; padding-inline-start: 20px; list-style: decimal; }
 .steps > li::marker { color: var(--soft); font-weight: 600; }
+.steps .button { margin-block-start: 6px; }
 
 .input, select {
   min-height: 38px;

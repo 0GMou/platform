@@ -92,6 +92,7 @@ codes! {
     RolesInAccount "roles-in-account" 409
     NoCloudAccess "no-cloud-access" 409
     NoCloudPermission "no-cloud-permission" 409
+    NoCloudPlace "no-cloud-place" 409
     NoEnvironment "no-environment" 409
     NoAccessTool "no-access-tool" 409
     Hypervisor "hypervisor" 502

@@ -189,27 +189,30 @@ pub fn is_settled(one: &Value) -> bool {
 /// Whether each limit of the cloud is of each part of the region, or of all of it.
 pub type Limits = Mutex<BTreeMap<String, bool>>;
 
-/// How the cloud limits each thing that is free: its service, and its names there. The machines have two:
-/// in each part of the region and in all of it. If any of them does not admit one, it is not made.
-const LIMITED: [(&str, &[&str]); 4] = [
+/// How the cloud limits each thing that is free: its service, how a quota calls it, and its names there.
+/// The machines have two: in each part of the region and in all of it. If any of them does not admit one,
+/// it is not made.
+const LIMITED: [(&str, &str, &[&str]); 4] = [
     (
         "compute",
+        "compute-core",
         &["standard-a1-core-count", "standard-a1-core-regional-count"],
     ),
     (
         "compute",
+        "compute-memory",
         &[
             "standard-a1-memory-count",
             "standard-a1-memory-regional-count",
         ],
     ),
-    ("block-storage", &["total-storage-gb"]),
-    ("block-storage", &["backup-count"]),
+    ("block-storage", "block-storage", &["total-storage-gb"]),
+    ("block-storage", "block-storage", &["backup-count"]),
 ];
 
 /// What the whole account has in its main region. Those that are off are also here.
 pub fn everything(cloud: &Cloud) -> Result<Amount> {
-    let used = |(service, names): (&str, &[&str])| -> Result<u64> {
+    let used = |(service, _, names): (&str, &str, &[&str])| -> Result<u64> {
         let mut most = 0;
         for name in names {
             let each = availability(cloud, service, name, &cloud.account)?;
@@ -231,10 +234,23 @@ pub fn everything(cloud: &Cloud) -> Result<Amount> {
     })
 }
 
+/// What makes Oracle itself refuse to a part of the account whatever is not free. The last one that says
+/// something of a thing wins.
+pub fn quotas(place: &str) -> Vec<String> {
+    let none = ["compute-core", "compute-memory"];
+    let none = none.map(|family| format!("zero {family} quotas in compartment {place}"));
+    let mut all = Vec::from(none);
+    for ((_, family, names), (_, most)) in LIMITED.into_iter().zip(ALL.each()) {
+        let set = |name| format!("set {family} quota {name} to {most} in compartment {place}");
+        all.extend(names.iter().map(set));
+    }
+    all
+}
+
 /// Fails unless Oracle itself refuses to the labs whatever is not free, and nothing else. The learner can
-/// have changed what the script prepared for that, or have used the one of another version.
+/// have changed the quotas, or have those of another version.
 pub fn check_quotas(cloud: &Cloud) -> Result<()> {
-    for ((service, names), (_, most)) in LIMITED.into_iter().zip(ALL.each()) {
+    for ((service, _, names), (_, most)) in LIMITED.into_iter().zip(ALL.each()) {
         for name in names {
             for part in availability(cloud, service, name, &cloud.place)? {
                 // It is only there when there is a quota.

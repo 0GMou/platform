@@ -1,6 +1,6 @@
 //! Machines in the account of the learner in the cloud of Oracle, with the processors of Arm that it
-//! gives for free. Everything is in a part of the account that is only for the labs, prepared once with
-//! `guest/oci.sh`, and nothing is made or turned on that does not fit in what is free. Everything has the
+//! gives for free. Everything is in a part of the account that is only for the labs, prepared once by
+//! the learner, and nothing is made or turned on that does not fit in what is free. Everything has the
 //! name of the lab since the request that makes it, so whatever happens there is a way to delete it.
 
 mod access;
@@ -28,7 +28,7 @@ use crate::error::{Code, Error, Result};
 use crate::oci::{CORE, IDENTITIES, Oci, is_missing, is_occupied, nothing};
 use crate::paths::{Paths, write_synced};
 use crate::system::package;
-pub use access::{scripts, try_settings};
+pub use access::{texts, try_settings, try_settings_in};
 use free::Amount;
 
 pub const NAME: &str = "cloud:oci";

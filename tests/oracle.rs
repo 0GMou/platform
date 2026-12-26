@@ -16,7 +16,7 @@ use platform::app::App;
 use platform::connections::Connections;
 use platform::error::Code;
 use platform::labs::environments::Environments;
-use platform::labs::oci::{NAME, Oracle};
+use platform::labs::oci::{NAME, Oracle, texts, try_settings_in};
 use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
 use platform::oci::signature::{Signer, make_key};
 use platform::oci::{CORE, Oci};
@@ -52,10 +52,11 @@ const KINDS: [&str; 9] = [
     "/internetGateways",
 ];
 
-fn tell(endpoint: &str, what: &str, asked: &Value) {
+fn tell(endpoint: &str, what: &str, asked: &Value) -> Value {
     let agent = ureq::Agent::new_with_defaults();
     let address = format!("{endpoint}/test/{what}");
-    agent.post(address).send(asked.to_string()).unwrap();
+    let mut answer = agent.post(address).send(asked.to_string()).unwrap();
+    serde_json::from_str(&answer.body_mut().read_to_string().unwrap()).unwrap_or_default()
 }
 
 impl Bench {
@@ -70,9 +71,11 @@ impl Bench {
         tell(
             &endpoint,
             "keys",
-            &json!({ "who": who, "public": public, "place": place }),
+            &json!({
+                "who": who, "public": public, "place": place, "policy": common::copied("policy"),
+            }),
         );
-        let quotas = json!({ "place": place, "statements": common::quotas() });
+        let quotas = json!({ "place": place, "statements": common::copied("quotas") });
         tell(&endpoint, "quotas", &quotas);
         let settings = json!({
             "account": account, "user": "user", "fingerprint": "00:11", "region": "eu-madrid-1",
@@ -471,6 +474,47 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(missing.unwrap_err().code, Code::MissingMachine);
 }
 
+/// What is copied and pasted in each step is enough, and without any of them it says which one.
+#[test]
+#[ignore = "needs what behaves like the cloud"]
+fn connecting_says_what_is_missing() {
+    let endpoint = env::var("ORACLE").expect("the address of what behaves like the cloud");
+    let shown = texts().unwrap();
+    let account = format!("connecting-{}", platform::paths::key(&[&shown.to_string()]));
+    let place = format!("{account}-place");
+    let asked = json!({ "account": account, "user": "user", "public": shown["key"] });
+    let answer = tell(&endpoint, "preview", &asked);
+    let connect = || try_settings_in(&json!({ "answer": answer }), Some(&endpoint));
+    let refuse = |code: Code| {
+        let error = connect().unwrap_err();
+        assert_eq!(error.code, code, "{}", error.detail);
+    };
+    refuse(Code::NoCloudAccess);
+
+    let mark = answer.as_str().unwrap().lines().nth(2).unwrap();
+    let mark = mark.strip_prefix("fingerprint=").unwrap();
+    let mut key = json!({
+        "who": format!("{account}/user/{mark}"), "public": shown["key"], "place": place, "policy": [],
+    });
+    tell(&endpoint, "keys", &key);
+    refuse(Code::NoCloudPermission);
+    key["policy"] = json!(common::copied("policy"));
+    tell(&endpoint, "keys", &key);
+    refuse(Code::NoCloudPlace);
+    key["name"] = shown["place"].clone();
+    tell(&endpoint, "keys", &key);
+    refuse(Code::NoQuota);
+    let quotas = json!({ "place": place, "statements": common::copied("quotas") });
+    tell(&endpoint, "quotas", &quotas);
+
+    let (settings, _) = connect().unwrap();
+    assert_eq!(settings["account"], json!(account));
+    assert_eq!(settings["place"], json!(place));
+    // The main one, although the web was showing another.
+    assert_eq!(settings["region"], "eu-madrid-1");
+    assert_ne!(texts().unwrap()["key"], shown["key"]);
+}
+
 /// If Oracle would not refuse what is paid for, or would refuse everything, nothing is made nor turned on.
 /// What there is can still be deleted.
 #[test]
@@ -478,7 +522,7 @@ fn whatever_is_halfway_is_deleted_too() {
 fn without_quotas_nothing_is_made() {
     let bench = Bench::new("oracle-quotas");
     let oracle = &bench.oracle;
-    let quotas = common::quotas();
+    let quotas = common::copied("quotas");
     let say = |statements: &[String]| {
         let asked = json!({ "place": bench.place, "statements": statements });
         tell(&bench.endpoint, "quotas", &asked);
@@ -497,7 +541,7 @@ fn without_quotas_nothing_is_made() {
         assert_eq!(error.code, Code::NoQuota, "{statements:#?}");
     };
     refuse(&[]);
-    // Those of the script are the only ones that say an amount.
+    // Those that are copied are the only ones that say an amount.
     let amounts: Vec<_> = quotas
         .iter()
         .filter(|quota| quota.starts_with("set "))
