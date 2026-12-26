@@ -5,6 +5,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, thread};
@@ -18,6 +19,7 @@ use platform::activity;
 use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::labs::provider::{Power, Provider};
+use platform::program::guard;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -412,6 +414,27 @@ fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     assert_eq!(again.labs().unwrap()["labs"], json!([]));
     assert_eq!(bench.fake.names().len(), 2);
+}
+
+#[test]
+fn the_guard_stops_the_labs_of_a_killed_run() {
+    let bench = bench("guard");
+    bench.open("create-user");
+    let root = bench.folder.join("app");
+    let is = |power: Power| {
+        let state = bench.fake.state();
+        state.machines.values().all(|made| made.power == power)
+    };
+    let watch = |heard: &[u8]| {
+        let open = |_: &Path| Ok(reopen(&bench.folder, &bench.fake, &bench.desk));
+        guard::watch(&root, heard, open).unwrap()
+    };
+    // One that ended well has already done it, or the learner wanted them on.
+    assert!(watch(guard::GOODBYE).contains("ended well"));
+    assert!(is(Power::On));
+    let end = watch(b"");
+    assert!(end.starts_with("done"), "{end}");
+    assert!(is(Power::Saved));
 }
 
 #[test]

@@ -18,6 +18,8 @@ These rules apply to the four repositories: [platform](https://github.com/0GMou/
 5. Certifications are declarative. Scripts they provide only run inside the lab, never on the host.
 6. Do not submit real exam questions or any material you have no right to share.
 
+7. Dependencies are not updated in the two weeks before a version is published, except to fix a security problem: that is when a package with something bad inside is found out. `.github/workflows/advisories.yml` looks every day for known problems in those that there are.
+
 ## Before opening a pull request in `platform`
 
 ```sh

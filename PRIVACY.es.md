@@ -10,6 +10,7 @@ Solo se conecta con otros para lo que tú le pides:
 | --- | --- | --- |
 | Los catálogos que vinculas, como los de GitHub | Al abrir la aplicación, al vincular uno o al buscar novedades | Tu dirección IP, como cualquier página |
 | Quien ofrece el sistema de un laboratorio: su página de descargas o su registro de contenedores | La primera vez que haces un ejercicio con ese sistema | Tu dirección IP |
+| GitHub, de donde se descarga el servidor SSH de Microsoft | La primera vez que haces un ejercicio con Windows | Tu dirección IP |
 | Tu servidor Proxmox | Si lo conectas | Tu clave, y lo que necesitan los laboratorios |
 | Tu Cisco Modeling Labs | Si lo conectas | Tu usuario y contraseña, y lo que necesitan los laboratorios |
 | Cisco, desde el Cisco Modeling Labs instalado en este equipo | Si lo instalas, mientras está encendido | Las estadísticas de uso que envía ese programa. En la edición gratuita [no se pueden desactivar](https://developer.cisco.com/docs/modeling-labs/2-9/cml-free/) |

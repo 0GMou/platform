@@ -18,7 +18,7 @@ Plataforma local de aprendizaje práctico, para un solo usuario. Lee certificaci
 | Windows | `%LOCALAPPDATA%\learning-platform` |
 | Linux | `~/.local/share/learning-platform` |
 
-**Para desinstalarla,** elige antes **Ajustes**, **Borrar todo**: borra los laboratorios de este equipo, de tu servidor y de la nube, y después todo lo demás. Si solo quitas el programa, tu progreso se queda en la carpeta de los datos, y las máquinas de tus laboratorios donde están. `platform --erase` hace lo mismo sin abrirla.
+**Para desinstalarla,** elige antes **Ajustes**, **Borrar todo**: borra los laboratorios de este equipo, de tu servidor y de la nube, y después todo lo demás. Si fue la aplicación la que dio a tu usuario el permiso para usar Hyper-V, también se lo quita, y Windows te lo pregunta. Si solo quitas el programa, tu progreso se queda en la carpeta de los datos, y las máquinas de tus laboratorios donde están. `platform --erase` hace lo mismo sin abrirla.
 
 Qué envía y a quién está en [Privacidad](PRIVACY.es.md).
 
@@ -39,7 +39,7 @@ Cada ejercicio usa el entorno que necesita, y cada laboratorio se queda en el su
 **Hyper-V.** La aplicación lo prepara si quieres, con un botón que aparece cuando un laboratorio lo necesita. A mano se hace una sola vez, en PowerShell **como administrador**:
 
 1. Activa Hyper-V: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`
-2. Permite que tu usuario lo use: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`
+2. Permite que tu usuario lo use: `Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME`. Es un permiso amplio: los programas que abras podrán manejar máquinas virtuales y discos casi como un administrador
 3. Reinicia el equipo.
 
 **KVM.** Se prepara una sola vez, y la virtualización debe estar activada en la BIOS:
@@ -54,7 +54,7 @@ La aplicación no necesita ser administradora. Al empezar un ejercicio descarga 
 Puede haber varios laboratorios encendidos a la vez:
 
 - **Memoria:** cada máquina recibe hasta lo ideal que declara su certificación y nunca menos que el mínimo. Si otro laboratorio la necesita, ceden la que no usan. Si aun así no cabe, no se enciende: la aplicación dice cuánta falta y te deja elegir cuál guardar. En **Ajustes** eliges cuánta queda siempre libre para el equipo.
-- **Red:** cada laboratorio tiene sus propias redes, separadas de las demás. Si la certificación pide internet, sus máquinas salen sin ver otros laboratorios, este equipo ni tu red. En Hyper-V lo hacen por la red `Default Switch`, y en KVM por la propia aplicación. No se crea ni cambia ninguna red NAT ni el cortafuegos.
+- **Red:** cada laboratorio tiene sus propias redes, separadas de las demás. Si la certificación pide internet, sus máquinas salen sin ver otros laboratorios, este equipo ni tu red, salvo para pedirle a este equipo su dirección y los nombres de internet. En Hyper-V lo hacen por la red `Default Switch`, y en KVM por la propia aplicación. No se crea ni cambia ninguna red NAT ni el cortafuegos.
 
 Algunos ejercicios también comprueban qué programas usas. Solo entonces, y avisándote antes, las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él.
 
@@ -71,9 +71,9 @@ Un **contenedor** arranca en un momento y ocupa muy poco, pero no es una máquin
 
 - **Claves:** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. Las de Proxmox y Oracle Cloud solo gestionan lo que has preparado para los laboratorios.
 - **Elección:** primero se usa este equipo, después tu servidor, y la nube solo si nada más puede hacer el ejercicio. En la misma página puedes elegir otro orden.
-- **Coste:** antes de crear algo de pago ves lo que cuesta en tu región, encendido y apagado, y no se crea nada hasta que lo aceptas. No hay tope de gasto. Lo que sigue costando está siempre a la vista en la barra de arriba.
+- **Coste:** antes de crear máquinas de pago ves lo que cuestan en tu región, encendidas y apagadas, y no se crea nada hasta que lo aceptas. Si la certificación crea algo más en tu cuenta, lo ves entero antes, pero su precio no se puede saber: míralo en la página de Amazon. Si al rehacer un laboratorio cambia algo o sube el precio, se vuelve a preguntar. No hay tope de gasto, así que usa una cuenta solo para los laboratorios. Lo que sigue costando está siempre a la vista en la barra de arriba.
 - **Gratis en Oracle Cloud:** 2 procesadores, 12 GB de memoria, 200 GB de disco y 5 copias de disco, entre todos los laboratorios y todo lo demás que haya en la cuenta. Antes de crear o encender algo pregunta a la nube cuánto está ocupado, y lo que no cabe no se crea. Un laboratorio apagado sigue contando hasta que lo borras. Los laboratorios que necesitan más, o una máquina en dos redes, dicen por qué no pueden hacerse ahí. No sabe lo que la cuenta gastó antes en el mes: las horas gratuitas son para 2 procesadores encendidos todo el tiempo.
-- **Apagado:** las máquinas de la nube se apagan siempre al cerrar la aplicación. Si este equipo deja de responder, se apagan solas a la media hora, y las de Proxmox a las cuatro horas. Oracle Cloud sigue contando como encendida una máquina que se apagó sola, hasta que vuelves a abrir la aplicación y esta la detiene.
+- **Apagado:** las máquinas de la nube se apagan siempre al cerrar la aplicación. Si este equipo deja de responder, se apagan solas a la media hora, y las de Proxmox a las cuatro horas. Oracle Cloud sigue contando como encendida una máquina que se apagó sola, hasta que vuelves a abrir la aplicación y esta la detiene. En AWS se siguen cobrando los discos hasta que borras el laboratorio y, si la máquina se apagó sola, también su dirección IP hasta que vuelves a abrir la aplicación. Una máquina que se ha quedado colgada no puede apagarse sola: si este equipo se estropea con un laboratorio de AWS encendido, mira la consola de Amazon.
 - **Borrado:** todo se apunta antes de crearlo y lleva la marca de su laboratorio, y solo se borra eso. Si no hay conexión, se intenta de nuevo hasta conseguirlo, también después de cerrar la aplicación a la fuerza. Lo que lleva la marca pero no es de ningún laboratorio de este equipo se muestra para que puedas borrarlo.
 
 **Los equipos de red** funcionan en tu Cisco Modeling Labs, porque la licencia de Cisco solo permite usar ahí sus imágenes. La aplicación no descarga ninguna ni se las da a nadie. Puede instalarlo en este equipo a partir de los dos archivos que descargas de Cisco: crea una máquina virtual con 8 GB de memoria, la enciende cuando un laboratorio la necesita y la apaga después.
@@ -173,7 +173,7 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | `installer/` | Instaladores de Windows y Linux, el paquete para la Microsoft Store y sus pruebas |
 | `crates/` | Librerías propias, una por cada pieza que no necesita nada de la aplicación: discos de máquinas, servidor web, lector de XML… Cada una tiene sus pruebas y se puede sustituir sin tocar el resto |
 | `web/` | Interfaz. Cada archivo de `web/js/modules/` es una parte que solo aparece cuando una certificación la usa |
-| `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma |
+| `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma, y para la página que sale sin sesión se añade además en `web/js/app.js` |
 | `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |
 
 `cargo test --workspace` necesita [mocks](https://github.com/0GMou/mocks) junto a este repositorio, y usa máquinas que solo existen en memoria. Estas otras solo se ejecutan si se piden:
@@ -197,3 +197,5 @@ Consulta [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) y el [c�
 ## Licencia
 
 [GNU AGPL 3.0](LICENSE). La tipografía de `brand/` tiene su propia [licencia](brand/typography-license.txt).
+
+Los nombres de productos y marcas son de sus dueños, y solo dicen con qué funciona. Este proyecto no está afiliado a ninguno de ellos ni cuenta con su respaldo. Tener derecho a usar cada sistema, como Windows o las imágenes de Cisco, te corresponde a ti.

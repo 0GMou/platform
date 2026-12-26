@@ -496,3 +496,18 @@ fn kind(path: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_cannot_lead_out_of_its_folder() {
+        assert!(is_plain("3f2a.png") && is_plain("abc"));
+        for name in [
+            ".", "..", ".hidden", "a/b", r"a\b", "c:a", "a b", "%2e", "ñ",
+        ] {
+            assert!(!is_plain(name), "{name}");
+        }
+    }
+}
