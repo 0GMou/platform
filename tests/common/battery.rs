@@ -1661,7 +1661,7 @@ fn what_an_author_writes_is_tried_and_seen() {
     let port = address.trim_matches(|c: char| !c.is_ascii_digit());
     for _ in 0..3 {
         let start = Instant::now();
-        let mut browser = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let mut browser = TcpStream::connect(format!("localhost:{port}")).unwrap();
         browser.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
         let mut said = String::new();
         browser.read_to_string(&mut said).unwrap();
