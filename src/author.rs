@@ -178,7 +178,7 @@ impl App {
             None => (None, None),
         };
         let index = find()?.and_then(|catalog| catalog::saved(&self.paths, &catalog));
-        let (mut tried, mut failed) = (0, 0);
+        let (mut found, mut tried, mut failed) = (0, 0, 0);
         for entry in index.into_iter().flat_map(|index| index.entries) {
             if wanted.is_some_and(|wanted| wanted != entry.id) {
                 continue;
@@ -190,6 +190,7 @@ impl App {
                 if exercise.is_some_and(|wanted| wanted != id) {
                     continue;
                 }
+                found += 1;
                 let problems = support::problems(&content.resolved, declared, &self.environments);
                 let name = format!("{}/{id}", entry.id);
                 if !problems.is_empty() {
@@ -201,7 +202,7 @@ impl App {
             }
             self.delete_all_labs()?;
         }
-        if tried == 0 {
+        if found == 0 {
             return Err(Error::new(Code::NotFound, wanted.unwrap_or(&address)));
         }
         say(&format!("{tried} tried, {failed} failed"));
