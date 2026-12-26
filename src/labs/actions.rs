@@ -746,11 +746,24 @@ impl App {
         Ok(off.map(|found| found.name).collect())
     }
 
+    /// Turns off the machines that only seem to be on.
+    fn cut_lost(&self, lab: &Lab, work: &Work) -> Result<()> {
+        let provider = self.provider_of(lab)?;
+        for name in lab.names() {
+            if provider.is_lost(name)? {
+                work.log(&format!("{name}: no answer"));
+                provider.cut_power(name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(super) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
+        self.cut_lost(lab, work)?;
         let off = self.off(lab)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,

@@ -35,6 +35,8 @@ LEARNER = "198.51.100.1"
 MEMORY = {"nano": 512, "micro": 1024, "small": 2048, "medium": 4096, "large": 8192, "xlarge": 16384}
 # Seconds between two copies of the same disk.
 COPY_PAUSE = 15
+# Seconds that making a copy takes.
+COPY_TIME = 5
 PORTS = (1000, 1022)
 PATIENCE = 60
 
@@ -533,11 +535,16 @@ def main(image, folder, port="5000"):
     (folder / "images.json").write_text(json.dumps(images))
     os.environ["MOTO_AMIS_PATH"] = str(folder / "images.json")
     from moto.moto_server.werkzeug_app import DomainDispatcherApplication, create_backend_app
+    from moto.core.utils import utcnow
     from moto.ec2.models.amis import Ami
+    from moto.ec2.models.elastic_block_store import Snapshot
     from werkzeug.serving import run_simple
 
     disk = {"DeviceName": PLACE, "Ebs": {"SnapshotId": "snap-0", "VolumeSize": 8, "VolumeType": "gp3"}}
     Ami.block_device_mappings = property(lambda _: [disk])
+    age = lambda copy: (utcnow() - copy.start_time).total_seconds()
+    state = lambda copy: "pending" if age(copy) < COPY_TIME else "completed"
+    Snapshot.status = property(state, lambda copy, _: None)
 
     cloud = Cloud(pathlib.Path(image).resolve(), folder)
     moto = DomainDispatcherApplication(create_backend_app)
@@ -584,6 +591,15 @@ def main(image, folder, port="5000"):
             hidden[region] = [True, False, True]
         return action == "DescribeInstances" and bool(hidden.get(region)) and hidden[region].pop(0)
 
+    def is_unfinished(environment, fields):
+        from moto.ec2.models import ec2_backends
+
+        if fields["Action"] != ["DeleteSnapshot"]:
+            return False
+        region = environment.get("HTTP_AUTHORIZATION", "//").split("/")[2]
+        copy = ec2_backends["123456789012"][region].snapshots.get(fields["SnapshotId"][0])
+        return copy is not None and copy.status == "pending"
+
     # When the disks of each machine were last copied.
     copied = {}
 
@@ -627,6 +643,10 @@ def main(image, folder, port="5000"):
             if is_hidden(environment, fields["Action"][0]):
                 start("200 OK", [("Content-Type", "text/xml")])
                 return [b"<DescribeInstancesResponse><reservationSet/></DescribeInstancesResponse>"]
+            if is_unfinished(environment, fields):
+                # The cloud admits it, but then it takes hours to delete its disk.
+                print("WRONG", fields, flush=True)
+                return refuse(start, "UnfinishedCopy", "The copy has not ended.")
             if is_too_often(fields):
                 return refuse(start, "SnapshotCreationPerVolumeRateExceeded", "Too many copies.")
         with cloud.lock:
