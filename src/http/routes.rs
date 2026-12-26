@@ -102,8 +102,10 @@ impl Server {
         // They cannot read the answers, but they could use up the connections. Any page can have a link
         // to this one.
         let from = request.header("sec-fetch-site").unwrap_or("none");
-        let is_link = request.header("sec-fetch-mode") == Some("navigate");
-        if !matches!(from, "same-origin" | "none") && !(is_link && request.path.is_empty()) {
+        let first = request.path.first().map_or("", String::as_str);
+        let is_link = request.header("sec-fetch-mode") == Some("navigate")
+            && !matches!(first, "api" | "cards" | "content");
+        if !matches!(from, "same-origin" | "none") && !is_link {
             return refuse("site");
         }
         Ok(())

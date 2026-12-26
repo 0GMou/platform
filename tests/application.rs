@@ -481,6 +481,7 @@ fn only_the_page_of_the_application_can_use_it() {
         }
         let link = format!("Sec-Fetch-Site: {site}\r\nSec-Fetch-Mode: navigate\r\n");
         assert_eq!(status(ask("GET", "/", &own, &link)), "200");
+        assert_eq!(status(ask("GET", "/attempts/1", &own, &link)), "200");
         assert_eq!(status(ask("GET", "/api/events", &own, &link)), "403");
     }
     for path in [
