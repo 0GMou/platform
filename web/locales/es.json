@@ -645,7 +645,7 @@
   "connection.cloud:oci.step-1": "Entra en Oracle Cloud como administrador y abre Cloud Shell, en las herramientas de desarrollo de la barra superior.",
   "connection.cloud:oci.step-2": "Copia el script y pégalo ahí. Crea un compartimento y un usuario solo para los laboratorios, y unas cuotas para que Oracle rechace lo que no sea gratuito.",
   "connection.cloud:oci.step-3": "Al terminar muestra una línea entre llaves. Cópiala y pégala aquí.",
-  "connection.cloud:oci.limits": "La clave se crea en este equipo y su parte secreta no sale de él. Si este equipo deja de responder, las máquinas se apagan solas a la media hora.",
+  "connection.cloud:oci.limits": "La clave se crea en este equipo y su parte secreta no sale de él. Si este equipo deja de responder, las máquinas se apagan solas a la media hora, pero Oracle las sigue contando como encendidas hasta que vuelvas a abrir la aplicación.",
   "connection.cloud:oci.undo": "Borra los laboratorios, pégalo en Cloud Shell y después desconecta la cuenta aquí.",
   "connection.cloud:oci.forget": "La clave se borra de este equipo. Para deshacer lo preparado en tu cuenta, usa su script.",
   "connection.cloud:oci.answer": "Línea que muestra el script",
