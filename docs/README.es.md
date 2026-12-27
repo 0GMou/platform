@@ -6,8 +6,8 @@
 
 <table>
 <tr>
-<td align="center" width="50%"><a href="install.es.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.es.md">1. Instalar</a></b><br>Descargarla, actualizarla y quitarla sin dejar restos</td>
-<td align="center" width="50%"><a href="start.es.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.es.md">2. Tu primer laboratorio</a></b><br>De cero a un ejercicio corregido, paso a paso</td>
+<td align="center" width="480"><a href="install.es.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.es.md">1. Instalar</a></b><br>Descargar la aplicación, actualizarla y quitarla sin dejar restos</td>
+<td align="center" width="480"><a href="start.es.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.es.md">2. Tu primer laboratorio</a></b><br>De cero a un ejercicio corregido, paso a paso</td>
 </tr>
 <tr>
 <td align="center"><a href="prepare.es.md"><img src="images/guide/prepare.svg" alt="" width="150"></a><br><b><a href="prepare.es.md">Preparar tu equipo</a></b><br>Hyper-V, KVM, contenedores y Windows</td>

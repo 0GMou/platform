@@ -30,11 +30,11 @@ Exercises with Cisco devices run here because its license only allows its images
 - **Install it on this computer.** Download the two CML-Free files from the Cisco page, without unpacking them, and choose their folder. The application creates a virtual machine in Hyper-V or KVM, turns it on when a lab needs it and off afterwards. It needs 8 GB of free memory and up to 40 GB of disk space.
 - **Use the one you already have.** From version 2.11, with its address and its user.
 
-| When using it | |
-| --- | --- |
-| Connecting | Through the console of each device, with a command for your terminal. While grading, the application uses that console, and then gives it back to you |
-| Saving or going back to a point | Each device starts with the configuration it had, because the simulator does not keep its memory |
-| Limit of the free edition | 5 devices on at once, counting yours |
+When using it:
+
+- **Connecting:** through the console of each device, with a command for your terminal. While grading, the application uses that console, and then gives it back to you.
+- **Saving or going back to a point:** each device starts with the configuration it had, because the simulator does not keep its memory.
+- **Limit of the free edition:** 5 devices on at once, counting yours.
 
 ## Oracle Cloud
 
@@ -67,7 +67,7 @@ If the region already has something that works, or can work, with a role, and it
 
 | | When you close the application | If your computer stops responding | What still counts or costs |
 | --- | --- | --- | --- |
-| **Proxmox** | They are saved, unless you choose to keep them on | They shut themselves down after 4 hours | |
+| **Proxmox** | They are saved, unless you choose to keep them on | They shut themselves down after 4 hours | Nothing |
 | **Oracle Cloud** | They are always shut down | They shut themselves down after half an hour | Oracle counts them as on until you open the application again |
 | **AWS** | They are always shut down | They shut themselves down after half an hour | The disks, until you delete the lab. If the machine shut itself down, also its IP address, until you open the application again |
 

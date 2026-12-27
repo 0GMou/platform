@@ -30,11 +30,11 @@ Los ejercicios con equipos de Cisco se hacen aquí porque su licencia solo permi
 - **Instalarlo en este equipo.** Descarga de la página de Cisco los dos archivos de CML-Free, sin descomprimirlos, y elige su carpeta. La aplicación crea una máquina virtual en Hyper-V o KVM, la enciende cuando un laboratorio la necesita y la apaga después. Necesita 8 GB de memoria libres y hasta 40 GB de disco.
 - **Usar el que ya tienes.** Desde la versión 2.11, con su dirección y su usuario.
 
-| Al usarlo | |
-| --- | --- |
-| Entrar | Por la consola de cada equipo, con una orden para tu terminal. Mientras se corrige, la aplicación usa esa consola, y después te la devuelve |
-| Guardar o volver a un punto | Cada equipo arranca con la configuración que tenía, porque el simulador no guarda su memoria |
-| Límite de la edición gratuita | 5 equipos encendidos a la vez, contando los tuyos |
+Al usarlo:
+
+- **Entrar:** por la consola de cada equipo, con una orden para tu terminal. Mientras se corrige, la aplicación usa esa consola, y después te la devuelve.
+- **Guardar o volver a un punto:** cada equipo arranca con la configuración que tenía, porque el simulador no guarda su memoria.
+- **Límite de la edición gratuita:** 5 equipos encendidos a la vez, contando los tuyos.
 
 ## Oracle Cloud
 
@@ -67,7 +67,7 @@ Si en la región ya hay algo que funciona, o puede funcionar, con un rol, y es d
 
 | | Al cerrar la aplicación | Si tu equipo deja de responder | Qué sigue contando o costando |
 | --- | --- | --- | --- |
-| **Proxmox** | Se guardan, salvo que elijas dejarlas encendidas | Se apagan solas a las 4 horas | |
+| **Proxmox** | Se guardan, salvo que elijas dejarlas encendidas | Se apagan solas a las 4 horas | Nada |
 | **Oracle Cloud** | Se apagan siempre | Se apagan solas a la media hora | Oracle las cuenta como encendidas hasta que vuelves a abrir la aplicación |
 | **AWS** | Se apagan siempre | Se apagan solas a la media hora | Los discos, hasta que borras el laboratorio. Si se apagó sola, también su dirección IP, hasta que vuelves a abrir la aplicación |
 

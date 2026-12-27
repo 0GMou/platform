@@ -6,8 +6,8 @@ Is this your first time? Read the first two pages in order. After that, go to wh
 
 <table>
 <tr>
-<td align="center" width="50%"><a href="install.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.md">1. Install</a></b><br>Download it, update it and remove it without leaving anything behind</td>
-<td align="center" width="50%"><a href="start.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.md">2. Your first lab</a></b><br>From zero to a graded exercise, step by step</td>
+<td align="center" width="480"><a href="install.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.md">1. Install</a></b><br>Download the application, update it and remove it without leaving anything behind</td>
+<td align="center" width="480"><a href="start.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.md">2. Your first lab</a></b><br>From zero to a graded exercise, step by step</td>
 </tr>
 <tr>
 <td align="center"><a href="prepare.md"><img src="images/guide/prepare.svg" alt="" width="150"></a><br><b><a href="prepare.md">Set up your computer</a></b><br>Hyper-V, KVM, containers and Windows</td>
