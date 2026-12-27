@@ -44,7 +44,6 @@ owners='
 .gitattributes
 .gitignore
 docs/
-brand/banner.svg
 .github/ISSUE_TEMPLATE/
 .github/pull_request_template.md
 .github/workflows/agreement.yml

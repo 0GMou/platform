@@ -1,6 +1,10 @@
 # What the panels of the README say. A bar separates the lines.
 hero.title = Learn|by doing|the job
 hero.text = On real machines, from the|first lesson to the day|of the exam.
+standard.title = The standard|for learning|by doing
+standard.text = A complete course, with its theory,|its labs and its exams,|in text files.
+catalog.title = Choose|what to|learn
+catalog.text = Complete courses, with theory,|labs and mock exams.
 learn.title = Start by|understanding it.
 learn.text = Read the theory, take the quizzes|and go at your own pace.
 practice.title = Now, do it yourself.

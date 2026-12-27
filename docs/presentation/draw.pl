@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# Draws the panels of the README and the drawings of the guide into docs/images. Run it from any folder: perl docs/presentation/draw.pl
+# Draws the panels of the READMEs and the drawings of the guide into docs/images. Run it from any folder: perl docs/presentation/draw.pl
 #
 # The name comes from brand/brand.json, the colors from brand/theme.css, the words of the
 # application from web/locales, and the rest of the words from words.<language>.txt.
@@ -118,9 +118,19 @@ sub forge { box(0, 0, -2, 46, 46, 2, 'floor');
         [4, 33, 10, 9, sub { box(4, 33, 0, 10, 9, .7, 'tile'); screen(4.6, 36.5, .7, 8.8, 7.2, \&terminal) }],
         [13, 13, 20, 20, sub { box(13, 13, 0, 20, 20, 1, 'tile'); box(14.4, 14.4, 1, 17.2, 17.2, .6, 'floor'); anvil(23, 23, 1.6, 3.5) }],
         [33, 33, 9, 9, sub { box(33, 33, 0, 9, 9, .7, 'tile'); server(35, 35, .7, 2, 'dark') }]) }
+# Falls from above at a moment, and stays.
+sub dropped { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{transform:translateY(-90px);opacity:0;animation-timing-function:cubic-bezier(.5,0,.9,.6)}' . moment($at + .5) . ',95%{transform:none;opacity:1}100%{transform:none;opacity:0}'), $draw) }
 sub books { island(20, 20); my @books = (['red', 2.5, 3], ['white', 3.4, 2.4], ['dark', 2.8, 3.2]);
-    for my $i (0 .. 2) { my ($paint, $x, $y) = @{ $books[$i] }; my $at = .4 + $i * .7;
-        group(motion('0%,' . moment($at) . '{transform:translateY(-90px);opacity:0;animation-timing-function:cubic-bezier(.5,0,.9,.6)}' . moment($at + .5) . ',95%{transform:none;opacity:1}100%{transform:none;opacity:0}'), sub { book($x, $y, $i * 3, $paint); if ($i == 2) { stroke('#f0f0f0', 5, [5.6, 6.5, 8.7], [13.5, 6.5, 8.7]); stroke('#8a8a8a', 5, [5.6, 9, 8.7], [10.5, 9, 8.7]) } }) } }
+    for my $i (0 .. 2) { my ($paint, $x, $y) = @{ $books[$i] }; dropped(.4 + $i * .7, sub { book($x, $y, $i * 3, $paint); titled(2.8, 3.2, 6) if $i == 2 }) } }
+sub titled { my ($x, $y, $z) = @_; stroke('#f0f0f0', 5, [$x + 2.8, $y + 3.3, $z + 2.7], [$x + 10.7, $y + 3.3, $z + 2.7]); stroke('#8a8a8a', 5, [$x + 2.8, $y + 5.8, $z + 2.7], [$x + 7.7, $y + 5.8, $z + 2.7]) }
+# What a course has, around the file that describes it.
+sub course { island(46, 46); cable(0, [9, 38, 0], [23, 38, 0], [23, 23, 0]); cable(2, [23, 23, 0], [23, 9, 0], [9, 9, 0]); cable(2.6, [23, 23, 0], [23, 9, 0], [38, 9, 0]); cable(3.2, [23, 23, 0], [37, 23, 0], [37, 37, 0]);
+    my $on = sub { my ($x, $y, $z, $scale, $draw) = @_; place(spot($x, $y, $z), $scale, $draw) };
+    $on->(3.4, 4, 0, .9, sub { clock(0, 0) }); box(32, 3, 0, 11, 11, .7, 'tile'); $on->(33.3, 4.6, .7, .6, sub { book(0, 0, 0, 'red'); book(.6, .5, 3, 'dark'); titled(.6, .5, 3) });
+    box(4, 33, 0, 10, 9, .7, 'tile'); screen(4.6, 36.5, .7, 8.8, 7.2, \&terminal); box(13, 13, 0, 20, 20, 1, 'tile'); $on->(15.6, 13.6, 1, 1.35, sub { sheet(0, 0) }); box(33, 33, 0, 9, 9, .7, "tile"); server(35, 35, .7, 2) }
+# Courses to choose from.
+sub shelf { island(46, 46); my $n = 0; for ([3, 3, 'dark', 'white', 'red'], [25, 3, 'white', 'dark'], [3, 25, 'red', 'dark'], [25, 25, 'white', 'red']) { my ($x, $y, @paint) = @$_; box($x, $y, 0, 18, 18, .7, 'tile');
+    for my $i (0 .. $#paint) { my @at = ($x + 2 + $i % 2 * .5, $y + 2.5 - $i % 2 * .4, .7 + $i * 3); dropped(.3 + $n++ * .35, sub { book(@at, $paint[$i]); titled(@at) if $i == $#paint && $paint[$i] ne 'white' }) } } }
 sub clock { my ($x, $y) = @_; box($x, $y, 0, 11, 9.4, .8, 'tile'); box($x + .4, $y + 3, .8, 10.2, 3.2, 10.4, 'red'); box($x + 4.2, $y + 4, 11.2, 2.6, 1.4, 1, 'white');
     put sprintf '<g transform="matrix(.866 .5 0 1 %.1f %.1f)"><circle r="42" fill="#f4f4f4" stroke="#5F080F" stroke-width="3"/>', spot($x + 5.5, $y + 6.2, 6); put "<path d=\"M0-37V-33\" stroke=\"#777\" stroke-width=\"2.4\" transform=\"rotate(", $_ * 30, ')"/>' for 0 .. 11;
     put '<path d="M0 0V-20" stroke="#111" stroke-width="4.5" stroke-linecap="round" transform="rotate(310)"/><path d="M0 0V-29" stroke="#111" stroke-width="3" stroke-linecap="round" transform="rotate(120)"/><g class="hand"><path d="M0 6V-32" stroke="#d1121c" stroke-width="2.2" stroke-linecap="round"/></g><circle r="3.4" fill="#d1121c"/></g>'; push @rules, '@keyframes hand{to{transform:rotate(360deg)}}.hand{animation:hand 60s steps(60) infinite}' }
@@ -195,9 +205,11 @@ sub editor { my ($small, $top, $bottom) = @_; my @code = words('create.code'); m
 # The number of a step. The cable goes down through the left of the wide ones, and across those that share a row.
 sub step { my ($n, $w, $h, $y, $to) = @_; my $x = 64; my $r = 34; my $from = $n == 1 ? $y : 2; my $edge = $w - 2; my $bottom = $h - 2;
     my $line = { down => "M$x ${from}V$bottom", turn => "M$x 2V${y}H$edge", across => "M2 ${y}H$edge", end => "M2 ${y}H$x", stop => "M$x 2V$y" }->{$to}; put "<path d=\"$line\" stroke=\"$color{accent}\" stroke-width=\"4\" fill=\"none\"/><circle cx=\"$x\" cy=\"$y\" r=\"$r\" fill=\"$color{accent}\"/>"; text($x, $y + 12, 34, $n, bold => 1, anchor => 'middle', fill => $color{'on-accent'}) }
-sub hero { my $small = shift; my ($w, $h) = $small ? (720, 1010) : (1200, 600); frame(0, 0, $w, $h);
-    if ($small) { text(360, 84, 40, $NAME, fill => $color{mark}, bold => 1, anchor => 'middle'); heading('hero', 360, 180, 88, 32, anchor => 'middle'); return place(360, 590, .84, \&forge) }
-    put '<svg x="54" y="48" width="58" height="58" viewBox="0 0 64 64" stroke-width=".3" stroke-linejoin="round">', $LOGO, '</svg>'; text(128, 91, 38, $NAME, bold => 1); heading('hero', 54, 222, 98, 28); place(862, 134, .8, \&forge) }
+# The beginning of a README: this one, that of the standard and that of the catalog, which show it from here.
+sub cover { my ($key, $draw, $small) = @_; my ($w, $h) = $small ? (720, 1010) : (1200, 600); frame(0, 0, $w, $h);
+    if ($small) { text(360, 84, 40, $NAME, fill => $color{mark}, bold => 1, anchor => 'middle'); heading($key, 360, 180, 88, 32, anchor => 'middle'); return place(360, 590, .84, $draw) }
+    put '<svg x="54" y="48" width="58" height="58" viewBox="0 0 64 64" stroke-width=".3" stroke-linejoin="round">', $LOGO, '</svg>'; text(128, 91, 38, $NAME, bold => 1); heading($key, 54, 222, $key eq 'hero' ? 98 : 74, 28); place(862, 134, .8, $draw) }
+sub cover_panel { my ($key, $seconds, $draw, $small) = @_; panel($key, $small, $small ? (720, 1010) : (1200, 600), $seconds, sub { cover($key, $draw, @_) }) }
 sub learn { my $small = shift; my ($w, $h) = $small ? (720, 780) : (1200, 400); frame(0, 0, $w, $h); step(1, $w, $h, 84, 'down'); heading('learn', 136, $small ? 106 : 108, $small ? 60 : 72, 28); place($small ? (390, 440, 1.25) : (900, 108, 1.2), \&books) }
 sub practice { my $small = shift; my ($w, $h) = $small ? (720, 1420) : (1200, 740); frame(0, 0, $w, $h); step(2, $w, $h, 84, 'down'); heading('practice', 136, $small ? 106 : 108, $small ? 60 : 72, 28, one => !$small); exercise($small, $small ? 260 : 200, $h - ($small ? 40 : 40)) }
 sub undo { my ($small, $w, $h) = @_; place($small ? (390, 344, 1.14) : ($w / 2, 378, .84), \&mishap); restore($small ? (390, $h - 104, 1.15) : ($w / 2, $h - 78, .84)) }
@@ -240,6 +252,6 @@ figure('how-labs-work', 1000, 506, sub { place(440, 22, 1.12, sub { island(52, 3
 for my $language ('en', 'es') { $LANGUAGE = $language;
     %words = map { /^(\S+) = (.*)$/ ? ($1, $2) : () } split /\r?\n/, slurp("docs/presentation/words.$language.txt");
     %locale = slurp("web/locales/$language.json") =~ /"([\w.-]+)":\s*"((?:[^"\\]|\\.)*)"/g;
-    panel("hero", $_, $_ ? (720, 1010) : (1200, 600), 7, \&hero), panel("learn", $_, $_ ? (720, 780) : (1200, 400), 8, \&learn), panel("practice", $_, $_ ? (720, 1420) : (1200, 740), 20, \&practice), panel("again", $_, $_ ? (720, 2320) : (1200, 690), 9, \&again),
+    cover_panel("hero", 7, \&forge, $_), cover_panel("standard", 7, \&course, $_), cover_panel("catalog", 9, \&shelf, $_), panel("learn", $_, $_ ? (720, 780) : (1200, 400), 8, \&learn), panel("practice", $_, $_ ? (720, 1420) : (1200, 740), 20, \&practice), panel("again", $_, $_ ? (720, 2320) : (1200, 690), 9, \&again),
         panel("places", $_, $_ ? (720, 1330) : (1200, 650), 7.2, \&places), panel("create", $_, $_ ? (720, 1210) : (1200, 640), 15, \&create) for 0, 1;
 }

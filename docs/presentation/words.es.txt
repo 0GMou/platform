@@ -1,6 +1,10 @@
 # Lo que dicen los paneles del README. Una barra separa las líneas.
 hero.title = Aprende|como se|trabaja
 hero.text = Con máquinas de verdad, desde|la primera lección hasta el|día del examen.
+standard.title = El estándar|para aprender|haciendo
+standard.text = Un curso completo, con su teoría,|sus laboratorios y sus exámenes,|en archivos de texto.
+catalog.title = Elige qué|quieres|aprender
+catalog.text = Cursos completos, con teoría,|laboratorios y simulacros.
 learn.title = Empieza por|entenderlo.
 learn.text = Lee la teoría, haz los tests|y ve a tu ritmo.
 practice.title = Ahora, hazlo tú.
