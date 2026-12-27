@@ -1,0 +1,15 @@
+# It does nothing. When the description of a pull request changes, as when the box of the contributor agreement
+# is checked, it only makes agreement.yml look at it again.
+name: Description
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  edited:
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'

@@ -47,6 +47,8 @@ Before a version is published, everything runs again on its final code, whatever
 gh workflow run ci.yml --ref main -f all=true
 ```
 
-## License of contributions
+## Rights over contributions
 
-A contribution is licensed under the license of the repository that receives it: Apache 2.0 in `standard`, AGPL 3.0 in the others.
+Whoever contributes assigns the rights over what they contribute to the owner of the project, who can sell them or publish it under other licenses. The [agreement](AGREEMENT.md) says it in full, and is accepted by checking a box in each pull request, without giving your name. Until everyone who has taken part accepts it, it is not merged.
+
+What is merged is published under the license of the repository that receives it: Apache 2.0 in `standard`, AGPL 3.0 in the others. A certification that you publish in your own repository is only yours, and needs no agreement.

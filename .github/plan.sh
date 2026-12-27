@@ -47,6 +47,8 @@ docs/
 brand/banner.svg
 .github/ISSUE_TEMPLATE/
 .github/pull_request_template.md
+.github/workflows/agreement.yml
+.github/workflows/description.yml
 .github/workflows/release.yml
 installer/
 web/
