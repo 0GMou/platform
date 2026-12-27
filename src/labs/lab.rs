@@ -274,8 +274,11 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        let record = fs::read(folder.join(RECORD))?;
-        let lab: Self = serde_json::from_slice(&record)?;
+        Self::parse(&fs::read(folder.join(RECORD))?)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self> {
+        let lab: Self = serde_json::from_slice(record)?;
         match lab.format <= Format::CURRENT {
             true => Ok(lab),
             false => Err(Error::new(Code::NotSupported, &lab.id)),
@@ -536,9 +539,11 @@ pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
     let entries = fs::read_dir(&paths.labs)?.flatten();
     let foreign = entries.filter_map(|entry| {
         let id = entry.file_name().to_string_lossy().into_owned();
+        // It is read only once: any other lab can be deleted meanwhile, and it would look like one of these.
         let record = fs::read(entry.path().join(RECORD)).ok()?;
+        let is_known = Lab::parse(&record).is_ok();
         let record: Value = serde_json::from_slice(&record).ok()?;
-        let is_foreign = is_id(&id) && record.is_object() && Lab::read(&entry.path()).is_err();
+        let is_foreign = is_id(&id) && record.is_object() && !is_known;
         let title = record["content"]["scenario"]["title"]
             .as_str()
             .map(str::to_string);
