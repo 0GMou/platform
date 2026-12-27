@@ -102,7 +102,7 @@ La aplicación no sabe nada de ninguna certificación concreta. Lee cualquier ca
 
 ## Contribuir y seguridad
 
-Las incidencias y las propuestas de cambio son bienvenidas, en español o en inglés. Antes de proponer un cambio, lee las [normas de contribución](CONTRIBUTING.md), que dicen también qué aceptas al contribuir, y el [código de conducta](CODE_OF_CONDUCT.md). Los fallos de seguridad se comunican [en privado](SECURITY.md).
+Las incidencias y las propuestas de cambio son bienvenidas, en español o en inglés. Antes de proponer un cambio, lee las [normas de contribución](CONTRIBUTING.md) y el [código de conducta](CODE_OF_CONDUCT.md). Los fallos de seguridad se comunican [en privado](SECURITY.md). Quien contribuye cede los derechos sobre lo que aporta, con [un acuerdo](AGREEMENT.es.md) que se firma en la propia pull request.
 
 ## Licencia
 

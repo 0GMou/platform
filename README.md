@@ -102,7 +102,7 @@ The application knows nothing about any specific certification. It reads any cat
 
 ## Contributing and security
 
-Issues and pull requests are welcome, in English or Spanish. Before you open a pull request, read the [contribution rules](CONTRIBUTING.md), which also say what you accept when you contribute, and the [code of conduct](CODE_OF_CONDUCT.md). Security problems are reported [in private](SECURITY.md).
+Issues and pull requests are welcome, in English or Spanish. Before you open a pull request, read the [contribution rules](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Security problems are reported [in private](SECURITY.md). Contributors assign the rights over what they contribute, with [an agreement](AGREEMENT.md) that is signed in the pull request itself.
 
 ## License
 
