@@ -106,7 +106,7 @@ sub machine { my ($x, $y, $units, $paint) = @_; [$x, $y, 7, 7, sub { box($x, $y,
 my $LANGUAGE;
 sub panel { my ($name, $small, $w, $h, $seconds, $draw) = @_; ($out, $count, $loop, @rules) = ('', 0, $seconds);
     $draw->($small);
-    my $style = "\@font-face{font-family:I;src:url(data:font/woff2;base64,$FONT);font-weight:400 700}text{font-family:I,system-ui,sans-serif}.code{font-family:ui-monospace,Consolas,Menlo,monospace}\@keyframes b{50%{opacity:.15}}.blink{animation:b 2.4s infinite}.b1{animation-delay:-.8s}.b2{animation-delay:-1.6s}" . join('', @rules) . '@media (prefers-reduced-motion:reduce){*{animation:none!important}}';
+    my $style = "\@font-face{font-family:I;src:url(data:font/woff2;base64,$FONT);font-weight:400 700}text{font-family:I,system-ui,sans-serif}.code{font-family:ui-monospace,Consolas,Menlo,monospace}\@keyframes b{50%{opacity:.15}}.rests{display:none}.blink{animation:b 2.4s infinite}.b1{animation-delay:-.8s}.b2{animation-delay:-1.6s}" . join('', @rules) . '@media (prefers-reduced-motion:reduce){*{animation:none!important}.moves{display:none}.rests{display:inline}}';
     my $path = "$root/docs/images/$name" . ($small ? '-small' : '') . ($LANGUAGE eq 'en' ? '' : ".$LANGUAGE") . '.svg';
     open my $file, '>:raw:encoding(UTF-8)', $path or die "$path: $!"; print $file "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\"><style>$style</style>$out</svg>\n"; close $file }
 sub frame { my ($x, $y, $w, $h, $fill) = @_; plate($x + 1, $y + 1, $w - 2, $h - 2, 28, $fill // $color{ground}, $color{line}) }
@@ -145,26 +145,41 @@ sub place_to_be { my $i = shift; my $chosen = motion(join('', map { moment($_ * 
 # ---- A machine that falls apart, and goes back to how it was. fall.pl says how it falls ----
 
 my ($ORDER, @FALL) = map { [split] } split /\r?\n/, slurp('docs/presentation/fall.txt');
-# The six faces of a unit at a moment, as a square that is moved: [whether it is seen, matrix, color].
-sub faces { my ($moment, $unit, $off) = @_; my @n = @{ $FALL[$moment] }[$unit * 12 .. $unit * 12 + 11]; my ($c, @e) = map { [@n[$_ * 3 .. $_ * 3 + 2]] } 0 .. 3; my @size = (50, 50, 19);
-    map { my ($axis, $far) = @$_; my ($u, $v) = grep { $_ != $axis } 0 .. 2; my @from = map { $c->[$_] + ($far ? $e[$axis][$_] : 0) } 0 .. 2; my $long = $size[$axis] / 10 * ($far ? 1 : -1); my @out = map { $_ / $long } @{ $e[$axis] };
-        my @m = ((map { my $i = $_; map { $_ / $size[$i] } spot(@{ $e[$i] }) } $u, $v), spot(@from)); my $light = sub { my @l = @_; my $sum = 0; $sum += $out[$_] ** 2 * $l[$out[$_] > 0 ? $_ : 3] for 0 .. 2; $sum }; my $tone = $light->(156, 210, 255, 110) * (1 - $off) + $light->(60, 84, 112, 44) * $off;
-        [$out[0] + $out[1] + $out[2] > .02, join(' ', map { sprintf('%.3f', $_) =~ s/\.?0+$//r =~ s/^-0$/0/r } @m), sprintf('#%02x%02x%02x', ($tone) x 3), @size[$u, $v]] } [0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [1, 1] }
-# What a unit has in its front.
-sub front { my $lit = shift; put '<path d="M7 9.5H27" stroke="#777777" stroke-width="2.4" stroke-linecap="round"/><path d="M37 6.5h6v6h-6z" fill="#333333"/>', $lit }
+my @FACES = ([0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [1, 1]);
+# The corner of a unit at a moment, and its three edges.
+sub unit { my ($moment, $unit) = @_; my @n = @{ $FALL[$moment] }[$unit * 12 .. $unit * 12 + 11]; map { [@n[$_ * 3 .. $_ * 3 + 2]] } 0 .. 3 }
+# Points of one of its faces, given from 0 to 1 along its two sides, as they are seen.
+sub on_face { my ($moment, $unit, $face, @points) = @_; my ($c, @e) = unit($moment, $unit); my ($axis, $far) = @{ $FACES[$face] }; my ($u, $v) = grep { $_ != $axis } 0 .. 2;
+    map { my ($a, $b) = @$_; [spot(map { $c->[$_] + $far * $e[$axis][$_] + $a * $e[$u][$_] + $b * $e[$v][$_] } 0 .. 2)] } @points }
+# Above 0 when the face looks this way. It crosses 0 just when it is seen as a line.
+sub looks { my ($face, $p) = @_; my ($axis, $far) = @{ $FACES[$face] }; my ($x, $y, $X, $Y) = ($p->[1][0] - $p->[0][0], $p->[1][1] - $p->[0][1], $p->[3][0] - $p->[0][0], $p->[3][1] - $p->[0][1]); ($x * $Y - $y * $X) * ($far ? 1 : -1) * ($axis == 1 ? -1 : 1) }
+sub tone { my ($moment, $unit, $face, $off) = @_; my (undef, @e) = unit($moment, $unit); my ($axis, $far) = @{ $FACES[$face] }; my $long = (5, 5, 1.9)[$axis] * ($far ? 1 : -1); my @out = map { $_ / $long } @{ $e[$axis] };
+    my $light = sub { my @l = @_; my $sum = 0; $sum += $out[$_] ** 2 * $l[$out[$_] > 0 ? $_ : 3] for 0 .. 2; $sum }; sprintf '#%02x%02x%02x', ($light->(156, 210, 255, 110) * (1 - $off) + $light->(46, 62, 84, 36) * $off) x 3 }
+sub points { join ' ', map { join ',', map { sprintf('%.1f', $_) =~ s/\.0$//r =~ s/^-0$/0/r } @$_ } @_ }
+my @SQUARE = ([0, 0], [1, 0], [1, 1], [0, 1]);
+# What a unit has in its front: a slot and a light.
+my @SLOT = ([.14, .44], [.54, .44], [.54, .56], [.14, .56]); my @LIGHT = ([.74, .34], [.86, .34], [.86, .66], [.74, .66]);
 # It as it is at a moment, without motion.
-sub still { my ($moment, $off, $lit) = @_; for my $unit (@$ORDER) { my $n = 0; for (faces($moment, $unit, $off)) { my ($seen, $matrix, $tone, $w, $h) = @$_; $n++; next unless $seen; put "<g transform=\"matrix($matrix)\"><path d=\"M0 0H${w}V${h}H0z\" fill=\"$tone\" stroke=\"#6e6e6e\" stroke-linejoin=\"round\"/>"; front($lit ? qq{<path d="M37 6.5h6v6h-6z" fill="$color{accent}"/>} : '') if $n == 6; put '</g>' } } }
-sub mishap { my ($from, $back) = (1.8, 5.1); island(24, 24); box(7, 7, 0, 10, 10, .7, 'tile'); my $lights = motion('0%,' . moment($from) . '{opacity:1}' . moment($from + .1) . ',' . moment($back + .8) . '{opacity:0}' . moment($back + .9) . ',100%{opacity:1}');
+sub still { my ($moment, $off, $light) = @_; for my $unit (@$ORDER) { for my $face (0 .. 5) { my @p = on_face($moment, $unit, $face, @SQUARE); next unless looks($face, \@p) > 0;
+    put '<polygon points="', points(@p), '" fill="', tone($moment, $unit, $face, $off), '" stroke="#6e6e6e" stroke-linejoin="round"/>'; put '<polygon fill="#777777" points="', points(on_face($moment, $unit, 5, @SLOT)), '"/><polygon points="', points(on_face($moment, $unit, 5, @LIGHT)), '" fill="', $light // '#333333', '"/>' if $face == 5 } } }
+# Changes an attribute of what has it inside: [second, value], from the start to the end of the loop. The corners of
+# two faces go together all the way, which a matrix in CSS does not do.
+sub change { my ($what, $jumps, @keys) = @_; unshift @keys, [0, $keys[0][1]] if $keys[0][0] > 0; push @keys, [$loop, $keys[-1][1]] unless $jumps || $keys[-1][0] == $loop;
+    "<animate attributeName=\"$what\" dur=\"${loop}s\" repeatCount=\"indefinite\"" . ($jumps ? ' calcMode="discrete"' : '') . ' keyTimes="' . join(';', map { sprintf('%.4f', $_->[0] / $loop) =~ s/\.?0+$//r } @keys) . '" values="' . join(';', map { $_->[1] } @keys) . '"/>' }
+sub mishap { my ($from, $back) = (1.8, 5.1); island(24, 24); box(7, 7, 0, 10, 10, .7, 'tile');
     # It falls as it is written, and goes back faster.
-    my @when = map { [$_, $from + $_ / 24] } 0 .. $#FALL; push @when, map { [$_, $back + ($#FALL - $_) / $#FALL * .8] } reverse grep { $_ % 2 == 0 || $_ == $#FALL } 0 .. $#FALL;
-    for my $unit (@$ORDER) { my @moments = map { my ($i, $at) = @$_; my $off = $i / 20; [$at, faces($i, $unit, $off > 1 ? 1 : $off)] } @when;
-        for my $face (1 .. 6) { my @key = map { [$_->[0], @{ $_->[$face] }] } @moments; next unless grep { $_->[1] } @key; my $css = '';
-            for my $i (0 .. $#key) { my ($at, $seen, $matrix, $tone) = @{ $key[$i] }; my ($before, $after) = map { $_ >= 0 && $_ <= $#key && $key[$_][1] ? $key[$_] : undef } $i - 1, $i + 1;
-                unless ($seen) { my $near = $after // $before // next; ($matrix, $tone) = @$near[2, 3] } my $now = "transform:matrix(" . $matrix =~ s/ /,/gr . ");fill:$tone;visibility:" . ($seen ? 'visible' : 'hidden');
-                next if $i && $i < $#key && $seen && $before && $after && $before->[2] eq $matrix && $after->[2] eq $matrix && $before->[3] eq $tone && $after->[3] eq $tone;
-                $css .= ($i == 0 ? '0%,' : '') . moment($at) . ($i == $#key ? ',100%' : '') . "{$now}" }
-            my ($seen, $matrix, $tone, $w, $h) = @{ $key[0] }[1 .. 5]; my $class = motion($css, 'transform:matrix(' . $matrix =~ s/ /,/gr . ");fill:$tone;visibility:" . ($seen ? 'visible' : 'hidden'));
-            put "<g class=\"$class\"><path d=\"M0 0H${w}V${h}H0z\" stroke=\"#6e6e6e\" stroke-linejoin=\"round\"/>"; front("<g class=\"$lights\"><path class=\"blink b" . $unit % 3 . "\" d=\"M37 6.5h6v6h-6z\" fill=\"$color{accent}\"/></g>") if $face == 6; put '</g>' } } }
+    my @when = map { [$from + $_ / 24, $_] } 0 .. $#FALL; push @when, map { [$back + ($#FALL - $_) / $#FALL * .8, $_] } reverse grep { $_ % 2 == 0 } 0 .. $#FALL;
+    my $lit = change('opacity', 0, [$from, 1], [$from + .1, 0], [$back + .8, 0], [$back + .9, 1]);
+    put '<g class="moves">'; for my $unit (@$ORDER) { for my $face (0 .. 5) { my @p = map { [on_face($_->[1], $unit, $face, @SQUARE)] } @when; my @looks = map { looks($face, $_) } @p; next unless grep { $_ > 0 } @looks;
+        # It is seen from the instant in which it stops being a line.
+        my @seen = [0, $looks[0] > 0 ? 'visible' : 'hidden']; for my $i (1 .. $#when) { next if ($looks[$i] > 0) == ($looks[$i - 1] > 0); my ($low, $high) = (0, 1);
+            for (1 .. 20) { my $half = ($low + $high) / 2; my $at = looks($face, [map { my $n = $_; [map { $p[$i - 1][$n][$_] * (1 - $half) + $p[$i][$n][$_] * $half } 0, 1] } 0 .. 3]); ($at > 0) == ($looks[$i] > 0) ? $high = $half : $low = $half }
+            push @seen, [$when[$i - 1][0] + $high * ($when[$i][0] - $when[$i - 1][0]), $looks[$i] > 0 ? 'visible' : 'hidden'] }
+        my @tones = map { my ($at, $i) = @{ $when[$_] }; my $off = $i / 8; [$at, tone($i, $unit, $face, $off > 1 ? 1 : $off)] } grep { $_ % 2 == 0 || $when[$_][1] == 0 || $when[$_][1] == $#FALL } 0 .. $#when;
+        my $moving = sub { my @on = @_; my @keys = map { [$_->[0], points(on_face($_->[1], $unit, $face, @on))] } @when; @keys = map { $keys[$_] } grep { my $i = $_; !$i || $i == $#keys || $keys[$i][1] ne $keys[$i - 1][1] || $keys[$i][1] ne $keys[$i + 1][1] } 0 .. $#keys; "$keys[0][1]\"" . '%s>' . change('points', 0, @keys) };
+        put '<g', @seen > 1 || $looks[0] <= 0 ? (' visibility="', $seen[0][1], '">', @seen > 1 ? change('visibility', 1, @seen) : '') : '>', '<polygon stroke="#6e6e6e" stroke-linejoin="round" points="', sprintf($moving->(@SQUARE), " fill=\"$tones[0][1]\""), change('fill', 0, @tones), '</polygon>';
+        put '<polygon points="', sprintf($moving->(@SLOT), ' fill="#777777"'), '</polygon><polygon points="', sprintf($moving->(@LIGHT), ' fill="#333333"'), "</polygon><g>$lit<polygon points=\"", sprintf($moving->(@LIGHT), " class=\"blink b" . $unit % 3 . "\" fill=\"$color{accent}\""), '</polygon></g>' if $face == 5; put '</g>' } }
+    put '</g><g class="rests">'; still(0, 0, $color{accent}); put '</g>' }
 
 # ---- The demonstrations ----
 
@@ -173,7 +188,7 @@ sub reels { my ($x, $bottom, $wide, $rh, $k, $fill, $line, $soft) = @_; my @rows
     for my $i (0 .. 2) { my $y = $bottom - (3 - $i) * ($rh + 14 * $k) + 14 * $k; plate($x, $y, $wide, $rh, 16, $fill // $color{ground}, $line // $color{line}); text($x + 24 * $k, $y + $rh / 2 + 8 * $k, 24 * $k, $rows[$i], fill => $soft // $color{soft});
         my @values = words("varied.$i"); my @at = map { $_ + $i * .18 } 2.4, 4.8, 7.4; my $steps = join '', map { my $n = $_; ($n ? moment($at[$n - 1] + .5) : '0%') . ',' . moment($at[$n]) . sprintf('{transform:translateY(%.0fpx);animation-timing-function:cubic-bezier(.7,0,.2,1)}', -$n * $rh) } 0 .. 2; $steps .= moment($at[2] + .5) . sprintf(',100%%{transform:translateY(%.0fpx)}', -3 * $rh);
         put "<clipPath id=\"v$i\"><rect x=\"$x\" y=\"", $y + 2, "\" width=\"$wide\" height=\"", $rh - 4, "\"/></clipPath><g clip-path=\"url(#v$i)\">"; group(motion($steps), sub { text($x + $wide - 24 * $k, $y + $_ * $rh + $rh / 2 + 9 * $k, 27 * $k, $values[$_ % 3], bold => 1, anchor => 'end', fill => $fill ? $color{'on-accent'} : $color{ink}) for 0 .. 3 }); put '</g>' } }
-sub restore { my ($middle, $y, $k) = @_; my ($w, $h) = (300 * $k, 58 * $k); my @button = ($middle - $w / 2, $y, $w, $h, 22 * $k, term('points.restore')); plate(@button[0 .. 3], 14, $color{raised}, $color{edge}); text($middle, $y + $h / 2 + 8 * $k, 22 * $k, $button[5], bold => 1, anchor => 'middle'); between(4.6, 5.1, sub { button(@button) }) }
+sub restore { my ($middle, $y, $k) = @_; my ($w, $h) = (300 * $k, 58 * $k); my @button = ($middle - $w / 2, $y, $w, $h, 22 * $k, term('points.restore')); plate(@button[0 .. 3], 14, $color{raised}, $color{edge}); text($middle, $y + $h / 2 + 8 * $k, 22 * $k, $button[5], bold => 1, anchor => 'middle'); put('<g class="moves" opacity="0">', change('opacity', 0, [4.6, 0], [4.7, 1], [5.1, 1], [5.2, 0])); button(@button); put('</g>') }
 sub countdown { my ($x, $y, $big) = @_; my $step = $big * .62; my $at = 0; for (split //, '0:39:4') { text($x + $at, $y, $big, $_, bold => 1); $at += $_ eq ':' ? $big * .3 : $step }
     put '<clipPath id="digit"><rect x="', $x + $at - 4, '" y="', $y - $big * .85, "\" width=\"$step\" height=\"$big\"/></clipPath><g clip-path=\"url(#digit)\"><g class=\"count\">"; text($x + $at, $y + $_ * $big * 1.2, $big, 9 - $_, bold => 1) for 0 .. 9; put '</g></g>'; push @rules, sprintf '@keyframes count{to{transform:translateY(%.0fpx)}}.count{animation:count 10s steps(10) infinite}', -12 * $big }
 
