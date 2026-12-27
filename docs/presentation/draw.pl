@@ -300,22 +300,29 @@ sub flap { my ($x, $y, $side, $turn, @points) = @_; my ($a, $b, $ax, $ay, $in, $
 sub flap_tone { my ($side, $turn) = @_; my (undef, undef, undef, undef, $in, $into) = @{ $SIDE{$side} }; my ($c, $s) = (cos($turn / 57.2958), sin($turn / 57.2958)); my @out = (-$in * $s, -$into * $s, $c); my $outer = $out[0] + $out[1] + $out[2] > 0; @out = map { -$_ } @out unless $outer;
     my @light = (156, 210, 255); my $sum = 0; $sum += $out[$_] ** 2 * ($out[$_] > 0 ? $light[$_] : 110) for 0 .. 2; ($outer, sprintf '#%02x%02x%02x', ($sum) x 3) }
 # The download arrives, opens, and the application comes out of it.
-sub unpacked { my ($x, $y) = @_; my %end = (back => 150, left => 150, front => 212, right => 212); my @whole = ([0, 0], [1, 0], [1, 1], [0, 1]); my @tape = ([.4, 0], [.6, 0], [.6, 1], [.4, 1]);
-    my ($opens, $up) = (1.3, 1.6); my @mouth = ([$x, $y, 7], [$x + 10, $y, 7], [$x + 10, $y + 10, 7], [$x, $y + 10, 7]);
+sub unpacked { my ($x, $y) = @_; my %end = (back => 150, left => 150, front => 222, right => 160); my @whole = ([0, 0], [1, 0], [1, 1], [0, 1]); my @tape = ([.4, 0], [.6, 0], [.6, 1], [.4, 1]);
+    my ($opens, $rises, $up) = (1.3, .75, 2.2); my @mouth = ([$x, $y, 7], [$x + 10, $y, 7], [$x + 10, $y + 10, 7], [$x, $y + 10, 7]);
     # The two of the sides go under the other two, which have the tape along their edge.
     my $draw = sub { my ($side, $moves, $over) = @_; my $late = $side =~ /left|right/ ? 0 : .25; my @when = $moves ? map { my $t = $_ / 16; [$opens + $late + $t * .8, $end{$side} * (1 - (1 - $t) ** 2.4)] } 0 .. 16 : [0, $end{$side}];
         my $shape = sub { my @on = @_; my @keys = map { [$_->[0], join ' ', map { sprintf '%.1f,%.1f', spot(@$_) } flap($x, $y, $side, $_->[1], @on)] } @when; ($keys[0][1], $moves ? change('points', 0, @keys) : '') };
         my @tones = map { [$_->[0], (flap_tone($side, $_->[1]))[1]] } @when; my @seen = map { [$_->[0], (flap_tone($side, $_->[1]))[0] ? 'visible' : 'hidden'] } @when; my ($points, $change) = $shape->(@whole); $change .= change('visibility', 1, @seen) if $over; put "<polygon points=\"$points\" fill=\"$tones[0][1]\" stroke=\"#8a8a8a\" stroke-linejoin=\"round\">$change", $moves ? change('fill', 0, @tones) : '', '</polygon>';
         return unless $side =~ /left|right/ && $moves; ($points, $change) = $shape->([0, .8], [1, .8], [1, 1], [0, 1]); put "<polygon points=\"$points\" fill=\"$color{accent}\">$change", change('visibility', 1, @seen), '</polygon>' };
-    my $inside = sub { face('#8a8a8a', '#8a8a8a', @mouth); face('#b4b4b4', '#8a8a8a', $mouth[0], $mouth[1], [$x + 10, $y, 0], [$x, $y, 0]); face('#dcdcdc', '#8a8a8a', $mouth[0], $mouth[3], [$x, $y + 10, 0], [$x, $y, 0]) };
+    my $inside = sub { face('#8a8a8a', '#8a8a8a', @mouth); face('#b4b4b4', '#8a8a8a', $mouth[0], $mouth[1], [$x + 10, $y, 0], [$x, $y, 0]); face('#dcdcdc', '#8a8a8a', $mouth[0], $mouth[3], [$x, $y + 10, 0], [$x, $y, 0]); face('#a6a6a6', '', map { [@$_[0, 1], 5.4] } @mouth) };
     my $walls = sub { my ($X, $Y) = ($x + 10, $y + 10); face('#d2d2d2', '#8a8a8a', [$x, $Y, 0], [$X, $Y, 0], [$X, $Y, 7], [$x, $Y, 7]); face('#9c9c9c', '#8a8a8a', [$X, $y, 0], [$X, $Y, 0], [$X, $Y, 7], [$X, $y, 7]); face('#8A0D16', '', [$x + 4, $Y, 4.6], [$x + 6, $Y, 4.6], [$x + 6, $Y, 7], [$x + 4, $Y, 7]) };
-    # It is not seen through the walls.
-    my $app = sub { my $float = shift; my @p = map { [spot(@$_)] } @mouth[3, 2, 1]; put sprintf('<clipPath id="mouth"><path d="M%.1f %.1fL%.1f %.1fL%.1f %.1fV%.1fH%.1fz"/></clipPath>', (map { @$_ } @p), $p[0][1] - 400, $p[0][0]), '<g clip-path="url(#mouth)">', $float ? '<g class="float">' : '', inside(sub { anvil($x + 5, $y + 5, 4.4, 2) }), $float ? '</g>' : '', '</g>' };
-    put '<g class="moves">'; gathered(sub { dropped(.4, sub { $inside->(); $draw->($_, 1) for qw(back left); my $at = $opens + .5;
-        group(motion('0%,' . moment($at) . '{visibility:hidden;transform:translateY(90px)}' . moment($at + .01) . '{visibility:visible;transform:translateY(90px);animation-timing-function:cubic-bezier(.2,.7,.2,1)}' . moment($at + $up) . ',100%{visibility:visible;transform:none}'), sub { $app->(1) }); $walls->(); $draw->('front', 1);
-        # Until it is halfway up, the left one is over that of the front.
-        $draw->('left', 1, 1); $draw->('right', 1) }) });
-    put '</g><g class="rests">'; $inside->(); $draw->($_, 0) for qw(back left); $app->(0); $walls->(); $draw->($_, 0) for qw(front right); put '</g>'; push @rules, '@keyframes float{50%{transform:translateY(-9px)}}.float{animation:float 5s ease-in-out infinite}' }
+    # The filling. pack.pl says how it moves. A piece is behind the anvil, in front of it or out of the box.
+    my ($each, @pieces) = split /\r?\n/, slurp('docs/presentation/pack.txt'); @pieces = map { my ($depth, $layers, @keys) = split /\|/; { depth => $depth, layers => [map { [split /:/] } split / /, $layers], keys => [map { /^(\d+) (.*)/; [$opens + $1 / $each, $2] } @keys] } } @pieces; @pieces = sort { $a->{depth} <=> $b->{depth} } @pieces; $pieces[$_]{id} = "p$_" for 0 .. $#pieces; my ($X, $Y) = spot($x, $y, 0);
+    my $layer = sub { my ($which, $moves) = @_; put sprintf '<g transform="translate(%.1f %.1f)" fill="none" stroke-linecap="round" stroke-linejoin="round">', $X, $Y; for my $piece (@pieces) { my @in = @{ $piece->{layers} };
+            if (!$moves) { put "<polyline class=\"$_\" points=\"$piece->{keys}[-1][1]\"/>" for $in[-1][1] == $which ? qw(edge body light) : (); next } next unless grep { $_->[1] == $which } @in;
+            my @seen = map { [$opens + $_->[0] / $each, $_->[1] == $which ? 'visible' : 'hidden'] } @in; put '<g', @in > 1 ? (" visibility=\"$seen[0][1]\">", change('visibility', 1, @seen)) : '>', (map { "<use href=\"#$piece->{id}\" class=\"$_\"/>" } qw(edge body light)), '</g>' } put '</g>' };
+    push @rules, '.edge{stroke:#8f8f8f;stroke-width:10.8}.body{stroke:#dcdcdc;stroke-width:8.6}.light{stroke:#fff;stroke-width:5;transform:translate(-.7px,-1.3px)}';
+    # The anvil is not seen through the walls, and what hides it does not move with it.
+    my $app = sub { my $moves = shift; my @p = map { [spot(@$_)] } @mouth[3, 2, 1]; put sprintf('<clipPath id="mouth"><path d="M%.1f %.1fL%.1f %.1fL%.1f %.1fV%.1fH%.1fz"/></clipPath>', (map { @$_ } @p), $p[0][1] - 400, $p[0][0]), '<g clip-path="url(#mouth)">'; my $draw = sub { anvil($x + 5, $y + 5, 4.4, 2) };
+        $moves ? group(motion('0%,' . moment($opens + $rises) . '{transform:translateY(50px);animation-timing-function:cubic-bezier(.364,0,.636,1)}' . moment($opens + $rises + $up) . ',100%{transform:none}'), sub { put '<g class="float">', inside($draw), '</g>' }) : $draw->(); put '</g>' };
+    put '<g class="moves"><defs>', (map { "<polyline id=\"$_->{id}\" points=\"$_->{keys}[0][1]\">" . (@{ $_->{keys} } > 2 ? change('points', 0, @{ $_->{keys} }) : '') . '</polyline>' } @pieces), '</defs>'; gathered(sub { dropped(.4, sub { $inside->(); $draw->($_, 1) for qw(back left);
+        group(motion('0%,' . moment($opens) . '{visibility:hidden}' . moment($opens + .01) . ',100%{visibility:visible}'), sub { $layer->(0, 1); $app->(1); $layer->(1, 1) });
+        # Until they are halfway up, those of the back are over what is inside.
+        $walls->(); $draw->('back', 1, 1); $draw->('front', 1); $draw->('left', 1, 1); $draw->('right', 1); $layer->(2, 1) }) });
+    put '</g><g class="rests">'; $inside->(); $draw->($_, 0) for qw(back left); $layer->(0, 0); $app->(0); $layer->(1, 0); $walls->(); $draw->($_, 0) for qw(front right); $layer->(2, 0); put '</g>'; push @rules, '@keyframes float{50%{transform:translateY(-9px)}}.float{animation:float 5s ease-in-out infinite}' }
 sub disc { my ($x, $y) = @_; box($x, $y, 0, 13, 13, .8, 'dark'); my ($X, $Y) = spot($x + 6.5, $y + 6.5, .8); put sprintf '<g transform="translate(%.1f %.1f) scale(1.22 .707)"><circle r="44" fill="#f4f4f4" stroke="#8a8a8a" stroke-width="2"/><circle r="17" fill="none" stroke="#9c9c9c" stroke-width="2"/><circle r="11" fill="%s"/><circle r="4" fill="#111111"/></g>', $X, $Y, $color{accent} }
 # A cylinder, from the center of its base.
 sub drum { my ($x, $y, $z, $r, $h, $paint) = @_; my ($top, $left, $right, $line) = @{ $paint{$paint} }; my ($X, $Y) = spot($x, $y, $z); my ($a, $b, $tall) = ($r * 12.25, $r * 7.07, $h * 10);
@@ -324,7 +331,7 @@ sub desk { my ($x, $y) = @_; [$x, $y, 10, 9, sub { box($x, $y, 0, 10, 9, .7, 'ti
 # The cloud. It floats, so nothing holds it.
 sub cloud { my ($x, $y) = @_; put '<g class="float">'; stand(map { my ($a, $b, $w, $d, $h) = @$_; [$x + $a, $y + $b, $w, $d, sub { box($x + $a, $y + $b, 5, $w, $d, $h, 'white') }] } [0, 2, 5, 6, 3], [5, 0, 8, 8, 6.4], [4, 8, 6, 5, 3.4], [13, 2, 4, 5.5, 3.4]); put '</g>'; push @rules, '@keyframes float{50%{transform:translateY(-9px)}}.float{animation:float 5s ease-in-out infinite}' }
 my %SCENE = (
-    install => [24, 8, sub { box(12.5, 1.5, 0, 10, 10, .01, 'tile'); unpacked(12.5, 1.5); desk(2, 12.5)->[4]->() }],
+    install => [24, 9, sub { box(12.5, 1.5, 0, 10, 10, .01, 'tile'); desk(2, 12.5)->[4]->(); unpacked(12.5, 1.5) }],
     start => [24, 6, sub { cable(1, [7, 17, 0], [18, 17, 0], [18, 7, 0]); stand(machine(14, 3, 4), desk(2, 12.5)) }],
     prepare => [20, 7, sub { chip(); gathered(sub { dropped(.5 + $_ * .6, do { my $i = $_; sub { server(7.5, 7.5, 2.1 + $i * 2.1, 1) } }) for 0 .. 2 }) }],
     labs => [26, 7, sub { cable(.6, [6, 20, 0], [20, 20, 0], [20, 6, 0]); cable(2.6, [6, 20, 0], [6, 6, 0], [20, 6, 0]); stand(machine(2.5, 2.5, 5), machine(16.5, 2.5, 4), machine(2.5, 16.5, 3), router(15.5, 16)) }],
