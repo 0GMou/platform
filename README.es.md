@@ -99,7 +99,7 @@ flowchart LR
         yours["El tuyo, o el<br>de cualquiera"]
     end
     platform["<b>platform</b><br>La aplicación"]
-    labs["Laboratorios<br>en tu equipo, en tu<br>servidor o en la nube"]
+    labs["<b>Laboratorios</b><br>En tu equipo, servidor<br>o nube"]
     standard -.->|define| catalogs
     catalogs -->|se vinculan a| platform
     platform -->|crea y corrige| labs

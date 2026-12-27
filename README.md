@@ -99,7 +99,7 @@ flowchart LR
         yours["Yours, or<br>anyone else's"]
     end
     platform["<b>platform</b><br>The application"]
-    labs["Labs on your computer,<br>on your server<br>or in the cloud"]
+    labs["<b>Labs</b><br>On your computer,<br>server or cloud"]
     standard -.->|defines| catalogs
     catalogs -->|are linked to| platform
     platform -->|creates and grades| labs
