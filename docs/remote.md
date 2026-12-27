@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-remote-small.svg">
   <img src="images/guide/cover-remote.svg" alt="Guide: Servers and cloud. In case your computer cannot run a lab, or you would rather not use it." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [Español](remote.es.md) · [Guide](README.md)
-
-</p>
 
 <p align="center">
 <a href="#proxmox-ve"><img src="images/guide/card-proxmox.svg" alt="Proxmox VE. On your server, with mock exams. It costs nothing more." width="468"></a>

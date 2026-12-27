@@ -1,20 +1,16 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-labs-small.svg">
   <img src="images/guide/cover-labs.svg" alt="Guide: Use the labs. Go in, try things, go back and continue another day." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [Español](labs.es.md) · [Guide](README.md)
 
-</p>
-
 ## What happens when you start an exercise
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/how-labs-work-small.svg">
   <img src="images/guide/how-labs-work.svg" alt="A screen, marked with a 1, connected by a cable to a group of three machines with their own network, marked with a 2. The application, marked with a 3, reaches the machines another way" width="100%">
-</picture>
+</picture></p>
 
 1. **You connect from your terminal**, with the command the application gives you.
 2. **The machines are on their own network.** They are created for the exercise and deleted with the lab.
@@ -24,10 +20,10 @@
 
 Open it with the **Lab** link of the exercise, or from **Labs**. Besides the machines, it has:
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/lab-small.webp">
   <img src="images/guide/lab.webp" alt="Three numbered parts of the page of a lab: the recovery points, the networks and the Delete the lab button" width="100%">
-</picture>
+</picture></p>
 
 1. **Recovery points.** Choose **Create a point** before trying something delicate, and **Go back to this point** if it goes wrong. Whatever you did after it is lost.
 2. **Networks.** Which machine is on each one, and with which address.
@@ -35,10 +31,10 @@ Open it with the **Lab** link of the exercise, or from **Labs**. Besides the mac
 
 ## Stop and continue
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/stop-small.svg">
   <img src="images/guide/stop.svg" alt="Save and stop: it stops using memory. When you return, everything is still running where it was. Shut down: like a computer: the disks are kept, but not what was running. Start again: back to the start of the exercise. You lose what you have done in it." width="100%">
-</picture>
+</picture></p>
 
 When you close the application, labs are saved on their own. In **Settings** you can keep them on.
 

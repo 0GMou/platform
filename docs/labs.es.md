@@ -1,20 +1,16 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-labs-small.es.svg">
   <img src="images/guide/cover-labs.es.svg" alt="Guía: Usar los laboratorios. Entra, prueba, vuelve atrás y sigue otro día." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [English](labs.md) · [Guía](README.es.md)
 
-</p>
-
 ## Qué pasa cuando empiezas un ejercicio
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/how-labs-work-small.es.svg">
   <img src="images/guide/how-labs-work.es.svg" alt="Una pantalla, con un 1, unida por un cable a un grupo de tres máquinas con su propia red, con un 2. La aplicación, con un 3, llega a las máquinas por otro camino" width="100%">
-</picture>
+</picture></p>
 
 1. **Tú entras desde tu terminal**, con la orden que te da la aplicación.
 2. **Las máquinas están en su propia red.** Se crean para el ejercicio y se borran con el laboratorio.
@@ -24,10 +20,10 @@
 
 Se abre con el enlace **Laboratorio** del ejercicio, o desde **Laboratorios**. Además de las máquinas, tiene:
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/lab-small.es.webp">
   <img src="images/guide/lab.es.webp" alt="Tres partes de la página de un laboratorio, numeradas: los puntos de recuperación, las redes y el botón Borrar el laboratorio" width="100%">
-</picture>
+</picture></p>
 
 1. **Puntos de recuperación.** Elige **Crear un punto** antes de probar algo delicado, y **Volver a este punto** si sale mal. Lo que hayas hecho después se pierde.
 2. **Redes.** Qué máquina está en cada una y con qué dirección.
@@ -35,10 +31,10 @@ Se abre con el enlace **Laboratorio** del ejercicio, o desde **Laboratorios**. A
 
 ## Parar y seguir
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/stop-small.es.svg">
   <img src="images/guide/stop.es.svg" alt="Guardar y parar: deja de usar memoria. Al volver, todo sigue en marcha donde estaba. Apagar: como un ordenador: conserva los discos, no lo que estaba en marcha. Empezar de nuevo: vuelve al principio del ejercicio. Pierdes lo que hayas hecho en él." width="100%">
-</picture>
+</picture></p>
 
 Al cerrar la aplicación, los laboratorios se guardan solos. En **Ajustes** puedes dejarlos encendidos.
 

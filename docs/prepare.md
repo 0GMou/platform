@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-prepare-small.svg">
   <img src="images/guide/cover-prepare.svg" alt="Guide: Set up your computer. Labs run on what your system already knows how to use." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [Español](prepare.es.md) · [Guide](README.md)
-
-</p>
 
 <p align="center">
 <a href="#hyper-v"><img src="images/guide/card-hyperv.svg" alt="Hyper-V. Windows Pro, Enterprise or Education" width="308"></a>

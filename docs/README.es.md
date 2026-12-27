@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-guide-small.es.svg">
   <img src="images/guide/cover-guide.es.svg" alt="Guía: Ve directo a lo que necesitas. ¿Es tu primera vez? Lee las dos primeras páginas en orden." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [English](README.md) · [Volver a la presentación](../README.es.md)
-
-</p>
 
 <p align="center">
 <a href="install.es.md"><img src="images/guide/card-install.es.svg" alt="Instalar. Descargar, actualizar y quitar sin dejar restos" width="468"></a>

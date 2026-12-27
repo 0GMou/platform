@@ -1,20 +1,16 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-start-small.es.svg">
   <img src="images/guide/cover-start.es.svg" alt="Guía: Tu primer laboratorio. De la aplicación recién instalada a un ejercicio corregido." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [English](start.md) · [Guía](README.es.md)
 
-</p>
-
 Los nombres de las capturas son de una certificación inventada.
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/catalog-small.es.webp">
   <img src="images/guide/catalog.es.webp" alt="Paso 1: instala una certificación. La página Catálogo, con el botón Vincular un catálogo marcado con un 1 y el botón Instalar de una certificación marcado con un 2" width="100%">
-</picture>
+</picture></p>
 
 Abre **Catálogo**.
 
@@ -23,10 +19,10 @@ Abre **Catálogo**.
 
 > **Importante.** Cualquiera puede publicar un catálogo. La aplicación comprueba que cumple el formato, pero no quién lo ha escrito ni si es correcto.
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/steps-small.es.webp">
   <img src="images/guide/steps.es.webp" alt="Paso 2: haz un ejercicio. Tres partes de la página de un ejercicio: el botón Empezar, marcado con un 1; el botón para copiar el acceso a una máquina, con un 2; y el botón Corregir, con un 3" width="100%">
-</picture>
+</picture></p>
 
 En la certificación, abre **Práctica** y elige uno.
 
@@ -36,10 +32,10 @@ En la certificación, abre **Práctica** y elige uno.
 
 Si a tu equipo le falta algo, la aplicación te lo dice aquí. En Windows, lo habitual es que ofrezca **Preparar Hyper-V**. Los detalles están en [Preparar tu equipo](prepare.es.md).
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/result-small.es.webp">
   <img src="images/guide/result.es.webp" alt="Paso 3: mira qué has conseguido. Un ejercicio corregido, con cuatro partes numeradas: la nota, un objetivo conseguido, el motivo de otro sin conseguir y qué repasar" width="100%">
-</picture>
+</picture></p>
 
 1. **La nota.** Los puntos que llevas. Con todos, el ejercicio queda superado y aparece el siguiente.
 2. **Un objetivo conseguido.** Suma sus puntos, aunque falten los demás.

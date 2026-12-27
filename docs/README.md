@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-guide-small.svg">
   <img src="images/guide/cover-guide.svg" alt="Guide: Go straight to what you need. Is this your first time? Read the first two pages in order." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [Español](README.es.md) · [Back to the presentation](../README.md)
-
-</p>
 
 <p align="center">
 <a href="install.md"><img src="images/guide/card-install.svg" alt="Install. Download, update and remove it all" width="468"></a>

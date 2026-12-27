@@ -1,20 +1,16 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-start-small.svg">
   <img src="images/guide/cover-start.svg" alt="Guide: Your first lab. From a newly installed application to a graded exercise." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [Español](start.es.md) · [Guide](README.md)
 
-</p>
-
 The names in the screenshots belong to an invented certification.
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/catalog-small.webp">
   <img src="images/guide/catalog.webp" alt="Step 1: install a certification. The Catalog page, with the Link a catalog button marked with a 1 and the Install button of a certification marked with a 2" width="100%">
-</picture>
+</picture></p>
 
 Open **Catalog**.
 
@@ -24,10 +20,10 @@ Open **Catalog**.
 > [!IMPORTANT]
 > Anyone can publish a catalog. The application checks that it follows the format, but not who wrote it or whether it is correct.
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/steps-small.webp">
   <img src="images/guide/steps.webp" alt="Step 2: do an exercise. Three parts of the page of an exercise: the Start button, marked with a 1; the button that copies the access to a machine, with a 2; and the Check button, with a 3" width="100%">
-</picture>
+</picture></p>
 
 In the certification, open **Practice** and choose one.
 
@@ -37,10 +33,10 @@ In the certification, open **Practice** and choose one.
 
 If your computer is missing something, the application tells you here. On Windows, it usually offers to **Set up Hyper-V**. The details are in [Set up your computer](prepare.md).
 
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/result-small.webp">
   <img src="images/guide/result.webp" alt="Step 3: see how you did. A graded exercise, with four numbered parts: the score, an achieved objective, the reason why another one is not achieved and what to review" width="100%">
-</picture>
+</picture></p>
 
 1. **The score.** The points you have so far. With all of them, the exercise is passed and the next one appears.
 2. **An achieved objective.** It adds its points, even if the others are missing.

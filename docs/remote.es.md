@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-remote-small.es.svg">
   <img src="images/guide/cover-remote.es.svg" alt="Guía: Servidores y nube. Por si tu equipo no puede con un laboratorio, o prefieres no usarlo." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [English](remote.md) · [Guía](README.es.md)
-
-</p>
 
 <p align="center">
 <a href="#proxmox-ve"><img src="images/guide/card-proxmox.es.svg" alt="Proxmox VE. Máquinas y simulacros, en tu servidor. No cuesta nada más." width="468"></a>

@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-install-small.svg">
   <img src="images/guide/cover-install.svg" alt="Guide: Install. Download it, open it and it appears in your browser." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [Español](install.es.md) · [Guide](README.md)
-
-</p>
 
 <p align="center">
 <a href="https://github.com/0GMou/platform/releases/latest/download/platform-windows-x86-64.msi"><img src="images/guide/card-windows.svg" alt="Download for Windows. .msi installer" width="468"></a>
@@ -16,7 +12,7 @@
 
 ## On Windows
 
-1. Download `platform-windows-x86-64.msi` from the [latest version](https://github.com/0GMou/platform/releases/latest).
+1. Download `platform-windows-x86-64.msi` with the card above.
 2. Open it and follow its steps.
 3. Open the application from the Start menu. It appears in your browser.
 
@@ -25,7 +21,7 @@
 
 ## On Linux
 
-1. Download `platform-linux-x86-64.tar.gz` from the [latest version](https://github.com/0GMou/platform/releases/latest).
+1. Download `platform-linux-x86-64.tar.gz` with the card above.
 2. Unpack it and run `./install.sh` as your own user, without `sudo`.
 3. Open the application from the menu of your desktop. It appears in your browser.
 

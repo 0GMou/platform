@@ -1,13 +1,9 @@
-<picture>
+<p><picture>
   <source media="(max-width: 600px)" srcset="images/guide/cover-problems-small.es.svg">
   <img src="images/guide/cover-problems.es.svg" alt="Guía: Resolver problemas. Busca en esta página una parte del mensaje que ves." width="100%">
-</picture>
-
-<p align="center">
+</picture></p>
 
 [English](problems.md) · [Guía](README.es.md)
-
-</p>
 
 <p align="center">
 <a href="#al-abrir-la-aplicación"><img src="images/guide/card-opening.es.svg" alt="Al abrir la aplicación" width="308"></a>
