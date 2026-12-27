@@ -2,6 +2,17 @@
 
 [English](README.md) · [Volver a la presentación](../README.es.md)
 
+## Empezar
+
+1. Descarga la [última versión](https://github.com/0GMou/platform/releases/latest) e instálala.
+   - **Windows:** abre `platform-windows-x86-64.msi`.
+   - **Linux:** descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`.
+2. Ábrela. Aparece en tu navegador.
+3. En **Catálogo**, instala una certificación. Para añadir las de otra persona, o las tuyas, elige **Vincular un catálogo** y escribe su dirección o su carpeta.
+4. Empieza por la teoría, un test o un ejercicio. Si a tu equipo le falta algo para un laboratorio, la aplicación te lo dice.
+
+Si Windows no abre el programa, o quieres saber dónde están tus datos, consulta [Instalar](install.es.md).
+
 <img src="images/exercise.es.webp" alt="Un ejercicio ya corregido: el enunciado, los objetivos conseguidos, la nota y las dos máquinas del laboratorio" width="100%">
 
 ## Practica, y sabe si lo has hecho bien
@@ -41,17 +52,6 @@ Primero en tu equipo. Si no puede, en tu servidor, y en la nube solo si nada má
 | | AWS, experimental | Una cuenta. Amazon te cobra lo que uses |
 
 Los requisitos exactos, los costes, los límites y hasta dónde se ha probado cada uno están en [Laboratorios](labs.es.md).
-
-## Empezar
-
-1. Descarga la [última versión](https://github.com/0GMou/platform/releases/latest) e instálala.
-   - **Windows:** abre `platform-windows-x86-64.msi`.
-   - **Linux:** descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`.
-2. Ábrela. Aparece en tu navegador.
-3. En **Catálogo**, instala una certificación. Para añadir las de otra persona, o las tuyas, elige **Vincular un catálogo** y escribe su dirección o su carpeta.
-4. Empieza por la teoría, un test o un ejercicio. Si a tu equipo le falta algo para un laboratorio, la aplicación te lo dice.
-
-Si Windows no abre el programa, o quieres saber dónde están tus datos, consulta [Instalar](install.es.md).
 
 ## Crea tu propio contenido
 

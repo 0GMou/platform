@@ -2,6 +2,17 @@
 
 [Español](README.es.md) · [Back to the presentation](../README.md)
 
+## Get started
+
+1. Download the [latest version](https://github.com/0GMou/platform/releases/latest) and install it.
+   - **Windows:** open `platform-windows-x86-64.msi`.
+   - **Linux:** unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`.
+2. Open it. It appears in your browser.
+3. In **Catalog**, install a certification. To add those of someone else, or your own, choose **Link a catalog** and enter its address or its folder.
+4. Start with the theory, a quiz or an exercise. If your computer is missing something for a lab, the application tells you.
+
+If Windows does not open the program, or you want to know where your data is, see [Install](install.md).
+
 <img src="images/exercise.webp" alt="An exercise that has been graded: the task, the objectives achieved, the score and the two machines of the lab" width="100%">
 
 ## Practice, and know if you got it right
@@ -41,17 +52,6 @@ On your computer first. If it cannot run them, on your server, and in the cloud 
 | | AWS, experimental | An account. Amazon charges you for what you use |
 
 The exact requirements, the costs, the limits and how far each one has been tested are in [Labs](labs.md).
-
-## Get started
-
-1. Download the [latest version](https://github.com/0GMou/platform/releases/latest) and install it.
-   - **Windows:** open `platform-windows-x86-64.msi`.
-   - **Linux:** unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`.
-2. Open it. It appears in your browser.
-3. In **Catalog**, install a certification. To add those of someone else, or your own, choose **Link a catalog** and enter its address or its folder.
-4. Start with the theory, a quiz or an exercise. If your computer is missing something for a lab, the application tells you.
-
-If Windows does not open the program, or you want to know where your data is, see [Install](install.md).
 
 ## Create your own content
 
