@@ -1,7 +1,7 @@
 <p><a href="https://github.com/0GMou/platform/releases/latest">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/hero-small.es.svg">
-  <img src="docs/images/hero.es.svg" alt="Anvil. Aprende como se trabaja: con máquinas de verdad, desde la primera lección hasta el día del examen. Un yunque conectado a una pantalla y a varias máquinas" width="100%">
+  <img src="docs/images/hero.es.svg" alt="Anvil. Aprende como se trabaja: con máquinas de verdad, desde la primera lección hasta el día del examen. Un yunque y, a su alrededor, un ordenador, dos máquinas y un equipo de red en la misma red" width="100%">
 </picture>
 </a></p>
 
