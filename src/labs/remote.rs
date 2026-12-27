@@ -42,7 +42,10 @@ impl App {
             "prepare": proxmox::script("prepare"),
             "remove": proxmox::script("remove"),
         });
-        let policy = aws::policy(&self.managed_services()?);
+        // Until it is known, whoever copies it writes it.
+        let amazon = self.connections.settings(aws::NAME).unwrap_or_default();
+        let region = amazon["region"].as_str().unwrap_or("{region}");
+        let policy = aws::policy(&self.managed_services()?, region);
         let policy = serde_json::to_string_pretty(&policy)?;
         Ok(json!([
             view(proxmox::NAME, scripts),
@@ -53,6 +56,11 @@ impl App {
                 json!({ "policy": policy, "place": aws::policy_name() })
             ),
         ]))
+    }
+
+    /// What is left to use for free in one of them.
+    pub fn balance(&self, name: &str) -> Result<Value> {
+        Ok(json!(self.environments.get(name)?.balance()?))
     }
 
     /// Whether what is needed to use one of them is still in its place.

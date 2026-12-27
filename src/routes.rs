@@ -229,6 +229,7 @@ impl Server {
             ("GET", ["connections", name]) => done(app.check_connection(name)?),
             ("PUT", ["connections", name]) => done(app.connect(name, &body()?)?),
             ("DELETE", ["connections", name]) => done(app.disconnect(name)?),
+            ("GET", ["connections", name, "balance"]) => app.balance(name)?,
             ("GET", ["connections", name, "lost"]) => app.lost_labs(name)?,
             ("DELETE", ["connections", name, "lost", id]) => done(app.delete_lost(name, id)?),
             ("POST", ["connections", cml::NAME, "install"]) => {

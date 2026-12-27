@@ -79,8 +79,10 @@ function home({ name, home: view }) {
 }
 
 function steps({ name, texts }) {
+  // The permissions are only for the region that is written in the form.
+  const permissions = (id) => () => texts[id].replaceAll("{region}", document.getElementById("connection-region")?.value.trim());
   const step = (id, index) =>
-    h("li", {}, h("p", {}, t(`connection.${name}.step-${index + 1}`, { name: texts.place })), texts[id] && copying(t("copy"), texts[id], "small"));
+    h("li", {}, h("p", {}, t(`connection.${name}.step-${index + 1}`, { name: texts.place })), texts[id] && copying(t("copy"), permissions(id), "small"));
   const [text, href] = PLACES[name] ?? [];
   return card(
     { title: t(name === AMAZON ? "connection.make-key" : name === CISCO ? "connection.elsewhere" : "connection.prepare"), image: "practice", size: "grows" },

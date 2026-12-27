@@ -80,6 +80,12 @@ pub const PRICES: Service = Service {
     version: "AWSPriceListService",
     has_regions: false,
 };
+pub const BALANCE: Service = Service {
+    name: "freetier",
+    host: "freetier",
+    version: "AWSFreeTierService",
+    has_regions: false,
+};
 
 /// Names and values of a question, as `Filter.1.Name`.
 pub type Fields<'a> = &'a [(&'a str, &'a str)];
@@ -126,6 +132,7 @@ impl Aws {
         let address = match (&self.endpoint, service.name) {
             (Some(endpoint), _) => endpoint.clone(),
             (None, "iam") => "https://iam.amazonaws.com".into(),
+            (None, "freetier") => format!("https://{}.{region}.api.aws", service.host),
             (None, _) => format!("https://{}.{region}.amazonaws.com", service.host),
         };
         (address, region)

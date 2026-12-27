@@ -367,6 +367,10 @@ pub trait Provider: Send + Sync {
     fn cost(&self, _machines: &[Needs]) -> Result<Option<Cost>> {
         Ok(None)
     }
+    /// What is left to use for free in its account, if it is known by asking.
+    fn balance(&self) -> Result<Option<Value>> {
+        Ok(None)
+    }
     /// Whether the cards of a machine that has just been turned on lose their connection for a while.
     fn drops_links(&self) -> bool {
         false

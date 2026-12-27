@@ -4,7 +4,7 @@ import { get, patch, put, remove } from "../api.js";
 import { state } from "../app.js";
 import { button, card, facts, h, icon, line, lines, rich, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
-import { t } from "../i18n.js";
+import { date, money, t } from "../i18n.js";
 import { confirm, dialog, fold, quietly, toast } from "../ui.js";
 
 export async function show() {
@@ -55,11 +55,22 @@ function known(one) {
     { title: nameOf(name), image: "connections" },
     facts(list),
     later(`check ${name}`, () => get(`connections/${name}`), works),
+    name === "cloud:aws" && later(`balance ${name}`, () => get(`connections/${name}/balance`), balance, () => null),
     later(`lost ${name}`, () => get(`connections/${name}/lost`), (found) => lost(name, found), () => null),
     name === "cloud:aws" && fold(`policy ${name}`, {}, t("connection.policy"), h("p", { class: "small soft" }, t("connection.policy.again")), copying(t("connection.policy.copy"), texts.policy)),
     texts.remove && fold(`remove ${name}`, {}, t("connection.undo"), h("p", { class: "small soft" }, t(`connection.${name}.undo`)), copying(t("connection.script.copy"), texts.remove)),
     h("div", { class: "buttons last" }, h("a", { class: "button", href: addressOf(one) }, t("connection.change")), button(t("connection.forget"), forget, "danger", { disabled: labs > 0 })),
   );
+}
+
+// What Amazon gives for free. An account from before it does not say anything.
+function balance(found) {
+  if (!found?.["is-active"] || found.left == null) return null;
+  const until = typeof found.until === "number" ? found.until : Date.parse(found.until) / 1000;
+  return [
+    facts([[t("connection.balance"), money(found.left)], until > 0 && [t("connection.balance.until"), date(until)]]),
+    found["is-free"] && h("p", { class: "small soft" }, t("connection.balance.free")),
+  ];
 }
 
 // What there is in it of labs that this computer does not know.
@@ -71,10 +82,11 @@ function lost(name, found) {
   return [h("div", { class: "message notice stack tight" }, h("strong", {}, t("lost.title")), h("p", { class: "small" }, t("lost.help"))), lines(found.map(row))];
 }
 
+// What is copied can depend on what is written when it is copied.
 export function copying(text, content, look = "") {
   const copy = () =>
     quietly(async () => {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(typeof content === "function" ? content() : content);
       toast(t("labs.copied"));
     });
   return button(text, copy, look);

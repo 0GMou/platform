@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::cloud::Way;
 use super::lab::mark;
 use super::provider::Power;
-use crate::aws::{Aws, Key};
+use crate::aws::{Aws, BALANCE, Key};
 use crate::connections::{Connections, Entered};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
@@ -138,8 +138,9 @@ const CHANGES: [&str; 16] = [
 ];
 
 /// What the key needs to do, to write it in the account. `services` are those of the labs that happen in
-/// it. Whoever stole the key could do little more than what the application does.
-pub fn policy(services: &BTreeSet<String>) -> Value {
+/// it. Whoever stole the key could do little more than what the application does, and only in `region`.
+pub fn policy(services: &BTreeSet<String>, region: &str) -> Value {
+    let here = json!({ "aws:RequestedRegion": region });
     let allow = |actions: Value, resource: &str| json!({ "Effect": "Allow", "Action": actions, "Resource": resource });
     let own = |actions: &[&str]| -> Value {
         actions
@@ -149,30 +150,48 @@ pub fn policy(services: &BTreeSet<String>) -> Value {
     };
     let machines = "arn:aws:ec2:*:*:instance/*";
     let sizes: Vec<_> = sizes::ALL.iter().map(|size| size.name).collect();
+    let mut makes = allow(own(&MAKES), "*");
+    makes["Condition"] = json!({ "StringEquals": here });
     let mut changes = allow(own(&CHANGES), "*");
-    changes["Condition"] =
-        json!({ "StringLike": { "aws:ResourceTag/Name": format!("{}*", mark()) } });
+    changes["Condition"] = json!({
+        "StringEquals": here,
+        "StringLike": { "aws:ResourceTag/Name": format!("{}*", mark()) },
+    });
     let mut names = allow(own(&["CreateTags"]), "*");
     // Only while making something, so nothing else can be made to look like that of a lab.
-    names["Condition"] = json!({ "Null": { "ec2:CreateAction": "false" } });
+    names["Condition"] = json!({ "StringEquals": here, "Null": { "ec2:CreateAction": "false" } });
     let mut run = allow(own(&["RunInstances"]), machines);
-    run["Condition"] = json!({ "StringEquals": { "ec2:InstanceType": sizes } });
+    run["Condition"] =
+        json!({ "StringEquals": { "aws:RequestedRegion": region, "ec2:InstanceType": sizes } });
+    let mut rest =
+        json!({ "Effect": "Allow", "Action": "ec2:RunInstances", "NotResource": machines });
+    rest["Condition"] = json!({ "StringEquals": here });
     let mut all = vec![
-        allow(json!(["ec2:Describe*", "pricing:GetProducts"]), "*"),
-        allow(own(&MAKES), "*"),
+        allow(
+            json!([
+                "ec2:Describe*",
+                "freetier:GetAccountPlanState",
+                "pricing:GetProducts"
+            ]),
+            "*",
+        ),
+        makes,
         changes,
         names,
         run,
-        json!({ "Effect": "Allow", "Action": "ec2:RunInstances", "NotResource": machines }),
+        rest,
     ];
     if !services.is_empty() {
-        let each = |what: &str| {
+        let each = |what: &str| -> Vec<String> {
+            let services = services.iter();
             services
-                .iter()
                 .map(|service| format!("{service}:{what}"))
                 .collect()
         };
-        let mut actions: Vec<String> = each("*");
+        // The console shows nothing without looking also at what belongs to no region.
+        let looks = ["Describe*", "Get*", "List*"].map(each).concat();
+        all.push(allow(json!(looks), "*"));
+        let mut actions = each("*");
         let makes = [
             "CreateResource",
             "DeleteResource",
@@ -182,9 +201,11 @@ pub fn policy(services: &BTreeSet<String>) -> Value {
             "ListResources",
         ];
         actions.extend(makes.map(|action| format!("cloudformation:{action}")));
-        all.push(allow(json!(actions), "*"));
+        let mut manage = allow(json!(actions), "*");
+        manage["Condition"] = json!({ "StringEquals": here });
+        all.push(manage);
         // What is paid for years at once.
-        let purchases: Vec<String> = each("Purchase*");
+        let purchases = each("Purchase*");
         all.push(json!({ "Effect": "Deny", "Action": purchases, "Resource": "*" }));
         // The key of each lab, which can never do more than this one.
         let keys = format!("arn:aws:iam::*:role/{}*", mark());
@@ -227,6 +248,19 @@ impl Amazon {
     pub(super) fn cloud(&self) -> Result<Arc<Aws>> {
         self.connections
             .enter(NAME, &self.cloud, |settings, key| Ok(enter(settings, key)))
+    }
+
+    /// What is left of the balance that Amazon gives for free, and whether the account can be charged
+    /// after it. Not every account has it.
+    pub(super) fn left(&self) -> Result<Value> {
+        let found = self.cloud()?;
+        let found = found.tell(BALANCE, "GetAccountPlanState", &json!({}))?;
+        Ok(json!({
+            "left": found["accountPlanRemainingCredits"]["amount"],
+            "is-free": found["accountPlanType"] == "FREE",
+            "is-active": found["accountPlanStatus"] == "ACTIVE",
+            "until": found["accountPlanExpirationDate"],
+        }))
     }
 
     /// Takes the terminal of the learner to a port of a machine, until one of them ends.
@@ -289,9 +323,24 @@ mod tests {
         all
     }
 
+    /// Nothing is made nor changed in another region, whoever has the key.
+    fn only_changes_here(allowed: &[(String, &Value)]) {
+        for (action, statement) in allowed {
+            let (service, what) = action.split_once(':').unwrap();
+            let only_looks = ["Describe", "Get", "List"]
+                .iter()
+                .any(|verb| what.starts_with(verb));
+            // The identities belong to no region.
+            if !only_looks && !["iam", "sts"].contains(&service) {
+                let region = &statement["Condition"]["StringEquals"]["aws:RequestedRegion"];
+                assert_eq!(region, "eu-west-1", "{action}");
+            }
+        }
+    }
+
     #[test]
     fn the_key_can_do_what_the_application_asks_and_little_more() {
-        let policy = policy(&BTreeSet::new());
+        let policy = policy(&BTreeSet::new(), "eu-west-1");
         let allowed = allowed(&policy);
         let sources = [
             include_str!("disks.rs"),
@@ -339,6 +388,7 @@ mod tests {
         let mut wanted = asked;
         wanted.insert("ec2:CreateTags".into());
         assert_eq!(changes, wanted);
+        only_changes_here(&allowed);
         for (action, statement) in &allowed {
             let ends = ["ec2:Delete", "ec2:Terminate", "ec2:Stop"];
             if ends.iter().any(|start| action.starts_with(start)) {
@@ -349,7 +399,9 @@ mod tests {
 
     #[test]
     fn the_key_of_a_lab_cannot_do_more_than_the_one_of_the_learner() {
-        let policy = policy(&["ec2".to_string(), "s3".to_string()].into());
+        let services = ["ec2".to_string(), "s3".to_string()].into();
+        let policy = policy(&services, "eu-west-1");
+        only_changes_here(&allowed(&policy));
         for (action, statement) in allowed(&policy) {
             if ["iam:CreateRole", "iam:PutRolePolicy"].contains(&action.as_str()) {
                 let limit = &statement["Condition"]["ArnLike"]["iam:PermissionsBoundary"];

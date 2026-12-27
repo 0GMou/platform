@@ -55,6 +55,10 @@ impl Provider for Amazon {
         self.prices.of(&cloud, machines, least).map(Some)
     }
 
+    fn balance(&self) -> Result<Option<Value>> {
+        self.left().map(Some)
+    }
+
     fn check(&self) -> Result<()> {
         self.cloud()?.identity().map(drop)
     }
