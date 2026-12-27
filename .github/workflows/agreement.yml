@@ -1,0 +1,129 @@
+# Nothing is merged until everyone who has written it accepts AGREEMENT.md. The other repositories call this
+# same file. It never downloads or runs what a pull request has, because it can write in the repository.
+name: Agreement
+
+# GitHub blocks `pull_request_target` in public repositories, so what tells of a new commit is the CI, and
+# of a new description, description.yml.
+on:
+  workflow_run:
+    workflows: [CI, Description]
+    types: [requested, completed]
+  issue_comment:
+    types: [created]
+  workflow_call:
+
+permissions: {}
+
+# Each run looks at all the open pull requests, so it does not matter if one takes the place of another.
+concurrency:
+  group: agreement-${{ github.repository }}
+
+jobs:
+  signatures:
+    if: github.event.workflow_run.event == 'pull_request' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      TEXTS: 0GMou/platform
+      # What programs write is signed by whoever opens the pull request.
+      PROGRAMS: '["claude"]'
+    steps:
+      - shell: bash
+        run: |
+          version=$(gh api "repos/$TEXTS/commits?path=AGREEMENT.es.md&per_page=1" --jq '.[0].sha')
+          text="https://github.com/$TEXTS/blob/$version/AGREEMENT"
+
+          # The same line is in pull_request_template.md of each repository.
+          texts=https://github.com/$TEXTS/blob/main/AGREEMENT
+          box="I accept the [contributor agreement]($texts.md) / Acepto el [acuerdo de contribución]($texts.es.md)"
+
+          invitation="<!-- agreement -->
+          Thank you for contributing. Before this can be merged, everyone who has written it has to accept the [contributor agreement]($text.md), which assigns the rights over the contribution to the owner of the project. Whoever has opened it checks the box of the description. If it has no box, or if you have written a part of what someone else has opened, write a comment that only says \`I accept the contributor agreement\`.
+
+          Gracias por contribuir. Antes de incorporarlo, todas las personas que lo han escrito tienen que aceptar el [acuerdo de contribución]($text.es.md), que cede los derechos sobre la contribución al titular del proyecto. Quien lo ha abierto marca la casilla de la descripción. Si no tiene casilla, o si ha escrito una parte de lo que ha abierto otra persona, escriba un comentario que solo diga \`Acepto el acuerdo de contribución\`."
+
+          comment() {
+              jq -n --arg body "$1" '{$body}' | gh api "repos/$REPOSITORY/issues/$number/comments" --input - > /dev/null
+          }
+          # GitHub only admits a thousand for each commit, so what has not changed is not written again.
+          status() {
+              local description=${2:0:140}
+              gh api "repos/$REPOSITORY/commits/$head/status" | jq -e --arg state "$1" --arg description "$description" \
+                  'any(.statuses[]; .context == "Agreement" and .state == $state and .description == $description)' \
+                  > /dev/null && return
+              gh api "repos/$REPOSITORY/statuses/$head" -f context=Agreement -f state="$1" -f description="$description" \
+                  -f target_url="https://github.com/$TEXTS/blob/main/AGREEMENT.md" > /dev/null
+          }
+
+          for number in $(gh api --paginate "repos/$REPOSITORY/pulls?state=open&per_page=100" --jq '.[].number'); do
+              pull=$(gh api "repos/$REPOSITORY/pulls/$number")
+              head=$(jq -r .head.sha <<< "$pull")
+              commits=$(gh api --paginate "repos/$REPOSITORY/pulls/$number/commits?per_page=100" | jq -s add)
+              comments=$(gh api --paginate "repos/$REPOSITORY/issues/$number/comments?per_page=100" | jq -s add)
+              # Only this workflow writes with this account, so nobody else can leave a record.
+              records=$(jq '[.[] | select(.user.login == "github-actions[bot]") | .body
+                  | capture("^<!-- signed:(?<id>[0-9]+) -->").id | tonumber]' <<< "$comments")
+
+              # Whoever can write in the repository can also check the box of someone else, or edit their comment.
+              # So the box only counts if nobody else has ever edited the description, and a comment, if it has
+              # never been edited.
+              description=$(gh api graphql -F number="$number" -f owner="${REPOSITORY%/*}" -f name="${REPOSITORY#*/}" -f query='
+                  query($owner: String!, $name: String!, $number: Int!) {
+                      repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                          body createdAt lastEditedAt
+                          userContentEdits(first: 100) { nodes { editor { ... on User { databaseId } } } }
+                      } }
+                  }' --jq .data.repository.pullRequest)
+              signatures=$(jq -c --argjson records "$records" --argjson pull "$pull" --argjson description "$description" --arg box "$box" '
+                  [($description
+                      | select(all(.userContentEdits.nodes[]; .editor.databaseId == $pull.user.id))
+                      | select(.body | split("\n") | any(.[]; rtrimstr("\r") | . == "- [x] " + $box or . == "- [X] " + $box))
+                      | {user: $pull.user, date: (.lastEditedAt // .createdAt), url: $pull.html_url, how: "the box of the description"}),
+                  (.[] | select(.created_at == .updated_at)
+                      | select(.body | test("^\\s*(I accept the contributor agreement|Acepto el acuerdo de contribución)\\.?\\s*$"; "i"))
+                      | {user, date: .created_at, url: .html_url, how: "a comment"})
+                  | select(.user.type == "User")]
+                  | unique_by(.user.id)[] | select(.user.id | IN($records[]) | not)' <<< "$comments")
+              while read -r signature; do
+                  [[ $signature ]] || continue
+                  comment "$(jq -r --arg head "$head" --arg text "$text" '
+                      "<!-- signed:\(.user.id) -->\n" +
+                      "`\(.user.login)`, the account number \(.user.id), accepted the [contributor agreement](\($text).md) ([español](\($text).es.md)) " +
+                      "with [\(.how)](\(.url)) on \(.date), with this pull request at \($head). The owner accepts the assignment."' <<< "$signature")"
+                  records=$(jq --argjson signature "$signature" '. + [$signature.user.id]' <<< "$records")
+              done <<< "$signatures"
+
+              # Those who have to sign are whoever opens it and whoever has written a commit, except the owner.
+              unknown=$(jq -r '[.[] | select(.author.id == null) | .sha[:7]] | join(", ")' <<< "$commits")
+              pending=$(jq -r --argjson pull "$pull" --argjson records "$records" --argjson programs "$PROGRAMS" --arg owner "$OWNER" '
+                  [$pull.user, .[].author | select(.id != null and .type == "User")
+                      | select(.login != $owner and (.login | IN($programs[]) | not) and (.id | IN($records[]) | not)).login]
+                  | unique | join(", ")' <<< "$commits")
+
+              # A program can also open it for someone from outside, and then that person has to sign.
+              nobody=$(jq -r --argjson records "$records" --argjson programs "$PROGRAMS" '
+                  (.user.type != "User" or (.user.login | IN($programs[])))
+                  and .head.repo.full_name != .base.repo.full_name and $records == [] | select(.)' <<< "$pull")
+
+              if [[ $(jq length <<< "$commits") != $(jq .commits <<< "$pull") ]]; then
+                  status failure 'It has too many commits to know who has written them'
+              elif [[ $unknown ]]; then
+                  status failure "The email of these commits is of no GitHub account: $unknown"
+              elif [[ $pending ]]; then
+                  status failure "Not accepted yet: $pending"
+              elif [[ $nobody ]]; then
+                  status failure 'A program has opened it: whoever is behind it has to accept'
+              else
+                  status success 'Accepted by everyone who has to'
+              fi
+
+              if [[ $pending || $nobody ]] && jq -e 'all(.[]; .body | startswith("<!-- agreement -->") | not)' <<< "$comments" > /dev/null; then
+                  comment "$invitation"
+              fi
+          done
