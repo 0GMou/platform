@@ -3,11 +3,12 @@
 #
 # The box is full of filling. Its flaps open, the anvil goes up and pushes the filling, and some of it falls
 # out. Each piece has weight, friction and room of its own. Where each one is seen goes into pack.txt, which
-# draw.pl reads, so this is run only to get another one: each seed gives a different one, and it says so
-# when one leaves the floor.
+# draw.pl reads, so this is run only to get another one: each seed gives a different one, and it says
+# how it ends.
 #
-# The first line has the frames of each second, and when the anvil goes up, for how long and how far. Each of the others is a piece: where it goes among the rest,
-# the moments in which it changes of layer, and those in which it moves, with the points of its line.
+# The first line has the frames of each second, and when the anvil goes up, for how long and how far.
+# Each of the others is a piece: where it goes among the rest, the moments in which it changes of layer,
+# and those in which it moves, with the points of its line.
 use strict;
 use warnings;
 use FindBin;
@@ -20,7 +21,7 @@ my ($THICK, $SMOOTH, $BOTTOM) = (.55, .12, 1.5);
 our %FLOOR = (x => [-12.5, 11.5], y => [-1.5, 22.5]); my @DESK = ([-10.5, -.5], [11, 20], [0, .7]);
 my %SIDE = (back => [0, 0, 1, 0, 0, 1, 150, .25], left => [0, 0, 0, 1, 1, 0, 150, 0], front => [0, 10, 1, 0, 0, -1, 222, .25], right => [10, 0, 0, 1, -1, 0, 160, 0]);
 # The room of the anvil, from its base, and when it goes up: from where, to where, when and for how long.
-my ($LOW, $HIGH, $RISES, $FOR) = (-1.7, 4.4, 1.1, 2.4); my @ANVIL = ([1.7, 8.85], [3.3, 8.1], 6.2); my @HORN = ([8.85, 12], [5.2, 6.8], [4.5, 6]);
+my ($LOW, $HIGH, $RISES, $FOR) = (-1.7, 4.4, .35, 2.4); my @ANVIL = ([1.7, 8.85], [3.3, 8.1], 6.2); my @HORN = ([8.85, 12], [5.2, 6.8], [4.5, 6]);
 
 my $seed = $ARGV[0] // 1; srand $seed; my $any = sub { $_[0] + rand($_[1] - $_[0]) };
 sub height { my $t = ($_[0] - $RISES) / $FOR; $t = $t < 0 ? 0 : $t > 1 ? 1 : $t; $LOW + ($HIGH - $LOW) * $t * $t * (3 - 2 * $t) }
@@ -82,11 +83,11 @@ for my $n (0 .. $steps) { if ($n % $each == 0) { my $z = height($n * $STEP);
 my $last = $frames[-1]; my ($out, $lost) = (0, 0); my $before = grep { $_->{at}[2] < 2 && $_->{at}[1] > 10 && $_->{at}[0] > 0 } @$last; for (@$last) { my $at = $_->{at}; $out++ if $at->[2] < 2; $lost++ if $at->[2] < 0 } my $still = 0; for my $i (0 .. $#p) { my ($a, $b) = ($frames[-1][$i]{at}, $frames[-4][$i]{at}); $still++ if abs($a->[0] - $b->[0]) + abs($a->[1] - $b->[1]) + abs($a->[2] - $b->[2]) > .1 }
 my $first = int($RISES * $FRAMES); my $early = 0; for my $i (0 .. $#p) { my ($a, $b) = ($frames[0][$i]{at}, $frames[$first][$i]{at}); my $far = sqrt(($a->[0] - $b->[0]) ** 2 + ($a->[1] - $b->[1]) ** 2 + ($a->[2] - $b->[2]) ** 2); $early = $far if $far > $early }
 my $fast = 0; for my $f (1 .. $#frames) { for my $i (0 .. $#p) { my $up = ($frames[$f][$i]{at}[2] - $frames[$f - 1][$i]{at}[2]) * $FRAMES; $fast = $up if $up > $fast } } my $over = grep { my $a = $_->{at}; $_->{layer} == 1 && $a->[2] > 6.9 } @$last;
-warn sprintf("%d pieces, before the anvil they move %.2f, up at %.1f at most, %d before the anvil at the end; ", scalar @p, $early, $fast, $over), "seed $seed: $out on the floor, $before of them before the box, $still still moving, on the flaps ", scalar(grep { my $a = $_->{at}; $a->[2] > 2 && ($a->[0] > 10 || $a->[1] > 10 || $a->[0] < 0 || $a->[1] < 0) } @$last), ", over the anvil ", scalar(grep { $_->{at}[2] > 10.8 } @$last), "\n"; die "The seed $seed loses $lost\n" if $lost;
+warn sprintf("%d pieces, before the anvil they move %.2f, up at %.1f at most, %d before the anvil at the end; ", scalar @p, $early, $fast, $over), "seed $seed: $out on the floor, $before of them before the box, $still still moving, on the flaps ", scalar(grep { my $a = $_->{at}; $a->[2] > 2 && ($a->[0] > 10 || $a->[1] > 10 || $a->[0] < 0 || $a->[1] < 0) } @$last), ", over the anvil ", scalar(grep { $_->{at}[2] > 10.8 } @$last), "\n";
 
 # Those that fall behind the box would be behind the desk too, and those that end on the edge of the box,
-# before the anvil, would hide it: they are left out. Nothing leans on them.
-my @kept = grep { my $i = $_; !($last->[$i]{layer} && $last->[$i]{at}[2] > 6.9) && !grep { my $a = $_->[$i]{at}; $a->[0] < -.5 && $a->[1] < 11 && $a->[2] < 5 } @frames } 0 .. $#p; $_ = [@$_[@kept]] for @frames; @p = @p[@kept]; warn scalar(@kept), " are left\n";
+# before the anvil, would hide it: they are left out, as those that roll off the floor. Nothing leans on them.
+my @kept = grep { my $i = $_; !($last->[$i]{layer} && $last->[$i]{at}[2] > 6.9) && !grep { my $a = $_->[$i]{at}; $a->[2] < 0 || $a->[0] < -.5 && $a->[1] < 11 && $a->[2] < 5 } @frames } 0 .. $#p; $_ = [@$_[@kept]] for @frames; @p = @p[@kept]; warn scalar(@kept), " are left\n";
 
 # A layer lasts some frames, or it is as the one before.
 for my $i (0 .. $#p) { my $had = $frames[0][$i]{layer}; for my $f (1 .. $#frames) { my $now = $frames[$f][$i]{layer}; next if $now == $had; if (grep { $_ <= $#frames && $frames[$_][$i]{layer} != $now } $f + 1 .. $f + 3) { $frames[$f][$i]{layer} = $had } else { $had = $now } } }
