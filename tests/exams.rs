@@ -207,7 +207,7 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
     assert_eq!(points(1), (Some(4.0), Some(4.0)), "{}", item(1));
     assert_eq!(points(2), (Some(0.0), Some(1.0)));
     let reason = &item(2)["objectives"][0]["result"]["reasons"][0];
-    assert_eq!(reason["property"], "mode");
+    assert_eq!(reason["property"], "output-equals");
     assert!(item(2)["solution"].is_string());
     let score = result["score"].as_f64().unwrap();
     assert!((score - 500.0 / 6.0).abs() < 0.01, "{score}");

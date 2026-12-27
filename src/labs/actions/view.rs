@@ -172,6 +172,9 @@ impl App {
             return Err(Error::new(Code::NotFound, id));
         }
         let scenario = declared["scenario"].as_str().unwrap_or_default();
+        let place = place(key, scenario);
+        // Before anything else: what ends while this is read would be shown as ended and without its result.
+        let is_busy = self.is_reserved(&place);
         let lab = self.lab_of(key, scenario)?;
         let problems = support::problems(resolved, declared, &self.environments);
         let siblings = lab
@@ -213,7 +216,6 @@ impl App {
             .filter(|current| exam::refuse_practice(&self.store, current.attempt).is_ok());
         let attempt =
             own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
-        let place = place(key, scenario);
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
         let inventory = match shows_machines || has_problem {
@@ -226,6 +228,7 @@ impl App {
         let place_of_lab = place_of_lab.first().filter(|first| first.is_remote());
         let mut view = self.operation(&place, &inventory);
         for (name, value) in [
+            ("busy", json!(is_busy)),
             ("id", json!(id)),
             ("title", declared["title"].clone()),
             ("minutes", declared["minutes"].clone()),

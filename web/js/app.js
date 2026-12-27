@@ -6,7 +6,7 @@ import { bar, h, icon, redraw } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { main, moveTo, openMenu, shell, tell } from "./shell.js";
-import { empty, failed, problem, toast, warn } from "./ui.js";
+import { empty, failed, isCancelled, problem, toast, warn } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
@@ -215,6 +215,9 @@ function changed(what) {
   }, 80);
 }
 
+// Milliseconds that a page takes to go away, at most.
+const LEAVING = 500;
+
 const announced = new Map();
 // What had already ended when the page was opened is not told.
 let hasAnnounced = false;
@@ -247,7 +250,8 @@ async function announce() {
       element = toast([name, h("div", {})], 0);
     } else if (!isFirst && isTold(task)) {
       const title = h("strong", {}, name);
-      if (task.state === "failed") warn(title, h("div", {}, t(`error.${task.problem}`)));
+      if (isCancelled(task.problem)) toast([title, h("div", {}, t("error.cancelled"))]);
+      else if (task.state === "failed") warn(title, h("div", {}, t(`error.${task.problem}`)));
       else toast([title, h("div", {}, t("activity.done"))]);
     }
     announced.set(task.id, { state: task.state, element });
@@ -267,20 +271,27 @@ function listen() {
     if (event.type === "closed") closed();
   };
   let failures = 0;
+  let ending;
   events.onopen = () => {
+    clearTimeout(ending);
     // Something may have changed without connection, also between the first reading and this one.
     ["library", "labs", "exam", "activity"].forEach(changed);
     failures = 0;
   };
   events.onerror = () => {
     failures += 1;
-    if (failures > 2 || events.readyState === EventSource.CLOSED) closed();
+    // Leaving the page also ends its connection, and then there is nothing to say.
+    clearTimeout(ending);
+    if (failures > 2 || events.readyState === EventSource.CLOSED) ending = setTimeout(closed, LEAVING);
   };
   const closed = () => {
     events.close();
     showAlone(t("closed.title"), t("closed.text", { name: state.brand.name }));
   };
-  addEventListener("pagehide", () => events.close());
+  addEventListener("pagehide", () => {
+    clearTimeout(ending);
+    events.close();
+  });
   // The browser can bring back a page as it was, without its connection.
   addEventListener("pageshow", (event) => event.persisted && location.reload());
 }

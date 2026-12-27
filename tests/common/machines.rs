@@ -130,6 +130,20 @@ impl Inside {
         self.files.contains_key("/etc/fstab")
     }
 
+    /// What a command writes.
+    fn output(&self, command: &str) -> &str {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        match words[..] {
+            ["stat", "-c", "%03a", path, "|", "tail", "-c", size] => {
+                let mode = self.folders.get(path).map_or("", |[_, _, mode]| mode);
+                // The end of the line counts too.
+                let most = size.parse::<usize>().unwrap() - 1;
+                &mode[mode.len().saturating_sub(most)..]
+            }
+            _ => self.hosts(),
+        }
+    }
+
     pub fn hosts(&self) -> &str {
         self.files.get("/etc/hosts").map_or("", String::as_str)
     }
@@ -154,7 +168,7 @@ impl Inside {
             }
             "run" => {
                 let code = self.run(text("command"));
-                json!({ "code": code, "output": self.hosts(), "errors": "" })
+                json!({ "code": code, "output": self.output(text("command")), "errors": "" })
             }
             // That of Windows says when it ends.
             "script" => {

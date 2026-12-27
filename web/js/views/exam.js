@@ -96,7 +96,7 @@ function begin(item, key) {
   if (open && !own) {
     return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open}` }, t("exam.go-on")));
   }
-  if (open) return card({ ...box, side: tag(t("exam.ready"), "good") }, ready(item));
+  if (open) return card({ ...box, side: busy ? tag(t("activity.state.running"), "", "running") : tag(t("exam.ready"), "good") }, ready(item));
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const prepare = () =>
     run(async () => {

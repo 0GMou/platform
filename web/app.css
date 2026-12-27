@@ -158,12 +158,9 @@ main:focus { outline: none; }
 main > header { min-height: 38px; }
 main header.spread > .grow { flex-basis: min(100%, 320px); }
 /* What is being done takes the place of the buttons, so that nothing is moved. */
-.working { flex: 1; flex-wrap: nowrap; min-height: 38px; }
+.working { flex: 1; flex-wrap: nowrap; min-height: 38px; font-size: 13px; line-height: 1.15; }
 .working .row { flex-wrap: nowrap; }
-.working .row > span { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
 .working .bar { height: 4px; }
-.note > .working { font-size: 13px; line-height: 1.15; }
-.note > .working .row > span { white-space: normal; }
 main > header > .row:has(.working) { flex: 0 1 440px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }

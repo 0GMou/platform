@@ -141,6 +141,7 @@
   "activity.state.running": "En curso",
   "activity.state.done": "Terminado",
   "activity.state.failed": "Con error",
+  "activity.state.cancelled": "Cancelado",
   "activity.link": "Vincular {subject}",
   "activity.unlink": "Desvincular {subject}",
   "activity.refresh": "Consultar los catálogos",

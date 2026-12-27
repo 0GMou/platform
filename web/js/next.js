@@ -3,6 +3,7 @@
 import { bar, button, h, icon, line, lines, picture, tag } from "./dom.js";
 import { percent, t } from "./i18n.js";
 import { isOpen, isPending, start } from "./modules/practice.js";
+import * as tests from "./modules/tests.js";
 
 // Each step says to which module it belongs.
 export function stepsOf(certification, labs) {
@@ -24,8 +25,8 @@ export function stepsOf(certification, labs) {
     ...open.map((one) => step("practice", `${address}/exercises/${one.open.exercise}`, one.title, t("next.practice"), true)),
     ...all("sets").filter((set) => set.open).map((set) => step("tests", `/attempts/${set.open.id}`, set.title, t("next.test"), true)),
     lesson && step("theory", `${address}/lessons/${lesson.id}`, lesson.title, t("next.lesson")),
-    set && step("tests", `${address}/tests`, set.title, t("next.test")),
-    practice && !isOpen(practice) && { ...step("practice", `${address}/practice`, practice.title, t("next.practice")), begin: () => start(certification.key, practice.id) },
+    set && { ...step("tests", `${address}/tests`, set.title, t("next.test")), begin: () => tests.start(certification.key, set.id) },
+    practice && !isOpen(practice) && { ...step("practice", `${address}/practice`, practice.title, t("next.practice")), begin: () => start(certification.key, practice.id), name: "practice.new" },
     exercise && !practice && step("practice", `${address}/exercises/${exercise.id}`, exercise.title, t("next.exercise")),
   ].filter(Boolean);
 }
@@ -37,14 +38,14 @@ function stepLine({ module, href, title, text, started }) {
   return line({ href, image: icon(module), title, text, side: started && tag(t("progress.open"), "notice") });
 }
 
-// One step, with the button to do it. `begin` does it when there is nothing to open yet.
-export function lead({ module, href, title, text, started, begin }) {
+// One step, with the button to do it. `begin` does it when there is nothing to open yet, with the `name` of its button.
+export function lead({ module, href, title, text, started, begin, name = started ? "test.continue" : "test.start" }) {
   return h(
     "div",
     { class: "row lead" },
     h("span", { class: "sign" }, icon(module)),
     h("div", { class: "grow" }, h("p", { class: "small soft" }, text), h("p", { class: "name" }, title)),
-    begin ? button(t("practice.new"), begin, "main") : h("a", { class: "button main", href }, t(started ? "test.continue" : "test.start")),
+    begin ? button(t(name), begin, "main") : h("a", { class: "button main", href }, t(name)),
   );
 }
 

@@ -4,9 +4,12 @@ import { get } from "../api.js";
 import { card, h, icon, lamp, line, lines, table, tag } from "../dom.js";
 import { date, duration, t } from "../i18n.js";
 import { OPERATIONS } from "../labs.js";
-import { empty, fold } from "../ui.js";
+import { empty, fold, isCancelled } from "../ui.js";
 
-const STATES = { running: ["", "running"], done: ["good"], failed: ["bad"] };
+const STATES = { running: ["", "running"], done: ["good"], failed: ["bad"], cancelled: [""] };
+
+// What the learner has cancelled has not gone wrong.
+const stateOf = ({ state, problem }) => (isCancelled(problem) ? "cancelled" : state);
 
 export async function show() {
   const tasks = await get("activity");
@@ -26,8 +29,11 @@ function record(tasks) {
 // The last operations, in one piece of another screen.
 export function lately(tasks, most = 8) {
   if (!tasks.length) return null;
-  const one = ({ kind, subject, state, started }) =>
-    line({ image: state === "running" ? icon("running") : lamp(STATES[state][0], t(`activity.state.${state}`)), title: t(`activity.${kind}`, { subject }), text: date(started) });
+  const one = (task) => {
+    const { kind, subject, started } = task;
+    const state = stateOf(task);
+    return line({ image: state === "running" ? icon("running") : lamp(STATES[state][0], t(`activity.state.${state}`)), title: t(`activity.${kind}`, { subject }), text: date(started) });
+  };
   return card(
     { title: t("menu.activity"), image: "activity", side: h("a", { href: "/activity" }, t("see-all")), flush: true, size: "grows" },
     lines(tasks.slice(0, most).map(one), "brief some"),
@@ -37,13 +43,14 @@ export function lately(tasks, most = 8) {
 export const latelyInLabs = (tasks) => lately(tasks.filter(({ kind }) => OPERATIONS.includes(kind)));
 
 function row(task) {
+  const state = stateOf(task);
   return [
     [
       h("span", { class: "name" }, t(`activity.${task.kind}`, { subject: task.subject })),
-      task.problem && h("p", { class: "small bad" }, t(`error.${task.problem}`)),
+      task.problem && h("p", { class: `small ${state === "failed" ? "bad" : "soft"}` }, t(`error.${task.problem}`)),
       task.log && fold(`activity ${task.id}`, { class: "small" }, t("technical-detail"), h("pre", { class: "log" }, task.log)),
     ],
-    tag(t(`activity.state.${task.state}`), ...STATES[task.state]),
+    tag(t(`activity.state.${state}`), ...STATES[state]),
     date(task.started),
     task.finished && duration(task.finished - task.started),
   ];

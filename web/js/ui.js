@@ -87,6 +87,9 @@ export function warn(...content) {
   const element = toast(h("div", { class: "row" }, h("div", { class: "grow" }, content), close), 0);
 }
 
+// Whether it ended because the learner asked for it, which is not a failure.
+export const isCancelled = (code) => code === "cancelled";
+
 export function problem(failure, ...more) {
   return h(
     "div",

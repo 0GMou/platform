@@ -43,8 +43,14 @@ export async function show({ key, exercise: id }) {
 // The exercise that was seen last, if it had an attempt.
 let last = {};
 
+// Whether another practice is being made. What there was is not of it.
+let isAnother = false;
+export const expectAnother = () => (isAnother = true);
+
 // While it starts again there is no attempt. The one that was seen stays until the new one arrives.
 function asSeen(item, address) {
+  isAnother &&= item.busy;
+  if (isAnother) return { ...item, attempt: null, lab: null, next: null, practice: null, plan: null };
   const isAgain = item.busy && !item.attempt && last.address === address;
   if (!isAgain) last = item.attempt ? { address, item } : {};
   const { attempt, lab, next, practice: drawn } = last.item ?? {};

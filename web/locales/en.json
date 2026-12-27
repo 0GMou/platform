@@ -141,6 +141,7 @@
   "activity.state.running": "Running",
   "activity.state.done": "Finished",
   "activity.state.failed": "Failed",
+  "activity.state.cancelled": "Cancelled",
   "activity.link": "Link {subject}",
   "activity.unlink": "Unlink {subject}",
   "activity.refresh": "Check the catalogs",

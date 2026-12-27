@@ -3,6 +3,7 @@ import { draw, go } from "../app.js";
 import { button, card, h, icon, line, lines, segments, tag } from "../dom.js";
 import { t } from "../i18n.js";
 import { attempt, confirm } from "../ui.js";
+import { expectAnother } from "../views/exercise.js";
 import { blocks } from "./blocks.js";
 
 export const name = "practice";
@@ -65,6 +66,7 @@ function practices({ key, practices: all }) {
 export function start(key, scenario, loses) {
   const open = async () => {
     const { exercise } = await post(`certifications/${key}/scenarios/${scenario}`);
+    expectAnother();
     await go(`/certifications/${key}/exercises/${exercise}`);
   };
   return loses ? confirm(t("practice.new"), t("practice.new.question"), t("practice.new"), open) : attempt(open);
@@ -74,6 +76,7 @@ export function start(key, scenario, loses) {
 export function repeat(key, { id, drawn: [first] }) {
   const open = async () => {
     await post(`certifications/${key}/exercises/${first}`, { attempt: id });
+    expectAnother();
     await go(`/certifications/${key}/exercises/${first}`);
   };
   return confirm(t("practice.repeat"), t("exercise.repeat.question"), t("practice.repeat"), open);

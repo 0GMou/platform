@@ -184,7 +184,7 @@ function system(image) {
     const size = source["size-mib"] ? ` (${mebibytes(source["size-mib"])})` : "";
     return t(`source.${source.kind}`) + size;
   });
-  const list = [[t("image.source"), sources.join(", ")]];
+  const list = [[t("image.source"), [...new Set(sources)].join(", ")]];
   if (image.license) {
     list.push([t("install.license"), image.license.name]);
     if (image.license.notice) list.push([t("image.notice"), image.license.notice]);

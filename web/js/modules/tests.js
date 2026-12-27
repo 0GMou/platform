@@ -15,12 +15,15 @@ const questionsOf = ({ questions }) => [questions.filter(isPassed).length, quest
 
 export const tally = ({ sets }) => sum(sets.map(questionsOf));
 
+// Begins a set and goes to it.
+export function start(key, set) {
+  return attempt(async () => {
+    const { id } = await post(`certifications/${key}/sets/${set}`);
+    await go(`/attempts/${id}`);
+  });
+}
+
 export function show(certification) {
-  const start = (set) =>
-    attempt(async () => {
-      const { id } = await post(`certifications/${certification.key}/sets/${set.id}`);
-      await go(`/attempts/${id}`);
-    });
   const one = (set) => {
     const [done, total] = questionsOf(set);
     const count = set.questions.filter((question) => question === "changed").length;
@@ -30,7 +33,7 @@ export function show(certification) {
       text: [set.count ? `${text} · ${t("test.drawn", { count: set.count })}` : text, bar(done, total, text)],
       side: [
         count > 0 && tag(t("test.changed", { count }), "notice"),
-        button(set.open ? t("test.again") : t("test.start"), () => start(set), set.open ? "" : "main"),
+        button(set.open ? t("test.again") : t("test.start"), () => start(certification.key, set.id), set.open ? "" : "main"),
         set.open && h("a", { class: "button main", href: `/attempts/${set.open.id}` }, t("test.continue")),
       ],
     });
