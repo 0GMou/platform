@@ -47,7 +47,8 @@ pub struct Machine {
     pub number: u32,
     /// Exact model of the computer, so that a new version of QEMU does not change it.
     pub model: String,
-    pub firmware: File,
+    /// Its UEFI. Without it, it starts with the BIOS of QEMU.
+    pub firmware: Option<File>,
     pub memory_mib: u64,
     /// The memory that its system believes it has. The balloon keeps what it should not use.
     pub memory_limit_mib: u64,
@@ -135,7 +136,8 @@ impl Machine {
     pub fn disks(&self) -> Vec<(String, String)> {
         let extra = (1..=self.extra_disks).map(|number| format!("extra{number}"));
         let names = ["disk".to_string()].into_iter().chain(extra);
-        let names = names.chain(["settings".to_string()]);
+        let settings = self.firmware.is_some().then(|| "settings".to_string());
+        let names = names.chain(settings);
         names
             .map(|name| {
                 let file = self.file(&format!("{name}.qcow2"));
@@ -166,7 +168,10 @@ impl Machine {
         add("name", self.name.clone());
         add(
             "machine",
-            format!("{},accel=kvm,pflash0=firmware,pflash1=settings", self.model),
+            match self.firmware {
+                Some(_) => format!("{},accel=kvm,pflash0=firmware,pflash1=settings", self.model),
+                None => format!("{},accel=kvm", self.model),
+            },
         );
         let nested = if self.nested { "" } else { ",vmx=off,svm=off" };
         // Windows expects them from any hypervisor, and is much slower without them.
@@ -183,11 +188,12 @@ impl Machine {
         add("rtc", "base=utc".into());
         add("display", "none".into());
         add("pidfile", text(&folder.join(self.file("pid"))));
-        let firmware = &self.firmware;
-        add(
-            "blockdev",
-            block("firmware", &firmware.format, text(&firmware.path), true),
-        );
+        if let Some(firmware) = &self.firmware {
+            add(
+                "blockdev",
+                block("firmware", &firmware.format, text(&firmware.path), true),
+            );
+        }
         // The discs go in the last places, which do not change with the disks.
         let discs = self.extra_disks + 1;
         match self.windows {
@@ -275,9 +281,11 @@ impl Machine {
                 );
             }
         }
-        if self.windows {
-            // Its system does not start without a screen.
+        if self.windows || self.firmware.is_none() {
+            // Neither Windows nor what starts with BIOS gets to the end without a screen.
             add("device", "VGA".into());
+        }
+        if self.windows {
             add("vnc", format!("unix:{}", self.file(SCREEN)));
             // A mouse that is where the learner has theirs.
             add("device", "qemu-xhci".into());
@@ -373,10 +381,10 @@ mod tests {
             name: "lab-web".into(),
             number: 7,
             model: "pc-q35-8.2".into(),
-            firmware: File {
+            firmware: Some(File {
                 path: "/firmware.fd".into(),
                 format: "raw".into(),
-            },
+            }),
             memory_mib: 512,
             memory_limit_mib: 1024,
             processors: 1,
@@ -415,6 +423,21 @@ mod tests {
             with.iter()
                 .any(|device| device.contains("mac=02:aa:bb:cc:dd:ee"))
         );
+    }
+
+    #[test]
+    fn with_bios_there_is_nothing_of_the_other_firmware() {
+        let mut machine = machine();
+        let has = |machine: &Machine, text: &str| {
+            let arguments = machine.arguments(Path::new("/labs/a"));
+            arguments.iter().any(|argument| argument.contains(text))
+        };
+        assert!(has(&machine, "pflash") && has(&machine, "web.settings.qcow2"));
+        assert!(!has(&machine, "VGA"));
+        machine.firmware = None;
+        assert!(has(&machine, "VGA") && !has(&machine, "vnc"));
+        assert!(!has(&machine, "firmware") && !has(&machine, "settings"));
+        assert_eq!(machine.disks().len(), 2);
     }
 
     #[test]

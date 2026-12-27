@@ -65,7 +65,7 @@ fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Val
 }
 
 fn kind(variable: &Value) -> &str {
-    variable["type"].as_str().unwrap_or_default()
+    variable["kind"].as_str().unwrap_or_default()
 }
 
 fn draw(
@@ -166,16 +166,16 @@ mod tests {
 
     fn group() -> Value {
         json!({
-            "address": { "type": "address", "network": "front", "minimum": 10, "maximum": 12, "distinct-from": ["other"] },
-            "other": { "type": "address", "network": "front", "minimum": 10, "maximum": 12, "distinct-from": [] },
-            "back": { "type": "network", "pool": "10.0.0.0/23", "prefix": 24, "distinct-from": ["front"] },
-            "front": { "type": "network", "pool": "10.0.0.0/23", "prefix": 24, "distinct-from": [] },
-            "colour": { "type": "choice", "values": ["red", 7], "distinct-from": [] },
-            "code": { "type": "string", "length": 5, "characters": "digits", "distinct-from": [] },
-            "port": { "type": "integer", "minimum": -2, "maximum": 2, "distinct-from": [] },
-            "pair": { "type": "lookup", "from": "colour", "values": { "red": "warm", "7": 14 } },
-            "a-text": { "type": "text", "value": "{{var.link}}!" },
-            "link": { "type": "text", "value": "http://{{var.address}}:{{var.port}} {{param.x}}" },
+            "address": { "kind": "address", "network": "front", "minimum": 10, "maximum": 12, "distinct-from": ["other"] },
+            "other": { "kind": "address", "network": "front", "minimum": 10, "maximum": 12, "distinct-from": [] },
+            "back": { "kind": "network", "pool": "10.0.0.0/23", "prefix": 24, "distinct-from": ["front"] },
+            "front": { "kind": "network", "pool": "10.0.0.0/23", "prefix": 24, "distinct-from": [] },
+            "colour": { "kind": "choice", "values": ["red", 7], "distinct-from": [] },
+            "code": { "kind": "string", "length": 5, "characters": "digits", "distinct-from": [] },
+            "port": { "kind": "integer", "minimum": -2, "maximum": 2, "distinct-from": [] },
+            "pair": { "kind": "lookup", "from": "colour", "values": { "red": "warm", "7": 14 } },
+            "a-text": { "kind": "text", "value": "{{var.link}}!" },
+            "link": { "kind": "text", "value": "http://{{var.address}}:{{var.port}} {{param.x}}" },
         })
     }
 
@@ -215,8 +215,8 @@ mod tests {
 
     #[test]
     fn impossible_groups_are_reported() {
-        let one = json!({ "type": "choice", "values": ["x"], "distinct-from": ["b"] });
-        let two = json!({ "type": "choice", "values": ["x"], "distinct-from": [] });
+        let one = json!({ "kind": "choice", "values": ["x"], "distinct-from": ["b"] });
+        let two = json!({ "kind": "choice", "values": ["x"], "distinct-from": [] });
         let group = json!({ "a": one, "b": two });
         let error = generate(&[&group], &mut Random::new(1)).unwrap_err();
         assert_eq!(error.code, Code::ImpossibleValues);

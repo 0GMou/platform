@@ -318,6 +318,10 @@ impl Server {
                 exercise::hint(store, id)?;
                 return exercise::view(store, id);
             }
+            "answers" if exercise::is_one(store, id)? => {
+                exercise::answer(store, id, &body()?["answer"])?;
+                return exercise::view(store, id);
+            }
             "answers" => {
                 let body = body()?;
                 let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;

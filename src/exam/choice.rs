@@ -56,6 +56,10 @@ pub fn items(resolved: &Value, exam: &Value, random: &mut Random) -> Result<Vec<
         sort_exercises(&resolved["exercises"], &mut items)?;
         for item in &mut items {
             item["section"] = json!(position);
+            // That of the exam takes the place of the one of each question.
+            if item["kind"] == "question" && exam["penalty"].is_number() {
+                item["question"]["penalty"] = exam["penalty"].clone();
+            }
         }
         chosen.append(&mut items);
     }

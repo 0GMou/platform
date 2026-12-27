@@ -13,6 +13,8 @@ on:
       all:
         description: Repeat also what has already passed with the same content
         type: boolean
+      mocks:
+        description: Branch of mocks, when it changes at the same time as this one
 
 permissions:
   contents: read
@@ -37,6 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 0GMou/mocks
+          ref: ${{ inputs.mocks }}
           path: mocks
       # The application has inside the program for the machines with Windows too.
       - if: runner.os == 'Linux'
@@ -75,6 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 0GMou/mocks
+          ref: ${{ inputs.mocks }}
           path: mocks
       - id: plan
         env:
@@ -111,6 +115,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 0GMou/mocks
+          ref: ${{ inputs.mocks }}
           path: mocks
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64

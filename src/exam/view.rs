@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::{Attempt, KIND, Phase, exercises, read};
+use crate::engine::checks;
 use crate::error::Result;
 use crate::exercise::objectives_view;
 use crate::practice::{Closed, question_view};
@@ -29,6 +30,7 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
         "reboot",
         "max-restores",
         "shared-machines",
+        "penalty",
         "tool-limits",
     ] {
         rules[name] = exam[name].clone();
@@ -126,8 +128,11 @@ impl Attempt {
             // Without a way back or forward, what comes next is a surprise, as in the real one.
             let is_known = self.state.visited.contains(&position)
                 || !(self.is_forward_only() || self.crosses(position));
+            let mut objectives = list(&item["exercise"]["objectives"]).iter();
+            let is_answerable = item["kind"] == "question" || objectives.any(checks::asks);
             json!({
                 "kind": is_known.then_some(&item["kind"]),
+                "asks": is_known && is_answerable,
                 "title": is_known.then_some(&item["exercise"]["title"]),
                 "visited": self.state.visited.contains(&position),
                 "answered": self.state.answers.contains_key(&position),
@@ -163,6 +168,7 @@ impl Attempt {
                     "applies": crate::labs::clean::is_needed(exercise),
                     "grading": exercise["grading"],
                     "tool-limits": exercise["tool-limits"],
+                    "given": self.state.answers.get(&position),
                     "objectives": objectives_view(exercise, &Value::Null, &self.certification),
                 })
             }
@@ -231,6 +237,11 @@ impl Attempt {
         let exercise = &item["exercise"];
         if let Some(graded) = self.state.results.get(&position) {
             view["objectives"] = objectives_view(exercise, &graded.result, &self.certification);
+            // There is nothing left to look for.
+            let objectives = view["objectives"].as_array_mut().into_iter().flatten();
+            for (own, objective) in objectives.zip(list(&exercise["objectives"])) {
+                own["accepted"] = objective["accepted"].clone();
+            }
             view["breaches"] = graded.result["breaches"].clone();
             view["blank"] = json!(graded.result["blank"] == true);
             view["ungraded"] = json!(graded.result["ungraded"] == true);

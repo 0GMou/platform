@@ -18,7 +18,7 @@ use platform::connections::Connections;
 use platform::error::Code;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
-use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
+use platform::labs::provider::{Firmware, NewCard, NewMachine, Power, Provider};
 use platform::paths::Paths;
 use platform::system::Own;
 use platform::system::keys::Secret;
@@ -132,6 +132,7 @@ impl Bench {
             files: &[("user-data", "#cloud-config\n{}".into())],
             memory_mib: 1024,
             memory_limit_mib: 4096,
+            firmware: Firmware::Signed,
             is_windows: false,
             processors: 1,
             disk_gib: 10,

@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 
+use serde_json::Value;
+
 use super::clock::TICK;
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -136,8 +138,15 @@ impl App {
                 };
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
                 let restarts = restarts(&lab, &task.exercise) && !is_restarted;
-                let (result, points, maximum) =
-                    self.examine(&mut lab, &task.exercise, restarts, &mut silent, work)?;
+                let answers = attempt.state.answers.get(&position).unwrap_or(&Value::Null);
+                let (result, points, maximum) = self.examine(
+                    &mut lab,
+                    &task.exercise,
+                    answers,
+                    restarts,
+                    &mut silent,
+                    work,
+                )?;
                 woken = Some((silent, is_restarted || restarts));
                 let graded = Graded {
                     result,

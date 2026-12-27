@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
+use standard::text;
 
 use super::random::Random;
 use super::variables::{self, Values};
@@ -90,6 +91,12 @@ pub fn visible(question: &Value) -> Value {
         visible["areas"] = question["areas"].clone();
         visible["image"] = question["image"].clone();
         visible["several"] = json!(list(&question["answers"]).len() > 1);
+    }
+    if question["penalty"]
+        .as_f64()
+        .is_some_and(|penalty| penalty > 0.0)
+    {
+        visible["penalty"] = question["penalty"].clone();
     }
     if question["unit"].is_string() {
         visible["unit"] = question["unit"].clone();
@@ -202,7 +209,7 @@ pub fn grade(question: &Value, answer: &Value) -> Result<f64> {
             let right = right.as_f64().ok_or_else(invalid)?;
             let tolerance = question["tolerance"].as_f64().unwrap_or(0.0);
             // The decimals of a computer are not exact.
-            let margin = tolerance + 1e-9 * right.abs().max(1.0);
+            let margin = tolerance + 1e-15 * right.abs().max(1.0);
             Ok(whole(
                 given.is_some_and(|given| (given - right).abs() <= margin),
             ))
@@ -223,11 +230,9 @@ pub fn right_gaps(question: &Value, answer: Option<&Value>) -> BTreeMap<String, 
     gaps.collect()
 }
 
-fn is_accepted(question: &Value, accepted: &Value, given: &str) -> bool {
-    let normal = |text: &str| match question["case-sensitive"] == true {
-        true => text.trim().to_string(),
-        false => text.trim().to_lowercase(),
-    };
+/// Whether something written is one of the accepted answers of a question, or of an objective.
+pub fn is_accepted(question: &Value, accepted: &Value, given: &str) -> bool {
+    let normal = |text: &str| text::normal(text, question["case-sensitive"] == true);
     strings(accepted).any(|accepted| normal(accepted) == normal(given))
 }
 
@@ -250,7 +255,7 @@ pub fn points(question: &Value, fraction: Option<f64>) -> (f64, f64) {
     let maximum = question["points"].as_f64().unwrap_or(1.0);
     let points = match fraction {
         None => 0.0,
-        Some(0.0) => -question["penalty"].as_f64().unwrap_or(0.0),
+        Some(0.0) => -question["penalty"].as_f64().unwrap_or(0.0) * maximum,
         Some(fraction) => fraction * maximum,
     };
     (points, maximum)
@@ -386,6 +391,31 @@ mod tests {
         assert_eq!(graded(&question("match", false), answer), 0.0);
     }
 
+    /// Any other application that says that it reads the standard has to give the same.
+    #[test]
+    fn every_answer_gives_what_the_standard_says() {
+        let cases = standard::conformance::scoring();
+        for case in list(&cases["questions"]) {
+            let question = prepared(case["question"].clone());
+            for answer in list(&case["answers"]) {
+                let mut given = answer["answer"].clone();
+                if question["kind"] == "match" {
+                    // Here a pair says the position of its choice.
+                    for chosen in given.as_object_mut().unwrap().values_mut() {
+                        let choices = list(&question["choices"]);
+                        *chosen =
+                            json!(choices.iter().position(|choice| choice == chosen).unwrap());
+                    }
+                }
+                let of = format!("{} {}", question["id"], answer["answer"]);
+                assert_eq!(is_blank(&given), answer["blank"] == true, "{of}");
+                if let Some(fraction) = answer["fraction"].as_f64() {
+                    assert_eq!(graded(&question, given), fraction, "{of}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_number_admits_its_margin() {
         let question = question("number", false);
@@ -490,7 +520,7 @@ mod tests {
         let total = |answers: &[(&Value, Option<f64>)]| score(answers.iter().copied());
         assert_eq!(
             total(&[(&normal, Some(1.0)), (&normal, Some(0.0))]),
-            (1.5, 4.0)
+            (1.0, 4.0)
         );
         assert_eq!(total(&[(&normal, None), (&hidden, Some(1.0))]), (0.0, 2.0));
         assert_eq!(total(&[(&normal, Some(0.0))]), (0.0, 2.0));

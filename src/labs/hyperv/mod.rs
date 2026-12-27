@@ -21,7 +21,9 @@ use serde_json::{Value, json};
 use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
-use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
+use super::provider::{
+    Capacity, Channel, Firmware, Installer, Inventory, NewMachine, Provider, Stream,
+};
 use crate::error::{Code, Error, Result};
 use crate::system::package;
 
@@ -218,6 +220,8 @@ impl Provider for HyperV {
                 "internet": machine.internet,
                 "nested": machine.nested,
                 "windows": machine.is_windows,
+                "bios": machine.firmware == Firmware::Bios,
+                "unsigned": machine.firmware == Firmware::Any,
                 "by_network": machine.by_network,
             }),
         )

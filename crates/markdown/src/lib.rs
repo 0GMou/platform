@@ -1,10 +1,8 @@
 //! Turns the texts of a certification into HTML that is safe to insert in the page.
 
-use std::collections::BTreeMap;
-
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd, html};
 use standard::folder::{self, Asset};
-use standard::text::OPTIONS;
+use standard::text::{Headings, OPTIONS};
 
 /// `certification` is the key used in the addresses of its lessons and files.
 pub fn render(text: &str, certification: &str) -> String {
@@ -158,35 +156,18 @@ pub fn asset(path: &str, certification: &str) -> String {
 
 /// Gives each heading an id made from its text, so that links to `#a-heading` work.
 fn name_headings(events: &mut [Event]) {
-    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    let mut headings = Headings::default();
     for start in 0..events.len() {
         if !matches!(events[start], Event::Start(Tag::Heading { .. })) {
             continue;
         }
         let is_end = |event: &Event| matches!(event, Event::End(TagEnd::Heading(_)));
         let end = events[start..].iter().position(is_end).unwrap_or_default();
-        let name = slug(&plain(&events[start..start + end]));
-        let times = used.entry(name.clone()).or_default();
-        let name = match *times {
-            0 => name,
-            times => format!("{name}-{times}"),
-        };
-        *times += 1;
+        let name = headings.name(&plain(&events[start..start + end]));
         if let Event::Start(Tag::Heading { id, .. }) = &mut events[start] {
             *id = Some(name.into());
         }
     }
-}
-
-fn slug(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .filter_map(|c| match c {
-            ' ' | '-' => Some('-'),
-            '_' => Some('_'),
-            c => c.is_alphanumeric().then_some(c),
-        })
-        .collect()
 }
 
 fn escape(text: &str) -> String {

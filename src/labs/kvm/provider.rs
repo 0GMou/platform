@@ -21,7 +21,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::computer;
 use crate::labs::line::Line;
 use crate::labs::provider::{
-    Capacity, Found, Installer, Inventory, NewMachine, Power, Provider, Stream,
+    Capacity, Firmware, Found, Installer, Inventory, NewMachine, Power, Provider, Stream,
 };
 
 impl Provider for Kvm {
@@ -115,12 +115,15 @@ impl Provider for Kvm {
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
         let model = newest_model()?;
-        let firmware = firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?;
+        let uefi = match new.firmware {
+            Firmware::Bios => None,
+            _ => Some(firmware::find().ok_or_else(|| Error::new(Code::NoKvm, "OVMF"))?),
+        };
         let machine = Machine {
             name: new.name.to_string(),
             number: new_number(),
             model,
-            firmware: firmware.code,
+            firmware: uefi.as_ref().map(|uefi| uefi.code.clone()),
             memory_mib: new.memory_mib,
             // Windows cannot give back its memory while it is on.
             memory_limit_mib: match new.is_windows {
@@ -157,7 +160,9 @@ impl Provider for Kvm {
                 .strip_prefix("extra")
                 .and_then(|number| number.parse::<usize>().ok()?.checked_sub(1));
             if name == "settings" {
-                write_settings(&firmware.settings, path)?;
+                if let Some(uefi) = &uefi {
+                    write_settings(&uefi.settings, path)?;
+                }
             } else if let Some(number) = extra {
                 match new.extra_bases.get(number) {
                     Some(base) => create_disk_over(base, path, &[])?,
@@ -184,7 +189,7 @@ impl Provider for Kvm {
             name: new.name.to_string(),
             number: new_number(),
             model: newest_model()?,
-            firmware: firmware.code,
+            firmware: Some(firmware.code),
             memory_mib: new.memory_mib,
             memory_limit_mib: new.memory_mib,
             processors: new.processors,

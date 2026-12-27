@@ -10,8 +10,9 @@ import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
-import { control, feedback, statement } from "../questions.js";
+import { control, feedback, penalty, statement } from "../questions.js";
 import { attempt as run, confirm, fold, quietly } from "../ui.js";
+import { keep, saved } from "../writing.js";
 
 const LIVE = ["exam", "labs"];
 
@@ -77,6 +78,7 @@ function conditions(rules) {
     [t("exam.navigation"), t(`exam.navigation.${rules.navigation}`)],
     [t("exam.internet"), t(`exam.internet.${rules.internet}`)],
     [t("exam.feedback"), t(`exam.feedback.${rules.feedback}`)],
+    rules.penalty != null && [t("exam.penalty"), rules.penalty ? penalty(rules) : t("exam.penalty.no")],
     [t("exam.pause"), t(rules.pausable ? "exam.pause.yes" : "exam.pause.no")],
     yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
     yes("reboot") && [t("exam.reboot"), t("exam.reboot.yes")],
@@ -188,47 +190,41 @@ export function of(attempt) {
   };
 }
 
-// What has been written and is not saved yet, by attempt.
-let unsaved = null;
 // The last answer written. The page can be drawn again before it is saved.
 let last = {};
-let saving = Promise.resolve();
-const WAIT = 300;
 
 function write(attempt, answer) {
-  clearTimeout(unsaved?.timer);
   const { id, position } = attempt;
   last = { id, position, answer };
-  const send = () => {
-    unsaved = null;
-    // One after another, so that the last one is the one that stays.
-    saving = saving.then(() => quietly(() => post(`attempts/${id}/answers`, { position, answer: answer.value() })));
-    return saving;
-  };
-  unsaved = { send, timer: setTimeout(send, WAIT) };
+  keep(`attempts/${id}/answers`, () => ({ position, answer: answer.value() }));
 }
 
-function save() {
-  clearTimeout(unsaved?.timer);
-  return unsaved ? unsaved.send() : saving;
+// Draws again only the place of an answer. Everything would take the learner away from what they are
+// writing.
+function place(attempt, answer) {
+  const isAnswered = !isBlank(answer);
+  attempt.items[attempt.position].answered = isAnswered;
+  const dot = document.querySelector(".dots [aria-current]");
+  dot?.classList.toggle("good", isAnswered);
+  dot?.classList.toggle("notice", !isAnswered);
 }
 
 function running(attempt) {
   const { id, position, total, item, lab, rules, busy } = attempt;
   const act = (path, body) => async () => {
-    await save();
+    await saved();
     await post(`attempts/${id}/${path}`, body);
     await draw({ moved: path === "visit" });
   };
   const { section } = attempt;
   // What is left without answering or to look at again, in what is about to end.
   const pending = (items) => {
-    const blank = items.filter((other) => other.kind === "question" && !other.answered).length;
+    const blank = items.filter((other) => other.asks && !other.answered).length;
     const marked = items.filter((other) => other.marked).length;
     return [blank > 0 && t("exam.finish.blank", { count: blank }), marked > 0 && t("exam.finish.marked", { count: marked })];
   };
   const ask = (action, question, items, work) => async () => {
-    await save();
+    await saved();
     confirm(action, [question, ...pending(items)].filter(Boolean).join(" "), action, work);
   };
   const cross = ask(t("exam.part.end"), t("exam.part.end.question"), attempt.items.filter((other) => !other.apart), act("visit", { position: section.next }));
@@ -289,7 +285,7 @@ function places({ items, position, total, rules }, canGo, visit) {
   const seen = items.filter((item) => item.visited).length;
   const one = (item, index) => {
     const name = item.title ?? t("question.position", { position: index + 1, total });
-    const known = item.kind === "question" && item.answered ? t("exam.answered") : item.visited ? t("exam.visited") : t("exam.not-visited");
+    const known = item.answered ? t("exam.answered") : item.visited ? t("exam.visited") : t("exam.not-visited");
     const state = [known, item.marked && t("exam.marked")].filter(Boolean).join(". ");
     return h(
       "button",
@@ -320,12 +316,7 @@ function inQuestion(attempt, steps) {
   const answer = control(item);
   const oninput = () => {
     write(attempt, answer);
-    // Drawing everything again would take the learner away from what they are writing.
-    const isAnswered = !isBlank(answer.value());
-    attempt.items[position].answered = isAnswered;
-    const place = document.querySelector(".dots [aria-current]");
-    place?.classList.toggle("good", isAnswered);
-    place?.classList.toggle("notice", !isAnswered);
+    place(attempt, answer.value());
   };
   return h(
     "form",
@@ -345,11 +336,16 @@ function waiting({ item }, steps) {
   return card({ title: item.title, image: "theory", side: item.section, size: "wide" }, h("p", { class: "soft" }, t("exam.waiting")), steps);
 }
 
-function inExercise({ item, position, total }, steps) {
+function inExercise(attempt, steps) {
+  const { item, position, total } = attempt;
+  const oninput = (value) => {
+    write(attempt, { value });
+    place(attempt, value());
+  };
   const end = [...treated(item), steps].filter(Boolean);
   return paper(
     task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
-    objectives(item, { more: end.length > 0 && h("div", { class: "note stack last" }, end) }),
+    objectives({ ...item, id: `${attempt.id}-${position}` }, { more: end.length > 0 && h("div", { class: "note stack last" }, end), write: oninput }),
   );
 }
 

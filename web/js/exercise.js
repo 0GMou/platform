@@ -71,7 +71,19 @@ export function repeating(text, repeat) {
 export const paper = (...parts) => h("section", { class: "card flush panel long" }, parts);
 
 // `more` goes after them. In a trial of the author, `before` says if it was achieved before solving it.
-export function objectives(attempt, { title = t("exercise.objectives"), more } = {}) {
+// `write` is told what the learner has written in all of them each time that it changes. Without it, it
+// can only be read.
+export function objectives(attempt, { title = t("exercise.objectives"), more, write } = {}) {
+  const fields = [];
+  const written = () => Object.fromEntries(fields.map(([id, field]) => [id, field.value]));
+  // The page can be drawn again while it is being written, and its name keeps it.
+  const field = ({ id, title: name }, position) => {
+    const value = attempt.given?.[id] ?? "";
+    const properties = { type: "text", class: "input", id: `answer-${attempt.id}-${position}`, autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
+    const element = h("input", { ...properties, value, disabled: !write, oninput: write && (() => write(written)) });
+    fields.push([id, element]);
+    return element;
+  };
   const items = attempt.objectives.map((objective, position) => {
     const { result, supported } = objective;
     const tone = result ? (result.achieved ? "good" : "bad") : "";
@@ -83,6 +95,8 @@ export function objectives(attempt, { title = t("exercise.objectives"), more } =
         "div",
         { class: "grow" },
         h("p", {}, objective.title),
+        objective.asks && (write || attempt.given) && field(objective, position),
+        objective.accepted && !result?.achieved && h("p", { class: "small" }, t("question.accepted", { answers: objective.accepted.join(", ") })),
         objective.before && h("p", { class: "small soft" }, t("author.before")),
         result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
         objective.advice && fold(`advice ${attempt.id} ${position}`, {}, t("exercise.advice"), rich(objective.advice)),

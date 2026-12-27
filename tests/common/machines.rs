@@ -1023,6 +1023,12 @@ pub const IMAGES: [&str; 3] = [
 /// What `beacon` runs to prepare itself, which these machines cannot do.
 pub const APPLIED: &str = "python3 -c 'import urllib.request as r; print(r.urlopen(\\\"http://{{machine.control.address}}:8000/setup.sh\\\").read().decode())' > /tmp/setup.sh && sh -e /tmp/setup.sh";
 pub const START: &str = "broken-start";
+/// The last objective of `create-user`, and the same one asking for something to be written too.
+pub const WRITTEN: (&str, &str, &str) = (
+    "certifications/single-server/exercises/create-user.toml",
+    "group = \"{{var.team}}\" } }]",
+    "group = \"{{var.team}}\" } }]\naccepted = [\"{{var.team}} team\", \"the {{var.team}}\"]",
+);
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 
 /// With that of a single server.

@@ -11,7 +11,7 @@ use standard::text::Placeholder;
 use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
-use super::provider::{Found, Kind, Power, Provider};
+use super::provider::{Firmware, Found, Kind, Power, Provider};
 use super::{AGENT_PORT, Work, agent, console, container, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
@@ -722,6 +722,16 @@ fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
 /// Whether a machine is only reached by its console.
 pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
     Shell::is_in(image(lab, machine))
+}
+
+/// How the disk of a machine starts. An empty one admits any system.
+pub fn firmware(lab: &Lab, machine: &Machine) -> Firmware {
+    let image = image(lab, machine);
+    match image["firmware"].as_str() {
+        Some("bios") => Firmware::Bios,
+        _ if machine.is_empty || image["os"] == "other" => Firmware::Any,
+        _ => Firmware::Signed,
+    }
 }
 
 /// Whether a machine only keeps what its console says of it.

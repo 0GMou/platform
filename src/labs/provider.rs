@@ -424,6 +424,16 @@ impl Cost {
     }
 }
 
+/// How a machine starts its disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Firmware {
+    /// UEFI. If the environment looks at signatures, those of its system are known.
+    Signed,
+    /// UEFI, and nothing that has no signature can be refused.
+    Any,
+    Bios,
+}
+
 pub struct NewMachine<'a> {
     pub name: &'a str,
     /// Name that the machine has for itself.
@@ -446,6 +456,7 @@ pub struct NewMachine<'a> {
     /// Address of the card that goes to the internet and to nothing else, if it has one.
     pub internet: Option<&'a str>,
     pub nested: bool,
+    pub firmware: Firmware,
     pub is_windows: bool,
     /// Whether it starts by its networks while its disk cannot. It has no agent, and any system can be
     /// installed in it.

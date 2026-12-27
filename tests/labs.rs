@@ -11,12 +11,13 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, bench, bench_with, reopen,
+    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, WRITTEN, bench, bench_with, reopen,
     reopen_with,
 };
 use common::wait;
 use platform::activity;
 use platform::error::Code;
+use platform::exercise;
 use platform::labs::environments::Environments;
 use platform::labs::provider::{Power, Provider};
 use platform::program::guard;
@@ -76,6 +77,47 @@ fn an_exercise_is_made_solved_graded_and_deleted() {
     );
     bench.remove_image();
     assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+}
+
+#[test]
+fn what_is_found_out_is_written_and_graded_with_the_machines() {
+    let bench = bench_with("written", "single-server", &[WRITTEN]);
+    let view = bench.open("create-user");
+    let asks = |view: &Value| -> Vec<_> {
+        let objectives = view["objectives"].as_array().unwrap().iter();
+        objectives.map(|one| one["asks"] == true).collect()
+    };
+    assert_eq!(asks(&view["attempt"]), [false, true, false]);
+    let id = view["attempt"]["id"].as_i64().unwrap();
+    let write = |answer: Value| exercise::answer(&bench.app.store, id, &answer);
+    for wrong in [json!({ "user": "x" }), json!({ "member": 1 }), json!("x")] {
+        assert_eq!(write(wrong).unwrap_err().code, Code::InvalidRequest);
+    }
+
+    // Everything is done in the machine, but nothing is written.
+    bench.create_user();
+    let reasons = |view: &Value| view["objectives"][1]["result"]["reasons"].clone();
+    let blank = bench.grade("create-user");
+    assert_eq!(blank["points"], 3.0);
+    assert_eq!(reasons(&blank)[0]["property"], "written");
+    write(json!({ "member": "nobody" })).unwrap();
+    let failed = bench.grade("create-user");
+    assert_eq!(
+        (&failed["points"], &failed["given"]["member"]),
+        (&json!(3.0), &json!("nobody"))
+    );
+    let reason = &reasons(&failed)[0];
+    assert_eq!(
+        (&reason["found"], &reason["expected"]),
+        (&json!("nobody"), &json!(""))
+    );
+    // What was expected is not in anything that the page receives.
+    let team = bench.value("team");
+    assert!(!failed.to_string().contains(&format!("the {team}")));
+
+    write(json!({ "member": format!("  The  {} ", team.to_uppercase()) })).unwrap();
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    assert!(write(json!({ "member": "late" })).is_err());
 }
 
 #[test]
@@ -810,17 +852,9 @@ fn only_a_network_that_asks_for_it_has_internet() {
 
 #[test]
 fn a_link_joins_machines_and_gives_them_no_address() {
-    let file = "certifications/single-server/certification.toml";
     let card = "interfaces = [{ network = \"office\", address = \"10.30.0.10\" }]";
     let cards = "interfaces = [{ network = \"cable\" }, { network = \"office\", address = \"10.30.0.10\" }]\n\n[[networks]]\nid = \"cable\"\nkind = \"link\"";
-    let bench = bench_with(
-        "link",
-        "single-server",
-        &[
-            (file, "standard = \"0.2\"", "standard = \"0.3\""),
-            (SERVER, card, cards),
-        ],
-    );
+    let bench = bench_with("link", "single-server", &[(SERVER, card, cards)]);
     let view = bench.open("create-user");
     assert!(view["problem"].is_null(), "{}", view["problem"]);
     let machine = &view["lab"]["machines"][0];
@@ -949,9 +983,7 @@ fn only_the_files_that_the_certification_admits_are_used() {
          url = \"https://example.com/\"\nformat = \"qcow2\"\ninstructions = \"Sign in.\"\n\
          admitted = [{{ name = \"official-1.raw\", checksum = \"sha256:{admitted}\" }}]\n\n[[sources]]"
     );
-    let file = "certifications/single-server/certification.toml";
     let changes = [
-        (file, "standard = \"0.2\"", "standard = \"0.3\""),
         (IMAGE, "[[sources]]", source.as_str()),
         (IMAGE, "\"hyper-v\", \"kvm\"", "\"kvm\""),
     ];
@@ -991,11 +1023,6 @@ fn bench_with_installer(name: &str) -> (Bench, String) {
          url = \"https://example.com/\"\nformat = \"iso\"\ninstructions = \"Sign in.\"\n\
          installation = { kickstart = \"files/system.ks\" }\n\n[[sources]]";
     let changes = [
-        (
-            "certifications/single-server/certification.toml",
-            "standard = \"0.2\"",
-            "standard = \"0.3\"",
-        ),
         (
             "certifications/single-server/files/system.ks",
             "",
@@ -1460,11 +1487,6 @@ fn machines_and_the_account_go_together() {
         "bridge",
         "single-server",
         &[
-            (
-                &format!("{folder}/certification.toml"),
-                "standard = \"0.2\"",
-                "standard = \"0.3\"",
-            ),
             (
                 &format!("{folder}/exams/accounts.toml"),
                 "internet = \"lab-offline\"",

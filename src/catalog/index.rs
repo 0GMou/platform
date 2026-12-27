@@ -240,7 +240,7 @@ mod tests {
 
     fn index(change: impl Fn(&mut Value)) -> Result<Index> {
         let mut entry = json!({
-            "id": "one", "folder": "certifications/one", "version": "1.2.0", "standard": "0.2",
+            "id": "one", "folder": "certifications/one", "version": "1.2.0", "standard": "1.0",
             "title": "One", "description": "D", "language": "en", "license": "MIT", "translations": {},
             "modules": ["theory"], "images": [],
             "labs": [{
@@ -317,8 +317,8 @@ mod tests {
     fn versions_are_compared_as_numbers() {
         assert!(is_newer("1.10.0", "1.9.9") && !is_newer("1.0.0", "1.0.0"));
         assert_eq!(compatibility(SUPPORTED_STANDARD), "supported");
-        assert_eq!(compatibility("0.2"), "supported");
-        assert_eq!(compatibility("0.10"), "newer");
-        assert_eq!(compatibility("0.1"), "older");
+        assert_eq!(compatibility("1.0"), "supported");
+        assert_eq!(compatibility("1.10"), "newer");
+        assert_eq!(compatibility("0.3"), "older");
     }
 }

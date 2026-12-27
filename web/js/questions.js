@@ -1,7 +1,7 @@
 // How each kind of question is answered, and how its correction is seen.
 
 import { h, icon, lamp, plain, rich, tag } from "./dom.js";
-import { number as written, t } from "./i18n.js";
+import { percent, number as written, t } from "./i18n.js";
 
 export function resultOf(item) {
   const { fraction } = item.result;
@@ -17,11 +17,14 @@ export function toneOf(item) {
 
 // A text with gaps is where they are answered, so it is not said before.
 export function statement(item) {
-  if (item.gaps) return null;
+  const warning = item.penalty && !item.result && h("p", { class: "small soft" }, penalty(item));
+  if (item.gaps) return warning;
   const element = rich(item.text);
   element.classList.add("statement");
-  return element;
+  return [element, warning];
 }
+
+export const penalty = (item) => t("question.penalty", { part: percent(item.penalty, 1) });
 
 export function feedback(item) {
   const { right, explanation } = item.result;
