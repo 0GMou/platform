@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::{Guest, START_LIMIT, is_device};
+use super::guest::{Guest, START_LIMIT, firmware, is_device};
 use super::kept::Kept;
 use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Kind, NewCard, NewMachine, Provider};
@@ -279,6 +279,7 @@ impl App {
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
                 nested: declared["nested-virtualization"] == true,
+                firmware: firmware(lab, machine),
                 is_windows: windows::is(lab, machine),
                 by_network: machine.is_empty,
             })?;

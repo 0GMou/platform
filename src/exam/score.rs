@@ -102,6 +102,7 @@ impl Score {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::questions;
 
     fn content(weights: [Option<f64>; 2]) -> Value {
         json!({
@@ -114,6 +115,31 @@ mod tests {
                 { "section": 1, "block": "b" },
             ],
         })
+    }
+
+    /// Any other application that says that it reads the standard has to give the same.
+    #[test]
+    fn every_exam_has_the_score_that_the_standard_says() {
+        let cases = standard::conformance::scoring();
+        for case in list(&cases["exams"]) {
+            let mut content = case.clone();
+            let mut points = Vec::new();
+            for item in content["items"].as_array_mut().unwrap() {
+                // As when it is chosen.
+                if case["penalty"].is_number() {
+                    item["penalty"] = case["penalty"].clone();
+                }
+                points.push(questions::points(item, item["fraction"].as_f64()));
+            }
+            let found = score(&content, &points, false);
+            let expected = case["score"].as_f64().unwrap();
+            assert!(
+                (found.score - expected).abs() < 1e-6,
+                "{} {case}",
+                found.score
+            );
+            assert_eq!(found.passed, case["passed"] == true, "{case}");
+        }
     }
 
     #[test]

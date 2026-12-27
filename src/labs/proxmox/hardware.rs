@@ -8,6 +8,7 @@ use super::server::name;
 pub(super) struct Hardware<'a> {
     pub(super) name: &'a str,
     pub(super) is_windows: bool,
+    pub(super) has_bios: bool,
     /// Whether it can have machines inside.
     pub(super) is_nested: bool,
     pub(super) processors: u64,
@@ -29,12 +30,11 @@ impl Hardware<'_> {
             true => "host,flags=-nested-virt",
             false => "host",
         };
-        let fields = [
+        let mut fields = vec![
             ("name", self.name.to_string()),
             ("pool", storage.into()),
             ("ostype", system.into()),
             ("machine", "q35".into()),
-            ("bios", "ovmf".into()),
             ("cpu", processor.into()),
             ("cores", self.processors.to_string()),
             ("memory", self.memory_limit_mib.to_string()),
@@ -42,13 +42,15 @@ impl Hardware<'_> {
             // The application decides the memory of each machine, and not the server.
             ("shares", "0".into()),
             ("scsihw", "virtio-scsi-pci".into()),
-            (
-                "efidisk0",
-                format!("{storage}:1,format=qcow2,efitype=4m,pre-enrolled-keys=0"),
-            ),
             ("serial0", "socket".into()),
             ("vmstatestorage", storage.into()),
         ];
+        if self.has_bios {
+            fields.push(("bios", "seabios".into()));
+        } else {
+            let settings = format!("{storage}:1,format=qcow2,efitype=4m,pre-enrolled-keys=0");
+            fields.extend([("bios", "ovmf".into()), ("efidisk0", settings)]);
+        }
         let fields = fields.into_iter();
         fields
             .map(|(name, value)| (name.to_string(), value))
@@ -107,6 +109,7 @@ mod tests {
         let machine = |is_windows| Hardware {
             name: "one",
             is_windows,
+            has_bios: !is_windows,
             is_nested: false,
             processors: 2,
             memory_mib: 1024,
@@ -122,6 +125,9 @@ mod tests {
         assert!(has(machine(true), "ostype", "win11") && has(machine(false), "ostype", "l26"));
         assert!(has(machine(true), "cpu", "host,flags=-nested-virt"));
         assert!(has(machine(false), "cpu", "host"));
+        assert!(has(machine(true), "bios", "ovmf") && has(machine(false), "bios", "seabios"));
+        let mut fields = machine(false).fields().into_iter();
+        assert!(!fields.any(|(name, _)| name == "efidisk0"));
         for (settings, wanted) in [
             (
                 json!({ "sata0": "labs:9/disk" }),

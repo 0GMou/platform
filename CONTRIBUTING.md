@@ -40,6 +40,8 @@ To look into a failure with real machines, one test can run alone, without the q
 gh workflow run ci.yml --ref <branch> -f only=proxmox -f name=a_forced_close_leaves_nothing
 ```
 
+When mocks changes at the same time, `-f mocks=<branch>` uses its branch. A pull request always uses the main one, so that one goes first.
+
 Before a version is published, everything runs again on its final code, whatever has passed before:
 
 ```sh

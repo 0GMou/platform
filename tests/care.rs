@@ -239,11 +239,6 @@ fn only_the_files_that_a_text_gives_can_be_downloaded() {
         "care-files",
         "single-server",
         &[
-            (
-                "certifications/single-server/certification.toml",
-                "standard = \"0.2\"",
-                "standard = \"0.3\"",
-            ),
             answer,
             guide,
             after,

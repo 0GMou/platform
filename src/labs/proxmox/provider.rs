@@ -18,7 +18,8 @@ use super::{
 use crate::error::{Code, Error, Result};
 use crate::labs::lab::{self, mark, written_hardware};
 use crate::labs::provider::{
-    Capacity, Channel, Found, Installer, Inventory, NewMachine, Outside, Power, Provider, Stream,
+    Capacity, Channel, Firmware, Found, Installer, Inventory, NewMachine, Outside, Power, Provider,
+    Stream,
 };
 use crate::paths::{random_bytes, write_synced};
 use disk::Format;
@@ -147,6 +148,7 @@ impl Provider for Proxmox {
         let common = Hardware {
             name: new.name,
             is_windows: new.is_windows,
+            has_bios: new.firmware == Firmware::Bios,
             is_nested: new.nested,
             processors: new.processors,
             memory_mib: new.memory_mib,
@@ -406,6 +408,7 @@ impl Provider for Proxmox {
         let common = Hardware {
             name: new.name,
             is_windows: new.is_windows,
+            has_bios: false,
             is_nested: false,
             processors: new.processors,
             memory_mib: new.memory_mib,

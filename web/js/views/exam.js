@@ -10,7 +10,7 @@ import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
-import { control, feedback, statement } from "../questions.js";
+import { control, feedback, penalty, statement } from "../questions.js";
 import { attempt as run, confirm, fold, quietly } from "../ui.js";
 
 const LIVE = ["exam", "labs"];
@@ -77,6 +77,7 @@ function conditions(rules) {
     [t("exam.navigation"), t(`exam.navigation.${rules.navigation}`)],
     [t("exam.internet"), t(`exam.internet.${rules.internet}`)],
     [t("exam.feedback"), t(`exam.feedback.${rules.feedback}`)],
+    rules.penalty != null && [t("exam.penalty"), rules.penalty ? penalty(rules) : t("exam.penalty.no")],
     [t("exam.pause"), t(rules.pausable ? "exam.pause.yes" : "exam.pause.no")],
     yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
     yes("reboot") && [t("exam.reboot"), t("exam.reboot.yes")],

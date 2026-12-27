@@ -76,16 +76,22 @@ function Update-Rules($found) {
 
 # A machine without cards nor discs.
 function New-Machine($disk) {
-    $machine = New-VM -Name $order.name -Generation 2 -MemoryStartupBytes ($order.memory_mib * 1MB) -VHDPath $disk -Path $order.folder
+    # The first generation starts with BIOS, and the second one with UEFI.
+    $generation = if ($order.bios) { 1 } else { 2 }
+    $machine = New-VM -Name $order.name -Generation $generation -MemoryStartupBytes ($order.memory_mib * 1MB) -VHDPath $disk -Path $order.folder
     $machine | Get-VMNetworkAdapter | Remove-VMNetworkAdapter
+    $machine | Get-VMDvdDrive | Remove-VMDvdDrive
     $options = @{
         ProcessorCount = $order.processors; StaticMemory = $true; AutomaticCheckpointsEnabled = $false
         CheckpointType = 'Standard'; AutomaticStartAction = 'Nothing'; AutomaticStopAction = 'Save'
     }
     Set-VM -VM $machine @options
-    # Each system has its own signature.
-    $signer = if ($order.windows) { 'MicrosoftWindows' } else { 'MicrosoftUEFICertificateAuthority' }
-    Set-VMFirmware -VM $machine -SecureBootTemplate $signer
+    if ($order.unsigned) { Set-VMFirmware -VM $machine -EnableSecureBoot Off }
+    elseif (-not $order.bios) {
+        # Each system has its own signature.
+        $signer = if ($order.windows) { 'MicrosoftWindows' } else { 'MicrosoftUEFICertificateAuthority' }
+        Set-VMFirmware -VM $machine -SecureBootTemplate $signer
+    }
     # Its serial port. Only the administrators of Hyper-V can open the other end.
     Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
     $machine
@@ -133,7 +139,7 @@ $orders = @{
             $extra = Join-Path $order.folder ($order.name + '-extra' + $number + '.vhdx')
             if ($under) { New-VHD -Path $extra -ParentPath $under -Differencing | Out-Null }
             else { New-VHD -Path $extra -SizeBytes ($size * 1GB) -Dynamic | Out-Null }
-            Add-VMHardDiskDrive -VM $machine -Path $extra
+            Add-VMHardDiskDrive -VM $machine -Path $extra -ControllerType SCSI
         }
         foreach ($link in $order.cards) { Add-VMNetworkAdapter -VM $machine -SwitchName $link[0] -StaticMacAddress $link[1] }
         if ($order.internet) {
@@ -143,9 +149,9 @@ $orders = @{
         }
         if ($order.seed) { Add-VMDvdDrive -VM $machine -Path $order.seed }
         if ($order.by_network) {
-            # Any system can be installed in it, and its networks go after the disk.
+            # Its networks go after the disk.
             $devices = @(Get-VMHardDiskDrive -VM $machine | Where-Object Path -eq $disk) + @(Get-VMNetworkAdapter -VM $machine)
-            Set-VMFirmware -VM $machine -EnableSecureBoot Off -BootOrder $devices
+            Set-VMFirmware -VM $machine -BootOrder $devices
         }
         $machine.Id.ToString()
     }
@@ -165,8 +171,10 @@ $orders = @{
         Invoke-CimMethod -InputObject $keyboard -MethodName TypeKey -Arguments @{ keyCode = [uint32]13 } | Out-Null
     }
     keep = {
-        # They are in the order in which they were added, and the one of its system goes first.
-        $disks = @(Find-Machine $order.name | Get-VMHardDiskDrive | Sort-Object ControllerNumber, ControllerLocation)
+        # They are in the order in which they were added, and the one of its system goes first, which with BIOS
+        # is the only one in an IDE controller.
+        $disks = @(Find-Machine $order.name | Get-VMHardDiskDrive |
+            Sort-Object { "$($_.ControllerType)" }, ControllerNumber, ControllerLocation)
         $number = 0
         $kept = foreach ($disk in $disks) {
             $copy = $order.target + '-' + $number + '.vhdx'

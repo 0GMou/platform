@@ -17,7 +17,7 @@ use platform::connections::Connections;
 use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::labs::oci::{NAME, Oracle, texts, try_settings_in};
-use platform::labs::provider::{NewCard, NewMachine, Power, Provider};
+use platform::labs::provider::{Firmware, NewCard, NewMachine, Power, Provider};
 use platform::oci::{CORE, Oci};
 use platform::paths::Paths;
 use platform::system::Own;
@@ -167,6 +167,7 @@ impl Bench {
             files: &[("user-data", "#cloud-config\n".into())],
             memory_mib: size.1,
             memory_limit_mib: size.1,
+            firmware: Firmware::Signed,
             is_windows: false,
             processors: size.0,
             disk_gib: 8,

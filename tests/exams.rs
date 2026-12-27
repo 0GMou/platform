@@ -262,11 +262,6 @@ fn each_section_has_its_time_and_its_rest() {
                     exercises = [\"create-user\", \"share-folder\"]\nshuffle = false\nminimum = 90";
     let changes = [
         (
-            "certifications/single-server/certification.toml",
-            "standard = \"0.2\"",
-            "standard = \"0.3\"",
-        ),
-        (
             ACCOUNTS,
             "feedback = \"full\"",
             "feedback = \"full\"\nnavigation = \"by-section\"",
@@ -331,18 +326,11 @@ fn each_section_has_its_time_and_its_rest() {
 
 #[test]
 fn the_exercises_of_an_exam_can_share_their_machines() {
-    let changes = [
-        (
-            "certifications/single-server/certification.toml",
-            "standard = \"0.2\"",
-            "standard = \"0.3\"",
-        ),
-        (
-            ACCOUNTS,
-            "feedback = \"full\"",
-            "feedback = \"full\"\nshared-machines = true\nreboot = true\npausable = true",
-        ),
-    ];
+    let changes = [(
+        ACCOUNTS,
+        "feedback = \"full\"",
+        "feedback = \"full\"\nshared-machines = true\nreboot = true\npausable = true",
+    )];
     let sitting = sit("exam-shared", "single-server", "accounts", &changes);
     let (bench, app) = (&sitting.bench, sitting.app());
     let view = sitting.begin();

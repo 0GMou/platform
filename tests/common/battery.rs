@@ -110,12 +110,7 @@ const LARGE: [(&str, &str, &str); 5] = [
     ),
 ];
 /// How the system of that installer is installed.
-const INSTALLED: [(&str, &str, &str); 5] = [
-    (
-        "single-server/certification.toml",
-        "standard = \"0.2\"",
-        "standard = \"0.3\"",
-    ),
+const INSTALLED: [(&str, &str, &str); 4] = [
     ("single-server/images/debian.toml", "", SOURCE),
     ("single-server/files/system.ks", "", ANSWERS),
     ("small-network/images/debian.toml", "", SOURCE),
@@ -371,6 +366,50 @@ fn an_exercise_from_beginning_to_end() {
     bench.delete_labs();
     bench.say("deleted");
     assert_nothing_left(&bench.folder);
+}
+
+/// Some systems, as those of many routers, cannot start in any other way. The one of the tests admits both.
+#[test]
+#[ignore = "needs real machines"]
+fn a_system_starts_with_bios() {
+    let _turn = with_others();
+    let folder = other_folder("bios");
+    let changes = [(
+        "single-server/images/debian.toml",
+        "initialization = \"cloud-init\"",
+        "initialization = \"cloud-init\"\nfirmware = \"bios\"",
+    )];
+    let catalog = changed_catalog(&folder, &changes);
+    let bench = Bench::open_with(&folder, &catalog, "single-server");
+    bench.delete_labs();
+    let view = bench.open_exercise("mount-disk");
+    let id = view["lab"]["id"].as_str().unwrap().to_string();
+    let firmware = "[ -d /sys/firmware/efi ] && echo uefi || echo bios";
+    assert_eq!(bench.learner(&view, firmware), "bios");
+    // Its own and the one of the exercise. It can also have a place for floppies.
+    let disks = "lsblk -e 1,2 -dno TYPE | grep -c disk";
+    assert_eq!(bench.learner(&view, disks), "2");
+
+    // Its points and its starts are those of any other.
+    bench.learner(&view, "echo one > note; sync");
+    bench.app.save_point(&id, "Before").unwrap();
+    bench.wait();
+    bench.learner(&view, "echo two > note; sync");
+    let points = bench.exercise("mount-disk")["lab"]["points"].clone();
+    let point = points[0]["id"].as_str().unwrap();
+    bench.app.restore_point(&id, point).unwrap();
+    bench.wait();
+    for power in ["saved", "on", "off", "on"] {
+        bench.say(power);
+        bench.app.change_power(&id, power).unwrap();
+        bench.wait();
+    }
+    let view = bench.exercise("mount-disk");
+    assert_eq!(bench.learner(&view, "cat note"), "one");
+    assert_eq!(bench.learner(&view, disks), "2");
+    assert_eq!(bench.grade("mount-disk")["points"], 0.0);
+    bench.delete_labs();
+    assert_nothing_left(&folder);
 }
 
 fn lab_team(bench: &Bench, view: &Value) -> String {
@@ -1798,17 +1837,12 @@ fn an_exam_on_the_same_machine() {
         return;
     }
     let _turn = with_others();
-    let format = (
-        "single-server/certification.toml",
-        "standard = \"0.2\"",
-        "standard = \"0.3\"",
-    );
     let shared = (
         "single-server/exams/accounts.toml",
         "feedback = \"full\"",
         "feedback = \"full\"\nshared-machines = true\nreboot = true",
     );
-    let exam = Exam::prepare("shared", "single-server", "accounts", &[format, shared]);
+    let exam = Exam::prepare("shared", "single-server", "accounts", &[shared]);
     let bench = &exam.bench;
     let view = exam.begin();
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
