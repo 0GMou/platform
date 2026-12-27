@@ -1,0 +1,90 @@
+# Servidores y nube
+
+[English](remote.md) · [Guía](README.es.md)
+
+Si tu equipo no puede hacer un laboratorio, o prefieres no usarlo, conecta otro sitio. Se hace en la página **Servidores y nube**, que explica cada paso y te da lo que hay que copiar.
+
+| Dónde | Para qué sirve | Qué necesitas | Coste |
+| --- | --- | --- | --- |
+| [Proxmox VE](#proxmox-ve) | Máquinas, con simulacros | Tu servidor, con la versión 9 o posterior | Nada más |
+| [Cisco Modeling Labs](#cisco-modeling-labs) | Solo equipos de red | El tuyo, o el que instala la aplicación en tu equipo | Basta la edición gratuita |
+| [Oracle Cloud](#oracle-cloud) | Máquinas Arm | Una cuenta | Solo usa lo gratuito |
+| [AWS](#aws), experimental | Máquinas, y ejercicios en tu cuenta | Una cuenta solo para esto | **Amazon te cobra lo que uses** |
+
+**Qué se usa primero:** tu equipo, después tu servidor, y la nube solo si nada más sirve. En la misma página puedes elegir otro orden.
+
+**Tus claves** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. En Linux hace falta un almacén como GNOME Keyring o KWallet, y `secret-tool`.
+
+## Proxmox VE
+
+1. En **Servidores y nube**, copia el script y pégalo en la consola del nodo, como root. Crea un usuario, un almacenamiento y dos redes solo para los laboratorios.
+2. Al terminar muestra la dirección, el token, el secreto y la huella. Escríbelos en la aplicación.
+3. Compara la huella que te enseña la aplicación con la del script. Si no es la misma, no sigas.
+
+La clave solo gestiona lo que has preparado para los laboratorios, y no ve tus otras máquinas. Los ejercicios con solo una consola, o con Windows, necesitan Proxmox VE 9.1. El escritorio de Windows se abre en la web del servidor, en la que tienes que haber entrado antes.
+
+## Cisco Modeling Labs
+
+Los ejercicios con equipos de Cisco se hacen aquí porque su licencia solo permite usar en él sus imágenes. La aplicación no descarga ninguna ni se las da a nadie.
+
+- **Instalarlo en este equipo.** Descarga de la página de Cisco los dos archivos de CML-Free, sin descomprimirlos, y elige su carpeta. La aplicación crea una máquina virtual en Hyper-V o KVM, la enciende cuando un laboratorio la necesita y la apaga después. Necesita 8 GB de memoria libres y hasta 40 GB de disco.
+- **Usar el que ya tienes.** Desde la versión 2.11, con su dirección y su usuario.
+
+| Al usarlo | |
+| --- | --- |
+| Entrar | Por la consola de cada equipo, con una orden para tu terminal. Mientras se corrige, la aplicación usa esa consola, y después te la devuelve |
+| Guardar o volver a un punto | Cada equipo arranca con la configuración que tenía, porque el simulador no guarda su memoria |
+| Límite de la edición gratuita | 5 equipos encendidos a la vez, contando los tuyos |
+
+## Oracle Cloud
+
+Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB de disco y 5 copias de disco, **entre todos los laboratorios y todo lo demás que haya en la cuenta**. Antes de crear o encender algo pregunta cuánto está ocupado, y lo que no cabe no se crea.
+
+- Un laboratorio apagado sigue contando hasta que lo borras.
+- Las horas gratuitas son para 2 procesadores encendidos todo el tiempo. La aplicación no sabe lo que la cuenta gastó antes en el mes.
+- Los laboratorios que necesitan más, o una máquina en dos redes, no se pueden hacer aquí, y la aplicación dice por qué.
+
+## AWS
+
+> [!CAUTION]
+> Amazon te cobra lo que uses y **no hay un tope de gasto**. Usa una cuenta solo para los laboratorios y bórralos al terminar.
+
+- **Antes de crear nada** ves lo que cuesta en tu región, encendido y apagado, y tienes que aceptarlo. Si después cambia algo o sube el precio, se vuelve a preguntar.
+- **Lo que no se puede saber:** si la certificación crea algo más en tu cuenta, lo ves entero antes, pero su precio tienes que mirarlo en la página de Amazon.
+- **Mientras exista,** lo que sigue costando está siempre a la vista en la barra de arriba.
+
+### Ejercicios en tu propia cuenta
+
+En algunos ejercicios creas tú los recursos en tu cuenta:
+
+1. La aplicación te da una clave que dura una hora y solo puede gestionar los tipos de recursos del ejercicio.
+2. Mientras el laboratorio está abierto, apunta lo que aparece. Eso es lo que borra al final.
+3. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
+
+Si en la región ya hay algo que funciona, o puede funcionar, con un rol, y es de un tipo que la clave puede cambiar, el laboratorio no se abre: con ella se podrían usar los permisos de ese rol. Por lo mismo, no crees algo así por tu cuenta mientras está abierto.
+
+## Qué pasa al cerrar, y si algo falla
+
+| | Al cerrar la aplicación | Si tu equipo deja de responder | Qué sigue contando o costando |
+| --- | --- | --- | --- |
+| **Proxmox** | Se guardan, salvo que elijas dejarlas encendidas | Se apagan solas a las 4 horas | |
+| **Oracle Cloud** | Se apagan siempre | Se apagan solas a la media hora | Oracle las cuenta como encendidas hasta que vuelves a abrir la aplicación |
+| **AWS** | Se apagan siempre | Se apagan solas a la media hora | Los discos, hasta que borras el laboratorio. Si se apagó sola, también su dirección IP, hasta que vuelves a abrir la aplicación |
+
+> [!WARNING]
+> Una máquina que se ha quedado colgada no puede apagarse sola. Si tu equipo se estropea con un laboratorio de AWS encendido, mira la consola de Amazon.
+
+**Al borrar,** solo se borra lo que lleva la marca del laboratorio. Si no hay conexión, se intenta de nuevo hasta conseguirlo, también después de cerrar la aplicación a la fuerza. Lo que lleva la marca pero no es de ningún laboratorio de este equipo se muestra para que puedas borrarlo.
+
+En la nube, una máquina guardada conserva sus archivos, pero no lo que estaba en marcha. Por eso no hay simulacros en ella.
+
+## Qué se ha probado
+
+| Entorno | Probado de verdad | Solo con algo que se comporta igual |
+| --- | --- | --- |
+| **Proxmox VE** | En un servidor creado para las pruebas, dentro de un contenedor | Un servidor físico está sin probar. Si algo no funciona en el tuyo, abre una incidencia |
+| **Cisco Modeling Labs** | CML-Free 2.11 instalado por la aplicación en Hyper-V, con `iol-xe`, `ioll2-xe` y `alpine` | En KVM, en un servidor tuyo o con otros equipos |
+| **Oracle Cloud** | Una cuenta de Madrid, desde Windows | Varias máquinas a la vez, otras regiones y desde Linux |
+| **AWS** | Una cuenta de Irlanda, desde Windows | Otras regiones, desde Linux, y máquinas y recursos de la cuenta a la vez |
+
+En las dos nubes se ha probado crear, entrar, corregir, volver a un punto, apagar, encender y borrar, también cerrando la aplicación a la fuerza a mitad, sin dejar nada en la cuenta. **Después cambiaron los permisos que necesita la clave de AWS,** y los nuevos todavía no se han probado en una cuenta real.

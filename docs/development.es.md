@@ -1,6 +1,6 @@
 # Desarrollo
 
-[English](development.md) · [Volver a la guía](README.es.md)
+[English](development.md) · [Guía](README.es.md)
 
 ## Compilar
 
@@ -33,7 +33,7 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 | `web/` | Interfaz. Cada archivo de `web/js/modules/` es una parte que solo aparece cuando una certificación la usa |
 | `web/locales/` | Un archivo por idioma. Añadir un archivo añade el idioma, y para la página que sale sin sesión se añade además en `web/js/app.js` |
 | `brand/` | Nombre, logo, colores y tipografía. Cambiar la marca solo requiere esta carpeta |
-| `docs/presentation/` | Los paneles del README. `perl docs/presentation/draw.pl` los dibuja con el nombre, los colores y las palabras de la aplicación |
+| `docs/presentation/` | Los paneles del README y los dibujos de la guía. `perl docs/presentation/draw.pl` los dibuja con el nombre, los colores y las palabras de la aplicación |
 
 ## Pruebas
 

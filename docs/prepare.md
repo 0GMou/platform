@@ -1,0 +1,92 @@
+# Set up your computer
+
+[Español](prepare.es.md) · [Guide](README.md)
+
+Labs run on what your computer already knows how to use. Find your case:
+
+| You have | Use | You need |
+| --- | --- | --- |
+| Windows Pro, Enterprise or Education | [Hyper-V](#hyper-v) | To turn it on once |
+| Windows Home | [Containers](#containers), or [a server or the cloud](remote.md) | Podman or Docker. This edition does not have Hyper-V |
+| 64-bit Linux (x86-64) | [KVM](#kvm) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
+
+Processor virtualization must be turned on in the BIOS. Cisco network devices are a separate matter, in [Servers and cloud](remote.md#cisco-modeling-labs).
+
+## Hyper-V
+
+**With a button.** When a lab needs it, the application offers to **Set up Hyper-V**. Accept the Windows prompt and do what it asks at the end: sign out or restart.
+
+**By hand.** In PowerShell, **as administrator**:
+
+1. Turn Hyper-V on.
+
+   ```powershell
+   Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
+   ```
+
+2. Let your user use it.
+
+   ```powershell
+   Add-LocalGroupMember -SID S-1-5-32-578 -Member $env:USERNAME
+   ```
+
+3. Restart the computer.
+
+> [!WARNING]
+> The second step is a broad permission: the programs you open will be able to manage virtual machines and disks almost like an administrator. If the computer is not yours, ask first.
+
+## KVM
+
+You only do this once. The commands are for Debian and Ubuntu:
+
+1. Install QEMU.
+
+   ```sh
+   sudo apt install qemu-system-x86 qemu-utils ovmf openssh-client
+   ```
+
+2. Let your user use it.
+
+   ```sh
+   sudo usermod -aG kvm $USER
+   ```
+
+3. Load the channel to the machines, now and at every start.
+
+   ```sh
+   echo vhost_vsock | sudo tee /etc/modules-load.d/vhost_vsock.conf && sudo modprobe vhost_vsock
+   ```
+
+4. Log out and back in.
+
+## Containers
+
+Install Podman or Docker. A container starts in a moment and takes up very little, but it is not a complete machine:
+
+- **It is not enough for everything.** It has no system services, no disks of its own and no record of the programs you use. An exercise that needs them asks for a machine.
+- **When it is saved** it keeps its files, but not what was running. That is why there are no mock exams with containers.
+- **Internet:** only on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
+- **Addresses:** with Docker, two labs cannot use the same ones at once.
+
+## Exercises with Windows
+
+1. Download the ISO that the certification asks for.
+2. In **Images**, select it with **Choose your own disk**.
+3. Start the exercise. The first time, the application installs Windows by itself, in a few minutes.
+
+They work on Hyper-V, KVM and Proxmox VE. You connect through the desktop or a terminal. On KVM, the desktop needs the TigerVNC viewer (`vncviewer`).
+
+The lab says how long the evaluation lasts. The Windows 11 one has to be activated over the internet from the first day, or it shuts down every hour. The application does not activate anything.
+
+## What has been tested
+
+| Environment | With what |
+| --- | --- |
+| Hyper-V | Real machines |
+| KVM | Real machines, on GitHub's computers |
+| Containers | Real ones, on Linux, with Podman and with Docker |
+| Proxmox, Cisco, Oracle Cloud and AWS | See [Servers and cloud](remote.md#what-has-been-tested) |
+
+---
+
+Next: **[Use the labs](labs.md)**

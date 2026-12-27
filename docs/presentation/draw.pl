@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# Draws the panels of the README into docs/images. Run it from any folder: perl docs/presentation/draw.pl
+# Draws the panels of the README and the drawings of the guide into docs/images. Run it from any folder: perl docs/presentation/draw.pl
 #
 # The name comes from brand/brand.json, the colors from brand/theme.css, the words of the
 # application from web/locales, and the rest of the words from words.<language>.txt.
@@ -197,6 +197,38 @@ sub study { my ($w, $h, $k) = @_; place($w / 2, $h - 286 * $k, 1.22 * $k, \&book
 sub undo { my ($w, $h, $k) = @_; place($w / 2, $h - 348 * $k, $k, \&mishap); restore($w / 2, $h - 82 * $k, $k) }
 sub varied { my ($w, $h, $k) = @_; reels(32 * $k, $h - 32 * $k, $w - 64 * $k, 92 * $k, $k) }
 sub private { my ($w, $h, $k) = @_; place($w / 2, $h - 262 * $k, 1.12 * $k, \&vault) }
+
+# ---- The drawings of the guide. They do not move nor have words, so they are the same in every language ----
+
+sub figure { my ($name, $w, $h, $draw) = @_; ($out, $count, $loop, @rules) = ('', 0, 1); $draw->(); mkdir "$root/docs/images/guide";
+    my $path = "$root/docs/images/guide/$name.svg"; open my $file, '>:raw:encoding(UTF-8)', $path or die "$path: $!"; print $file "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\">$out</svg>\n"; close $file }
+# A number that the text explains.
+sub mark { my ($n, @at) = @_; my ($x, $y) = spot(@at); put sprintf '<circle cx="%.1f" cy="%.1f" r="19" fill="%s" stroke="#ffffff" stroke-width="3"/><text x="%.1f" y="%.1f" font-family="system-ui,sans-serif" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">%d</text>', $x, $y, $color{accent}, $x, $y + 7.6, $n }
+sub dashes { put '<path d="M', path(@_), '" fill="none" stroke="#9a9a9a" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>' }
+sub glass { my ($x, $y, $w, $d, $h) = @_; my ($X, $Y) = ($x + $w, $y + $d); put '<g fill-opacity=".14">'; face('#ffffff', '#c8c8c8', [$x, $Y, 0], [$X, $Y, 0], [$X, $Y, $h], [$x, $Y, $h]); face('#ffffff', '#c8c8c8', [$X, $y, 0], [$X, $Y, 0], [$X, $Y, $h], [$X, $y, $h]); face('#ffffff', '#c8c8c8', [$x, $y, $h], [$X, $y, $h], [$X, $Y, $h], [$x, $Y, $h]); put '</g>' }
+sub sheet { my ($x, $y) = @_; box($x, $y, 0, 11, 14, .5, 'white'); stroke($color{accent}, 6, [$x + 1.6, $y + 2.2, .5], [$x + 6.4, $y + 2.2, .5]); stroke('#777777', 4, [$x + 1.6, $y + $_, .5], [$x + ($_ == 9 ? 7 : 9.2), $y + $_, .5]) for 4.8, 6.9, 9 }
+sub chip { stroke('#9a9a9a', 4, [$_, 2.6, 0], [$_, 17.4, 0]), stroke('#9a9a9a', 4, [2.6, $_, 0], [17.4, $_, 0]) for map { 5.5 + $_ * 1.8 } 0 .. 5; box(4, 4, 0, 12, 12, 1.4, 'dark'); box(7, 7, 1.4, 6, 6, .7, 'red') }
+sub parcel { box(5, 5, 0, 10, 10, 7, 'white'); face($color{accent}, '', [9, 5, 7], [11, 5, 7], [11, 15, 7], [9, 15, 7]); face('#8A0D16', '', [9, 15, 4.6], [11, 15, 4.6], [11, 15, 7], [9, 15, 7]); stroke($color{accent}, 9, [10, 10, 17], [10, 10, 10]); stroke($color{accent}, 9, [8.2, 11.8, 12.4], [10, 10, 9.6], [11.8, 8.2, 12.4]) }
+sub fallen { box(7, 7, 0, 10, 10, .7, 'tile'); server(9.5, 9.5, .7, 1, 'white', 0); server(10.3, 9.1, 2.8, 1, 'white', 0); server(9, 10, 4.9, 1, 'white', 0); stand([1.2, 17.8, 5, 5, sub { server(1.2, 17.8, 0, 1, 'white', 0) }], [18, 10, 5, 5, sub { server(18, 10, 0, 1, 'dark', 0) }]) }
+sub linked { cable(undef, [6, 14, 0], [14, 14, 0], [14, 6, 0]); stand(machine(10.5, 2.5, 4), machine(2.5, 10.5, 3)) }
+
+my %icon = (install => [20, \&parcel], start => [20, $PLACES[0]], prepare => [20, \&chip], labs => [20, \&linked], remote => [20, $PLACES[2]], exams => [16, sub { clock(2.5, 3.3) }], problems => [24, \&fallen], create => [20, sub { sheet(4.5, 3) }]);
+for my $name (sort keys %icon) { my ($size, $draw) = @{ $icon{$name} }; figure($name, 380, 330, sub { my $scale = 20 / $size; place(190, 118, $scale, sub { island($size, $size); $draw->() }) }) }
+
+# Whoever learns goes in through the network of the lab. The application looks from outside of it.
+figure('how-labs-work', 1000, 540, sub { place(440, 78, 1.12, sub { island(52, 30);
+    dashes([13, 8, 0], [27, 8, 0]); cable(undef, [9, 21, 0], [27, 21, 0]);
+    stand([3, 3, 10, 10, sub { box(3, 3, 0, 10, 10, .7, 'tile'); anvil(8, 8, .7, 1.75) }], [3, 18, 10, 9, sub { box(3, 18, 0, 10, 9, .7, 'tile'); screen(3.6, 22, .7, 8.8, 7.2, \&terminal) }],
+        [23, 3, 26, 24, sub { box(23, 3, 0, 26, 24, .7, 'tile'); stroke($color{accent}, 5, [23, 3, .7], [49, 3, .7], [49, 27, .7], [23, 27, .7], [23, 3, .7]); stroke('#0b0b0b', 7, [23, 21, .7], [41, 21, .7], [41, 9, .7]); stroke($color{accent}, 3, [23, 21, .7], [41, 21, .7], [41, 9, .7]); dashes([23.6, 8, .7], [28, 8, .7]);
+            place(0, -7, 1, sub { stand(map { my ($x, $y, $n) = @$_; [$x, $y, 7, 7, sub { box($x, $y, 0, 7, 7, .6, 'dark'); server($x + 1, $y + 1, .6, $n) }] } [27, 5, 4], [38, 5, 3], [27, 17, 3]) }) }]);
+    mark(1, 8, 27, 0); mark(2, 49, 27, .7); mark(3, 13, 3, 4) }) });
+
+# A mock exam, from beginning to end.
+figure('how-exams-work', 1000, 300, sub { my @steps = (sub { stand(machine(3.5, 3.5, 4)) }, sub { clock(1.5, 2.3) }, sub { stand(machine(3.5, 3.5, 4, 'dark')); glass(2.5, 2.5, 9, 9, 10.5) }, sub { place(0, 21, .8, sub { sheet(1.5, 0) }) });
+    for my $i (0 .. 3) { my $x = 130 + $i * 247; place($x, 116, .84, sub { island(14, 14); $steps[$i]->() }); place($x, 116, .84, sub { mark($i + 1, 14, 14, -.7) }); put sprintf '<path d="M%d 158l13 14l-13 14" fill="none" stroke="#9a9a9a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', $x + 117 if $i < 3 } });
+
+# Each lab with its own network, and none sees the others nor the computer.
+figure('how-networks-work', 1000, 330, sub { my @who = (\&linked, \&linked, $PLACES[0]); for my $i (0 .. 2) { my $x = 180 + $i * 320; place($x, 104, .86, sub { island(20, 20); stroke($color{accent}, 5, [0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0], [0, 0, 0]) if $i < 2; $who[$i]->(); mark($i + 1, 20, 20, -.7) }); put "<path d=\"M", $x + 160, " 34V289\" stroke=\"#9a9a9a\" stroke-width=\"4\" stroke-dasharray=\"3 9\" stroke-linecap=\"round\"/>" if $i < 2 } });
 
 for my $language ('en', 'es') { $LANGUAGE = $language;
     %words = map { /^(\S+) = (.*)$/ ? ($1, $2) : () } split /\r?\n/, slurp("docs/presentation/words.$language.txt");

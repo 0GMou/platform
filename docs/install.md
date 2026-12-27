@@ -1,31 +1,60 @@
-# Install, update and uninstall
+# Install
 
-[Español](install.es.md) · [Back to the guide](README.md)
+[Español](install.es.md) · [Guide](README.md)
 
-Download the [latest version](https://github.com/0GMou/platform/releases/latest). On Windows, open `platform-windows-x86-64.msi`. On Linux, unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`. To update it, do the same with the new version.
+## On Windows
 
-**If Windows does not open the program.** It is not signed yet, so Windows may warn that it does not know it, and lets you choose “Run anyway”. If the computer has Smart App Control of Windows 11 turned on, it may block the program without that choice.
+1. Download `platform-windows-x86-64.msi` from the [latest version](https://github.com/0GMou/platform/releases/latest).
+2. Open it and follow its steps.
+3. Open the application from the Start menu. It appears in your browser.
+
+> [!NOTE]
+> The program is not signed yet, so Windows may warn you that it does not recognize it. Choose **Run anyway**. If you do not get that option, see [Windows does not open the program](problems.md#windows-does-not-open-the-program).
+
+## On Linux
+
+1. Download `platform-linux-x86-64.tar.gz` from the [latest version](https://github.com/0GMou/platform/releases/latest).
+2. Unpack it and run `./install.sh` as your own user, without `sudo`.
+3. Open the application from the menu of your desktop. It appears in your browser.
+
+## Update
+
+Install the new version on top, with the same steps. Your progress is kept.
+
+Certifications are updated separately, from the application itself. In **Settings** you choose whether they update on their own.
 
 ## Where your data is
 
-| System | Data folder |
+| System | Folder |
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\learning-platform` |
 | Linux | `~/.local/share/learning-platform` |
 
+To take your progress to another computer, use **Settings**, **Save a backup**, and on the other one **Restore a backup**. It is a single file, without keys or the material of the certifications, which is downloaded again.
+
 ## Uninstall
 
-Before taking it out, choose **Settings**, **Delete everything**: it deletes the labs of this computer, of your server and of the cloud, and then everything else. If it was the application that gave your user the permission to use Hyper-V, it takes it back too, and Windows asks you about it. If you only take the program out, your progress stays in the data folder, and the machines of your labs where they are. `platform --erase` does the same without opening it.
+1. In the application, choose **Settings**, **Delete everything**. It deletes the labs on this computer, on your server and in the cloud, and then your data. **It cannot be undone:** if you want to keep your progress, save a backup first.
+2. Uninstall the program. On Windows, from **Settings**, **Apps**. On Linux, with `~/.local/opt/learning-platform/install.sh --uninstall`.
+
+> [!WARNING]
+> If you skip the first step, your progress stays in the data folder in case you come back. But the machines of your labs also stay where they are, and those in the cloud may keep costing money.
+
+If the application gave your user permission to use Hyper-V, **Delete everything** also takes it back, and Windows asks you about it. `platform --erase` does the same as **Delete everything** without opening the application.
 
 ## Direct download or Microsoft Store
 
-The direct download is the main one. The application will also be in the Microsoft Store, for whoever prefers to install it from there. It is the same program, with the same code:
+The direct download is the main one. The application will also be in the Microsoft Store, for those who prefer to install it from there. It is the same program, with these differences:
 
 | | Direct download | Microsoft Store |
 | --- | --- | --- |
-| Updates | Installing the new version | Automatic |
-| Prepare Hyper-V | The application, if you want | By hand, with [these steps](labs.md#hyper-v) |
-| Cut the internet of the whole computer in a mock exam | Yes | No, only that of the machines: the Store does not admit programs that ask for the permission of an administrator |
+| Updates | By installing the new version | Automatic |
+| Setting up Hyper-V | The application does it, if you want | By hand, with [these steps](prepare.md#hyper-v) |
+| Cutting off internet for the whole computer during a mock exam | Yes | No, only for the machines |
 | Data folder | `%LOCALAPPDATA%\learning-platform` | `%USERPROFILE%\.learning-platform` |
 
-Each one has its own data. To go from one to the other, save a copy in **Settings** and restore it in the other one.
+Each one has its own data. To move from one to the other, save a backup and restore it in the other.
+
+---
+
+Next: **[Your first lab](start.md)**

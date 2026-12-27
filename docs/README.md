@@ -2,99 +2,44 @@
 
 [Español](README.es.md) · [Back to the presentation](../README.md)
 
-## Get started
+Is this your first time? Read the first two pages in order. After that, go to whatever you need.
 
-1. Download the [latest version](https://github.com/0GMou/platform/releases/latest) and install it.
-   - **Windows:** open `platform-windows-x86-64.msi`.
-   - **Linux:** unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`.
-2. Open it. It appears in your browser.
-3. In **Catalog**, install a certification. To add those of someone else, or your own, choose **Link a catalog** and enter its address or its folder.
-4. Start with the theory, a quiz or an exercise. If your computer is missing something for a lab, the application tells you.
+<table>
+<tr>
+<td align="center" width="50%"><a href="install.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.md">1. Install</a></b><br>Download it, update it and remove it without leaving anything behind</td>
+<td align="center" width="50%"><a href="start.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.md">2. Your first lab</a></b><br>From zero to a graded exercise, step by step</td>
+</tr>
+<tr>
+<td align="center"><a href="prepare.md"><img src="images/guide/prepare.svg" alt="" width="150"></a><br><b><a href="prepare.md">Set up your computer</a></b><br>Hyper-V, KVM, containers and Windows</td>
+<td align="center"><a href="labs.md"><img src="images/guide/labs.svg" alt="" width="150"></a><br><b><a href="labs.md">Use the labs</a></b><br>Connecting, saving points, memory and networks</td>
+</tr>
+<tr>
+<td align="center"><a href="remote.md"><img src="images/guide/remote.svg" alt="" width="150"></a><br><b><a href="remote.md">Servers and cloud</a></b><br>Proxmox, Cisco, Oracle Cloud and AWS, and what they cost</td>
+<td align="center"><a href="exams.md"><img src="images/guide/exams.svg" alt="" width="150"></a><br><b><a href="exams.md">Take a mock exam</a></b><br>The clock, cutting off internet and handing in</td>
+</tr>
+<tr>
+<td align="center"><a href="problems.md"><img src="images/guide/problems.svg" alt="" width="150"></a><br><b><a href="problems.md">Solve problems</a></b><br>Find the message you see and what to do</td>
+<td align="center"><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md"><img src="images/guide/create.svg" alt="" width="150"></a><br><b><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md">Create content</a></b><br>Write your own certification, also with an AI</td>
+</tr>
+</table>
 
-If Windows does not open the program, or you want to know where your data is, see [Install](install.md).
+## Words you will come across
 
-<img src="images/exercise.webp" alt="An exercise that has been graded: the task, the objectives achieved, the score and the two machines of the lab" width="100%">
-
-## Practice, and know if you got it right
-
-Each exercise creates its own machines, and you connect from your terminal. To grade it, the application looks at how you left them and tells you which objectives you achieved. Names, addresses and ports can change in each attempt, so memorizing does not help.
-
-## Make mistakes without fear
-
-Save a recovery point before you try something, and go back to it if it goes wrong. Each lab has its own networks, separate from the others, and deleting it removes its machines and its disks.
-
-<img src="images/lab.webp" alt="The machines of a lab, its recovery points and its network" width="100%">
-
-## Reach the exam having already done it
-
-A mock exam has its clock, its tasks and its allowed material. If the exam is without internet, so is the mock exam. When you hand it in, the machines are frozen and graded.
-
-<img src="images/exam.webp" alt="A mock exam in progress: the task, its objectives, the time left and the machines" width="100%">
-
-## Everything stays in your hands
-
-- **Your data is yours.** Your progress stays on your computer, and the application [collects nothing about you](../PRIVACY.md).
-- **The content is open.** Each certification is a complete course written in text files, with a [standard](https://github.com/0GMou/standard) that anyone can use.
-- **So is the code.** You can read it, change it and share it.
-
-## Where labs run
-
-On your computer first. If it cannot run them, on your server, and in the cloud only if nothing else works. You can choose another order.
-
-| Where | With what | What you need |
-| --- | --- | --- |
-| **Your computer** | Hyper-V | Windows, except the Home edition |
-| | KVM | 64-bit Linux (x86-64) |
-| | Podman or Docker | Windows or Linux |
-| **Your server** | Proxmox VE | A server that runs it |
-| | Cisco Modeling Labs | Yours, or the one that the application installs on your computer |
-| **The cloud** | Oracle Cloud | An account. It only uses what is free |
-| | AWS, experimental | An account. Amazon charges you for what you use |
-
-The exact requirements, the costs, the limits and how far each one has been tested are in [Labs](labs.md).
-
-## Create your own content
-
-There is no need to program: you describe the lab, the exercise and what has to be checked, and the application does the rest. Link the folder in which you write, and what you save is seen at once.
-
-```toml
-title = "Create a user"
-statement = "Create the user `{{var.user}}`, with a home folder."
-
-[[objectives]]
-id = "exists"
-title = "The user {{var.user}} exists"
-checks = [{ kind = "user", name = "{{var.user}}" }]
-```
-
-The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains it step by step, also for doing it with an AI.
-
-## The platform and the standard
-
-The application knows nothing about any specific certification. It reads any catalog that follows the standard, and all of them are linked in the same way.
-
-| Repository | Content |
+| Word | What it is |
 | --- | --- |
-| [platform](https://github.com/0GMou/platform) | The application |
-| [standard](https://github.com/0GMou/standard) | The format for certifications, its validator and the author guide |
-| [certs](https://github.com/0GMou/certs) | The catalog of [0GMou](https://github.com/0GMou). Anyone can publish their own |
+| **Catalog** | A list of certifications. You link the ones you want, from the internet or from a folder |
+| **Certification** | A complete course: theory, quizzes, exercises and mock exams |
+| **Lab** | The machines and networks that are created for an exercise |
+| **Objective** | Each thing that is checked when grading. It is worth points |
+| **Recovery point** | How a lab was at a given moment, so you can go back to it |
+| **Image** | The system that machines are created from. It is downloaded once |
 
-## Documentation
+## More information
 
-| To | Read |
-| --- | --- |
-| Know what each environment needs, costs and cannot do | [Labs](labs.md) |
-| Know how the clock, the internet cut and handing in work | [Mock exams](exams.md) |
-| Install it, find your data or remove it without leaving anything | [Install](install.md) |
-| Know what it connects to and what it sends | [Privacy](../PRIVACY.md) |
-| See what has changed | [Changelog](../CHANGELOG.md) |
+- **Privacy:** [who it connects to and what it sends](../PRIVACY.md).
+- **News:** [what has changed in each version](../CHANGELOG.md).
+- **Development:** [how to build it, test it and find your way around the code](development.md).
+- **Contributing:** [rules](../CONTRIBUTING.md), [code of conduct](../CODE_OF_CONDUCT.md) and the [agreement by which you assign the rights to what you contribute](../AGREEMENT.md). Security problems are reported [in private](../SECURITY.md).
+- **License:** [GNU AGPL 3.0](../LICENSE). The typeface has [its own](../brand/typography-license.txt).
 
-## Contributing and security
-
-Issues and pull requests are welcome, in English or Spanish. Before you open a pull request, read the [contribution rules](../CONTRIBUTING.md) and the [code of conduct](../CODE_OF_CONDUCT.md). Security problems are reported [in private](../SECURITY.md). Contributors assign the rights over what they contribute, with [an agreement](../AGREEMENT.md) that is signed in the pull request itself.
-
-## License
-
-[GNU AGPL 3.0](../LICENSE). The typography in `brand/` has its own [license](../brand/typography-license.txt).
-
-The names of products and brands belong to their owners, and only say what it works with. This project is not affiliated with any of them or endorsed by them. Having the right to use each system, such as Windows or the images of Cisco, is up to you.
+Product names and trademarks belong to their owners, and only say what it works with. This project is not affiliated with any of them or endorsed by them. Having the right to use each system, such as Windows or the Cisco images, is up to you.

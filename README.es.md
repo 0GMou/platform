@@ -13,14 +13,14 @@
 </div>
 <br>
 
-<p><a href="docs/README.es.md">
+<p><a href="docs/start.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/practice-small.es.svg">
   <img src="docs/images/practice.es.svg" alt="Resuélvelo tú. Se corrige solo. El enunciado pide publicar una carpeta con un servicio, alguien escribe las órdenes en la terminal y pulsa Corregir, y los dos objetivos quedan conseguidos: 100 %" width="100%">
 </picture>
 </a></p>
 
-<p><a href="docs/README.es.md">
+<p><a href="docs/labs.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/learn-small.es.svg">
   <img src="docs/images/learn.es.svg" alt="Estudia: cursos completos, con teoría y tests. Equivócate: guarda un punto y vuelve a él. Una máquina se rompe y vuelve a un punto guardado" width="100%">
@@ -41,7 +41,7 @@
 </picture>
 </a></p>
 
-<p><a href="docs/labs.es.md">
+<p><a href="docs/prepare.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/places-small.es.svg">
   <img src="docs/images/places.es.svg" alt="En tu equipo, con Hyper-V, KVM o contenedores. O donde prefieras: en tu servidor, con Proxmox o Cisco Modeling Labs, o en la nube, con Oracle Cloud o AWS" width="100%">
@@ -58,7 +58,7 @@
 <div align="center">
 <br>
 
-[Empezar](docs/README.es.md#empezar) · [Crear contenido](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) · [El estándar](https://github.com/0GMou/standard/blob/main/README.es.md) · [Un catálogo](https://github.com/0GMou/certs/blob/main/README.es.md) · [Contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) · [Licencia](LICENSE)
+[Empezar](docs/install.es.md) · [Crear contenido](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) · [El estándar](https://github.com/0GMou/standard/blob/main/README.es.md) · [Un catálogo](https://github.com/0GMou/certs/blob/main/README.es.md) · [Contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) · [Licencia](LICENSE)
 
 <sub>Los nombres de productos y marcas son de sus dueños, y solo dicen con qué funciona. Este proyecto no está afiliado a ninguno de ellos ni cuenta con su respaldo.</sub>
 

@@ -13,14 +13,14 @@
 </div>
 <br>
 
-<p><a href="docs/README.md">
+<p><a href="docs/start.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/practice-small.svg">
   <img src="docs/images/practice.svg" alt="You solve it. It grades itself. The task asks to publish a folder with a service, someone types the commands in the terminal and presses Check, and both objectives are achieved: 100%" width="100%">
 </picture>
 </a></p>
 
-<p><a href="docs/README.md">
+<p><a href="docs/labs.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/learn-small.svg">
   <img src="docs/images/learn.svg" alt="Study: complete courses, with theory and quizzes. Break it: save a point and go back to it. A machine falls apart and goes back to a saved point" width="100%">
@@ -41,7 +41,7 @@
 </picture>
 </a></p>
 
-<p><a href="docs/labs.md">
+<p><a href="docs/prepare.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/places-small.svg">
   <img src="docs/images/places.svg" alt="On your computer, with Hyper-V, KVM or containers. Or wherever you like: on your server, with Proxmox or Cisco Modeling Labs, or in the cloud, with Oracle Cloud or AWS" width="100%">
@@ -58,7 +58,7 @@
 <div align="center">
 <br>
 
-[Get started](docs/README.md#get-started) · [Create content](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) · [The standard](https://github.com/0GMou/standard) · [A catalog](https://github.com/0GMou/certs) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
+[Get started](docs/install.md) · [Create content](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) · [The standard](https://github.com/0GMou/standard) · [A catalog](https://github.com/0GMou/certs) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
 
 <sub>Product names and brands belong to their owners, and only say what it works with. This project is not affiliated with any of them or endorsed by them.</sub>
 

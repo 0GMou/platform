@@ -1,0 +1,90 @@
+# Servers and cloud
+
+[Español](remote.es.md) · [Guide](README.md)
+
+If your computer cannot run a lab, or you would rather not use it, connect another place. You do it on the **Servers and cloud** page, which explains each step and gives you what you need to copy.
+
+| Where | What it is for | What you need | Cost |
+| --- | --- | --- | --- |
+| [Proxmox VE](#proxmox-ve) | Machines, with mock exams | Your server, with version 9 or later | Nothing more |
+| [Cisco Modeling Labs](#cisco-modeling-labs) | Network devices only | Yours, or the one the application installs on your computer | The free edition is enough |
+| [Oracle Cloud](#oracle-cloud) | Arm machines | An account | It only uses what is free |
+| [AWS](#aws), experimental | Machines, and exercises in your account | An account just for this | **Amazon charges you for what you use** |
+
+**What is used first:** your computer, then your server, and the cloud only if nothing else will do. You can choose another order on the same page.
+
+**Your keys** are only in the credential store of the system. They are not in backups or logs, and no certification receives them. Linux needs a store such as GNOME Keyring or KWallet, and `secret-tool`.
+
+## Proxmox VE
+
+1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs.
+2. At the end it shows the address, the token, the secret and the fingerprint. Enter them in the application.
+3. Compare the fingerprint the application shows you with the one from the script. If they are different, do not go on.
+
+The key only manages what you have set up for the labs, and cannot see your other machines. Exercises with only a console, or with Windows, need Proxmox VE 9.1. The Windows desktop opens on the server's web page, where you must have logged in before.
+
+## Cisco Modeling Labs
+
+Exercises with Cisco devices run here because its license only allows its images to be used in it. The application does not download any of them or give them to anyone.
+
+- **Install it on this computer.** Download the two CML-Free files from the Cisco page, without unpacking them, and choose their folder. The application creates a virtual machine in Hyper-V or KVM, turns it on when a lab needs it and off afterwards. It needs 8 GB of free memory and up to 40 GB of disk space.
+- **Use the one you already have.** From version 2.11, with its address and its user.
+
+| When using it | |
+| --- | --- |
+| Connecting | Through the console of each device, with a command for your terminal. While grading, the application uses that console, and then gives it back to you |
+| Saving or going back to a point | Each device starts with the configuration it had, because the simulator does not keep its memory |
+| Limit of the free edition | 5 devices on at once, counting yours |
+
+## Oracle Cloud
+
+It only uses what your account has for free: 2 processors, 12 GB of memory, 200 GB of disk and 5 disk copies, **shared by all the labs and everything else in the account**. Before creating or turning on anything it asks how much is taken, and what does not fit is not created.
+
+- A lab that is off still counts until you delete it.
+- The free hours are for 2 processors on all the time. The application does not know what the account used earlier in the month.
+- Labs that need more, or a machine on two networks, cannot run here, and the application says why.
+
+## AWS
+
+> [!CAUTION]
+> Amazon charges you for what you use and **there is no spending limit**. Use an account just for the labs, and delete them when you finish.
+
+- **Before anything is created** you see what it costs in your region, on and off, and you have to accept it. If something changes later or the price goes up, you are asked again.
+- **What cannot be known:** if the certification creates anything else in your account, you see all of it first, but you have to look up its price on the Amazon page.
+- **While it exists,** whatever keeps costing money is always in sight in the top bar.
+
+### Exercises in your own account
+
+In some exercises you create the resources in your account yourself:
+
+1. The application gives you a key that lasts one hour and can only manage the kinds of resources in the exercise.
+2. While the lab is open, it writes down what appears. That is what it deletes at the end.
+3. If something appeared while it was not looking, or is not yours, you say so before anything is deleted.
+
+If the region already has something that works, or can work, with a role, and it is of a kind that the key can change, the lab does not open: the key could be used to act with the permissions of that role. For the same reason, do not create something like that yourself while it is open.
+
+## What happens when you close, and if something fails
+
+| | When you close the application | If your computer stops responding | What still counts or costs |
+| --- | --- | --- | --- |
+| **Proxmox** | They are saved, unless you choose to keep them on | They shut themselves down after 4 hours | |
+| **Oracle Cloud** | They are always shut down | They shut themselves down after half an hour | Oracle counts them as on until you open the application again |
+| **AWS** | They are always shut down | They shut themselves down after half an hour | The disks, until you delete the lab. If the machine shut itself down, also its IP address, until you open the application again |
+
+> [!WARNING]
+> A machine that has hung cannot shut itself down. If your computer breaks down with an AWS lab on, check the Amazon console.
+
+**When deleting,** only what carries the mark of the lab is deleted. If there is no connection, it is tried again until it is done, even after killing the application. Whatever carries the mark but does not belong to any lab on this computer is shown so that you can delete it.
+
+In the cloud, a saved machine keeps its files, but not what was running. That is why there are no mock exams in it.
+
+## What has been tested
+
+| Environment | Tested for real | Only against something that behaves like it |
+| --- | --- | --- |
+| **Proxmox VE** | On a server made for the tests, inside a container | A physical server is untested. If something does not work on yours, open an issue |
+| **Cisco Modeling Labs** | CML-Free 2.11 installed by the application in Hyper-V, with `iol-xe`, `ioll2-xe` and `alpine` | In KVM, on a server of yours or with other devices |
+| **Oracle Cloud** | One account in Madrid, from Windows | Several machines at once, other regions and from Linux |
+| **AWS** | One account in Ireland, from Windows | Other regions, from Linux, and machines and account resources at once |
+
+In both clouds we have tested creating, connecting, grading, going back to a point, shutting down, turning on and deleting, also killing the application halfway, without leaving anything in the account. **After that, the permissions the AWS key needs changed,** and the new ones have not been tested in a real account yet.

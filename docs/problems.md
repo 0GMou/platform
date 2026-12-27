@@ -1,0 +1,72 @@
+# Solve problems
+
+[Español](problems.es.md) · [Guide](README.md)
+
+Search this page for part of the message you see. If something has failed, **Activity** keeps every operation with its technical detail.
+
+## When opening the application
+
+### Windows does not open the program
+
+It is not signed yet, so Windows does not recognize it. In the warning, choose **More info** and **Run anyway**. If the computer has Smart App Control of Windows 11 turned on, it may block the program without giving you that option.
+
+### “Open the application from your computer”
+
+You opened the page from a bookmark or an old tab. Start the application and it will open by itself.
+
+## When starting a lab
+
+| Message | What to do |
+| --- | --- |
+| **Hyper-V is not available on this computer** | Choose **Set up Hyper-V** or follow [the steps by hand](prepare.md#hyper-v). The Home edition does not have it |
+| **Your user cannot use Hyper-V** | Sign out of Windows and back in. If nothing changes, do [the second step](prepare.md#hyper-v) |
+| **It was already set up**, and it does not work | Restart the computer. If nothing changes, turn on processor virtualization in the BIOS |
+| **KVM or QEMU is missing** | Follow [the KVM steps](prepare.md#kvm) and check virtualization in the BIOS |
+| **Your user cannot use KVM** | Do steps 2 and 3 [of KVM](prepare.md#kvm), log out and back in |
+| **Creating containers requires Podman or Docker** | Install one of them, or open it if you already have it |
+| **There is not enough free memory** | Save another lab, close programs or lower **Memory to keep free** in **Settings** |
+| **There is not enough free space on the disk** | Delete labs you do not use and, in **Images**, the ones that are unused |
+| **Hyper-V cannot provide it: its “Default Switch” network is missing** | It is the network through which Hyper-V gives internet. Restart the computer so that Windows creates it again |
+| **Another network on this computer already uses the same addresses** | With containers, delete the other lab that uses them |
+
+## When doing an exercise
+
+| What happens | What to do |
+| --- | --- |
+| **I cannot copy the command** | If the browser does not allow it, the command stays selected: press `Ctrl+C` |
+| **The OpenSSH client is missing** | Install it. On Windows it is in **Settings**, **Optional features** |
+| **A machine is not responding** | In the lab, choose **Restart**. If that is not enough, go back to a point or **Start again** |
+| **A machine is missing** | Someone deleted it from outside. Delete the lab and start again |
+| **The console shows nothing** | Press Enter. If the application is grading, wait until it gives it back to you |
+| **An objective is not achieved and I think it is right** | **See why** shows what was expected and what was found. If the exercise is wrong, use **Report a mistake**, in **About** in the certification |
+
+## With your own image
+
+| Message | What to do |
+| --- | --- |
+| **This is an installation ISO** | That certification does not know how to install it. Choose the virtual machine disk (`.qcow2`, `.vhdx`, `.vhd` or `.raw`), which is usually on the same page |
+| **The file is compressed** | Extract it and choose the disk inside it |
+| **The certification does not accept this file** | Download exactly the version it asks for |
+| **Your disk has changed or is no longer where it was** | Choose it again in **Images** |
+
+## With a server or the cloud
+
+| Message | What to do |
+| --- | --- |
+| **The system’s credential store is not responding** | On Linux, install GNOME Keyring or KWallet, and `secret-tool` |
+| **The key is missing a permission** | In Proxmox, paste the script again. In the cloud, copy the permissions again. Both are in **Servers and cloud** |
+| **The server’s certificate is not the one you accepted** | Compare the fingerprint again. If you do not recognize it, do not go on |
+| **The cloud does not accept the key** | If you have just created it, wait a few minutes and try with the same one |
+| **Oracle has no Arm machines available** | Try later. It does not depend on your account |
+| **It does not fit in your account’s free tier** | Delete another lab: one that is off still counts |
+| **There are leftovers from other labs** | They may cost money. If they do not belong to another computer of yours, choose **Delete** |
+
+## With your data
+
+**I broke something, or I want to go back.** The application saves automatic backups. They are in **Settings**, **Backup**.
+
+**“Your data is from a newer version”.** You have installed an older version than the one you were using. Install the [latest](https://github.com/0GMou/platform/releases/latest).
+
+## If it is not here
+
+[Open an issue](https://github.com/0GMou/platform/issues), in English or Spanish, with the message, its technical detail and the version, which is in **Settings**. First check that there is nothing private in it. If it is a security problem, report it [in private](../SECURITY.md).
