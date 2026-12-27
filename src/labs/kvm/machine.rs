@@ -281,9 +281,11 @@ impl Machine {
                 );
             }
         }
-        if self.windows {
-            // Its system does not start without a screen.
+        if self.windows || self.firmware.is_none() {
+            // Neither Windows nor what starts with BIOS gets to the end without a screen.
             add("device", "VGA".into());
+        }
+        if self.windows {
             add("vnc", format!("unix:{}", self.file(SCREEN)));
             // A mouse that is where the learner has theirs.
             add("device", "qemu-xhci".into());
@@ -431,7 +433,9 @@ mod tests {
             arguments.iter().any(|argument| argument.contains(text))
         };
         assert!(has(&machine, "pflash") && has(&machine, "web.settings.qcow2"));
+        assert!(!has(&machine, "VGA"));
         machine.firmware = None;
+        assert!(has(&machine, "VGA") && !has(&machine, "vnc"));
         assert!(!has(&machine, "firmware") && !has(&machine, "settings"));
         assert_eq!(machine.disks().len(), 2);
     }
