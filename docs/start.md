@@ -17,6 +17,8 @@ Open **Catalog**.
 1. **Link a catalog** adds the certifications of someone else, or your own. It accepts a GitHub repository, an `https://` address or a folder on your computer.
 2. **Install** downloads the certification. It appears in the menu, with its theory, quizzes, practice and mock exams.
 
+> **The catalog that comes with the application starts empty.** Certifications will appear in it. Meanwhile, link the one of someone else or [create your own](https://github.com/0GMou/standard/blob/main/author-kit/guide.md).
+
 > **Important.** Anyone can publish a catalog. The application checks that it follows the format, but not who wrote it or whether it is correct.
 
 <p><picture>

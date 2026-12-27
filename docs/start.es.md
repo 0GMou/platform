@@ -17,6 +17,8 @@ Abre **Catálogo**.
 1. **Vincular un catálogo** añade las certificaciones de otra persona, o las tuyas. Acepta un repositorio de GitHub, una dirección `https://` o una carpeta de tu equipo.
 2. **Instalar** descarga la certificación. Aparece en el menú, con su teoría, sus tests, su práctica y sus simulacros.
 
+> **El catálogo que trae la aplicación empieza vacío.** Las certificaciones irán apareciendo en él. Mientras tanto, vincula el de otra persona o [crea la tuya](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md).
+
 > **Importante.** Cualquiera puede publicar un catálogo. La aplicación comprueba que cumple el formato, pero no quién lo ha escrito ni si es correcto.
 
 <p><picture>
