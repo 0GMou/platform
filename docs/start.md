@@ -32,8 +32,8 @@ If your computer is missing something, the application tells you here. On Window
 
 <img src="images/guide/result.webp" alt="A graded exercise, with four numbered parts: the score, an achieved objective, the reason why another one is not achieved and what to review" width="100%">
 
-1. **The score.** Each objective adds its points. With all of them, the exercise is passed and the next one appears.
-2. **An achieved objective.**
+1. **The score.** The points you have so far. With all of them, the exercise is passed and the next one appears.
+2. **An achieved objective.** It adds its points, even if the others are missing.
 3. **See why.** On one that is not achieved, it shows what was expected and what was found.
 4. **What to review.** The advice of whoever wrote the exercise, if they left any.
 

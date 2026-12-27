@@ -16,7 +16,7 @@ Si la certificación tiene más tareas de las que caben, se sortean cada vez: ta
 2. **Tareas.** La que tiene el borde rojo es la que estás viendo. Puedes ir a otra, si la certificación lo permite, y cada una sigue como la dejaste.
 3. **Entregar.** Termina el simulacro. Las máquinas se congelan y ya no puedes entrar.
 4. **Máquinas** de la tarea en la que estás.
-5. **Material permitido.** Lo único que puedes consultar, como en el examen real.
+5. **Material permitido.** Lo que puedes consultar mientras dura.
 6. **Volver al inicio del ejercicio.** Deshace solo esta tarea. Las demás no cambian, salvo que las condiciones digan que comparten las máquinas.
 
 > **Importante.** Si no se puede pausar, el reloj sigue aunque cierres la aplicación. Solo se detiene mientras se preparan las máquinas de una tarea, y entonces no puedes ver ni la tarea ni las máquinas.

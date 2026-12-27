@@ -16,7 +16,7 @@ If the certification has more tasks than fit in one exam, they are drawn each ti
 2. **Tasks.** The one with the red border is the one you are seeing. You can go to another one, if the certification allows it, and each one stays as you left it.
 3. **Hand in.** It ends the exam. The machines are frozen and you can no longer get in.
 4. **Machines** of the task you are on.
-5. **Allowed material.** The only thing you can look at, as in the real exam.
+5. **Allowed material.** What you can look at while it lasts.
 6. **Go back to the start of the exercise.** It undoes only this task. The others do not change, unless the conditions say that they share the machines.
 
 > [!IMPORTANT]

@@ -230,7 +230,7 @@ my %icon = (install => [20, \&parcel], start => [20, $PLACES[0]], prepare => [20
 for my $name (sort keys %icon) { my ($size, $draw) = @{ $icon{$name} }; figure($name, 380, 330, sub { my $scale = 20 / $size; place(190, 118, $scale, sub { island($size, $size); $draw->() }) }) }
 
 # Whoever learns goes in through the network of the lab. The application looks from outside of it.
-figure('how-labs-work', 1000, 562, sub { place(440, 78, 1.12, sub { island(52, 30);
+figure('how-labs-work', 1000, 506, sub { place(440, 22, 1.12, sub { island(52, 30);
     dashes([13, 8, 0], [27, 8, 0]); cable(undef, [9, 21, 0], [27, 21, 0]);
     stand([3, 3, 10, 10, sub { box(3, 3, 0, 10, 10, .7, 'tile'); anvil(8, 8, .7, 1.75) }], [3, 18, 10, 9, sub { box(3, 18, 0, 10, 9, .7, 'tile'); screen(3.6, 22, .7, 8.8, 7.2, \&terminal) }],
         [23, 3, 26, 24, sub { box(23, 3, 0, 26, 24, .7, 'tile'); stroke($color{accent}, 5, [23, 3, .7], [49, 3, .7], [49, 27, .7], [23, 27, .7], [23, 3, .7]); stroke('#0b0b0b', 7, [23, 21, .7], [41, 21, .7], [41, 9, .7]); stroke($color{accent}, 3, [23, 21, .7], [41, 21, .7], [41, 9, .7]); dashes([23.6, 8, .7], [28, 8, .7]);

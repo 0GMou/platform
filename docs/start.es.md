@@ -31,8 +31,8 @@ Si a tu equipo le falta algo, la aplicación te lo dice aquí. En Windows, lo ha
 
 <img src="images/guide/result.es.webp" alt="Un ejercicio corregido, con cuatro partes numeradas: la nota, un objetivo conseguido, el motivo de otro sin conseguir y qué repasar" width="100%">
 
-1. **La nota.** Cada objetivo suma sus puntos. Con todos, el ejercicio queda superado y aparece el siguiente.
-2. **Un objetivo conseguido.**
+1. **La nota.** Los puntos que llevas. Con todos, el ejercicio queda superado y aparece el siguiente.
+2. **Un objetivo conseguido.** Suma sus puntos, aunque falten los demás.
 3. **Ver el motivo.** En uno sin conseguir, enseña qué se esperaba y qué hay.
 4. **Qué repasar.** El consejo de quien escribió el ejercicio, si dejó alguno.
 
