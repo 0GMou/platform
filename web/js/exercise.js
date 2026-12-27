@@ -63,8 +63,8 @@ export function ungraded(help) {
 }
 
 // Another attempt with the values of this one.
-export function repeating(text, repeat) {
-  return card({ title: t("test.once-more"), image: "tests" }, h("p", { class: "soft" }, text), button(t("test.repeat"), repeat));
+export function repeating(text, repeat, name = t("test.repeat")) {
+  return card({ title: t("test.once-more"), image: "tests" }, h("p", { class: "soft" }, text), button(name, repeat));
 }
 
 // What it asks and how it is graded, in one piece.

@@ -443,7 +443,7 @@ fn answer(path: &str, sent: Sent) -> Result<Value> {
     let body = response.body_mut().read_to_string().map_err(unreachable)?;
     let mut said: Value = serde_json::from_str(&body).unwrap_or_default();
     if status.is_success() {
-        return Ok(said["data"].take());
+        return Ok(said.get_mut("data").map(Value::take).unwrap_or_default());
     }
     let message = said["message"].as_str().unwrap_or_default().trim();
     let problems = match &said["errors"] {

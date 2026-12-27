@@ -1,6 +1,6 @@
 //! What the interface shows of the labs and their exercises.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -14,6 +14,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::lab::{self, Card, Lab, place, written_hardware};
 use crate::labs::provider::{Inventory, Power};
 use crate::labs::{console, images, pages, seed, support, windows};
+use crate::library::{Content, sorted};
 use crate::system::package;
 use crate::{exam, exercise};
 
@@ -177,6 +178,9 @@ impl App {
             .as_ref()
             .map_or(&resolved["exercises"], |lab| &lab.content["exercises"]);
         let title = |id: &str| siblings[id]["title"].clone();
+        let drawn = lab.as_ref().map(|lab| lab.drawn.as_slice());
+        let drawn = drawn.unwrap_or_default();
+        let is_drawn = drawn.iter().any(|one| one == id);
         let mut plan = Value::Null;
         if let Some(lab) = lab.as_ref().filter(|lab| lab.complete) {
             let current = lab.current.as_ref();
@@ -186,15 +190,16 @@ impl App {
             if current.is_some_and(|current| current.exercise == id) {
                 done.retain(|done| done != id);
             }
-            if let Ok(steps) = order::plan(siblings, &done, id) {
+            if let Ok(steps) = order::plan(siblings, &done, drawn, id) {
                 let abandoned = unfinished.filter(|current| current.exercise != id);
                 plan = json!({
                     "again": steps.again,
                     "apply": steps.apply.iter().map(|id| title(id)).collect::<Vec<_>>(),
                     "abandons": abandoned.map(|current| title(&current.exercise)),
+                    "leaves": !drawn.is_empty() && !is_drawn,
                 });
             }
-        } else if let Ok(steps) = order::plan(siblings, &[], id) {
+        } else if let Ok(steps) = order::plan(siblings, &[], &[], id) {
             plan = json!({ "again": false, "apply": steps.apply.iter().map(|id| title(id)).collect::<Vec<_>>() });
         }
         let scenarios = &resolved["scenarios"][scenario];
@@ -248,12 +253,83 @@ impl App {
                 "next",
                 json!(next.map(|id| json!({ "id": id, "title": title(id) }))),
             ),
+            (
+                "practice",
+                self.practice_view(lab.as_ref().filter(|_| is_drawn))?,
+            ),
             ("attempt", json!(attempt)),
-            ("trial", self.trial(&content, id)),
+            ("trial", self.trial(&content, id, None)),
         ] {
             view[name] = value;
         }
         Ok(view)
+    }
+
+    /// The practice that was drawn in a lab, with how each of its exercises is.
+    fn practice_view(&self, lab: Option<&Lab>) -> Result<Value> {
+        let Some(lab) = lab else {
+            return Ok(Value::Null);
+        };
+        let achieved = exercise::achieved_in(&self.store, lab)?;
+        let current = lab.current.as_ref().map(|current| &current.exercise);
+        let known = lab.drawn.iter().filter(|id| !lab.exercise(id).is_null());
+        let exercises = known.map(|id| {
+            let state = match lab.done.contains(id) {
+                true if achieved.contains(id) => "passed",
+                // The learner went on without it.
+                true => "solved",
+                false if current == Some(id) => "current",
+                false => "new",
+            };
+            json!({ "id": id, "title": lab.exercise(id)["title"], "state": state })
+        });
+        Ok(json!({ "scenario": lab.scenario, "exercises": exercises.collect::<Vec<_>>() }))
+    }
+
+    /// The scenarios of a certification that draw their practices, with the one that each one has open.
+    pub fn practices(&self, content: &Content) -> Result<Value> {
+        let resolved = &content.resolved;
+        let labs = lab::all(&self.paths)?;
+        let drawn = sorted(resolved, "scenarios", |one| one["draw"].is_object());
+        let practices = drawn.into_iter().map(|(id, scenario)| {
+            let own = sorted(resolved, "exercises", |one| one["scenario"] == id);
+            let draw = scenario["draw"].as_object().into_iter().flatten();
+            let (mut amount, mut problems) = (0, BTreeSet::new());
+            for (block, wanted) in draw {
+                let wanted = wanted.as_u64().unwrap_or_default() as usize;
+                amount += wanted;
+                let of_block = own.iter().filter(|(_, one)| one["block"] == block.as_str());
+                let reasons = of_block
+                    .map(|(_, exercise)| support::problems(resolved, exercise, &self.environments));
+                let (possible, others): (Vec<_>, Vec<_>) =
+                    reasons.partition(|reasons| reasons.is_empty());
+                if possible.len() < wanted {
+                    problems.extend(others.into_iter().flatten());
+                }
+            }
+            let place = place(&content.key, id);
+            let lab = labs.iter().find(|lab| lab.place() == place);
+            let open = lab.filter(|lab| !lab.drawn.is_empty()).map(|lab| {
+                let is_left = |id: &&String| !lab.done.contains(id);
+                let current = lab.current.as_ref().map(|current| &current.exercise);
+                let current = current.filter(|id| lab.drawn.contains(id));
+                json!({
+                    "exercise": current.or(lab.drawn.iter().find(is_left)).or(lab.drawn.last()),
+                    "done": lab.drawn.iter().filter(|id| lab.done.contains(id)).count(),
+                    "total": lab.drawn.len(),
+                })
+            });
+            json!({
+                "id": id,
+                "title": scenario["title"],
+                "amount": amount,
+                "exercises": own.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                "problems": problems,
+                "busy": self.is_reserved(&place),
+                "open": open,
+            })
+        });
+        Ok(practices.collect())
     }
 
     /// MiB of the images of some labs that are not in this computer yet.

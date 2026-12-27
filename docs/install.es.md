@@ -19,7 +19,7 @@
 
 ## Actualizar
 
-Instala la versión nueva encima, con los mismos pasos. Tu progreso se conserva.
+Cuando hay una versión nueva, la aplicación lo dice en **Inicio**. Instálala encima, con los mismos pasos. Tu progreso se conserva.
 
 Las certificaciones se actualizan aparte, desde la propia aplicación. En **Ajustes** eliges si lo hacen solas.
 

@@ -150,7 +150,7 @@ impl Page {
             headers: [
                 ("Host", "127.0.0.1:1"),
                 ("Origin", "http://127.0.0.1:1"),
-                ("Cookie", "platform-session=s"),
+                ("Cookie", "platform-session-1=s"),
             ]
             .map(|(a, b)| (a.into(), b.into()))
             .to_vec(),

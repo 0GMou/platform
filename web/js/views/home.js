@@ -1,6 +1,7 @@
 // What the learner was doing, and what is happening in this computer.
 
 import { get } from "../api.js";
+import { state } from "../app.js";
 import { card, h, line, lines } from "../dom.js";
 import { t } from "../i18n.js";
 import { summary } from "../labs.js";
@@ -21,11 +22,20 @@ export async function show() {
   const others = items.filter((item) => item !== current);
   return {
     title: t("menu.home"),
-    live: ["library", "labs", "activity"],
+    live: ["library", "labs", "activity", "settings"],
+    notice: newer(),
     content: items.length
       ? [certification && goOn(certification, stepsOf(certification, labs)), machines(labs), lately(tasks), shelf(others.slice(0, SHELF))]
       : empty("library", t("library.empty"), h("a", { class: "button main", href: "/catalog" }, t("library.open-catalog"))),
   };
+}
+
+// Nobody else tells whoever has not installed it from a store.
+function newer() {
+  const version = state["newer-version"];
+  if (!version) return null;
+  const page = h("a", { href: `${state.repository}/releases/latest`, target: "_blank", rel: "noopener noreferrer" }, t("newer.see"));
+  return h("p", { class: "message row spread" }, t("newer", { name: state.brand.name, version }), page);
 }
 
 function goOn(certification, steps) {

@@ -118,7 +118,7 @@ fn two_certifications_show_different_modules_without_internet() {
     assert_eq!(last(&app)["state"], "failed");
     let catalogs = app.catalogs("en").unwrap();
     assert_eq!(catalogs[0]["problem"], "refused");
-    assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 8);
+    assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 9);
 }
 
 /// Changes the index of a catalog without touching its certifications.
@@ -137,7 +137,7 @@ fn a_wrong_entry_does_not_hide_the_others() {
         let amount = catalogs[0]["certifications"].as_array().unwrap().len();
         (amount, catalogs[0]["problem"].clone())
     };
-    assert_eq!(count(&app), (8, Value::Null));
+    assert_eq!(count(&app), (9, Value::Null));
     change_index(&catalog, |index| {
         let entries = index["certifications"].as_array_mut().unwrap();
         entries[0]["labs"] = json!("none");
@@ -145,7 +145,7 @@ fn a_wrong_entry_does_not_hide_the_others() {
         entries.push(entries[1].clone());
     });
     refresh(&app);
-    assert_eq!(count(&app), (7, json!("unreadable-entries")));
+    assert_eq!(count(&app), (8, json!("unreadable-entries")));
     bring(&app, &catalog.key(THEORY));
 }
 
@@ -451,7 +451,10 @@ fn only_the_page_of_the_application_can_use_it() {
         answer
     };
     let status = |answer: String| answer.split(' ').nth(1).unwrap().to_string();
-    let cookie = "Cookie: session=1; platform-session=secret\r\n";
+    // Another application of this computer, and another run of this one with its own folder.
+    let cookie =
+        format!("Cookie: session=1; platform-session-1=other; platform-session-{port}=secret\r\n");
+    let cookie = cookie.as_str();
     let origin = format!("{cookie}Origin: http://{own}\r\n");
     let foreign = format!("{cookie}Origin: https://example.org\r\n");
     let image = format!("/content/{key}/assets/map.svg");
@@ -461,13 +464,15 @@ fn only_the_page_of_the_application_can_use_it() {
     let policy =
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\n";
     assert!(ask("GET", &image, &own, cookie).contains(policy));
+    let wrong = format!("Cookie: platform-session-{port}=other\r\n");
     for (path, host, extra) in [
         ("/api/state", own.as_str(), ""),
         (
             "/api/state",
             own.as_str(),
-            "Cookie: platform-session=other\r\n",
+            "Cookie: platform-session-1=secret\r\n",
         ),
+        ("/api/state", own.as_str(), wrong.as_str()),
         ("/api/state", "example.org", cookie),
         (image.as_str(), own.as_str(), ""),
     ] {
@@ -509,6 +514,8 @@ fn only_the_page_of_the_application_can_use_it() {
     ] {
         assert_eq!(status(ask("GET", &path, &own, cookie)), "404", "{path}");
     }
+    // The page speaks before knowing who is there.
+    assert!(ask("GET", "/locales", &own, "").ends_with(r#"["en","es"]"#));
     // The secret is changed for a cookie that other pages cannot send.
     let entry = ask("GET", "/?session=secret", &own, "");
     assert!(entry.contains("Location: /\r\n") && entry.contains("HttpOnly; SameSite=Strict"));
@@ -529,7 +536,7 @@ fn closing_the_last_page_is_noticed_without_any_event() {
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let page = || {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: platform-session=secret");
+        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: platform-session-{port}=secret");
         write!(stream, "GET /api/events HTTP/1.1\r\n{host}\r\n\r\n").unwrap();
         stream.read_exact(&mut [0; 12]).unwrap();
         stream
@@ -568,7 +575,7 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
     let own = format!("127.0.0.1:{port}");
     let prepare = || {
         let mut stream = TcpStream::connect(&own).unwrap();
-        let session = format!("Cookie: platform-session=secret\r\nOrigin: http://{own}");
+        let session = format!("Cookie: platform-session-{port}=secret\r\nOrigin: http://{own}");
         write!(
             stream,
             "POST /api/hyper-v HTTP/1.1\r\nHost: {own}\r\n{session}\r\n\r\n"

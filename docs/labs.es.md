@@ -27,6 +27,13 @@
 
 Al cerrar la aplicación, los laboratorios se guardan solos. En **Ajustes** puedes dejarlos encendidos.
 
+## Prácticas que cambian
+
+Algunas certificaciones sortean sus prácticas. Cada una encadena varios ejercicios, y el siguiente continúa en las mismas máquinas. Si te saltas uno que otro necesita, la aplicación lo deja resuelto.
+
+- **Otra práctica** crea un laboratorio nuevo, con otros ejercicios y otros datos.
+- **Repetir la práctica** vuelve a crear la misma.
+
 ## Cuando no cabe todo
 
 Puede haber varios laboratorios encendidos a la vez. Cada máquina recibe hasta lo ideal que declara su certificación, y nunca menos que el mínimo. Si otro laboratorio necesita memoria, las demás ceden la que no usan.

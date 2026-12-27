@@ -12,6 +12,8 @@ Primera versión con descarga.
 - **Hyper-V:** se explica qué permiso da a tu usuario, y se quita al borrar todo o al desinstalar.
 - **Laboratorios de otra versión:** se ven y se pueden borrar.
 - **Avisos:** los de algo que ha fallado se quedan hasta que los cierras.
+- **Versiones nuevas:** la aplicación avisa en Inicio cuando hay una, y tú decides si la instalas.
+- **Uso sin ratón y ventanas bajas:** se puede saltar el menú, los bordes de lo que se pulsa se distinguen mejor, y «Ajustes» está siempre a la vista.
 - **Equipos de red:** laboratorios con routers y conmutadores de Cisco, en tu Cisco Modeling Labs, que la aplicación puede instalar en este equipo a partir de lo que descargas de Cisco. Se entra por su consola, y por ella los configura y corrige la aplicación. El formato sirve también para los de otras marcas.
 - **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
 - **Sistemas desde su ISO:** si la certificación dice cómo, basta con la ISO de instalación de un sistema de la familia de Red Hat. La aplicación lo instala sola una vez, sin red, y usa ese disco en todos los laboratorios. En Hyper-V y KVM.
@@ -22,6 +24,7 @@ Primera versión con descarga.
 - **Máquinas que no arrancan:** ejercicios de recuperar una contraseña perdida o reparar un arranque, en los que solo tienes la consola de la máquina, en tu propio terminal. En práctica y en simulacros, con Hyper-V, KVM y Proxmox. Si ya tenías conectado un servidor Proxmox, vuelve a ejecutar su script.
 - **Máquinas que se instalan por la red:** un ejercicio puede tener una máquina vacía que arranca por la red, para que prepares el servidor que la instala. Con Hyper-V, KVM y Proxmox.
 - **Formato 1.0:** es el primero estable. Las certificaciones escritas para uno anterior hay que adaptarlas.
+- **Prácticas que no se memorizan:** una certificación puede tener una batería de ejercicios de cada tema, y cada práctica encadena algunos al azar, con otros datos. Primero salen los que has hecho menos veces, lo que te saltas queda resuelto para el siguiente, y puedes repetir una práctica tal como fue. Los simulacros también sortean tantas tareas de cada tema como tenga el real, siempre con una duración y una dificultad parecidas. Los tests sacan algunas preguntas cada vez.
 - **Ejercicios con respuesta:** pueden pedirte que escribas lo que averiguas dentro de las máquinas. En práctica se te dice si es correcta, y en un simulacro no hasta el final.
 - **Penalización de un simulacro:** cada uno puede decir cuánto resta un fallo, como una parte de sus puntos. Una pregunta en blanco nunca resta.
 - **Sistemas con BIOS:** una máquina puede usar uno que no arranca con UEFI. En Hyper-V, KVM y Proxmox.
@@ -35,7 +38,7 @@ Primera versión con descarga.
 - **Reloj de los simulacros en Linux:** también va en una ventana por encima de las demás, que puedes mover. Hace falta un escritorio con X11 o con XWayland, como GNOME.
 - **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste.
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
-- **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`.
+- **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`, que además lo hace detrás de cada uno que puede ir antes.
 - **Instalador de Windows:** ahora es un MSI, hecho con lo que ya trae Windows. Hyper-V lo prepara la aplicación, con un botón, cuando un laboratorio lo necesita.
 - **Programa de las máquinas:** el que responde a la aplicación desde dentro es ahora un solo programa pequeño para Linux y Windows. Ya no necesita Python, ni que Windows lo compile en su primer arranque.
 - **Menos código de otros:** desaparece una de cada cuatro librerías que llevaba el programa, y se construye con versiones fijas de fuentes oficiales.

@@ -19,7 +19,7 @@
 
 ## Update
 
-Install the new version on top, with the same steps. Your progress is kept.
+When there is a new version, the application says so in **Home**. Install it on top, with the same steps. Your progress is kept.
 
 Certifications are updated separately, from the application itself. In **Settings** you choose whether they update on their own.
 

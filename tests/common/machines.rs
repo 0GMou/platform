@@ -63,8 +63,37 @@ impl Inside {
             self.passwords.insert(user.into(), password.into());
             return 0;
         }
+        // Whatever it answers, it goes on.
+        if let Some(command) = command.strip_suffix(" || true") {
+            self.run(command);
+            return 0;
+        }
         let words: Vec<&str> = command.split_whitespace().collect();
         match words[..] {
+            ["rm", "-f", path] => {
+                self.files.remove(path);
+                0
+            }
+            ["gpasswd", action, name, group] => {
+                let Some((_, groups)) = self.users.get_mut(name) else {
+                    return 3;
+                };
+                let was_in = groups.iter().any(|own| own == group);
+                groups.retain(|own| own != group);
+                if action == "-a" {
+                    groups.push(group.into());
+                }
+                i64::from(action == "-d" && !was_in)
+            }
+            ["id", "-nG", name, "|", "grep", "-qw", group] => {
+                let user = self.users.get(name);
+                i64::from(!user.is_some_and(|(_, groups)| groups.iter().any(|own| own == group)))
+            }
+            ["useradd", "-m", ref options @ .., name] if !options.contains(&"-G") => {
+                let number = options.last().copied().unwrap_or("1000");
+                let user = (number.into(), vec![name.into()]);
+                i64::from(self.users.insert(name.into(), user).is_some())
+            }
             ["systemctl", "enable", "--now", service] => {
                 let name = service.trim_end_matches(".service");
                 i64::from(!self.services.insert(name.into()))
@@ -1021,8 +1050,9 @@ pub struct Bench {
 
 pub const IMAGE: &str = "certifications/single-server/images/debian.toml";
 /// Those of the certifications that these tests use.
-pub const IMAGES: [&str; 3] = [
+pub const IMAGES: [&str; 4] = [
     IMAGE,
+    "certifications/night-shift/images/debian.toml",
     "certifications/broken-start/images/debian.toml",
     "certifications/lighthouse/images/debian.toml",
 ];

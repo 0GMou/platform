@@ -13,6 +13,8 @@
 
 Antes de empezar ves las condiciones: cuánto dura, si puedes volver atrás, si se puede pausar y qué material está permitido.
 
+Si la certificación tiene más tareas de las que caben, se sortean cada vez: tantas de cada tema como diga, siempre con una duración y una dificultad parecidas. También puedes repetir un intento con las mismas.
+
 ## Durante el simulacro
 
 <img src="images/guide/exam.es.webp" alt="Un simulacro en marcha, con seis partes numeradas: el tiempo restante, las tareas, Entregar, las máquinas, el material permitido y Volver al inicio del ejercicio" width="100%">

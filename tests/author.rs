@@ -44,7 +44,7 @@ fn follow(bench: &Bench) {
 }
 
 fn attempt(bench: &Bench, id: &str) -> Value {
-    let started = bench.app.try_exercise(&bench.key, id, "es", false);
+    let started = bench.app.try_exercise(&bench.key, id, "es", None);
     started.unwrap();
     let view = bench.exercise(id);
     assert!(view["problem"].is_null(), "{}", view["problem"]);
@@ -208,11 +208,47 @@ fn all_the_exercises_of_a_folder_are_tried() {
 }
 
 #[test]
+fn an_exercise_is_tried_after_each_one_that_can_go_before_it() {
+    let bench = draft("try-ways", "night-shift");
+    bench.place_image_of(&bench.key, "debian");
+    let run = || {
+        let mut said = Vec::new();
+        let folder = &bench.catalog.folder;
+        let result = bench
+            .app
+            .try_all(folder, Some("night-shift/forbid"), |line| {
+                said.push(line.to_string())
+            });
+        (result.unwrap(), said)
+    };
+    let (is_right, said) = run();
+    assert!(is_right, "{said:?}");
+    let expected = [
+        "passed    night-shift/forbid",
+        "passed    night-shift/forbid, after allow-by-group",
+        "1 tried, 0 failed",
+    ];
+    assert_eq!(said, expected);
+
+    // It forgets one of the ways in which the permission can have been given.
+    let file = "certifications/night-shift/exercises/forbid.toml";
+    bench.catalog.change(file, "gpasswd -d", "true");
+    let (is_right, said) = run();
+    assert!(!is_right);
+    assert_eq!(said[0], "passed    night-shift/forbid");
+    assert_eq!(
+        said[1],
+        "failed    night-shift/forbid, after allow-by-group"
+    );
+    assert_eq!(said.last().unwrap(), "1 tried, 1 failed");
+}
+
+#[test]
 fn only_those_of_a_folder_are_tried() {
     let bench = bench("trial-web");
     let tried = bench
         .app
-        .try_exercise(&bench.key, "create-user", "es", false);
+        .try_exercise(&bench.key, "create-user", "es", None);
     assert_eq!(tried.unwrap_err().code, Code::InvalidRequest);
     wait(&bench.app);
     let view = bench.app.certification(&bench.key, "es").unwrap();

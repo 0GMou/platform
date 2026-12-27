@@ -14,14 +14,15 @@ const GROUPS = [
   [null, [["home", "/"]]],
   ["learning", [["library", "/certifications"], ["progress", "/progress"]]],
   ["infrastructure", [["labs", "/labs"], ["connections", "/connections"], ["systems", "/systems"], ["activity", "/activity"]]],
-  ["administration", [["catalog", "/catalog"], ["settings", "/settings"]]],
 ];
+// Always in sight, however low the window is.
+const ADMINISTRATION = ["administration", [["catalog", "/catalog"], ["settings", "/settings"]]];
 
 // The groups stay when the menu is drawn again, and with them how far they have been moved.
 const [brand, groups, foot] = ["brand", "groups", "foot"].map((name) => h("div", { class: name }));
 const menu = h("nav", { class: "menu", id: "menu" }, brand, groups, foot);
 const top = h("header", { class: "top" });
-export const main = h("main", { tabindex: "-1", "aria-labelledby": "place" });
+export const main = h("main", { id: "content", tabindex: "-1", "aria-labelledby": "place" });
 export const shell = h("div", { class: "shell" }, menu, h("div", { class: "work" }, top, main));
 
 // What the menu and the bar tell, wherever the learner is.
@@ -57,9 +58,9 @@ export function currentOf(certifications) {
 export function drawShell() {
   document.documentElement.style.colorScheme = state.settings.theme;
   menu.setAttribute("aria-label", t("menu"));
-  redraw(brand, h("a", { href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
+  redraw(brand, h("a", { class: "button skip", href: "#content" }, t("menu.skip")), h("a", { class: "home", href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
   redraw(groups, GROUPS.map(group));
-  redraw(foot, h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close")));
+  redraw(foot, group(ADMINISTRATION), h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close")));
   redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "menu", "aria-expanded": `${isOpen()}` }), place.heading, happening(), theme());
 }
 

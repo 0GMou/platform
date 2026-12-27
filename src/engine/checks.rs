@@ -124,8 +124,11 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
             }
         }
         "procedure" => {
-            let record = Vec::deserialize(&facts["used"]).unwrap_or_default();
-            reasons = procedure::judge(check, &record);
+            // Without knowing what has been used, it is not known that something has not.
+            match Vec::deserialize(&facts["used"]) {
+                Ok(record) => reasons = procedure::judge(check, &record),
+                Err(_) => expect("answer", false, &Value::Null),
+            }
         }
         "cloud-resource" => {
             let exists = facts["exists"] == true;
@@ -358,6 +361,11 @@ mod tests {
         let facts = json!({ "used": [{ "program": "useradd", "arguments": "-m" }] });
         assert!(wrong(used.clone(), facts).is_empty());
         assert_eq!(wrong(used, json!({ "used": [] })), ["used"]);
+        let not_used = json!({ "kind": "procedure", "not-used": [{ "program": "useradd" }] });
+        assert!(wrong(not_used.clone(), json!({ "used": [] })).is_empty());
+        for unknown in [json!({}), json!({ "used": [{}] })] {
+            assert_eq!(wrong(not_used.clone(), unknown), ["answer"]);
+        }
         assert!(question(&json!({ "kind": "another" })).is_none());
     }
 

@@ -9,7 +9,7 @@ If your computer cannot run a lab, or you would rather not use it, connect anoth
 | [Proxmox VE](#proxmox-ve) | Machines, with mock exams | Your server, with version 9 or later | Nothing more |
 | [Cisco Modeling Labs](#cisco-modeling-labs) | Network devices only | Yours, or the one the application installs on your computer | The free edition is enough |
 | [Oracle Cloud](#oracle-cloud) | Arm machines | An account | It only uses what is free |
-| [AWS](#aws), experimental | Machines, and exercises in your account | An account just for this | **Amazon charges you for what you use** |
+| [AWS](#aws), experimental | Machines, and exercises in your account | A separate account | **Amazon charges you for what you use** |
 
 **What is used first:** your computer, then your server, and the cloud only if nothing else will do. You can choose another order on the same page.
 
@@ -47,7 +47,7 @@ It only uses what your account has for free: 2 processors, 12 GB of memory, 200 
 ## AWS
 
 > [!CAUTION]
-> Amazon charges you for what you use and **there is no spending limit**. Use an account just for the labs, and delete them when you finish.
+> Amazon charges you for what you use and **there is no spending limit**. Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
 
 - **Before anything is created** you see what it costs in your region, on and off, and you have to accept it. If something changes later or the price goes up, you are asked again.
 - **What cannot be known:** if the certification creates anything else in your account, you see all of it first, but you have to look up its price on the Amazon page.

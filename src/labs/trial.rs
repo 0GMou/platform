@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use super::actions::open::Start;
 use super::lab::{Lab, place};
 use super::making::{complete_values, content_of, copy_folder};
 use super::{Work, consent};
@@ -21,13 +22,13 @@ use crate::{exam, exercise, install};
 
 impl App {
     /// Prepares an exercise, solves it as it says and grades it before and after. The machines end as
-    /// they were before it.
+    /// they were before it. `after` is one of those that can go before it, when they are several.
     pub fn try_exercise(
         self: &Arc<Self>,
         key: &str,
         id: &str,
         language: &str,
-        accepts_cost: bool,
+        after: Option<&str>,
     ) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
         let content = self.content(key, language)?;
@@ -39,9 +40,16 @@ impl App {
         let scenario = scenario.ok_or_else(|| Error::new(Code::NotFound, id))?;
         let (id, scenario) = (id.to_string(), scenario.to_string());
         let subject = declared["title"].as_str().unwrap_or(&id).to_string();
+        let after = after.map(str::to_string);
+        let start = Start {
+            // Nothing of what goes before it can be there already in another way.
+            is_new: after.is_some(),
+            drawn: after.clone().map(|after| vec![after, id.clone()]),
+            ..Start::default()
+        };
         self.operate("exercise-test", place(key, &scenario), subject, {
             move |app, work| {
-                app.prepare_exercise(&content, &scenario, &id, None, accepts_cost, work)?;
+                app.prepare_exercise(&content, &scenario, &id, start, work)?;
                 let lab = app.lab_of(&content.key, &scenario)?;
                 let mut lab = lab.ok_or_else(|| Error::new(Code::NotFound, &id))?;
                 let result = app.solve(&mut lab, &id, work);
@@ -49,16 +57,16 @@ impl App {
                 let mut result = result?;
                 result["version"] = json!(content.installed.current);
                 let mut trials = app.trials.lock().unwrap();
-                trials.insert(format!("{}/{id}", content.key), result);
+                trials.insert(trial_name(&content, &id, after.as_deref()), result);
                 Ok(())
             }
         })
     }
 
     /// What the last trial of an exercise gave, if it is still the same one.
-    pub fn trial(&self, content: &Content, id: &str) -> Value {
+    pub fn trial(&self, content: &Content, id: &str, after: Option<&str>) -> Value {
         let trials = self.trials.lock().unwrap();
-        let result = trials.get(&format!("{}/{id}", content.key));
+        let result = trials.get(&trial_name(content, id, after));
         let current = json!(content.installed.current);
         let result = result.filter(|result| result["version"] == current);
         result.cloned().unwrap_or_default()
@@ -136,6 +144,10 @@ impl App {
         lab.save(&self.paths)?;
         Ok(true)
     }
+}
+
+fn trial_name(content: &Content, id: &str, after: Option<&str>) -> String {
+    format!("{}/{id}/{}", content.key, after.unwrap_or_default())
 }
 
 /// Whether all the files of a folder are the same in another one, which can have more.

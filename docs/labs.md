@@ -27,6 +27,13 @@
 
 When you close the application, labs are saved on their own. In **Settings** you can keep them on.
 
+## Practices that change
+
+Some certifications draw their practices. Each one links several exercises, and the next one continues on the same machines. If you skip one that another needs, the application leaves it solved.
+
+- **Another practice** creates a new lab, with other exercises and other values.
+- **Repeat the practice** creates the same one again.
+
 ## When not everything fits
 
 Several labs can be on at once. Each machine gets up to the ideal amount its certification declares, and never less than the minimum. If another lab needs memory, the others give up what they are not using.

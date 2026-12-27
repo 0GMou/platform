@@ -12,6 +12,8 @@ First version with a download.
 - **Hyper-V:** it explains which permission it gives to your user, and takes it back when you delete everything or uninstall.
 - **Labs of another version:** they are shown and can be deleted.
 - **Messages:** those of something that has failed stay until you close them.
+- **New versions:** the application says in Home when there is one, and you decide whether to install it.
+- **Without a mouse and in low windows:** the menu can be skipped, the edges of what can be pressed are clearer, and “Settings” is always in sight.
 - **Network devices:** labs with routers and switches of Cisco, in your Cisco Modeling Labs, which the application can install on this computer from what you download from Cisco. You enter by their console, and the application configures and checks them by it. The format is ready for those of other brands.
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Systems from their ISO:** if the certification says how, the installation ISO of a system of the Red Hat family is enough. The application installs it by itself once, without a network, and uses that disk in every lab. In Hyper-V and KVM.
@@ -22,6 +24,7 @@ First version with a download.
 - **Machines that do not start:** exercises to recover a lost password or to repair a start, in which you only have the console of the machine, in your own terminal. In practice and in mock exams, with Hyper-V, KVM and Proxmox. If you already had a Proxmox server connected, run its script again.
 - **Machines installed by the network:** an exercise can have an empty machine that starts by the network, for you to prepare the server that installs it. With Hyper-V, KVM and Proxmox.
 - **Format 1.0:** it is the first stable one. Certifications written for an earlier format have to be adapted.
+- **Practices that are never memorized:** a certification can have a battery of exercises for each topic, and each practice links some of them at random, with other values. Those that you have done fewer times go first, what you skip is left solved for the next one, and you can repeat a practice as it was. Mock exams also draw as many tasks of each topic as the real one has, and always about as long and as hard. Tests take some questions each time.
 - **Exercises with an answer:** they can ask you to write what you find out inside the machines. In practice you are told if it is right, and in a mock exam not until the end.
 - **Penalty of a mock exam:** each one can say what a wrong answer takes away, as a part of its points. A question left blank never takes anything away.
 - **Systems with BIOS:** a machine can use one that does not start with UEFI. In Hyper-V, KVM and Proxmox.
@@ -35,7 +38,7 @@ First version with a download.
 - **Clock of the mock exams on Linux:** it is also in a window above the others, which you can move. It needs a desktop with X11 or with XWayland, such as GNOME.
 - **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
-- **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`.
+- **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`, which also does it after each one that can go before it.
 - **Installer of Windows:** it is now an MSI, made with what Windows already has. The application prepares Hyper-V, with a button, when a lab needs it.
 - **Program of the machines:** the one that answers the application from inside is now a single small program for Linux and Windows. It no longer needs Python, nor Windows to compile it in its first start.
 - **Less code of others:** one in four of the libraries that the program contained are gone, and it is built with fixed versions of official sources.

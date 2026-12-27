@@ -59,7 +59,7 @@ fn find_answer(stream: &mut impl BufRead, number: u32) -> Result<Value> {
         if is_own {
             return match said["error"]["desc"].as_str() {
                 Some(problem) => Err(Error::new(Code::NoAnswer, problem)),
-                None => Ok(said["return"].take()),
+                None => Ok(said.get_mut("return").map(Value::take).unwrap_or_default()),
             };
         }
         is_own = place.is_some() && said["return"] == number;
@@ -102,6 +102,8 @@ mod tests {
         assert_eq!(read(&said).unwrap(), "right");
         let failed = b"\xff{\"return\":7}\n{\"error\":{\"desc\":\"off\"}}\n";
         assert_eq!(read(failed).unwrap_err().detail, "off");
+        // One that has no shape.
+        assert_eq!(read(b"\xff{\"return\":7}\n[]\n").unwrap(), Value::Null);
         // One that never ends its line.
         assert!(find_answer(&mut BufReader::new(std::io::repeat(b'x')), 7).is_err());
     }

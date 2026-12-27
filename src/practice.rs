@@ -40,7 +40,19 @@ pub fn start(store: &Store, content: &Content, set_id: &str) -> Result<i64> {
         .map(|group| &content.resolved["variables"][group])
         .collect();
     let values = variables::generate(&groups, &mut random)?;
-    let mut prepared = questions::prepare(set, &values, &mut random);
+    let mut set = set.clone();
+    if let Some(count) = set["count"].as_u64() {
+        let times = times(store, &content.key, set_id)?;
+        let all = std::mem::take(&mut set["questions"]);
+        set["questions"] = json!(least_asked(
+            all,
+            count as usize,
+            set_id,
+            &times,
+            &mut random
+        ));
+    }
+    let mut prepared = questions::prepare(&set, &values, &mut random);
     prepared["values"] = json!(values);
     close_open(store, &content.key, set_id)?;
     let new = New {
@@ -54,6 +66,38 @@ pub fn start(store: &Store, content: &Content, set_id: &str) -> Result<i64> {
         result: None,
     };
     attempts::start(store, &new)
+}
+
+/// How many times each question of a set has been answered, by its name.
+fn times(store: &Store, certification: &str, set_id: &str) -> Result<BTreeMap<String, u64>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT question, count(*) FROM answers JOIN attempts ON attempts.id = attempt
+         WHERE certification = ? AND source = ? AND kind = ? GROUP BY question",
+    )?;
+    let times = query.query_map((certification, set_id, KIND), |row| {
+        Ok((row.get(0)?, row.get::<_, i64>(1)? as u64))
+    })?;
+    Ok(times.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Some questions, in their order: first those that have been answered fewer times, and at random among
+/// those that have been the same times.
+fn least_asked(
+    questions: Value,
+    count: usize,
+    set_id: &str,
+    times: &BTreeMap<String, u64>,
+    random: &mut Random,
+) -> Vec<Value> {
+    let mut places: Vec<usize> = (0..list(&questions).len()).collect();
+    random.shuffle(&mut places);
+    let asked = |place: &usize| times.get(&question_name(set_id, &questions[*place]));
+    places.sort_by_key(|place| asked(place).copied().unwrap_or(0));
+    places.truncate(count);
+    places.sort_unstable();
+    let picked = places.into_iter().map(|place| questions[place].clone());
+    picked.collect()
 }
 
 /// Starts again with the same questions, values and order as another attempt.

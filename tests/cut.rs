@@ -115,12 +115,13 @@ struct Running {
 impl Running {
     fn ask(&self, method: &str, path: &str, body: &Value) -> Value {
         let Self { host, session, .. } = self;
+        let port = host.rsplit(':').next().unwrap();
         let body = body.to_string();
         let mut stream = TcpStream::connect(host).unwrap();
         write!(
             stream,
             "{method} /api/{path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             Cookie: platform-session={session}\r\nContent-Length: {}\r\n\r\n{body}",
+             Cookie: platform-session-{port}={session}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();

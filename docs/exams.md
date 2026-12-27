@@ -13,6 +13,8 @@
 
 Before starting you see the conditions: how long it lasts, whether you can go back, whether it can be paused and which material is allowed.
 
+If the certification has more tasks than fit in one exam, they are drawn each time: as many of each topic as it says, always about as long and as hard. You can also repeat an attempt with the same ones.
+
 ## During the exam
 
 <img src="images/guide/exam.webp" alt="A mock exam in progress, with six numbered parts: the time left, the tasks, Hand in, the machines, the allowed material and Go back to the start of the exercise" width="100%">

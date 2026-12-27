@@ -9,7 +9,7 @@ Si tu equipo no puede hacer un laboratorio, o prefieres no usarlo, conecta otro 
 | [Proxmox VE](#proxmox-ve) | Máquinas, con simulacros | Tu servidor, con la versión 9 o posterior | Nada más |
 | [Cisco Modeling Labs](#cisco-modeling-labs) | Solo equipos de red | El tuyo, o el que instala la aplicación en tu equipo | Basta la edición gratuita |
 | [Oracle Cloud](#oracle-cloud) | Máquinas Arm | Una cuenta | Solo usa lo gratuito |
-| [AWS](#aws), experimental | Máquinas, y ejercicios en tu cuenta | Una cuenta solo para esto | **Amazon te cobra lo que uses** |
+| [AWS](#aws), experimental | Máquinas, y ejercicios en tu cuenta | Una cuenta aparte | **Amazon te cobra lo que uses** |
 
 **Qué se usa primero:** tu equipo, después tu servidor, y la nube solo si nada más sirve. En la misma página puedes elegir otro orden.
 
@@ -47,7 +47,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 ## AWS
 
 > [!CAUTION]
-> Amazon te cobra lo que uses y **no hay un tope de gasto**. Usa una cuenta solo para los laboratorios y bórralos al terminar.
+> Amazon te cobra lo que uses y **no hay un tope de gasto**. Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
 
 - **Antes de crear nada** ves lo que cuesta en tu región, encendido y apagado, y tienes que aceptarlo. Si después cambia algo o sube el precio, se vuelve a preguntar.
 - **Lo que no se puede saber:** si la certificación crea algo más en tu cuenta, lo ves entero antes, pero su precio tienes que mirarlo en la página de Amazon.

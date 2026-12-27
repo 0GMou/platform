@@ -17,7 +17,7 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 # Without this feature, a decimal can change a little each time that it is read.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "f73d16ad3b7007df8ce4c3451f884a10bb70255a" }
+standard = { git = "https://github.com/0GMou/standard", rev = "d321ca7bc2bba331edf1d4ebdc80845315cec080" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [package]
@@ -50,7 +50,8 @@ serde_json.workspace = true
 sha2.workspace = true
 signatures = { path = "crates/signatures" }
 standard.workspace = true
-ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
+# It uses what its authors can change in any version but the smallest ones.
+ureq = { version = "~3.6", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 web-server = { path = "crates/web-server" }
 websocket = { path = "crates/websocket" }
 xml = { path = "crates/xml" }
@@ -69,6 +70,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
