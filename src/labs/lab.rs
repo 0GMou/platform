@@ -88,6 +88,10 @@ pub struct Lab {
     pub points: Vec<Point>,
     /// Point to which it has to go back, because a preparation has not ended.
     pub unsettled: Option<String>,
+    /// It was going back to that point for the learner. The environment can end that by itself if the
+    /// application is killed, and then the learner can already have gone on.
+    #[serde(default)]
+    pub returning: bool,
     /// Its account was emptied, so what the lab and the scenario prepare in it has to be made again.
     #[serde(default)]
     pub bare: bool,

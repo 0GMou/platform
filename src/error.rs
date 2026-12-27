@@ -123,6 +123,8 @@ codes! {
     Storage "storage" 500
     Files "files" 500
     Interrupted "interrupted" 500
+    // The lab had to end going back to a point first.
+    WentBack "went-back" 409
 }
 
 #[derive(Debug)]

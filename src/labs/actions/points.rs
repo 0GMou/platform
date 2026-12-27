@@ -7,7 +7,8 @@ use crate::error::{Code, Error, Result};
 use crate::exercise;
 use crate::labs::Work;
 use crate::labs::guest::{Guest, is_forgetful};
-use crate::labs::lab::{Current, Lab, Point};
+use crate::labs::lab::{self, Current, Lab, Point};
+use crate::labs::provider::{Found, Power};
 use crate::paths::{now, unique};
 
 impl App {
@@ -22,7 +23,7 @@ impl App {
             return Err(Error::new(Code::NotSupported, id));
         }
         self.operate_lab("point-add", id, move |app, lab, work| {
-            app.settle_lab(lab)?;
+            app.refuse_halfway(lab, work)?;
             app.add_lab_point(lab, Some(title), work).map(drop)
         })
     }
@@ -142,6 +143,7 @@ impl App {
         let point = lab.points.iter().find(|point| point.id == id).cloned();
         let point = point.ok_or_else(|| Error::new(Code::NotFound, id))?;
         lab.unsettled = Some(point.id);
+        lab.returning = true;
         lab.save(&self.paths)?;
         self.provider_of(lab)?.restore_point(&lab.names(), id)?;
         self.empty_space(lab)?;
@@ -154,6 +156,7 @@ impl App {
             lab.bare = true;
         }
         lab.unsettled = None;
+        lab.returning = false;
         lab.save(&self.paths)
     }
 
@@ -166,6 +169,58 @@ impl App {
             Some(point) => self.go_back(lab, &point),
             None => Ok(()),
         }
+    }
+
+    /// The same, once the learner can have entered since it stopped. What there is now is kept in a point
+    /// without a name, because going back may have ended by itself and the learner have worked after that.
+    pub(in crate::labs) fn settle_kept(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        let is_kept = lab.returning
+            && lab.unsettled.is_some()
+            // In an exam nobody enters until it has ended going back.
+            && lab.exam.is_none()
+            && lab.cloud().is_none();
+        let is_used = |found: &Found| matches!(found.power, Power::On | Power::Saved);
+        if is_kept && self.found(lab)?.iter().any(is_used) {
+            self.tidy_points(lab)?;
+            self.add_lab_point(lab, Some(String::new()), work)?;
+        }
+        if lab.unsettled.is_some() {
+            work.stage("restore");
+        }
+        self.settle_lab(lab)
+    }
+
+    /// Before what only makes sense with what the learner has just done. If the lab had to go back first,
+    /// that is no longer in its machines, so the learner has to know it.
+    pub(super) fn refuse_halfway(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        let was_halfway = lab.unsettled.is_some();
+        self.settle_kept(lab, work)?;
+        match was_halfway {
+            true => Err(Error::new(Code::WentBack, &lab.id)),
+            false => Ok(()),
+        }
+    }
+
+    /// Ends going back in the labs in which the application was killed meanwhile, before the learner goes
+    /// on with them. Those of an exam have their own way.
+    pub fn finish_labs(self: &Arc<Self>) -> Result<()> {
+        for lab in lab::all(&self.paths)? {
+            if !lab.complete || lab.unsettled.is_none() || lab.exam.is_some() {
+                continue;
+            }
+            // What cannot be done now stays with the lab, and is done before the next operation.
+            let _ = self.operate_lab("point-restore", &lab.id, |app, lab, work| {
+                let found = app.found(lab)?;
+                let is_on = |found: &Found| matches!(found.power, Power::On | Power::Moving);
+                let was_on = found.iter().any(is_on);
+                app.settle_kept(lab, work)?;
+                match was_on {
+                    true => app.turn_on(lab, work),
+                    false => Ok(()),
+                }
+            });
+        }
+        Ok(())
     }
 
     pub(in crate::labs) fn tidy_points(&self, lab: &mut Lab) -> Result<()> {

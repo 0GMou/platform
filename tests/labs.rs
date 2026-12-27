@@ -1892,3 +1892,55 @@ fn what_is_not_installed_does_not_keep_a_lab_of_another_version() {
     wait(&bench.app);
     assert_eq!(bench.app.labs().unwrap()["foreign"], json!([]));
 }
+
+/// Leaves the lab as if the application had been killed while it went back to the last point, when the
+/// environment has ended that by itself.
+fn go_back_alone(bench: &Bench) {
+    let lab = bench.lab();
+    let record = bench.folder.join("app/labs").join(&lab).join("lab.json");
+    let mut content: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+    let point = content["points"].as_array().unwrap().last().unwrap()["id"].clone();
+    content["unsettled"] = point.clone();
+    content["returning"] = json!(true);
+    fs::write(&record, content.to_string()).unwrap();
+    let mut state = bench.fake.state();
+    let made = state.machine("");
+    made.inside = made.points[point.as_str().unwrap()].0.clone();
+    made.power = Power::On;
+}
+
+#[test]
+fn what_is_done_after_going_back_alone_is_not_lost() {
+    let bench = bench("went-back");
+    bench.open("create-user");
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Before").unwrap();
+    go_back_alone(&bench);
+    bench.create_user();
+    // What was not graded is not taken as wrong, and is in a point.
+    bench.app.grade(&lab).unwrap();
+    let view = bench.exercise("create-user");
+    assert_eq!(view["problem"]["error"], Code::WentBack.name());
+    let kept = bench.labs()[0]["points"].as_array().unwrap().clone();
+    let titles: Vec<_> = kept.iter().map(|point| &point["title"]).collect();
+    assert_eq!(titles, ["", "Before"]);
+    let kept = kept[0]["id"].as_str().unwrap();
+    bench.app.restore_point(&lab, kept).unwrap();
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+}
+
+#[test]
+fn going_back_ends_when_the_application_opens() {
+    let bench = bench("ends-back");
+    bench.open("create-user");
+    bench.app.save_point(&bench.lab(), "Before").unwrap();
+    bench.create_user();
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    assert_eq!(bench.labs()[0]["machines"][0]["power"], "on");
+    assert_eq!(bench.exercise("create-user")["problem"], Value::Null);
+    // From then on, what the learner does is what is graded.
+    assert_eq!(bench.grade("create-user")["points"], 0.0);
+    bench.create_user();
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+}

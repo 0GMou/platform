@@ -76,7 +76,7 @@ impl App {
         self.refuse_idle(&self.lab(id)?)?;
         match wanted {
             "on" => self.operate_lab("lab-start", id, |app, lab, work| {
-                app.settle_lab(lab)?;
+                app.settle_kept(lab, work)?;
                 app.turn_on(lab, work)
             }),
             // What is in it is kept by each of its devices.
@@ -86,11 +86,11 @@ impl App {
                 app.save_machines(lab)
             }),
             "off" => self.operate_lab("lab-stop", id, |app, lab, work| {
-                app.settle_lab(lab)?;
+                app.settle_kept(lab, work)?;
                 app.turn_off(lab, work)
             }),
             "restart" => self.operate_lab("lab-restart", id, |app, lab, work| {
-                app.settle_lab(lab)?;
+                app.settle_kept(lab, work)?;
                 if !lab.consoles().is_empty() {
                     app.stop_machines(lab)?;
                     return app.turn_on(lab, work);

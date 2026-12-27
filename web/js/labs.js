@@ -310,20 +310,22 @@ function command({ access }, ...more) {
 
 export function points(lab, size) {
   const disabled = lab.busy;
+  // The one that the application makes by itself has no name.
+  const name = (point) => point.title || t("points.kept");
   const back = (point) =>
     confirm(
       t("points.restore"),
-      t("points.restore.question", { name: point.title }),
+      t("points.restore.question", { name: name(point) }),
       t("points.restore"),
       () => post(`labs/${lab.id}/points/${point.id}`),
     );
   const forget = (point) => attempt(() => remove(`labs/${lab.id}/points/${point.id}`));
   const items = lab.points.map((point) =>
     line({
-      title: point.title,
+      title: name(point),
       text: date(point.created),
       side: [
-        tool("cross", t("points.remove", { name: point.title }), () => forget(point), { disabled }),
+        tool("cross", t("points.remove", { name: name(point) }), () => forget(point), { disabled }),
         button(t("points.restore"), () => back(point), "small all", { disabled }),
       ],
     }),

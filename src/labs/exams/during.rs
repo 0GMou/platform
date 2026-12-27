@@ -309,7 +309,7 @@ impl App {
     }
 
     /// Does something that the learner has to wait for, with the clock stopped.
-    fn without_clock(&self, id: i64, work: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub(super) fn without_clock(&self, id: i64, work: impl FnOnce() -> Result<()>) -> Result<()> {
         let change = |work: fn(&mut Attempt) -> Result<()>| {
             let changed = exam::change(&self.store, id, work);
             self.events.changed("exam");

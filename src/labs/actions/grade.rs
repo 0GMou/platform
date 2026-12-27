@@ -25,7 +25,7 @@ impl App {
         self.refuse_exams(id)?;
         exam::refuse_open(&self.store, Some(&self.lab(id)?.certification))?;
         self.operate_lab("grade", id, |app, lab, work| {
-            app.settle_lab(lab)?;
+            app.refuse_halfway(lab, work)?;
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
             let _held = app.hold_consoles(lab)?;

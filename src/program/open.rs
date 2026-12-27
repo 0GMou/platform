@@ -81,6 +81,7 @@ fn serve(root: &Path, options: &Options) -> Result<()> {
     show(&address);
     app.watch_remote();
     app.watch_folders();
+    app.finish_labs()?;
     app.go_on_with_exam()?;
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();

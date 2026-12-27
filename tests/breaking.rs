@@ -128,6 +128,7 @@ fn reopen(folder: &Path, fake: &Fake) -> Arc<App> {
 fn recover(moment: &Moment, key: &str) {
     let fake = &moment.fake;
     let app = reopen(&moment.folder, fake);
+    app.finish_labs().unwrap();
     app.go_on_with_exam().unwrap();
     wait(&app);
     let labs = lab::all(&app.paths).unwrap();

@@ -9,6 +9,7 @@ use super::clock::HELD_LIMIT;
 use crate::app::App;
 use crate::error::Result;
 use crate::exam::{self, Attempt, Phase};
+use crate::labs::Work;
 use crate::labs::lab::{self, exam_place};
 
 impl App {
@@ -56,7 +57,17 @@ impl App {
         let Some(open) = exam::open(&self.store)? else {
             return Ok(());
         };
-        match exam::read(&self.store, open.id)?.state.phase {
+        let attempt = exam::read(&self.store, open.id)?;
+        let mut labs = self.exam_labs(open.id)?.into_iter();
+        let is_halfway = labs.any(|lab| lab.unsettled.is_some());
+        match attempt.state.phase {
+            // Nobody enters in a machine that still has to go back.
+            Phase::Running if is_halfway => {
+                self.watch_exam(open.id);
+                self.operate_exam("exam-task", &attempt, move |app, work| {
+                    app.without_clock(open.id, || app.settle_exam(open.id, work))
+                })
+            }
             Phase::Running | Phase::Resting => {
                 self.watch_exam(open.id);
                 let app = self.clone();
@@ -66,6 +77,18 @@ impl App {
             Phase::Grading => self.hand_in(open.id),
             _ => Ok(()),
         }
+    }
+
+    /// Ends going back in the labs in which the application was killed meanwhile.
+    fn settle_exam(&self, id: i64, work: &Work) -> Result<()> {
+        work.stage("restore");
+        for mut lab in self.exam_labs(id)? {
+            self.settle_lab(&mut lab)?;
+            if lab.current.is_some() {
+                self.turn_on(&mut lab, work)?;
+            }
+        }
+        Ok(())
     }
 
     /// Opens the machines of the current task, which stay held if the application was killed while it

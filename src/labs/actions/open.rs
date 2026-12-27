@@ -183,10 +183,7 @@ impl App {
             let mut is_current = true;
             if found.complete && same {
                 self.wake_simulator(self.provider_of(found)?, work)?;
-                if found.unsettled.is_some() {
-                    work.stage("restore");
-                }
-                self.settle_lab(found)?;
+                self.settle_kept(found, work)?;
                 returned = self.leave_exercise(found, id, work)?;
                 values = Some(found.values.clone());
                 is_current = self.renew(found, content, accepts_cost)?;

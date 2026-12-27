@@ -14,6 +14,7 @@ use platform::app::App;
 use platform::engine::questions::right_answer;
 use platform::error::Code;
 use platform::exam::{self, Phase};
+use platform::labs::lab;
 use platform::labs::provider::Power;
 use platform::routes::{HEARTBEAT, Server};
 use serde_json::{Value, json};
@@ -796,6 +797,41 @@ fn a_machine_that_was_held_when_the_application_was_killed_opens_again() {
     app.change_power(&lab, "on").unwrap();
     wait(&app);
     assert!(!is_closed());
+}
+
+#[test]
+fn a_task_that_was_going_back_when_the_application_was_killed_ends_before_anyone_enters() {
+    let sitting = sit("exam-back", "single-server", "accounts", &[]);
+    sitting.begin();
+    let bench = &sitting.bench;
+    let team = sitting.value("team");
+    // The environment ended it by itself.
+    let mut lab = lab::all(&sitting.app().paths).unwrap().remove(0);
+    let start = lab.current.as_ref().unwrap().start.clone();
+    lab.unsettled = Some(start.clone());
+    lab.returning = true;
+    lab.save(&sitting.app().paths).unwrap();
+    {
+        let mut state = bench.fake.state();
+        let made = state.machine("");
+        made.inside = made.points[&start].0.clone();
+        assert!(made.inside.is_closed);
+    }
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    wait(&app);
+    assert!(!bench.fake.state().machine("").inside.is_closed);
+    // What is done from then on stays, also after going to other tasks.
+    bench.fake.learner(&format!("groupadd {team}"));
+    for position in [1, 0] {
+        app.visit_exam(sitting.id, position).unwrap();
+        wait(&app);
+    }
+    app.hand_in(sitting.id).unwrap();
+    wait_until(|| exam::clock(&app.store, sitting.id).unwrap().is_none());
+    wait(&app);
+    let result = app.exam_attempt(sitting.id).unwrap()["result"].clone();
+    assert_eq!(result["items"][0]["points"], 1.0);
 }
 
 #[test]
