@@ -7,11 +7,11 @@
 
 <p align="center">
 <a href="#hyper-v"><img src="images/guide/card-hyperv.svg" alt="Hyper-V. Windows Pro, Enterprise or Education" width="308"></a>
-<a href="#containers"><img src="images/guide/card-containers.svg" alt="Containers. Windows Home, which does not have Hyper-V" width="308"></a>
+<a href="#containers"><img src="images/guide/card-containers.svg" alt="Containers. Windows or Linux, with Podman or Docker" width="308"></a>
 <a href="#kvm"><img src="images/guide/card-kvm.svg" alt="KVM. 64-bit Linux (x86-64)" width="308"></a>
 </p>
 
-With Windows Home you can also use [a server or the cloud](remote.md).
+Windows Home does not have Hyper-V: use containers, [a server or the cloud](remote.md).
 
 Processor virtualization must be turned on in the BIOS. Cisco network devices are a separate matter, in [Servers and cloud](remote.md#cisco-modeling-labs).
 

@@ -7,11 +7,11 @@
 
 <p align="center">
 <a href="#hyper-v"><img src="images/guide/card-hyperv.es.svg" alt="Hyper-V. Windows Pro, Enterprise o Education" width="308"></a>
-<a href="#contenedores"><img src="images/guide/card-containers.es.svg" alt="Contenedores. Windows Home, que no tiene Hyper-V" width="308"></a>
+<a href="#contenedores"><img src="images/guide/card-containers.es.svg" alt="Contenedores. Windows o Linux, con Podman o Docker" width="308"></a>
 <a href="#kvm"><img src="images/guide/card-kvm.es.svg" alt="KVM. Linux de 64 bits (x86-64)" width="308"></a>
 </p>
 
-Con Windows Home también puedes usar [un servidor o la nube](remote.es.md).
+Windows Home no tiene Hyper-V: usa contenedores, [un servidor o la nube](remote.es.md).
 
 La virtualización del procesador tiene que estar activada en la BIOS. Los equipos de red de Cisco van aparte, en [Servidores y nube](remote.es.md#cisco-modeling-labs).
 
