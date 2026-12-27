@@ -1,8 +1,20 @@
-# Resolver problemas
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-problems-small.es.svg">
+  <img src="images/guide/cover-problems.es.svg" alt="Guía: Resolver problemas. Busca en esta página una parte del mensaje que ves." width="100%">
+</picture></p>
 
 [English](problems.md) · [Guía](README.es.md)
 
-Busca en esta página una parte del mensaje que ves. Si algo ha fallado, **Actividad** guarda cada operación con su detalle técnico.
+<p align="center">
+<a href="#al-abrir-la-aplicación"><img src="images/guide/card-opening.es.svg" alt="Al abrir la aplicación" width="308"></a>
+<a href="#al-empezar-un-laboratorio"><img src="images/guide/card-starting.es.svg" alt="Al empezar un laboratorio" width="308"></a>
+<a href="#al-hacer-un-ejercicio"><img src="images/guide/card-doing.es.svg" alt="Al hacer un ejercicio" width="308"></a>
+<a href="#con-tu-propia-imagen"><img src="images/guide/card-image.es.svg" alt="Con tu propia imagen" width="308"></a>
+<a href="#con-un-servidor-o-la-nube"><img src="images/guide/card-server.es.svg" alt="Con un servidor o la nube" width="308"></a>
+<a href="#con-tus-datos"><img src="images/guide/card-data.es.svg" alt="Con tus datos" width="308"></a>
+</p>
+
+Si algo ha fallado, **Actividad** guarda cada operación con su detalle técnico.
 
 ## Al abrir la aplicación
 

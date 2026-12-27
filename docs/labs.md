@@ -1,10 +1,16 @@
-# Use the labs
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-labs-small.svg">
+  <img src="images/guide/cover-labs.svg" alt="Guide: Use the labs. Go in, try things, go back and continue another day." width="100%">
+</picture></p>
 
 [Español](labs.es.md) · [Guide](README.md)
 
 ## What happens when you start an exercise
 
-<img src="images/guide/how-labs-work.svg" alt="A screen, marked with a 1, connected by a cable to a group of three machines with their own network, marked with a 2. The application, marked with a 3, reaches the machines another way" width="100%">
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/how-labs-work-small.svg">
+  <img src="images/guide/how-labs-work.svg" alt="A screen, marked with a 1, connected by a cable to a group of three machines with their own network, marked with a 2. The application, marked with a 3, reaches the machines another way" width="100%">
+</picture></p>
 
 1. **You connect from your terminal**, with the command the application gives you.
 2. **The machines are on their own network.** They are created for the exercise and deleted with the lab.
@@ -14,7 +20,10 @@
 
 Open it with the **Lab** link of the exercise, or from **Labs**. Besides the machines, it has:
 
-<img src="images/guide/lab.webp" alt="Three numbered parts of the page of a lab: the recovery points, the networks and the Delete the lab button" width="100%">
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/lab-small.webp">
+  <img src="images/guide/lab.webp" alt="Three numbered parts of the page of a lab: the recovery points, the networks and the Delete the lab button" width="100%">
+</picture></p>
 
 1. **Recovery points.** Choose **Create a point** before trying something delicate, and **Go back to this point** if it goes wrong. Whatever you did after it is lost.
 2. **Networks.** Which machine is on each one, and with which address.
@@ -22,11 +31,10 @@ Open it with the **Lab** link of the exercise, or from **Labs**. Besides the mac
 
 ## Stop and continue
 
-| Choose | What happens |
-| --- | --- |
-| **Save and stop** | It stops using memory. When you come back, everything is still running where it was |
-| **Shut down** | Like turning off a computer: the disks are kept, but not what was running |
-| **Start again** | Back to the beginning of the exercise. You lose what you have done in it |
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/stop-small.svg">
+  <img src="images/guide/stop.svg" alt="Save and stop: it stops using memory. When you return, everything is still running where it was. Shut down: like a computer: the disks are kept, but not what was running. Start again: back to the start of the exercise. You lose what you have done in it." width="100%">
+</picture></p>
 
 When you close the application, labs are saved on their own. In **Settings** you can keep them on.
 
@@ -55,6 +63,9 @@ If the certification asks for internet, its machines go out without seeing anyth
 
 **The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down the ones you run, with everything you type after their name. That record does not leave the lab and is deleted with it.
 
----
+<br>
 
-Next: **[Take a mock exam](exams.md)**
+<p align="center">
+<b>Next</b><br><br>
+<a href="exams.md"><img src="images/guide/card-exams.svg" alt="Take a mock exam. The clock, cutting off internet and handing in" width="468"></a>
+</p>

@@ -1,21 +1,26 @@
-# Servers and cloud
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-remote-small.svg">
+  <img src="images/guide/cover-remote.svg" alt="Guide: Servers and cloud. In case your computer cannot run a lab, or you would rather not use it." width="100%">
+</picture></p>
 
 [Español](remote.es.md) · [Guide](README.md)
 
-If your computer cannot run a lab, or you would rather not use it, connect another place. You do it on the **Servers and cloud** page, which explains each step and gives you what you need to copy.
+<p align="center">
+<a href="#proxmox-ve"><img src="images/guide/card-proxmox.svg" alt="Proxmox VE. On your server, with mock exams. It costs nothing more." width="468"></a>
+<a href="#cisco-modeling-labs"><img src="images/guide/card-cisco.svg" alt="Cisco Modeling Labs. Network devices only. The free edition is enough." width="468"></a>
+<a href="#oracle-cloud"><img src="images/guide/card-oracle.svg" alt="Oracle Cloud. Arm machines, without mock exams. It only uses what is free." width="468"></a>
+<a href="#aws"><img src="images/guide/card-aws.svg" alt="AWS. No mock exams. Amazon charges for what you use." width="468"></a>
+</p>
 
-| Where | What it is for | What you need | Cost |
-| --- | --- | --- | --- |
-| [Proxmox VE](#proxmox-ve) | Machines, with mock exams | Your server, with version 9 or later | Nothing more |
-| [Cisco Modeling Labs](#cisco-modeling-labs) | Network devices only | Yours, or the one the application installs on your computer | The free edition is enough |
-| [Oracle Cloud](#oracle-cloud) | Arm machines, without mock exams | An account | It only uses what is free |
-| [AWS](#aws) | Machines, without mock exams, and exercises in your account | A separate account | **Amazon charges you for what you use** |
+You do it all on the **Servers and cloud** page, which explains each step and gives you what you need to copy.
 
 **What is used first:** your computer, then your server, and the cloud only if nothing else will do. You can choose another order on the same page.
 
 **Your keys** are only in the credential store of the system. They are not in backups or logs, and no certification receives them. Linux needs a store such as GNOME Keyring or KWallet, and `secret-tool`.
 
 ## Proxmox VE
+
+You need version 9 or later.
 
 1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs.
 2. At the end it shows the address, the token, the secret and the fingerprint. Enter them in the application.
@@ -46,8 +51,7 @@ It only uses what your account has for free: 2 processors, 12 GB of memory, 200 
 
 ## AWS
 
-> [!CAUTION]
-> **Amazon charges you for what you use.** Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
+> **Caution. Amazon charges you for what you use.** Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
 
 - **Before anything is created** you see what it costs in your region, on and off, and you have to accept it. If something changes later or the price goes up, you are asked again.
 - **What cannot be known:** if the certification creates anything else in your account, you see all of it first, but you have to look up its price on the Amazon page.
@@ -74,8 +78,7 @@ If the region already has something that works, or can work, with a role, and it
 | **Oracle Cloud** | They are always shut down | They shut themselves down after half an hour | Oracle counts them as on until you open the application again |
 | **AWS** | They are always shut down | They shut themselves down after half an hour | The disks, until you delete the lab. If the machine shut itself down, also its IP address, until you open the application again |
 
-> [!WARNING]
-> A machine that has hung cannot shut itself down. If your computer breaks down with an AWS lab on, check the Amazon console.
+> **Warning.** A machine that has hung cannot shut itself down. If your computer breaks down with an AWS lab on, check the Amazon console.
 
 **When deleting,** only what carries the mark of the lab is deleted. If there is no connection, it is tried again until it is done, even after killing the application. Whatever carries the mark but does not belong to any lab on this computer is shown so that you can delete it.
 

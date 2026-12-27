@@ -1,16 +1,22 @@
-# Hacer un simulacro
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-exams-small.es.svg">
+  <img src="images/guide/cover-exams.es.svg" alt="Guía: Hacer un simulacro. El reloj no corre hasta que tú lo digas." width="100%">
+</picture></p>
 
 [English](exams.md) · [Guía](README.es.md)
 
 ## Antes de empezar
 
-La aplicación te enseña las condiciones: cuánto dura, si puedes volver atrás, si se puede pausar y qué material está permitido. Después crea las máquinas de todas las tareas. El reloj no corre hasta que tú lo digas.
+La aplicación te enseña las condiciones: cuánto dura, si puedes volver atrás, si se puede pausar y qué material está permitido. Después crea las máquinas de todas las tareas.
 
 Si la certificación tiene más tareas de las que caben, se sortean cada vez: tantas de cada tema como diga, siempre con una duración y una dificultad parecidas. También puedes repetir un intento con las mismas.
 
 ## Durante el simulacro
 
-<img src="images/guide/exam.es.webp" alt="Un simulacro en marcha, con seis partes numeradas: el tiempo restante, las tareas, Entregar, las máquinas, el material permitido y Volver al inicio del ejercicio" width="100%">
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/exam-small.es.webp">
+  <img src="images/guide/exam.es.webp" alt="Un simulacro en marcha, con seis partes numeradas: el tiempo restante, las tareas, Entregar, las máquinas, el material permitido y Volver al inicio del ejercicio" width="100%">
+</picture></p>
 
 1. **Tiempo restante.** Si el simulacro lo pide, también se ve en una ventana pequeña por encima de las demás. Al llegar a cero, se entrega solo.
 2. **Tareas.** La que tiene el borde rojo es la que estás viendo. Puedes ir a otra, si la certificación lo permite, y cada una sigue como la dejaste.
@@ -29,10 +35,12 @@ Muestra solo lo que diga la certificación, que puede ser nada, como en el exame
 
 ## Sin internet
 
-| El simulacro pide | Qué ocurre |
-| --- | --- |
-| Máquinas sin internet | Se quedan sin él. Tu equipo sigue igual |
-| Todo el equipo sin internet | Solo si lo activas y lo confirmas. Si no, se corta solo en las máquinas |
+Depende de lo que pida el simulacro:
+
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cutoff-small.es.svg">
+  <img src="images/guide/cutoff.es.svg" alt="Solo las máquinas: tu equipo sigue igual. Todo el equipo: solo si lo activas y lo confirmas. Si no, se corta solo en las máquinas." width="100%">
+</picture></p>
 
 El corte de todo el equipo afecta a tus demás programas. Lo hace un proceso aparte, que necesita el permiso de administrador y solo sabe hacer eso. El sistema lo deshace en cuanto ese proceso termina, también si la aplicación se cierra a la fuerza.
 

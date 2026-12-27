@@ -33,7 +33,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
 | `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
-| `docs/presentation/` | The panels of the READMEs, also those of the standard and the catalog, and the drawings of the guide. `perl docs/presentation/draw.pl` draws them with the name, the colors and the words of the application. `fall.pl` works out how the machine falls apart |
+| `docs/presentation/` | The panels of the READMEs, also those of the standard and the catalog, and the drawings of the guide. `perl docs/presentation/draw.pl` draws them with the name, the colors and the words of the application. `fall.pl` works out how the machine falls apart and `pack.pl` how the application comes out of its box |
 
 ## Tests
 

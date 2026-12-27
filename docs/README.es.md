@@ -1,27 +1,20 @@
-# Guía
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-guide-small.es.svg">
+  <img src="images/guide/cover-guide.es.svg" alt="Guía: Ve directo a lo que necesitas. ¿Es tu primera vez? Lee las dos primeras páginas en orden." width="100%">
+</picture></p>
 
 [English](README.md) · [Volver a la presentación](../README.es.md)
 
-¿Es tu primera vez? Lee las dos primeras páginas en orden. Después, ve a lo que necesites.
-
-<table>
-<tr>
-<td align="center" width="480"><a href="install.es.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.es.md">1. Instalar</a></b><br>Descargar la aplicación, actualizarla y quitarla sin dejar restos</td>
-<td align="center" width="480"><a href="start.es.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.es.md">2. Tu primer laboratorio</a></b><br>De cero a un ejercicio corregido, paso a paso</td>
-</tr>
-<tr>
-<td align="center"><a href="prepare.es.md"><img src="images/guide/prepare.svg" alt="" width="150"></a><br><b><a href="prepare.es.md">Preparar tu equipo</a></b><br>Hyper-V, KVM, contenedores y Windows</td>
-<td align="center"><a href="labs.es.md"><img src="images/guide/labs.svg" alt="" width="150"></a><br><b><a href="labs.es.md">Usar los laboratorios</a></b><br>Entrar, guardar puntos, la memoria y las redes</td>
-</tr>
-<tr>
-<td align="center"><a href="remote.es.md"><img src="images/guide/remote.svg" alt="" width="150"></a><br><b><a href="remote.es.md">Servidores y nube</a></b><br>Proxmox, Cisco, Oracle Cloud y AWS, y lo que cuestan</td>
-<td align="center"><a href="exams.es.md"><img src="images/guide/exams.svg" alt="" width="150"></a><br><b><a href="exams.es.md">Hacer un simulacro</a></b><br>El reloj, el corte de internet y la entrega</td>
-</tr>
-<tr>
-<td align="center"><a href="problems.es.md"><img src="images/guide/problems.svg" alt="" width="150"></a><br><b><a href="problems.es.md">Resolver problemas</a></b><br>Busca el mensaje que ves y qué hacer</td>
-<td align="center"><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md"><img src="images/guide/create.svg" alt="" width="150"></a><br><b><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md">Crear contenido</a></b><br>Escribir tu propia certificación, también con una IA</td>
-</tr>
-</table>
+<p align="center">
+<a href="install.es.md"><img src="images/guide/card-install.es.svg" alt="Instalar. Descargar, actualizar y quitar sin dejar restos" width="468"></a>
+<a href="start.es.md"><img src="images/guide/card-start.es.svg" alt="Tu primer laboratorio. De cero a un ejercicio corregido" width="468"></a>
+<a href="prepare.es.md"><img src="images/guide/card-prepare.es.svg" alt="Preparar tu equipo. Hyper-V, KVM, contenedores y Windows" width="468"></a>
+<a href="labs.es.md"><img src="images/guide/card-labs.es.svg" alt="Usar los laboratorios. Guardar, volver atrás, la memoria y las redes" width="468"></a>
+<a href="remote.es.md"><img src="images/guide/card-remote.es.svg" alt="Servidores y nube. Proxmox, Cisco, Oracle y AWS, y lo que cuestan" width="468"></a>
+<a href="exams.es.md"><img src="images/guide/card-exams.es.svg" alt="Hacer un simulacro. El reloj, el corte de internet y la entrega" width="468"></a>
+<a href="problems.es.md"><img src="images/guide/card-problems.es.svg" alt="Resolver problemas. Qué hacer con el mensaje que ves" width="468"></a>
+<a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md"><img src="images/guide/card-create.es.svg" alt="Crear contenido. Tu propia certificación, también con una IA" width="468"></a>
+</p>
 
 ## Palabras que vas a encontrar
 

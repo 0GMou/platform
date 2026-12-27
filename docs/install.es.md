@@ -1,10 +1,18 @@
-# Instalar
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-install-small.es.svg">
+  <img src="images/guide/cover-install.es.svg" alt="Guía: Instalar. Descárgala, ábrela y aparece en tu navegador." width="100%">
+</picture></p>
 
 [English](install.md) · [Guía](README.es.md)
 
+<p align="center">
+<a href="https://github.com/0GMou/platform/releases/latest/download/platform-windows-x86-64.msi"><img src="images/guide/card-windows.es.svg" alt="Descargar para Windows. Instalador .msi" width="468"></a>
+<a href="https://github.com/0GMou/platform/releases/latest/download/platform-linux-x86-64.tar.gz"><img src="images/guide/card-linux.es.svg" alt="Descargar para Linux. Archivo .tar.gz" width="468"></a>
+</p>
+
 ## En Windows
 
-1. Descarga `platform-windows-x86-64.msi` de la [última versión](https://github.com/0GMou/platform/releases/latest).
+1. Descarga `platform-windows-x86-64.msi` con la tarjeta de arriba.
 2. Ábrelo y sigue sus pasos.
 3. Abre la aplicación desde el menú Inicio. Aparece en tu navegador.
 
@@ -12,7 +20,7 @@
 
 ## En Linux
 
-1. Descarga `platform-linux-x86-64.tar.gz` de la [última versión](https://github.com/0GMou/platform/releases/latest).
+1. Descarga `platform-linux-x86-64.tar.gz` con la tarjeta de arriba.
 2. Descomprímelo y ejecuta `./install.sh` con tu usuario, sin `sudo`.
 3. Abre la aplicación desde el menú de tu escritorio. Aparece en tu navegador.
 
@@ -53,6 +61,9 @@ La descarga directa es la principal. La aplicación estará también en la Micro
 
 Cada una tiene sus propios datos. Para pasar de una a otra, guarda una copia y recupérala en la otra.
 
----
+<br>
 
-Siguiente: **[Tu primer laboratorio](start.es.md)**
+<p align="center">
+<b>Siguiente</b><br><br>
+<a href="start.es.md"><img src="images/guide/card-start.es.svg" alt="Tu primer laboratorio. De cero a un ejercicio corregido" width="468"></a>
+</p>

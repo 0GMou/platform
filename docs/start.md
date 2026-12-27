@@ -1,26 +1,30 @@
-# Your first lab
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-start-small.svg">
+  <img src="images/guide/cover-start.svg" alt="Guide: Your first lab. From a newly installed application to a graded exercise." width="100%">
+</picture></p>
 
 [Español](start.es.md) · [Guide](README.md)
 
-From a newly installed application to a graded exercise. The names in the screenshots belong to an invented certification.
+The names in the screenshots belong to an invented certification.
 
-## 1. Install a certification
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/catalog-small.webp">
+  <img src="images/guide/catalog.webp" alt="Step 1: install a certification. The Catalog page, with the Link a catalog button marked with a 1 and the Install button of a certification marked with a 2" width="100%">
+</picture></p>
 
 Open **Catalog**.
-
-<img src="images/guide/catalog.webp" alt="The Catalog page, with the Link a catalog button marked with a 1 and the Install button of a certification marked with a 2" width="100%">
 
 1. **Link a catalog** adds the certifications of someone else, or your own. It accepts a GitHub repository, an `https://` address or a folder on your computer.
 2. **Install** downloads the certification. It appears in the menu, with its theory, quizzes, practice and mock exams.
 
-> [!IMPORTANT]
-> Anyone can publish a catalog. The application checks that it follows the format, but not who wrote it or whether it is correct.
+> **Important.** Anyone can publish a catalog. The application checks that it follows the format, but not who wrote it or whether it is correct.
 
-## 2. Do an exercise
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/steps-small.webp">
+  <img src="images/guide/steps.webp" alt="Step 2: do an exercise. Three parts of the page of an exercise: the Start button, marked with a 1; the button that copies the access to a machine, with a 2; and the Check button, with a 3" width="100%">
+</picture></p>
 
 In the certification, open **Practice** and choose one.
-
-<img src="images/guide/steps.webp" alt="Three parts of the page of an exercise: the Start button, marked with a 1; the button that copies the access to a machine, with a 2; and the Check button, with a 3" width="100%">
 
 1. **Start** creates the lab. Before that you see how much memory and disk it needs. The first time it downloads the system, so it takes longer.
 2. **Copy the access command** of a machine, paste it into your terminal and press Enter. You are in.
@@ -28,9 +32,10 @@ In the certification, open **Practice** and choose one.
 
 If your computer is missing something, the application tells you here. On Windows, it usually offers to **Set up Hyper-V**. The details are in [Set up your computer](prepare.md).
 
-## 3. See what you have achieved
-
-<img src="images/guide/result.webp" alt="A graded exercise, with four numbered parts: the score, an achieved objective, the reason why another one is not achieved and what to review" width="100%">
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/result-small.webp">
+  <img src="images/guide/result.webp" alt="Step 3: see how you did. A graded exercise, with four numbered parts: the score, an achieved objective, the reason why another one is not achieved and what to review" width="100%">
+</picture></p>
 
 1. **The score.** The points you have so far. With all of them, the exercise is passed and the next one appears.
 2. **An achieved objective.** It adds its points, even if the others are missing.
@@ -39,10 +44,13 @@ If your computer is missing something, the application tells you here. On Window
 
 Change what is missing in the machine and check again. If you get stuck, **Show a hint** gives you one at a time and, after the last one, the solution.
 
-## 4. Stop whenever you want
+## Stop whenever you want
 
 Close the application without worry: when you come back, the lab is where you left it. When you no longer need it, open it in **Labs** and choose **Delete the lab**. Your results are kept.
 
----
+<br>
 
-Next: **[Use the labs](labs.md)**
+<p align="center">
+<b>Next</b><br><br>
+<a href="labs.md"><img src="images/guide/card-labs.svg" alt="Use the labs. Saving, going back, memory and networks" width="468"></a>
+</p>

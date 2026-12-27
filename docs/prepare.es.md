@@ -1,14 +1,17 @@
-# Preparar tu equipo
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-prepare-small.es.svg">
+  <img src="images/guide/cover-prepare.es.svg" alt="Guía: Preparar tu equipo. Los laboratorios se hacen con lo que tu sistema ya sabe usar." width="100%">
+</picture></p>
 
 [English](prepare.md) · [Guía](README.es.md)
 
-Los laboratorios se hacen con lo que tu equipo ya sabe usar. Busca tu caso:
+<p align="center">
+<a href="#hyper-v"><img src="images/guide/card-hyperv.es.svg" alt="Hyper-V. Windows Pro, Enterprise o Education" width="308"></a>
+<a href="#contenedores"><img src="images/guide/card-containers.es.svg" alt="Contenedores. Windows o Linux, con Podman o Docker" width="308"></a>
+<a href="#kvm"><img src="images/guide/card-kvm.es.svg" alt="KVM. Linux de 64 bits (x86-64)" width="308"></a>
+</p>
 
-| Tienes | Usa | Necesitas |
-| --- | --- | --- |
-| Windows Pro, Enterprise o Education | [Hyper-V](#hyper-v) | Activarlo una vez |
-| Windows Home | [Contenedores](#contenedores), o [un servidor o la nube](remote.es.md) | Podman o Docker. Esta edición no tiene Hyper-V |
-| Linux de 64 bits (x86-64) | [KVM](#kvm) | QEMU 7.2 o posterior, su firmware UEFI y OpenSSH |
+Windows Home no tiene Hyper-V: usa contenedores, [un servidor o la nube](remote.es.md).
 
 La virtualización del procesador tiene que estar activada en la BIOS. Los equipos de red de Cisco van aparte, en [Servidores y nube](remote.es.md#cisco-modeling-labs).
 
@@ -36,7 +39,7 @@ La virtualización del procesador tiene que estar activada en la BIOS. Los equip
 
 ## KVM
 
-Se hace una sola vez. Las órdenes son para Debian y Ubuntu:
+Necesitas QEMU 7.2 o posterior, su firmware UEFI y OpenSSH. Se hace una sola vez. Las órdenes son para Debian y Ubuntu:
 
 1. Instala QEMU.
 
@@ -87,6 +90,9 @@ El laboratorio dice hasta cuándo funciona la evaluación. La de Windows 11 tien
 
 Lo demás está en [Servidores y nube](remote.es.md#qué-se-ha-probado).
 
----
+<br>
 
-Siguiente: **[Usar los laboratorios](labs.es.md)**
+<p align="center">
+<b>Siguiente</b><br><br>
+<a href="labs.es.md"><img src="images/guide/card-labs.es.svg" alt="Usar los laboratorios. Guardar, volver atrás, la memoria y las redes" width="468"></a>
+</p>

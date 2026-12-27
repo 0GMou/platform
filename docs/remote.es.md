@@ -1,21 +1,26 @@
-# Servidores y nube
+<p><picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-remote-small.es.svg">
+  <img src="images/guide/cover-remote.es.svg" alt="Guía: Servidores y nube. Por si tu equipo no puede con un laboratorio, o prefieres no usarlo." width="100%">
+</picture></p>
 
 [English](remote.md) · [Guía](README.es.md)
 
-Si tu equipo no puede hacer un laboratorio, o prefieres no usarlo, conecta otro sitio. Se hace en la página **Servidores y nube**, que explica cada paso y te da lo que hay que copiar.
+<p align="center">
+<a href="#proxmox-ve"><img src="images/guide/card-proxmox.es.svg" alt="Proxmox VE. Máquinas y simulacros, en tu servidor. No cuesta nada más." width="468"></a>
+<a href="#cisco-modeling-labs"><img src="images/guide/card-cisco.es.svg" alt="Cisco Modeling Labs. Solo equipos de red. Basta la edición gratuita." width="468"></a>
+<a href="#oracle-cloud"><img src="images/guide/card-oracle.es.svg" alt="Oracle Cloud. Máquinas Arm, sin simulacros. Solo usa lo que es gratis." width="468"></a>
+<a href="#aws"><img src="images/guide/card-aws.es.svg" alt="AWS. Sin simulacros. Amazon te cobra lo que uses." width="468"></a>
+</p>
 
-| Dónde | Para qué sirve | Qué necesitas | Coste |
-| --- | --- | --- | --- |
-| [Proxmox VE](#proxmox-ve) | Máquinas, con simulacros | Tu servidor, con la versión 9 o posterior | Nada más |
-| [Cisco Modeling Labs](#cisco-modeling-labs) | Solo equipos de red | El tuyo, o el que instala la aplicación en tu equipo | Basta la edición gratuita |
-| [Oracle Cloud](#oracle-cloud) | Máquinas Arm, sin simulacros | Una cuenta | Solo usa lo gratuito |
-| [AWS](#aws) | Máquinas, sin simulacros, y ejercicios en tu cuenta | Una cuenta aparte | **Amazon te cobra lo que uses** |
+Todo se hace en la página **Servidores y nube**, que explica cada paso y te da lo que hay que copiar.
 
 **Qué se usa primero:** tu equipo, después tu servidor, y la nube solo si nada más sirve. En la misma página puedes elegir otro orden.
 
 **Tus claves** solo están en el almacén de credenciales del sistema. No están en las copias de seguridad ni en los registros, y ninguna certificación las recibe. En Linux hace falta un almacén como GNOME Keyring o KWallet, y `secret-tool`.
 
 ## Proxmox VE
+
+Necesitas la versión 9 o posterior.
 
 1. En **Servidores y nube**, copia el script y pégalo en la consola del nodo, como root. Crea un usuario, un almacenamiento y dos redes solo para los laboratorios.
 2. Al terminar muestra la dirección, el token, el secreto y la huella. Escríbelos en la aplicación.
@@ -46,7 +51,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 
 ## AWS
 
-> **Cuidado.** **Amazon te cobra lo que uses.** Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
+> **Cuidado. Amazon te cobra lo que uses.** Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
 
 - **Antes de crear nada** ves lo que cuesta en tu región, encendido y apagado, y tienes que aceptarlo. Si después cambia algo o sube el precio, se vuelve a preguntar.
 - **Lo que no se puede saber:** si la certificación crea algo más en tu cuenta, lo ves entero antes, pero su precio tienes que mirarlo en la página de Amazon.

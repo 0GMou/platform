@@ -36,10 +36,12 @@ sub escape { my $text = shift; $text =~ s/&/&amp;/g; $text =~ s/</&lt;/g; $text 
 sub moment { sprintf '%.2f%%', 100 * $_[0] / $loop }
 sub motion { my ($frames, $rest) = @_; $count++; push @rules, "\@keyframes k$count\{$frames}.k$count\{animation:k$count ${loop}s infinite;" . ($rest // '') . '}'; "k$count" }
 sub group { my ($class, $draw) = @_; put "<g class=\"$class\">", inside($draw), '</g>' }
+# The end of the loop: everything leaves at once, and what was there at the start comes back when nothing is left.
+sub ending { my ($was, $back) = @_; moment($loop - .25) . "{opacity:$was}" . moment($loop - .1) . '{opacity:0}' . ($back ? '100%{opacity:1}' : '100%{opacity:0}') }
 # Appears at a moment, and stays until the end of the loop.
-sub appear { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{opacity:0}' . moment($at + .15) . ',97%{opacity:1}100%{opacity:0}'), $draw) }
+sub appear { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{opacity:0}' . moment($at + .15) . ',' . ending(1, 0)), $draw) }
 # Is there from the start, and leaves at a moment.
-sub leave { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{opacity:1}' . moment($at + .15) . ',97%{opacity:0}100%{opacity:1}', 'opacity:0'), $draw) }
+sub leave { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{opacity:1}' . moment($at + .15) . ',' . ending(0, 1), 'opacity:0'), $draw) }
 # Is there only between two moments.
 sub between { my ($from, $to, $draw) = @_; group(motion('0%,' . moment($from) . '{opacity:0}' . moment($from + .15) . ',' . moment($to) . '{opacity:1}' . moment($to + .15) . ',100%{opacity:0}', 'opacity:0'), $draw) }
 
@@ -57,8 +59,8 @@ sub checkbox { my ($x, $y, $s, $at) = @_; plate($x, $y, $s, $s, $s * .28, $color
 sub code { my ($x, $y, $size, $text, $fill) = @_; return unless length $text; put sprintf '<text class="code" x="%s" y="%s" font-size="%s" fill="%s" textLength="%.1f" lengthAdjust="spacingAndGlyphs" xml:space="preserve">%s</text>', $x, $y, $size, $fill, length($text) * $size * .55, escape($text) }
 # A line of code that someone types.
 sub typed { my ($x, $y, $size, $text, $at, $for, $fill) = @_; my $letters = length $text or return;
-    my $class = motion('0%{transform:scaleX(0)}' . moment($at) . "{transform:scaleX(0);animation-timing-function:steps($letters)}" . moment($at + $for) . ',97%{transform:scaleX(1)}100%{transform:scaleX(0)}', "transform-origin:${x}px 0");
-    put sprintf '<clipPath id="c%d"><rect class="%s" x="%s" y="%.1f" width="%.1f" height="%.1f"/></clipPath><g clip-path="url(#c%d)">%s</g>', $count, $class, $x, $y - $size * 1.2, $letters * $size * .55 + 2, $size * 1.7, $count, inside(sub { code($x, $y, $size, $text, $fill // $color{ink}) }) }
+    my $class = motion('0%{transform:scaleX(0)}' . moment($at) . "{transform:scaleX(0);animation-timing-function:steps($letters)}" . moment($at + $for) . ',100%{transform:scaleX(1)}', "transform-origin:${x}px 0");
+    my $n = $count; gathered(sub { put sprintf '<clipPath id="c%d"><rect class="%s" x="%s" y="%.1f" width="%.1f" height="%.1f"/></clipPath><g clip-path="url(#c%d)">%s</g>', $n, $class, $x, $y - $size * 1.2, $letters * $size * .55 + 2, $size * 1.7, $n, inside(sub { code($x, $y, $size, $text, $fill // $color{ink}) }) }) }
 
 # ---- Pieces with volume, with the projection and the light of the logo ----
 
@@ -70,7 +72,9 @@ my %paint = (
 );
 sub spot { my ($x, $y, $z) = @_; (($x - $y) * sqrt(3) / 2 * $UNIT, ($x + $y) / 2 * $UNIT - $z * $UNIT) }
 sub path { join 'L', map { sprintf '%.1f %.1f', spot(@$_) } @_ }
-sub place { my ($x, $y, $scale, $draw) = @_; put "<g transform=\"translate($x $y) scale($scale)\">", inside($draw), '</g>' }
+# The edges are as wide in every scale, so that none is thinner than a pixel and breaks.
+our $ZOOM = 1;
+sub place { my ($x, $y, $scale, $draw) = @_; local $ZOOM = $ZOOM * $scale; put "<g transform=\"translate($x $y) scale($scale)\" stroke-width=\"", sprintf('%.2f', 1.3 / $ZOOM), '">', inside($draw), '</g>' }
 sub face { my ($fill, $stroke, @corners) = @_; put '<path d="M', path(@corners), "z\" fill=\"$fill\"", $stroke ? " stroke=\"$stroke\"" : '', ' stroke-linejoin="round"/>' }
 sub stroke { my ($color, $width, @points) = @_; put '<path d="M', path(@points), "\" fill=\"none\" stroke=\"$color\" stroke-width=\"$width\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" }
 sub box { my ($x, $y, $z, $w, $d, $h, $paint) = @_; my ($top, $left, $right, $line) = @{ $paint{$paint} }; my ($X, $Y, $Z) = ($x + $w, $y + $d, $z + $h);
@@ -82,7 +86,7 @@ sub cable { my ($at, @points) = @_; stroke('#0b0b0b', 7, @points); stroke($color
     my $class = motion('0%,' . moment($at) . '{stroke-dashoffset:8;opacity:1}' . moment($at + 1.5) . ',100%{stroke-dashoffset:-100;opacity:1}', 'opacity:0');
     put "<path class=\"$class\" d=\"M", path(@points), "\" pathLength=\"100\" stroke-dasharray=\"8 200\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"4\" stroke-linecap=\"round\"/>" }
 sub server { my ($x, $y, $z, $units, $paint, $lit) = @_; $paint //= 'white'; my $white = $paint eq 'white';
-    for my $i (0 .. $units - 1) { my $h = $z + $i * 2.1; my $Y = $y + 5; box($x, $y, $h, 5, 5, 1.9, $paint);
+    for my $i (0 .. $units - 1) { my $h = $z + $i * 2.1; my $Y = $y + 5; box($x, $y, $h, 5, 5, 2.1, $paint);
         stroke($white ? '#777777' : '#8a8a8a', 2.4, [$x + .7, $Y, $h + .95], [$x + 2.7, $Y, $h + .95]);
         my $light = sub { face($_[0], '', [$x + 3.7, $Y, $h + .65], [$x + 4.3, $Y, $h + .65], [$x + 4.3, $Y, $h + 1.25], [$x + 3.7, $Y, $h + 1.25]) };
         $light->($white ? '#333333' : '#c8c8c8'); next unless $lit // 1;
@@ -110,34 +114,69 @@ sub panel { my ($name, $small, $w, $h, $seconds, $draw) = @_; ($out, $count, $lo
     my $path = "$root/docs/images/$name" . ($small ? '-small' : '') . ($LANGUAGE eq 'en' ? '' : ".$LANGUAGE") . '.svg';
     open my $file, '>:raw:encoding(UTF-8)', $path or die "$path: $!"; print $file "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\"><style>$style</style>$out</svg>\n"; close $file }
 sub frame { my ($x, $y, $w, $h, $fill) = @_; plate($x + 1, $y + 1, $w - 2, $h - 2, 28, $fill // $color{ground}, $color{line}) }
+# ---- What each piece means. It means the same in every illustration ----
+#
+#   screen      the computer of whoever learns. With windows inside, one with Windows
+#   server      a machine of a lab, on; the taller, the bigger. Dark and without lights, a machine that is off
+#   router      a network device
+#   cabinet     a server of your own, with room for many machines
+#   cloud       what is out there: the internet, and the services that are rented in it
+#   container   a container
+#   anvil       the application
+#   parcel      the application, as it is downloaded
+#   book        the theory; a pile, a course
+#   sheet       a text file that describes a course or an exercise
+#   clock       a mock exam
+#   disk        what is kept: in white, the disk; in red on top, what you have done
+#   disc        the image of a system
+#   chip        the processor of your computer, with its virtualization in red
+#   coins       what a service charges
+#   cable       a network: it only joins computers, machines, network devices, servers and the cloud
+#   dots        the application looking at a machine without using its network
+#   red edge    where the lab is
+#   numbers     joined by a line, the order of the steps; with a white edge, a part that the text explains
+
+# A network device, on its tile. The arrows are those of any drawing of a network.
+sub router { my ($x, $y) = @_; [$x, $y, 9, 8, sub { box($x, $y, 0, 9, 8, .6, 'tile'); my ($a, $b, $h) = ($x + 1, $y + 1, 2.6); box($a, $b, .6, 7, 6, 2, 'dark');
+    stroke('#c8c8c8', 3, [$a + $_, $b + 6, 1.35], [$a + $_, $b + 6, 1.95]) for map { 1 + $_ * .9 } 0 .. 3; put '<g class="blink b1">', inside(sub { face($color{accent}, '', [$a + 5.5, $b + 6, 1.3], [$a + 6.2, $b + 6, 1.3], [$a + 6.2, $b + 6, 2], [$a + 5.5, $b + 6, 2]) }), '</g>';
+    for ([1.2, 5.6, 2.1], [5.8, 1.4, 4]) { my ($from, $to, $at) = @$_; my $way = $to > $from ? -1 : 1; stroke('#f0f0f0', 3, [$a + $from, $b + $at, $h], [$a + $to, $b + $at, $h]); stroke('#f0f0f0', 3, [$a + $to + $way, $b + $at - .9, $h], [$a + $to, $b + $at, $h], [$a + $to + $way, $b + $at + .9, $h]) } }] }
+# A server of your own: a cabinet with machines inside.
+sub cabinet { my ($x, $y) = @_; [$x, $y, 9, 9, sub { box($x, $y, 0, 9, 9, .6, 'tile'); my ($a, $b) = ($x + 1, $y + 1); box($a, $b, .6, 7, 7, 10.2, 'dark'); my $Y = $b + 7; face('#0b0b0b', '#5a5a5a', [$a + .6, $Y, 1.2], [$a + 6.4, $Y, 1.2], [$a + 6.4, $Y, 10.2], [$a + .6, $Y, 10.2]);
+    for my $i (0 .. 3) { my $h = 1.6 + $i * 2.16; face('#d2d2d2', '', [$a + 1, $Y, $h], [$a + 6, $Y, $h], [$a + 6, $Y, $h + 1.7], [$a + 1, $Y, $h + 1.7]); stroke('#777777', 2.4, [$a + 1.6, $Y, $h + .85], [$a + 3.8, $Y, $h + .85]);
+        put '<g class="blink b', $i % 3, '">', inside(sub { face($color{accent}, '', [$a + 4.8, $Y, $h + .55], [$a + 5.4, $Y, $h + .55], [$a + 5.4, $Y, $h + 1.15], [$a + 4.8, $Y, $h + 1.15]) }), '</g>' } }] }
+sub container { my ($x, $y) = @_; box($x, $y, 0, 7, 7, 5, 'white'); stroke('#a8a8a8', 2.4, [$x + $_, $y + 7, .8], [$x + $_, $y + 7, 4.2]), stroke('#747474', 2.4, [$x + 7, $y + $_, .8], [$x + 7, $y + $_, 4.2]) for map { 1 + $_ } 0 .. 5 }
+# What is kept. What you have done is drawn apart, because it can go away.
+sub disk { my ($x, $y, $z, $r, $work) = @_; my $h = $r * .52; drum($x, $y, $z + $_ * $h, $r, $h, 'white') for 0, 1; $work->(sub { drum($x, $y, $z + 2 * $h, $r, $h, 'red') }) }
+sub coins { my ($x, $y, $n) = @_; drum($x, $y, $_ * .8, 2.7, .8, 'white') for 0 .. $n - 1; my ($X, $Y) = spot($x, $y, $n * .8); put sprintf '<g transform="translate(%.1f %.1f) scale(1.22 .707)"><circle r="20" fill="none" stroke="#8a8a8a" stroke-width="1.6"/><text transform="rotate(45)" y="9" font-size="27" font-weight="700" text-anchor="middle" fill="#333333">$</text></g>', $X, $Y }
+
 # ---- The illustrations. Each one is drawn around the back corner of its island ----
 
 sub forge { box(0, 0, -2, 46, 46, 2, 'floor');
-    cable(0, [9, 38, 0], [23, 38, 0], [23, 23, 0]); cable(2, [23, 23, 0], [23, 9, 0], [9, 9, 0]); cable(2.6, [23, 23, 0], [23, 9, 0], [38, 9, 0]); cable(3.2, [23, 23, 0], [37, 23, 0], [37, 37, 0]);
-    stand([4, 4, 9, 9, sub { box(4, 4, 0, 9, 9, .7, 'tile'); server(6, 6, .7, 5) }], [33, 4, 9, 9, sub { box(33, 4, 0, 9, 9, .7, 'tile'); server(35, 6, .7, 3) }],
-        [4, 33, 10, 9, sub { box(4, 33, 0, 10, 9, .7, 'tile'); screen(4.6, 36.5, .7, 8.8, 7.2, \&terminal) }],
+    cable(.6, [8, 38, 0], [38, 38, 0], [38, 8, 0]); cable(2.8, [38, 38, 0], [38, 8, 0], [8, 8, 0]);
+    stand([3, 3, 9, 9, sub { box(3, 3, 0, 9, 9, .7, 'tile'); server(5, 5, .7, 5) }], [34, 3, 9, 9, sub { box(34, 3, 0, 9, 9, .7, 'tile'); server(36, 5, .7, 3) }],
+        [2.5, 34, 10, 9, sub { box(2.5, 34, 0, 10, 9, .7, 'tile'); screen(3.1, 37.5, .7, 8.8, 7.2, \&terminal) }],
         [13, 13, 20, 20, sub { box(13, 13, 0, 20, 20, 1, 'tile'); box(14.4, 14.4, 1, 17.2, 17.2, .6, 'floor'); anvil(23, 23, 1.6, 3.5) }],
-        [33, 33, 9, 9, sub { box(33, 33, 0, 9, 9, .7, 'tile'); server(35, 35, .7, 2, 'dark') }]) }
-# Falls from above at a moment, and stays.
-sub dropped { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{transform:translateY(-90px);opacity:0;animation-timing-function:cubic-bezier(.5,0,.9,.6)}' . moment($at + .5) . ',95%{transform:none;opacity:1}100%{transform:none;opacity:0}'), $draw) }
+        router(34, 34.5)) }
+# Falls from above at a moment, and stays. It is solid before it reaches what is under it.
+sub dropped { my ($at, $draw) = @_; group(motion('0%,' . moment($at) . '{transform:translateY(-56px);animation-timing-function:cubic-bezier(.5,0,.9,.6)}' . moment($at + .5) . ',100%{transform:none}'), sub { group(motion('0%,' . moment($at) . '{opacity:0}' . moment($at + .12) . ',100%{opacity:1}'), $draw) }) }
+# What has fallen leaves together, so that nothing is seen through the rest.
+sub gathered { my $draw = shift; group(motion('0%,' . ending(1, 0)), $draw) }
 sub books { island(20, 20); my @books = (['red', 2.5, 3], ['white', 3.4, 2.4], ['dark', 2.8, 3.2]);
-    for my $i (0 .. 2) { my ($paint, $x, $y) = @{ $books[$i] }; dropped(.4 + $i * .7, sub { book($x, $y, $i * 3, $paint); titled(2.8, 3.2, 6) if $i == 2 }) } }
+    gathered(sub { for my $i (0 .. 2) { my ($paint, $x, $y) = @{ $books[$i] }; dropped(.4 + $i * .7, sub { book($x, $y, $i * 3, $paint); titled(2.8, 3.2, 6) if $i == 2 }) } }) }
 sub titled { my ($x, $y, $z) = @_; stroke('#f0f0f0', 5, [$x + 2.8, $y + 3.3, $z + 2.7], [$x + 10.7, $y + 3.3, $z + 2.7]); stroke('#8a8a8a', 5, [$x + 2.8, $y + 5.8, $z + 2.7], [$x + 7.7, $y + 5.8, $z + 2.7]) }
-# What a course has, around the file that describes it.
-sub course { island(46, 46); cable(0, [9, 38, 0], [23, 38, 0], [23, 23, 0]); cable(2, [23, 23, 0], [23, 9, 0], [9, 9, 0]); cable(2.6, [23, 23, 0], [23, 9, 0], [38, 9, 0]); cable(3.2, [23, 23, 0], [37, 23, 0], [37, 37, 0]);
-    my $on = sub { my ($x, $y, $z, $scale, $draw) = @_; place(spot($x, $y, $z), $scale, $draw) };
-    $on->(3.4, 4, 0, .9, sub { clock(0, 0) }); box(32, 3, 0, 11, 11, .7, 'tile'); $on->(33.3, 4.6, .7, .6, sub { book(0, 0, 0, 'red'); book(.6, .5, 3, 'dark'); titled(.6, .5, 3) });
-    box(4, 33, 0, 10, 9, .7, 'tile'); screen(4.6, 36.5, .7, 8.8, 7.2, \&terminal); box(13, 13, 0, 20, 20, 1, 'tile'); $on->(15.6, 13.6, 1, 1.35, sub { sheet(0, 0) }); box(33, 33, 0, 9, 9, .7, "tile"); server(35, 35, .7, 2) }
+# The file that describes a course, while it is written.
+sub course { place(0, 10, 2.2, sub { island(20, 20); sheet(4.5, 3) }) }
 # Courses to choose from.
-sub shelf { island(46, 46); my $n = 0; for ([3, 3, 'dark', 'white', 'red'], [25, 3, 'white', 'dark'], [3, 25, 'red', 'dark'], [25, 25, 'white', 'red']) { my ($x, $y, @paint) = @$_; box($x, $y, 0, 18, 18, .7, 'tile');
-    for my $i (0 .. $#paint) { my @at = ($x + 2 + $i % 2 * .5, $y + 2.5 - $i % 2 * .4, .7 + $i * 3); dropped(.3 + $n++ * .35, sub { book(@at, $paint[$i]); titled(@at) if $i == $#paint && $paint[$i] ne 'white' }) } } }
+sub shelf { island(46, 46); my $n = 0; my @piles = ([3, 3, 'dark', 'white', 'red'], [25, 3, 'white', 'dark'], [3, 25, 'red', 'dark'], [25, 25, 'white', 'red']); box(@$_[0, 1], 0, 18, 18, .7, 'tile') for @piles;
+    gathered(sub { for (@piles) { my ($x, $y, @paint) = @$_;
+    for my $i (0 .. $#paint) { my @at = ($x + 2 + $i % 2 * .5, $y + 2.5 - $i % 2 * .4, .7 + $i * 3); dropped(.3 + $n++ * .35, sub { book(@at, $paint[$i]); titled(@at) if $i == $#paint && $paint[$i] ne 'white' }) } } }) }
 sub clock { my ($x, $y) = @_; box($x, $y, 0, 11, 9.4, .8, 'tile'); box($x + .4, $y + 3, .8, 10.2, 3.2, 10.4, 'red'); box($x + 4.2, $y + 4, 11.2, 2.6, 1.4, 1, 'white');
     put sprintf '<g transform="matrix(.866 .5 0 1 %.1f %.1f)"><circle r="42" fill="#f4f4f4" stroke="#5F080F" stroke-width="3"/>', spot($x + 5.5, $y + 6.2, 6); put "<path d=\"M0-37V-33\" stroke=\"#777\" stroke-width=\"2.4\" transform=\"rotate(", $_ * 30, ')"/>' for 0 .. 11;
     put '<path d="M0 0V-20" stroke="#111" stroke-width="4.5" stroke-linecap="round" transform="rotate(310)"/><path d="M0 0V-29" stroke="#111" stroke-width="3" stroke-linecap="round" transform="rotate(120)"/><g class="hand"><path d="M0 6V-32" stroke="#d1121c" stroke-width="2.2" stroke-linecap="round"/></g><circle r="3.4" fill="#d1121c"/></g>'; push @rules, '@keyframes hand{to{transform:rotate(360deg)}}.hand{animation:hand 60s steps(60) infinite}' }
-sub hall { island(26, 26); cable(1, [6, 20, 0], [20, 20, 0], [20, 6, 0]); stand([2.5, 2.5, 11, 9.4, sub { clock(2.5, 2.5) }], machine(16.5, 2.5, 4), machine(2.5, 16.5, 2)) }
+sub hall { my $size = shift // 20; island($size, $size); clock($size / 2 - 5.5, $size / 2 - 4.7) }
 # The three places in which a lab can be. The one of the moment has a red edge.
 my @PLACES = (sub { box(2.5, 2.5, 0, 15, 15, .6, 'tile'); screen(4, 8, .6, 12, 9, sub { my $at = shift; terminal(sub { $at->($_[0] * 1.3, $_[1] * 1.25) }) }) },
-    sub { cable(undef, [6, 14, 0], [14, 14, 0], [14, 6, 0]); stand(machine(10.5, 2.5, 4), machine(2.5, 10.5, 3, 'dark')) },
+    sub { cabinet(5.5, 5.5)->[4]->() },
     sub { put '<g class="float">'; stand(map { my ($x, $y, $w, $d, $h) = @$_; [$x, $y, $w, $d, sub { box($x, $y, 5, $w, $d, $h, 'white') }] } [2, 6, 5, 6, 3], [7, 4, 8, 8, 6.4], [6, 12, 6, 5, 3.4], [15, 6, 4, 5.5, 3.4]); put '</g>'; push @rules, '@keyframes float{50%{transform:translateY(-9px)}}.float{animation:float 5s ease-in-out infinite}' });
 sub place_to_be { my $i = shift; my $chosen = motion(join('', map { moment($_ * 2.4 + .2) . ',' . moment($_ * 2.4 + 2.3) . '{opacity:' . ($_ == $i ? 1 : 0) . '}' } 0 .. 2), 'opacity:0');
     island(20, 20); group($chosen, sub { stroke($color{accent}, 5, [0, 20, 0], [20, 20, 0], [20, 0, 0]); stroke($color{accent}, 5, [0, 20, 0], [0, 0, 0], [20, 0, 0]) }); $PLACES[$i]->() }
@@ -146,14 +185,16 @@ sub place_to_be { my $i = shift; my $chosen = motion(join('', map { moment($_ * 
 
 my ($ORDER, @FALL) = map { [split] } split /\r?\n/, slurp('docs/presentation/fall.txt');
 my @FACES = ([0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [1, 1]);
-# The corner of a unit at a moment, and its three edges.
-sub unit { my ($moment, $unit) = @_; my @n = @{ $FALL[$moment] }[$unit * 12 .. $unit * 12 + 11]; map { [@n[$_ * 3 .. $_ * 3 + 2]] } 0 .. 3 }
+# The corner of a unit at a moment, and its three edges. They are a bit taller than what falls, so that
+# there is no gap between them when they are in their place.
+my $TALL = 2.1;
+sub unit { my ($moment, $unit) = @_; my @n = @{ $FALL[$moment] }[$unit * 12 .. $unit * 12 + 11]; my @all = map { [@n[$_ * 3 .. $_ * 3 + 2]] } 0 .. 3; $_ *= $TALL / 1.9 for @{ $all[3] }; @all }
 # Points of one of its faces, given from 0 to 1 along its two sides, as they are seen.
 sub on_face { my ($moment, $unit, $face, @points) = @_; my ($c, @e) = unit($moment, $unit); my ($axis, $far) = @{ $FACES[$face] }; my ($u, $v) = grep { $_ != $axis } 0 .. 2;
     map { my ($a, $b) = @$_; [spot(map { $c->[$_] + $far * $e[$axis][$_] + $a * $e[$u][$_] + $b * $e[$v][$_] } 0 .. 2)] } @points }
 # Above 0 when the face looks this way. It crosses 0 just when it is seen as a line.
 sub looks { my ($face, $p) = @_; my ($axis, $far) = @{ $FACES[$face] }; my ($x, $y, $X, $Y) = ($p->[1][0] - $p->[0][0], $p->[1][1] - $p->[0][1], $p->[3][0] - $p->[0][0], $p->[3][1] - $p->[0][1]); ($x * $Y - $y * $X) * ($far ? 1 : -1) * ($axis == 1 ? -1 : 1) }
-sub tone { my ($moment, $unit, $face, $off) = @_; my (undef, @e) = unit($moment, $unit); my ($axis, $far) = @{ $FACES[$face] }; my $long = (5, 5, 1.9)[$axis] * ($far ? 1 : -1); my @out = map { $_ / $long } @{ $e[$axis] };
+sub tone { my ($moment, $unit, $face, $off) = @_; my (undef, @e) = unit($moment, $unit); my ($axis, $far) = @{ $FACES[$face] }; my $long = (5, 5, $TALL)[$axis] * ($far ? 1 : -1); my @out = map { $_ / $long } @{ $e[$axis] };
     my $light = sub { my @l = @_; my $sum = 0; $sum += $out[$_] ** 2 * $l[$out[$_] > 0 ? $_ : 3] for 0 .. 2; $sum }; sprintf '#%02x%02x%02x', ($light->(156, 210, 255, 110) * (1 - $off) + $light->(46, 62, 84, 36) * $off) x 3 }
 sub points { join ' ', map { join ',', map { sprintf('%.1f', $_) =~ s/\.0$//r =~ s/^-0$/0/r } @$_ } @_ }
 my @SQUARE = ([0, 0], [1, 0], [1, 1], [0, 1]);
@@ -204,7 +245,7 @@ sub exercise { my ($small, $top, $bottom) = @_; my $s = $small ? 28 : 21; my ($x
     my $press = $at + .7; my $ry = $small ? $ty + $th + 20 : $top + $tall + 20; my $rh = $bottom - $ry; plate($x, $ry, $wide, $rh, 16, $color{plate}, $color{line});
     my @goals = words('practice.goals'); my $q = $small ? 36 : 28; for (0, 1) { my $gy = $ry + ($small ? 30 : 28) + $_ * ($small ? 60 : 48); checkbox($x + 24, $gy, $q, $press + .8 + $_ * .6); text($x + 40 + $q, $gy + $q * .76, $s, $goals[$_]) }
     my $r = $small ? 58 : $rh > 270 ? 64 : 52; my ($cx, $cy) = ($x + 30 + $r, $ry + $rh - $r - 24); my $around = sprintf '%.1f', 6.2832 * $r;
-    my $ring = motion('0%,' . moment($press + .7) . "{stroke-dashoffset:$around;opacity:0}" . moment($press + .75) . "{stroke-dashoffset:$around;opacity:1}" . moment($press + 1.9) . ',97%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}', "stroke-dasharray:$around");
+    my $ring = motion('0%,' . moment($press + .7) . "{stroke-dashoffset:$around;opacity:0}" . moment($press + .75) . "{stroke-dashoffset:$around;opacity:1}" . moment($press + 1.9) . ',' . ending(1, 0) =~ s/\{/{stroke-dashoffset:0;/gr, "stroke-dasharray:$around");
     put "<circle cx=\"$cx\" cy=\"$cy\" r=\"$r\" fill=\"none\" stroke=\"$color{line}\" stroke-width=\"11\"/><circle class=\"$ring\" cx=\"$cx\" cy=\"$cy\" r=\"$r\" fill=\"none\" stroke=\"$color{ink}\" stroke-width=\"11\" transform=\"rotate(-90 $cx $cy)\"/>"; appear($press + 1.5, sub { text($cx, $cy + 10, $r > 55 ? 30 : 26, words('practice.grade'), bold => 1, anchor => 'middle') });
     my ($bx, $bh) = ($cx + $r + 30, $small ? 76 : 60); my @button = ($bx, $cy - $bh / 2, $x + $wide - 26 - $bx, $bh, $s + 2, term('exercise.check'));
     leave($press + .5, sub { button(@button) }); between($press, $press + .4, sub { button(@button, $color{'accent-strong'}) }); appear($press + 1.5, sub { text($bx, $cy - 4, $s + 8, term('exercise.state.passed'), bold => 1); text($bx, $cy + $s + 10, $s, words('practice.points'), fill => $color{soft}) }) }
@@ -215,9 +256,9 @@ sub editor { my ($small, $top, $bottom) = @_; my @code = words('create.code'); m
     appear($done[0], sub { text($m, $cy + 60, $s + 8, words('create.name'), bold => 1) }); appear($done[1], sub { text($m, $cy + 116, $s, words('create.task'), fill => $color{soft}) });
     appear($done[5], sub { put "<path d=\"M$cx ", $cy + 154, "h$cw\" stroke=\"$color{line}\"/>"; text($m, $cy + 206, $s, term('exercise.objectives'), bold => 1); plate($m, $cy + 238, $s * 1.35, $s * 1.35, 9, $color{ground}, $color{edge}); text($m + $s * 1.9, $cy + 238 + $s, $s, words('create.goal')) }); appear($done[6], sub { button($m, $cy + $ch - ($small ? 100 : 92), $cw - 56, $small ? 72 : 64, $s, term('exercise.check')) }) }
 
-# ---- The panels: a cover, a story in five steps that a cable joins, and two more ----
+# ---- The panels: a cover, a story in five steps that a line joins, and two more ----
 
-# The number of a step. The cable goes down through the left of the wide ones, and across those that share a row.
+# The number of a step. The line goes down through the left of the wide ones, and across those that share a row.
 sub step { my ($n, $w, $h, $y, $to) = @_; my $x = 64; my $r = 34; my $from = $n == 1 ? $y : 2; my $edge = $w - 2; my $bottom = $h - 2;
     my $line = { down => "M$x ${from}V$bottom", turn => "M$x 2V${y}H$edge", across => "M2 ${y}H$edge", end => "M2 ${y}H$x", stop => "M$x 2V$y" }->{$to}; put "<path d=\"$line\" stroke=\"$color{accent}\" stroke-width=\"4\" fill=\"none\"/><circle cx=\"$x\" cy=\"$y\" r=\"$r\" fill=\"$color{accent}\"/>"; text($x, $y + 12, 34, $n, bold => 1, anchor => 'middle', fill => $color{'on-accent'}) }
 # The beginning of a README: this one, that of the standard and that of the catalog, which show it from here.
@@ -225,11 +266,11 @@ sub cover { my ($key, $draw, $small) = @_; my ($w, $h) = $small ? (720, 1010) : 
     if ($small) { text(360, 84, 40, $NAME, fill => $color{mark}, bold => 1, anchor => 'middle'); heading($key, 360, 180, 88, 32, anchor => 'middle'); return place(360, 590, .84, $draw) }
     put '<svg x="54" y="48" width="58" height="58" viewBox="0 0 64 64" stroke-width=".3" stroke-linejoin="round">', $LOGO, '</svg>'; text(128, 91, 38, $NAME, bold => 1); heading($key, 54, 222, $key eq 'hero' ? 98 : 74, 28); place(862, 134, .8, $draw) }
 sub cover_panel { my ($key, $seconds, $draw, $small) = @_; panel($key, $small, $small ? (720, 1010) : (1200, 600), $seconds, sub { cover($key, $draw, @_) }) }
-sub learn { my $small = shift; my ($w, $h) = $small ? (720, 780) : (1200, 400); frame(0, 0, $w, $h); step(1, $w, $h, 84, 'down'); heading('learn', 136, $small ? 106 : 108, $small ? 60 : 72, 28); place($small ? (390, 440, 1.25) : (900, 108, 1.2), \&books) }
+sub learn { my $small = shift; my ($w, $h) = $small ? (720, 780) : (1200, 400); frame(0, 0, $w, $h); step(1, $w, $h, 84, 'down'); heading('learn', 136, $small ? 106 : 108, $small ? 60 : 72, 28); place($small ? (390, 440, 1.25) : (900, 134, 1.1), \&books) }
 sub practice { my $small = shift; my ($w, $h) = $small ? (720, 1420) : (1200, 740); frame(0, 0, $w, $h); step(2, $w, $h, 84, 'down'); heading('practice', 136, $small ? 106 : 108, $small ? 60 : 72, 28, one => !$small); exercise($small, $small ? 260 : 200, $h - ($small ? 40 : 40)) }
 sub undo { my ($small, $w, $h) = @_; place($small ? (390, 344, 1.14) : ($w / 2, 378, .84), \&mishap); restore($small ? (390, $h - 104, 1.15) : ($w / 2, $h - 78, .84)) }
 sub varied { my ($small, $w, $h) = @_; $small ? reels(136, $h - 40, 544, 112, 1.2) : reels(30, $h - 30, $w - 60, 108, .84) }
-sub exam { my ($small, $w, $h) = @_; countdown($small ? (136, 374, 84) : (30, 352, 62)); place($small ? (390, 468, 1) : ($w / 2, 440, .8), \&hall) }
+sub exam { my ($small, $w, $h) = @_; countdown($small ? (136, 374, 84) : (30, 352, 62)); place($small ? (390, 500, 1.3) : ($w / 2, 462, 1.1), sub { hall(16) }) }
 # Three steps in a row, and one under the other on a phone.
 sub again { my $small = shift; my @steps = ([3, 'undo', \&undo, 'turn'], [4, 'varied', \&varied, 'across'], [5, 'exam', \&exam, 'end']); my ($w, $h) = $small ? (720, 760) : (386, 690);
     for my $i (0 .. 2) { my ($n, $key, $draw, $to) = @{ $steps[$i] }; put '<g transform="translate(', $small ? '0 ' . $i * ($h + 20) : $i * ($w + 21) . ' 0', ')">', inside(sub { frame(0, 0, $w, $h);
@@ -240,33 +281,118 @@ sub places { my $small = shift; my ($w, $h) = $small ? (720, 1330) : (1200, 650)
         else { text($x, $y + 268, 32, $names[$i], bold => 1, anchor => 'middle'); lines($x, $y + 310, 24, 32, [words("places.$i")], fill => $color{soft}, anchor => 'middle') } } }
 sub create { my $small = shift; my ($w, $h) = $small ? (720, 1210) : (1200, 640); frame(0, 0, $w, $h); heading('create', 44, $small ? 108 : 98, $small ? 72 : 60, $small ? 32 : 28, one => !$small); editor($small, $small ? 316 : 190, $h - ($small ? 24 : 40)) }
 
-# ---- The drawings of the guide. They do not move nor have words, so they are the same in every language ----
+# ---- The guide: a cover for each page, cards that lead to a place, and scenes that explain ----
 
-sub figure { my ($name, $w, $h, $draw) = @_; ($out, $count, $loop, @rules) = ('', 0, 1); $draw->(); mkdir "$root/docs/images/guide";
-    my $path = "$root/docs/images/guide/$name.svg"; open my $file, '>:raw:encoding(UTF-8)', $path or die "$path: $!"; print $file "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\">$out</svg>\n"; close $file }
+# What each page is about, as [size of its island, seconds, what draws it].
+sub on { my ($x, $y, $z, $scale, $draw) = @_; place(spot($x, $y, $z), $scale, $draw) }
+sub sheet { my ($x, $y) = @_; box($x, $y, 0, 11, 14, .5, 'white'); my $at = .4;
+    gathered(sub { for ([2.2, 6.4, 6, $color{accent}], [4.8, 9.2, 4, '#777777'], [6.9, 8.4, 4, '#777777'], [9, 9.2, 4, '#777777'], [11.1, 6.2, 4, '#777777']) { my ($down, $to, $width, $ink) = @$_;
+        my $class = motion('0%,' . moment($at) . '{stroke-dashoffset:100;opacity:0}' . moment($at + .02) . '{stroke-dashoffset:100;opacity:1}' . moment($at + .6) . ',100%{stroke-dashoffset:0;opacity:1}', 'stroke-dasharray:100'); $at += .8;
+        put "<path class=\"$class\" pathLength=\"100\" d=\"M", path([$x + 1.6, $y + $down, .5], [$x + $to, $y + $down, .5]), "\" fill=\"none\" stroke=\"$ink\" stroke-width=\"$width\" stroke-linecap=\"round\"/>" } }) }
+sub chip { stroke('#9a9a9a', 4, [$_, 10, 0], [$_, 17.4, 0]), stroke('#9a9a9a', 4, [10, $_, 0], [17.4, $_, 0]) for map { 5.5 + $_ * 1.8 } 0 .. 5; box(4, 4, 0, 12, 12, 1.4, 'dark'); box(7, 7, 1.4, 6, 6, .7, 'red') }
+sub parcel { my ($x, $y) = @_; box($x, $y, 0, 10, 10, 7, 'white'); face($color{accent}, '', [$x + 4, $y, 7], [$x + 6, $y, 7], [$x + 6, $y + 10, 7], [$x + 4, $y + 10, 7]); face('#8A0D16', '', [$x + 4, $y + 10, 4.6], [$x + 6, $y + 10, 4.6], [$x + 6, $y + 10, 7], [$x + 4, $y + 10, 7]) }
+# A flap of the box, turned some degrees around its side: 0 closes it. Its corners, given from 0 to 1 along the side
+# and from the side to its edge.
+my %SIDE = (back => [0, 0, 1, 0, 0, 1], left => [0, 0, 0, 1, 1, 0], front => [0, 10, 1, 0, 0, -1], right => [10, 0, 0, 1, -1, 0]);
+sub flap { my ($x, $y, $side, $turn, @points) = @_; my ($a, $b, $ax, $ay, $in, $into) = @{ $SIDE{$side} }; my ($c, $s) = (cos($turn / 57.2958), sin($turn / 57.2958));
+    map { my ($along, $out) = ($_->[0] * 10, $_->[1] * 5); [$x + $a + $ax * $along + $in * $out * $c, $y + $b + $ay * $along + $into * $out * $c, 7 + $out * $s] } @points }
+# Whether its outer side is the one that is seen, and the tone of the one that is seen.
+sub flap_tone { my ($side, $turn) = @_; my (undef, undef, undef, undef, $in, $into) = @{ $SIDE{$side} }; my ($c, $s) = (cos($turn / 57.2958), sin($turn / 57.2958)); my @out = (-$in * $s, -$into * $s, $c); my $outer = $out[0] + $out[1] + $out[2] > 0; @out = map { -$_ } @out unless $outer;
+    my @light = (156, 210, 255); my $sum = 0; $sum += $out[$_] ** 2 * ($out[$_] > 0 ? $light[$_] : 110) for 0 .. 2; ($outer, sprintf '#%02x%02x%02x', ($sum) x 3) }
+# The download arrives, opens, and the application comes out of it.
+sub unpacked { my ($x, $y) = @_; my %end = (back => 150, left => 150, front => 222, right => 160); my @whole = ([0, 0], [1, 0], [1, 1], [0, 1]); my @tape = ([.4, 0], [.6, 0], [.6, 1], [.4, 1]);
+    my $opens = 1.3; my @mouth = ([$x, $y, 7], [$x + 10, $y, 7], [$x + 10, $y + 10, 7], [$x, $y + 10, 7]);
+    # The two of the sides go under the other two, which have the tape along their edge.
+    my $draw = sub { my ($side, $moves, $over) = @_; my $late = $side =~ /left|right/ ? 0 : .25; my @when = $moves ? map { my $t = $_ / 16; [$opens + $late + $t * .8, $end{$side} * (1 - (1 - $t) ** 2.4)] } 0 .. 16 : [0, $end{$side}];
+        my $shape = sub { my @on = @_; my @keys = map { [$_->[0], join ' ', map { sprintf '%.1f,%.1f', spot(@$_) } flap($x, $y, $side, $_->[1], @on)] } @when; ($keys[0][1], $moves ? change('points', 0, @keys) : '') };
+        my @tones = map { [$_->[0], (flap_tone($side, $_->[1]))[1]] } @when; my @seen = map { [$_->[0], (flap_tone($side, $_->[1]))[0] ? 'visible' : 'hidden'] } @when; my ($points, $change) = $shape->(@whole); $change .= change('visibility', 1, @seen) if $over; put "<polygon points=\"$points\" fill=\"$tones[0][1]\" stroke=\"#8a8a8a\" stroke-linejoin=\"round\">$change", $moves ? change('fill', 0, @tones) : '', '</polygon>';
+        return unless $side =~ /left|right/ && $moves; ($points, $change) = $shape->([0, .8], [1, .8], [1, 1], [0, 1]); put "<polygon points=\"$points\" fill=\"$color{accent}\">$change", change('visibility', 1, @seen), '</polygon>' };
+    my $inside = sub { face('#8a8a8a', '#8a8a8a', @mouth); face('#b4b4b4', '#8a8a8a', $mouth[0], $mouth[1], [$x + 10, $y, 0], [$x, $y, 0]); face('#dcdcdc', '#8a8a8a', $mouth[0], $mouth[3], [$x, $y + 10, 0], [$x, $y, 0]); face('#a6a6a6', '', map { [@$_[0, 1], 5.4] } @mouth) };
+    my $walls = sub { my ($X, $Y) = ($x + 10, $y + 10); face('#d2d2d2', '#8a8a8a', [$x, $Y, 0], [$X, $Y, 0], [$X, $Y, 7], [$x, $Y, 7]); face('#9c9c9c', '#8a8a8a', [$X, $y, 0], [$X, $Y, 0], [$X, $Y, 7], [$X, $y, 7]); face('#8A0D16', '', [$x + 4, $Y, 4.6], [$x + 6, $Y, 4.6], [$x + 6, $Y, 7], [$x + 4, $Y, 7]) };
+    # The filling. pack.pl says how it moves. A piece is behind the anvil, in front of it or out of the box.
+    my ($about, @pieces) = split /\r?\n/, slurp('docs/presentation/pack.txt'); my ($each, $rises, $up, $far) = split / /, $about; @pieces = map { my ($depth, $layers, @keys) = split /\|/; { depth => $depth, layers => [map { [split /:/] } split / /, $layers], keys => [map { /^(\d+) (.*)/; [$opens + $1 / $each, $2] } @keys] } } @pieces; @pieces = sort { $a->{depth} <=> $b->{depth} } @pieces; $pieces[$_]{id} = "p$_" for 0 .. $#pieces; my ($X, $Y) = spot($x, $y, 0);
+    my $layer = sub { my ($which, $moves) = @_; put sprintf '<g transform="translate(%.1f %.1f)" fill="none" stroke-linecap="round" stroke-linejoin="round">', $X, $Y; for my $piece (@pieces) { my @in = @{ $piece->{layers} };
+            if (!$moves) { put "<polyline class=\"$_\" points=\"$piece->{keys}[-1][1]\"/>" for $in[-1][1] == $which ? qw(edge body light) : (); next } next unless grep { $_->[1] == $which } @in;
+            my @seen = map { [$opens + $_->[0] / $each, $_->[1] == $which ? 'visible' : 'hidden'] } @in; put '<g', @in > 1 ? (" visibility=\"$seen[0][1]\">", change('visibility', 1, @seen)) : '>', (map { "<use href=\"#$piece->{id}\" class=\"$_\"/>" } qw(edge body light)), '</g>' } put '</g>' };
+    push @rules, '.edge{stroke:#8f8f8f;stroke-width:10.8}.body{stroke:#dcdcdc;stroke-width:8.6}.light{stroke:#fff;stroke-width:5;transform:translate(-.7px,-1.3px)}';
+    # The anvil is not seen through the walls, and what hides it does not move with it.
+    my $app = sub { my $moves = shift; my @p = map { [spot(@$_)] } @mouth[3, 2, 1]; put sprintf('<clipPath id="mouth"><path d="M%.1f %.1fL%.1f %.1fL%.1f %.1fV%.1fH%.1fz"/></clipPath>', (map { @$_ } @p), $p[0][1] - 400, $p[0][0]), '<g clip-path="url(#mouth)">'; my $draw = sub { anvil($x + 5, $y + 5, 4.4, 2) };
+        $moves ? group(motion('0%,' . moment($opens + $rises) . '{transform:translateY(' . 10 * $far . 'px);animation-timing-function:cubic-bezier(.364,0,.636,1)}' . moment($opens + $rises + $up) . ',100%{transform:none}'), sub { put '<g class="float">', inside($draw), '</g>' }) : $draw->(); put '</g>' };
+    put '<g class="moves"><defs>', (map { "<polyline id=\"$_->{id}\" points=\"$_->{keys}[0][1]\">" . (@{ $_->{keys} } > 2 ? change('points', 0, @{ $_->{keys} }) : '') . '</polyline>' } @pieces), '</defs>'; gathered(sub { dropped(.4, sub { $inside->(); $draw->($_, 1) for qw(back left);
+        group(motion('0%,' . moment($opens) . '{visibility:hidden}' . moment($opens + .01) . ',100%{visibility:visible}'), sub { $layer->(0, 1); $app->(1); $layer->(1, 1) });
+        # Until they are halfway up, those of the back are over what is inside.
+        $walls->(); $draw->('back', 1, 1); $draw->('front', 1); $draw->('left', 1, 1); $draw->('right', 1); $layer->(2, 1) }) });
+    put '</g><g class="rests">'; $inside->(); $draw->($_, 0) for qw(back left); $layer->(0, 0); $app->(0); $layer->(1, 0); $walls->(); $draw->($_, 0) for qw(front right); $layer->(2, 0); put '</g>'; push @rules, '@keyframes float{50%{transform:translateY(-9px)}}.float{animation:float 5s ease-in-out infinite}' }
+sub disc { my ($x, $y) = @_; box($x, $y, 0, 13, 13, .8, 'dark'); my ($X, $Y) = spot($x + 6.5, $y + 6.5, .8); put sprintf '<g transform="translate(%.1f %.1f) scale(1.22 .707)"><circle r="44" fill="#f4f4f4" stroke="#8a8a8a" stroke-width="2"/><circle r="17" fill="none" stroke="#9c9c9c" stroke-width="2"/><circle r="11" fill="%s"/><circle r="4" fill="#111111"/></g>', $X, $Y, $color{accent} }
+# A cylinder, from the center of its base.
+sub drum { my ($x, $y, $z, $r, $h, $paint) = @_; my ($top, $left, $right, $line) = @{ $paint{$paint} }; my ($X, $Y) = spot($x, $y, $z); my ($a, $b, $tall) = ($r * 12.25, $r * 7.07, $h * 10);
+    put sprintf '<g transform="translate(%.1f %.1f)" stroke="%s"><path d="M%.1f 0A%.1f %.1f 0 0 0 0 %.1fV%.1fH%.1fz" fill="%s"/><path d="M%.1f 0A%.1f %.1f 0 0 1 0 %.1fV%.1fH%.1fz" fill="%s"/><path d="M0 %.1fV%.1f" stroke="%s" stroke-width="2"/><ellipse cy="%.1f" rx="%.1f" ry="%.1f" fill="%s"/></g>', $X, $Y, $line, -$a, $a, $b, $b, -$tall, -$a, $left, $a, $a, $b, $b, -$tall, $a, $right, $b - 1, $b - $tall, $left, -$tall, $a, $b, $top }
+sub desk { my ($x, $y) = @_; [$x, $y, 10, 9, sub { box($x, $y, 0, 10, 9, .7, 'tile'); screen($x + .6, $y + 3.5, .7, 8.8, 7.2, \&terminal) }] }
+# The cloud. It floats, so nothing holds it.
+sub cloud { my ($x, $y) = @_; put '<g class="float">'; stand(map { my ($a, $b, $w, $d, $h) = @$_; [$x + $a, $y + $b, $w, $d, sub { box($x + $a, $y + $b, 5, $w, $d, $h, 'white') }] } [0, 2, 5, 6, 3], [5, 0, 8, 8, 6.4], [4, 8, 6, 5, 3.4], [13, 2, 4, 5.5, 3.4]); put '</g>'; push @rules, '@keyframes float{50%{transform:translateY(-9px)}}.float{animation:float 5s ease-in-out infinite}' }
+my %SCENE = (
+    install => [24, 9, sub { box(12.5, 1.5, 0, 10, 10, .01, 'tile'); desk(2, 12.5)->[4]->(); unpacked(12.5, 1.5) }],
+    start => [24, 6, sub { cable(1, [7, 17, 0], [18, 17, 0], [18, 7, 0]); stand(machine(14, 3, 4), desk(2, 12.5)) }],
+    prepare => [20, 7, sub { chip(); gathered(sub { dropped(.5 + $_ * .6, do { my $i = $_; sub { server(7.5, 7.5, 2.1 + $i * 2.1, 1) } }) for 0 .. 2 }) }],
+    labs => [26, 7, sub { cable(.6, [6, 20, 0], [20, 20, 0], [20, 6, 0]); cable(2.6, [6, 20, 0], [6, 6, 0], [20, 6, 0]); stand(machine(2.5, 2.5, 5), machine(16.5, 2.5, 4), machine(2.5, 16.5, 3), router(15.5, 16)) }],
+    remote => [32, 7, sub { cable(.6, [8, 27, 0], [26, 27, 0], [26, 8, 0]); cable(2.8, [11.4, 26, 0], [11.4, 10, 0]); box(1.5, 1, 0, 15, 15, .6, 'tile'); desk(3, 22)->[4]->(); cloud(0, 2); cabinet(21.5, 3)->[4]->() }],
+    exams => [20, 7, \&hall], problems => [24, 9, \&mishap], create => [20, 7, sub { sheet(4.5, 3) }],
+    guide => [31, 7, sub { cable(1, [23.5, 7, 0], [23.5, 23.5, 0]); stand([2, 2, 10, 10, sub { parcel(2, 2) }], desk(18.5, 3.5), [2, 18.8, 11, 9.4, sub { clock(2, 18.8) }], machine(20, 20, 3)) }],
+    disc => [20, 7, sub { disc(3.5, 3.5) }], screen => [20, 7, $PLACES[0]], books => [20, 9, \&books], cloud => [20, 7, sub { cloud(2, 4) }], machine => [14, 7, sub { machine(3.5, 3.5, 4)->[4]->() }],
+    disk => [20, 7, sub { box(3, 3, 0, 14, 14, .6, 'tile'); disk(10, 10, .6, 5, sub { $_[0]->() }) }], server => [18, 7, sub { cabinet(4.5, 4.5)->[4]->() }],
+    away => [28, 7, sub { cabinet(17.5, 2.5)->[4]->(); box(1, 12, 0, 15, 15, .6, 'tile'); cloud(0, 12.5) }],
+    account => [24, 7, sub { box(1, 1, 0, 15, 15, .6, 'tile'); cloud(1, 1.5); coins(19.5, 15, 4); coins(13.5, 20, 2) }],
+    network => [28, 7, sub { cable(.6, [6, 22, 0], [22, 22, 0], [22, 6, 0]); cable(2.6, [6, 22, 0], [6, 6, 0], [22, 6, 0]); stand(router(2, 2), router(17, 2), router(2, 18), router(17, 18)) }],
+    containers => [20, 7, sub { my $n = 0; gathered(sub { for ([2, 2], [11, 2], [2, 11], [11, 11]) { my @at = @$_; dropped(.3 + $n++ * .5, sub { container(@at) }) } }) }],
+    windows => [20, 7, sub { box(2.5, 2.5, 0, 15, 15, .6, 'tile'); screen(4, 8, .6, 12, 9, sub { my $at = shift; my $pane = sub { my ($x, $y, $w, $h, $fill) = @_; face($fill, '', $at->($x, $y), $at->($x + $w, $y), $at->($x + $w, $y + $h), $at->($x, $y + $h)) }; $pane->(1.6, 2.6, 6, 4.6, '#8a8a8a'); $pane->(3.6, 1.4, 6.6, 4.8, $color{ink}); $pane->(3.6, 5.2, 6.6, 1, $color{accent}) }) }],
+);
+sub scene { my ($name, $x, $y, $wide) = @_; my ($size, undef, $draw) = @{ $SCENE{$name} }; place($x, $y, sprintf('%.3f', $wide / ($size * 17.32)), sub { island($size, $size) unless $name =~ /^(?:exams|problems|books)$/; $draw->() }) }
+sub guide_panel { my ($name, $small, $w, $h, $scene, $draw) = @_; panel("guide/$name", $small, $w, $h, $SCENE{$scene}[1], $draw) }
+
+# The cover of a page.
+sub page_cover { my ($page, $small) = @_; my ($w, $h) = $small ? (720, 860) : (1200, 420);
+    guide_panel("cover-$page", $small, $w, $h, $page, sub { frame(0, 0, $w, $h); my $eyebrow = join ' ', words('guide.name');
+        if ($small) { text(360, 80, 34, $eyebrow, fill => $color{mark}, bold => 1, anchor => 'middle'); heading("guide.$page", 360, 168, 80, 32, anchor => 'middle'); return scene($page, 360, 486, 500) }
+        text(56, 80, 28, $eyebrow, fill => $color{mark}, bold => 1); heading("guide.$page", 54, 166, 78, 28); scene($page, 912, 104, 460) }) }
+# A card that leads to a place: two of them in a row, or three.
+sub card { my ($name, $scene, $third) = @_; my @title = words("card.$name"); my @text = words("card.$name.text"); my ($w, $h) = $third ? (386, @text ? 400 : 370) : (592, 280);
+    guide_panel("card-$name", 0, $w, $h, $scene, sub { frame(0, 0, $w, $h);
+        if ($third) { scene($scene, 193, 62, 236); my $y = 294; lines(193, $y, 32, 36, \@title, bold => 1, anchor => 'middle'); return lines(193, $y + @title * 36 + 6, 23, 30, \@text, fill => $color{soft}, anchor => 'middle') }
+        scene($scene, 438, 74, 250); my $tall = @title * 42 + @text * 31; my $y = ($h - $tall) / 2 + 28; lines(36, $y, 38, 42, \@title, bold => 1, tight => 0); lines(36, $y + $#title * 42 + 44, 23, 31, \@text, fill => $color{soft}) }) }
+# Scenes in a row, each one with what it says. On a phone, one under the other.
+sub row { my ($name, $seconds, $size, @draw) = @_; my $n = @draw; for my $small (0, 1) { my $w = $small ? 720 : (1200 - 21 * ($n - 1)) / $n; my $h = $small ? 660 : 520;
+    panel("guide/$name", $small, $small ? (720, $n * ($h + 20) - 20) : (1200, $h), $seconds, sub { for my $i (0 .. $#draw) { put '<g transform="translate(', $small ? '0 ' . $i * ($h + 20) : $i * ($w + 21) . ' 0', ')">', inside(sub { frame(0, 0, $w, $h);
+        heading("$name.$i", $small ? 44 : 30, $small ? 92 : 68, $small ? 54 : 38, $small ? 29 : 23); my $scale = ($small ? 450 : $n == 2 ? 390 : 310) / ($size * 17.32); place($w / 2, sprintf('%.1f', $h - 44 - $size * 10 * $scale), sprintf('%.3f', $scale), sub { island($size, $size); $draw[$i]->() }) }), '</g>' } }) } }
+
+# What each way of stopping is about: what was running, the machine with its disk, and what you did on the disk.
+my $AWAY = sub { my $draw = shift; group(motion('0%,' . moment(1.8) . '{opacity:1}' . moment(2) . ',' . moment(4.4) . '{opacity:0}' . moment(4.6) . ',100%{opacity:1}'), $draw) };
+sub paused { box(2.5, 2.5, 0, 15, 15, .6, 'tile'); screen(4, 8, .6, 12, 9, sub { my $at = shift; $AWAY->(sub { stroke($color{ink}, 3, $at->(1.4, 7.4), $at->(8.6, 7.4)); stroke('#8a8a8a', 3, $at->(1.4, 5.8), $at->(6.6, 5.8)); stroke($color{mark}, 3, $at->(1.4, 4.2), $at->(9.6, 4.2)); put '<g class="blink">', inside(sub { stroke($color{ink}, 3, $at->(1.4, 2.6), $at->(2.4, 2.6)) }), '</g>' }) }) }
+sub shut { box(2.5, 2.5, 0, 15, 15, .6, 'tile'); server(10.5, 4.5, .6, 4, 'dark', 0); $AWAY->(sub { server(10.5, 4.5, .6, 4) }); disk(7, 13, .6, 3, sub { $_[0]->() }) }
+sub again_from_zero { box(3, 3, 0, 14, 14, .6, 'tile'); disk(10, 10, .6, 5, sub { my $did = shift; dropped(.4, sub { group(motion('0%,' . moment(3) . '{transform:none;opacity:1}' . moment(3.8) . ',100%{transform:translateY(-56px);opacity:0}', 'opacity:0'), $did) }) }) }
+# Who is left without internet: the machines, or the whole computer.
+sub cutoff { my $whole = shift; sub { my $wire = sub { my ($cut, @way) = @_; stroke('#0b0b0b', 7, @way); stroke('#5a5a5a', 3, @way); my $live = sub { stroke($color{accent}, 3, @way) }; $cut ? group(motion('0%,' . moment(1.8) . '{opacity:1}' . moment(2) . ',' . ending(0, 1), 'opacity:0'), $live) : $live->();
+        if ($cut) { my @at = map { ($way[0][$_] + $way[1][$_]) / 2 } 0, 1; appear(2, sub { for my $up (1, -1) { stroke($color{ink}, 6, [$at[0] - .7, $at[1] + .7, .1 - $up * .9], [$at[0] + .7, $at[1] - .7, .1 + $up * .9]) } }) } };
+    $wire->($whole, [11.4, 14.5, 0], [11.4, 22, 0]); $wire->(1, [14.5, 8, 0], [22, 8, 0]); box(1.5, 1.5, 0, 13, 13, .6, 'tile'); machine(22, 4.5, 4)->[4]->(); desk(3, 22)->[4]->(); cloud(.5, 2) } }
 # A number that the text explains.
-sub mark { my ($n, @at) = @_; my ($x, $y) = spot(@at); put sprintf '<circle cx="%.1f" cy="%.1f" r="19" fill="%s" stroke="#ffffff" stroke-width="3"/><text x="%.1f" y="%.1f" font-family="system-ui,sans-serif" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">%d</text>', $x, $y, $color{accent}, $x, $y + 7.6, $n }
-sub dashes { put '<path d="M', path(@_), '" fill="none" stroke="#9a9a9a" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>' }
-sub sheet { my ($x, $y) = @_; box($x, $y, 0, 11, 14, .5, 'white'); stroke($color{accent}, 6, [$x + 1.6, $y + 2.2, .5], [$x + 6.4, $y + 2.2, .5]); stroke('#777777', 4, [$x + 1.6, $y + $_, .5], [$x + ($_ == 9 ? 7 : 9.2), $y + $_, .5]) for 4.8, 6.9, 9 }
-sub chip { stroke('#9a9a9a', 4, [$_, 2.6, 0], [$_, 17.4, 0]), stroke('#9a9a9a', 4, [2.6, $_, 0], [17.4, $_, 0]) for map { 5.5 + $_ * 1.8 } 0 .. 5; box(4, 4, 0, 12, 12, 1.4, 'dark'); box(7, 7, 1.4, 6, 6, .7, 'red') }
-sub parcel { box(5, 5, 0, 10, 10, 7, 'white'); face($color{accent}, '', [9, 5, 7], [11, 5, 7], [11, 15, 7], [9, 15, 7]); face('#8A0D16', '', [9, 15, 4.6], [11, 15, 4.6], [11, 15, 7], [9, 15, 7]); stroke($color{accent}, 9, [10, 10, 17], [10, 10, 10]); stroke($color{accent}, 9, [8.2, 11.8, 12.4], [10, 10, 9.6], [11.8, 8.2, 12.4]) }
-sub fallen { box(7, 7, 0, 10, 10, .7, "tile"); still($#FALL, .4) }
-sub linked { cable(undef, [6, 14, 0], [14, 14, 0], [14, 6, 0]); stand(machine(10.5, 2.5, 4), machine(2.5, 10.5, 3)) }
-
-my %icon = (install => [20, \&parcel], start => [20, $PLACES[0]], prepare => [20, \&chip], labs => [20, \&linked], remote => [20, $PLACES[2]], exams => [16, sub { clock(2.5, 3.3) }], problems => [24, \&fallen], create => [20, sub { sheet(4.5, 3) }]);
-for my $name (sort keys %icon) { my ($size, $draw) = @{ $icon{$name} }; figure($name, 380, 330, sub { my $scale = 20 / $size; place(190, 118, $scale, sub { island($size, $size); $draw->() }) }) }
-
+sub mark { my ($n, @at) = @_; my ($x, $y) = spot(@at); put sprintf '<circle cx="%.1f" cy="%.1f" r="21" fill="%s" stroke="#ffffff" stroke-width="3"/>', $x, $y, $color{accent}; text(sprintf('%.1f', $x), sprintf('%.1f', $y + 8), 24, $n, bold => 1, anchor => 'middle', fill => $color{'on-accent'}) }
 # Whoever learns goes in through the network of the lab. The application looks from outside of it.
-figure('how-labs-work', 1000, 506, sub { place(440, 22, 1.12, sub { island(52, 30);
-    dashes([13, 8, 0], [27, 8, 0]); cable(undef, [9, 21, 0], [27, 21, 0]);
-    stand([3, 3, 10, 10, sub { box(3, 3, 0, 10, 10, .7, 'tile'); anvil(8, 8, .7, 1.75) }], [3, 18, 10, 9, sub { box(3, 18, 0, 10, 9, .7, 'tile'); screen(3.6, 22, .7, 8.8, 7.2, \&terminal) }],
-        [23, 3, 26, 24, sub { box(23, 3, 0, 26, 24, .7, 'tile'); stroke($color{accent}, 5, [23, 3, .7], [49, 3, .7], [49, 27, .7], [23, 27, .7], [23, 3, .7]); stroke('#0b0b0b', 7, [23, 21, .7], [41, 21, .7], [41, 9, .7]); stroke($color{accent}, 3, [23, 21, .7], [41, 21, .7], [41, 9, .7]); dashes([23.6, 8, .7], [28, 8, .7]);
+sub how { my $small = shift; my ($w, $h) = $small ? (720, 520) : (1200, 540); frame(0, 0, $w, $h); place($small ? (270, 60, .86) : (508, 60, 1.05), sub { island(52, 30);
+    my $looks = sub { put '<path class="looks" d="M', path(@_), '" fill="none" stroke="#9a9a9a" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>' }; push @rules, '@keyframes looks{to{stroke-dashoffset:-48}}.looks{animation:looks 2s linear infinite}';
+    $looks->([13, 8, 0], [27, 8, 0]); cable(.4, [9, 21, 0], [27, 21, 0]);
+    stand([3, 3, 10, 10, sub { box(3, 3, 0, 10, 10, .7, 'tile'); anvil(8, 8, .7, 1.75) }], desk(3, 18),
+        [23, 3, 26, 24, sub { box(23, 3, 0, 26, 24, .7, 'tile'); cable(1.7, [23, 21, .7], [41, 21, .7], [41, 9, .7]); $looks->([23.6, 8, .7], [28, 8, .7]); stroke($color{accent}, 5, [23, 3, .7], [49, 3, .7], [49, 27, .7], [23, 27, .7], [23, 3, .7]);
             place(0, -7, 1, sub { stand(map { my ($x, $y, $n) = @$_; [$x, $y, 7, 7, sub { box($x, $y, 0, 7, 7, .6, 'dark'); server($x + 1, $y + 1, .6, $n) }] } [27, 5, 4], [38, 5, 3], [27, 17, 3]) }) }]);
-    mark(1, 8, 27, 0); mark(2, 49, 27, .7); mark(3, 13, 3, 4) }) });
+    mark(1, 8, 27, 0); mark(2, 49, 27, .7); mark(3, 13, 3, 4) }) }
+sub guide { page_cover($_, 0), page_cover($_, 1) for qw(guide install start prepare labs remote exams problems);
+    card($_, $_) for qw(install start prepare labs remote exams problems create); card(@$_) for ['windows', 'windows'], ['linux', 'screen'], ['proxmox', 'server'], ['cisco', 'network'], ['oracle', 'cloud'], ['aws', 'account'];
+    card(@$_, 1) for ['hyperv', 'windows'], ['kvm', 'screen'], ['containers', 'containers'], ['opening', 'screen'], ['starting', 'machine'], ['doing', 'create'], ['image', 'disc'], ['server', 'away'], ['data', 'disk'];
+    row('stop', 7, 20, \&paused, \&shut, \&again_from_zero); row('cutoff', 7, 32, cutoff(0), cutoff(1));
+    panel('guide/how-labs-work', $_, $_ ? (720, 520) : (1200, 540), 6, \&how) for 0, 1 }
 
 for my $language ('en', 'es') { $LANGUAGE = $language;
     %words = map { /^(\S+) = (.*)$/ ? ($1, $2) : () } split /\r?\n/, slurp("docs/presentation/words.$language.txt");
     %locale = slurp("web/locales/$language.json") =~ /"([\w.-]+)":\s*"((?:[^"\\]|\\.)*)"/g;
+    mkdir "$root/docs/images/guide"; guide();
     cover_panel("hero", 7, \&forge, $_), cover_panel("standard", 7, \&course, $_), cover_panel("catalog", 9, \&shelf, $_), panel("learn", $_, $_ ? (720, 780) : (1200, 400), 8, \&learn), panel("practice", $_, $_ ? (720, 1420) : (1200, 740), 20, \&practice), panel("again", $_, $_ ? (720, 2320) : (1200, 690), 9, \&again),
         panel("places", $_, $_ ? (720, 1330) : (1200, 650), 7.2, \&places), panel("create", $_, $_ ? (720, 1210) : (1200, 640), 15, \&create) for 0, 1;
 }

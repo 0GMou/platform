@@ -1,7 +1,7 @@
 <p><a href="https://github.com/0GMou/platform/releases/latest">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/hero-small.svg">
-  <img src="docs/images/hero.svg" alt="Anvil. Learn by doing the job: on real machines, from the first lesson to the day of the exam. An anvil connected to a screen and several machines" width="100%">
+  <img src="docs/images/hero.svg" alt="Anvil. Learn by doing the job: on real machines, from the first lesson to the day of the exam. An anvil and, around it, a computer, two machines and a network device on the same network" width="100%">
 </picture>
 </a></p>
 
