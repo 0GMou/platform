@@ -158,8 +158,13 @@ pub fn policy(services: &BTreeSet<String>, region: &str) -> Value {
         "StringLike": { "aws:ResourceTag/Name": format!("{}*", mark()) },
     });
     let mut names = allow(own(&["CreateTags"]), "*");
-    // Only while making something, so nothing else can be made to look like that of a lab.
-    names["Condition"] = json!({ "StringEquals": here, "Null": { "ec2:CreateAction": "false" } });
+    // Only while making something, so nothing else can be made to look like that of a lab. Giving a name
+    // to what is already there also says what it is, so it has to be one of those that make.
+    let making = |action: &&&str| action.starts_with("Create") || action.starts_with("Allocate");
+    let mut making: Vec<_> = MAKES.iter().filter(making).copied().collect();
+    making.push("RunInstances");
+    names["Condition"] =
+        json!({ "StringEquals": { "aws:RequestedRegion": region, "ec2:CreateAction": making } });
     let mut run = allow(own(&["RunInstances"]), machines);
     run["Condition"] =
         json!({ "StringEquals": { "aws:RequestedRegion": region, "ec2:InstanceType": sizes } });
@@ -389,6 +394,15 @@ mod tests {
         wanted.insert("ec2:CreateTags".into());
         assert_eq!(changes, wanted);
         only_changes_here(&allowed);
+        // If it could name what is already there, it could take it as if it were of a lab, and delete it.
+        let (_, names) = &allowed
+            .iter()
+            .find(|(action, _)| action == "ec2:CreateTags")
+            .unwrap();
+        let making = strings(&names["Condition"]["StringEquals"]["ec2:CreateAction"]);
+        let making: Vec<_> = making.map(|action| format!("ec2:{action}")).collect();
+        assert!(!making.is_empty() && making.iter().all(|action| wanted.contains(action)));
+        assert!(!making.contains(&"ec2:CreateTags".to_string()));
         for (action, statement) in &allowed {
             let ends = ["ec2:Delete", "ec2:Terminate", "ec2:Stop"];
             if ends.iter().any(|start| action.starts_with(start)) {
