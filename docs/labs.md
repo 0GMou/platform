@@ -1,6 +1,6 @@
 # Labs
 
-[Español](labs.es.md) · [Back to the README](../README.md)
+[Español](labs.es.md) · [Back to the guide](README.md)
 
 Each exercise uses the environment that it needs, and each lab stays in its own:
 

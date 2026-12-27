@@ -1,6 +1,6 @@
 # Instalar, actualizar y desinstalar
 
-[English](install.md) · [Volver al README](../README.es.md)
+[English](install.md) · [Volver a la guía](README.es.md)
 
 Descarga la [última versión](https://github.com/0GMou/platform/releases/latest). En Windows, abre `platform-windows-x86-64.msi`. En Linux, descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`. Para actualizarla, haz lo mismo con la versión nueva.
 

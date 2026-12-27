@@ -1,6 +1,6 @@
 # Install, update and uninstall
 
-[Español](install.es.md) · [Back to the README](../README.md)
+[Español](install.es.md) · [Back to the guide](README.md)
 
 Download the [latest version](https://github.com/0GMou/platform/releases/latest). On Windows, open `platform-windows-x86-64.msi`. On Linux, unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`. To update it, do the same with the new version.
 

@@ -1,6 +1,6 @@
 # Laboratorios
 
-[English](labs.md) · [Volver al README](../README.es.md)
+[English](labs.md) · [Volver a la guía](README.es.md)
 
 Cada ejercicio usa el entorno que necesita, y cada laboratorio se queda en el suyo:
 

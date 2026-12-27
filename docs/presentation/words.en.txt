@@ -1,0 +1,33 @@
+# What the panels of the README say. A bar separates the lines.
+hero.title = Learn on|real machines
+hero.text = Theory, labs that grade themselves|and mock exams.
+practice.title = Do it for real.|It grades itself.
+practice.name = Publish the panel
+practice.task = Publish the folder /srv/panel in the port|8492, with a service called panel that|starts with the system.
+practice.goals = The service starts with the system|The panel answers in its port
+practice.points = 3 out of 3 points
+study.title = Study.
+study.text = Complete courses,|with theory and quizzes.
+undo.title = Break it.
+undo.text = Go back|whenever you want.
+varied.title = Understand it.
+varied.text = Every attempt changes:|no use memorizing.
+varied.rows = Task|User|Port
+varied.0 = Publish a website|Extend a disk|Schedule a backup
+varied.1 = ines|bruno|vera
+varied.2 = 8492|9137|7205
+private.title = It is yours.
+private.text = Your progress does not|leave your computer.
+exam.title = The exam,|before the exam.
+exam.text = With its clock, its tasks and its rules.|If it is offline, so is the mock exam.
+places.title = On your computer.|Or where you prefer.
+places.names = Your computer|Your server|The cloud
+places.0 = Hyper-V, KVM|or containers
+places.1 = Proxmox or Cisco|Modeling Labs
+places.2 = Oracle Cloud|or AWS
+create.title = Write it.|Now it is a course.
+create.file = create-user.toml
+create.name = Create a user
+create.code = title = "Create a user"|statement = "Create the user `{{var.user}}`."||[[objectives]]|id = "exists"|title = "The user {{var.user}} exists"|checks = [{ kind = "user", name = "{{var.user}}" }]
+create.task = Create the user ines.
+create.goal = The user ines exists

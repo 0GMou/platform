@@ -1,6 +1,6 @@
 # Simulacros
 
-[English](exams.md) · [Volver al README](../README.es.md)
+[English](exams.md) · [Volver a la guía](README.es.md)
 
 Primero se crean todas las máquinas y se prepara cada tarea; el reloj empieza después, cuando tú digas. Cada ejercicio tiene su propio punto de partida, así que un error en uno no afecta a los demás, y puedes volver a uno anterior tal como lo dejaste. Al entregar, o al acabar el tiempo, las máquinas se congelan, ya no puedes entrar y se corrige. El resultado muestra solo lo que diga la certificación, que puede ser nada, como en el examen real. Mientras hay un simulacro abierto, no se pueden hacer los tests ni los ejercicios de esa certificación, que podrían dar las respuestas.
 

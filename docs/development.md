@@ -1,6 +1,6 @@
 # Development
 
-[Español](development.es.md) · [Back to the README](../README.md)
+[Español](development.es.md) · [Back to the guide](README.md)
 
 ## Build
 
@@ -33,6 +33,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
 | `web/locales/` | One file per language. Adding a file adds the language; for the page shown without a session, also add it in `web/js/app.js` |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
+| `docs/presentation/` | The panels of the README. `perl docs/presentation/draw.pl` draws them with the name, the colors and the words of the application |
 
 ## Tests
 
