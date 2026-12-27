@@ -1,13 +1,12 @@
 # Contributing
 
-These rules apply to the four repositories: [platform](https://github.com/0GMou/platform), [standard](https://github.com/0GMou/standard), [certs](https://github.com/0GMou/certs) and [mocks](https://github.com/0GMou/mocks). Issues and pull requests are welcome in English or Spanish.
+These rules apply to every repository of the project. Issues and pull requests are welcome in English or Spanish.
 
 ## Where a change belongs
 
 - Application code: `platform`.
 - The format of certifications, its validator and its conformance tests: `standard`.
-- Real certifications: `certs`, or your own repository.
-- Fictional certifications for testing, and what answers instead of a cloud or a server in the tests: `mocks`.
+- A certification: your own repository, which anyone can link, or `certs`.
 
 ## Rules
 
@@ -22,13 +21,15 @@ These rules apply to the four repositories: [platform](https://github.com/0GMou/
 
 ## Before opening a pull request in `platform`
 
+[Development](docs/development.md) says how to prepare the computer and what is in each folder.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The tests need [mocks](https://github.com/0GMou/mocks) next to this repository, or its path in `TEST_CATALOG`.
+The tests need a test catalog, which is another repository, and say where to download it if they do not find it.
 
 ## What GitHub runs
 
@@ -39,8 +40,6 @@ To look into a failure with real machines, one test can run alone, without the q
 ```sh
 gh workflow run ci.yml --ref <branch> -f only=proxmox -f name=a_forced_close_leaves_nothing
 ```
-
-When mocks changes at the same time, `-f mocks=<branch>` uses its branch. A pull request always uses the main one, so that one goes first.
 
 Before a version is published, everything runs again on its final code, whatever has passed before:
 

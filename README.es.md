@@ -5,107 +5,90 @@
 # Aprende con máquinas de verdad
 
 Teoría, tests, laboratorios que se corrigen solos y simulacros de examen.<br>
-En tu propio equipo, gratis y sin registrarte.
+En tu propio equipo, con Windows o Linux, gratis y sin registrarte.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/0GMou/platform/ci.yml?branch=main&style=flat-square&label=pruebas&labelColor=181818)](https://github.com/0GMou/platform/actions/workflows/ci.yml?query=branch%3Amain)
-[![Licencia](https://img.shields.io/github/license/0GMou/platform?style=flat-square&label=licencia&labelColor=181818&color=d1121c)](LICENSE)
-![Sistemas](https://img.shields.io/badge/para-Windows_y_Linux-484848?style=flat-square&labelColor=181818)
-
-[English](README.md) · **Español**
-
-[Empezar](#empezar) · [Laboratorios](docs/labs.es.md) · [Simulacros](docs/exams.es.md) · [Crear contenido](#crea-tu-propio-contenido) · [Desarrollo](docs/development.es.md)
+**[Descargar](https://github.com/0GMou/platform/releases/latest)** · [Empezar](#empezar) · [Crear contenido](#crea-tu-propio-contenido) · [Documentación](#documentación) · [English](README.md)
 
 </div>
 
-![Un ejercicio ya corregido: el enunciado, los objetivos conseguidos y las dos máquinas del laboratorio](docs/images/exercise.es.webp)
+<br>
 
-> [!NOTE]
-> El catálogo oficial todavía está vacío. Para probar la aplicación mientras tanto, están las [certificaciones ficticias](#empezar).
+<img src="docs/images/exercise.es.webp" alt="Un ejercicio ya corregido: el enunciado, los objetivos conseguidos, la nota y las dos máquinas del laboratorio" width="100%">
 
-## Qué hace
+## Practica, y sabe si lo has hecho bien
 
-- **Laboratorios reales.** Crea las máquinas y las redes que pide cada ejercicio, y tú entras desde tu propio terminal.
-- **Corrección automática.** Mira cómo han quedado las máquinas y te dice qué objetivos has conseguido. Si el ejercicio lo pide, las reinicia antes, para comprobar que lo que has hecho perdura.
-- **Práctica que no se memoriza.** Los nombres, direcciones y puertos pueden cambiar en cada intento, y siempre puedes repetir uno con los mismos datos.
-- **Equivocarse sale gratis.** Guarda un punto de recuperación y vuelve a él si algo sale mal.
-- **Simulacros como el examen.** Con su reloj, sin internet si el examen es así, y con las máquinas congeladas al entregar.
+Cada ejercicio crea sus propias máquinas y tú entras desde tu terminal. Al corregir, la aplicación mira cómo han quedado y te dice qué objetivos has conseguido. Los nombres, las direcciones y los puertos pueden cambiar en cada intento, así que no sirve memorizar.
+
+## Equivócate sin miedo
+
+Guarda un punto de recuperación antes de probar algo y vuelve a él si sale mal. Cada laboratorio tiene sus redes, separadas de las demás, y al borrarlo desaparecen sus máquinas y sus discos.
+
+<img src="docs/images/lab.es.webp" alt="Las máquinas de un laboratorio, sus puntos de recuperación y su red" width="100%">
+
+## Llega al examen habiéndolo hecho ya
+
+Un simulacro tiene su reloj, sus tareas y su material permitido. Si el examen es sin internet, el simulacro también. Al entregar, las máquinas se congelan y se corrige.
+
+<img src="docs/images/exam.es.webp" alt="Un simulacro en marcha: la tarea, sus objetivos, el tiempo que queda y las máquinas" width="100%">
+
+## Todo queda en tus manos
+
 - **Tus datos son tuyos.** Tu progreso no sale de tu equipo, y la aplicación [no recoge nada sobre ti](PRIVACY.es.md).
-- **Abierto.** Cada certificación, que es un curso completo, está escrita en archivos de texto. Cualquiera puede crear y compartir las suyas.
-
-| Tus laboratorios | Tus simulacros |
-| --- | --- |
-| ![Un laboratorio encendido, con sus dos máquinas, su red y sus puntos de recuperación](docs/images/lab.es.webp) | ![Un simulacro en marcha, con el tiempo que queda y una tarea](docs/images/exam.es.webp) |
-
-<sub>Las capturas son de una certificación ficticia de <a href="https://github.com/0GMou/mocks">mocks</a>, con máquinas reales en Hyper-V.</sub>
+- **El contenido es abierto.** Cada certificación es un curso completo escrito en archivos de texto, con un [estándar](https://github.com/0GMou/standard/blob/main/README.es.md) que cualquiera puede usar.
+- **El código también.** Puedes leerlo, cambiarlo y compartirlo.
 
 ## Dónde se hacen los laboratorios
 
 Primero en tu equipo. Si no puede, en tu servidor, y en la nube solo si nada más sirve. Puedes elegir otro orden.
 
-| Entorno | Qué necesitas | Con qué se ha probado |
+| Dónde | Con qué | Qué necesitas |
 | --- | --- | --- |
-| **Hyper-V** | Windows, salvo la edición Home | Máquinas reales |
-| **KVM** | Linux de 64 bits (x86-64) | Máquinas reales |
-| **Podman o Docker** | Windows o Linux | Contenedores reales, en Linux |
-| **Proxmox VE** | Tu servidor | Un servidor de pruebas, todavía no uno físico |
-| **Cisco Modeling Labs** | El tuyo, o el que instala la aplicación | La edición gratuita, en Hyper-V |
-| **Oracle Cloud** | Una cuenta. Solo usa lo gratuito | Una cuenta real |
-| **AWS** | Una cuenta. Amazon te cobra lo que uses | Una cuenta real, antes de cambiar los permisos que pide |
+| **Tu equipo** | Hyper-V | Windows, salvo la edición Home |
+| | KVM | Linux de 64 bits (x86-64) |
+| | Podman o Docker | Windows o Linux |
+| **Tu servidor** | Proxmox VE | Un servidor con él |
+| | Cisco Modeling Labs | El tuyo, o el que la aplicación instala en tu equipo |
+| **La nube** | Oracle Cloud | Una cuenta. Solo usa lo gratuito |
+| | AWS | Una cuenta. Amazon te cobra lo que uses |
 
-Los requisitos exactos, los costes y los límites de cada uno están en [Laboratorios](docs/labs.es.md).
+Los requisitos exactos, los costes, los límites y hasta dónde se ha probado cada uno están en [Laboratorios](docs/labs.es.md).
 
 ## Empezar
 
-1. Descarga la [última versión](https://github.com/0GMou/platform/releases/latest).
+1. Descarga la [última versión](https://github.com/0GMou/platform/releases/latest) e instálala.
    - **Windows:** abre `platform-windows-x86-64.msi`.
    - **Linux:** descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`.
-2. Ábrela. Aparece en tu navegador, y se cierra con su última pestaña.
-3. En **Catálogo**, elige **Vincular un catálogo** y escribe `https://github.com/0GMou/mocks`. Son certificaciones ficticias, pero sirven para probarlo todo.
-4. Instala una y empieza. «Cartografía de Lumen» no necesita laboratorios. En las demás, la aplicación te dice si a tu equipo le falta algo.
+2. Ábrela. Aparece en tu navegador.
+3. En **Catálogo**, instala una certificación. Para añadir las de otra persona, o las tuyas, elige **Vincular un catálogo** y escribe su dirección o su carpeta.
+4. Empieza por la teoría, un test o un ejercicio. Si a tu equipo le falta algo para un laboratorio, la aplicación te lo dice.
 
-También puedes [compilarla](docs/development.es.md#compilar). Dónde guarda tus datos y cómo se desinstala está en [Instalar](docs/install.es.md). Si Windows no abre el programa, [este es el motivo](docs/install.es.md).
+Si Windows no abre el programa, o quieres saber dónde están tus datos, consulta [Instalar](docs/install.es.md).
 
 ## Crea tu propio contenido
 
 No hace falta programar: describes el laboratorio, el ejercicio y qué hay que comprobar, y la aplicación hace el resto. Al vincular la carpeta en la que escribes, lo que guardas se ve al momento.
 
 ```toml
-title = "Create a user"
-statement = "Create the user `{{var.user}}`, with a home folder."
+title = "Crear un usuario"
+statement = "Crea el usuario `{{var.user}}`, con carpeta personal."
 
 [[objectives]]
 id = "exists"
-title = "The user {{var.user}} exists"
+title = "El usuario {{var.user}} existe"
 checks = [{ kind = "user", name = "{{var.user}}" }]
 ```
 
-La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) lo explica paso a paso, también para hacerlo con una IA. `platform --test <carpeta>` prueba todos los ejercicios de un catálogo con su solución.
+La [guía del autor](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md) lo explica paso a paso, también para hacerlo con una IA.
 
-## Cómo encaja todo
+## La plataforma y el estándar
 
-```mermaid
-flowchart LR
-    standard["<b>standard</b><br>El formato"]
-    subgraph catalogs [Catálogos]
-        certs["<b>certs</b><br>El oficial"]
-        mocks["<b>mocks</b><br>El de pruebas"]
-        yours["El tuyo, o el<br>de cualquiera"]
-    end
-    platform["<b>platform</b><br>La aplicación"]
-    labs["<b>Laboratorios</b><br>En tu equipo, servidor<br>o nube"]
-    standard -.->|define| catalogs
-    catalogs -->|se vinculan a| platform
-    platform -->|crea y corrige| labs
-```
+La aplicación no sabe nada de ninguna certificación concreta. Lee cualquier catálogo que siga el estándar, y todos se vinculan de la misma forma.
 
 | Repositorio | Contenido |
 | --- | --- |
 | [platform](https://github.com/0GMou/platform) | La aplicación |
-| [standard](https://github.com/0GMou/standard) | El formato de las certificaciones, su validador, las pruebas de conformidad y el kit de autor |
-| [certs](https://github.com/0GMou/certs) | El catálogo oficial |
-| [mocks](https://github.com/0GMou/mocks) | Certificaciones ficticias para probar la aplicación |
-
-La aplicación no sabe nada de ninguna certificación concreta. Todos los catálogos, también el oficial, se vinculan de la misma forma.
+| [standard](https://github.com/0GMou/standard/blob/main/README.es.md) | El formato de las certificaciones, su validador y la guía del autor |
+| [certs](https://github.com/0GMou/certs/blob/main/README.es.md) | El catálogo de [0GMou](https://github.com/0GMou). Cualquiera puede publicar el suyo |
 
 ## Documentación
 
@@ -115,12 +98,11 @@ La aplicación no sabe nada de ninguna certificación concreta. Todos los catál
 | Saber cómo funcionan el reloj, el corte de internet y la entrega | [Simulacros](docs/exams.es.md) |
 | Instalarla, encontrar tus datos o quitarla sin dejar restos | [Instalar](docs/install.es.md) |
 | Saber con quién se conecta y qué envía | [Privacidad](PRIVACY.es.md) |
-| Compilarla, probarla y saber qué hay en cada carpeta | [Desarrollo](docs/development.es.md) |
 | Ver qué ha cambiado | [Cambios](CHANGELOG.es.md) |
 
 ## Contribuir y seguridad
 
-Las incidencias y las propuestas de cambio son bienvenidas, en español o en inglés. Consulta [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) y el [código de conducta](CODE_OF_CONDUCT.md). Se aplican a los cuatro repositorios.
+Las incidencias y las propuestas de cambio son bienvenidas, en español o en inglés. Antes de proponer un cambio, lee las [normas de contribución](CONTRIBUTING.md), que dicen también qué aceptas al contribuir, y el [código de conducta](CODE_OF_CONDUCT.md). Los fallos de seguridad se comunican [en privado](SECURITY.md).
 
 ## Licencia
 

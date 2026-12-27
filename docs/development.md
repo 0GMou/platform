@@ -36,16 +36,16 @@ The first time takes a few minutes. The program is left in `target/release/` and
 
 ## Tests
 
-`cargo test --workspace` needs [mocks](https://github.com/0GMou/mocks) next to this repository, and uses machines that only exist in memory. These others only run when they are asked for:
+`cargo test --workspace` needs a test catalog, which is another repository, and says where to download it if it does not find it. It uses machines that only exist in memory. These others only run when they are asked for, and what is in `servers/` belongs to that same repository:
 
 | Test | What it uses |
 | --- | --- |
 | `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both |
 | `cargo test --test containers -- --ignored --nocapture` | Real containers, with Podman or Docker |
-| `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `../mocks/servers/proxmox/start.sh .` says. That script makes one in Docker |
-| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Something that behaves like Cisco Modeling Labs, with real routers of FRR. `sudo python3 ../mocks/servers/cml/server.py <folder> 9443` starts it, on Linux |
-| `cargo test --test cloud -- --ignored` | Something that behaves like AWS, without machines. `../mocks/servers/cloud/start.sh` starts it, and `MOTO` has its address |
+| `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `servers/proxmox/start.sh .` says. That script makes one in Docker |
+| `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Something that behaves like Cisco Modeling Labs, with real routers of FRR. `sudo python3 servers/cml/server.py <folder> 9443` starts it, on Linux |
+| `cargo test --test cloud -- --ignored` | Something that behaves like AWS, without machines. `servers/cloud/start.sh` starts it, and `MOTO` has its address |
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | The same with real machines of QEMU. They do not prove that Amazon admits what is asked |
 | `cargo test --test oracle -- --ignored` | Something that behaves like Oracle Cloud, without machines. The same script starts it, and `ORACLE` has its address |
-| `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | The same with real machines of QEMU, which emulates the Arm processor and is slow. `../mocks/servers/cloud/oracle.py` says how to start it |
+| `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | The same with real machines of QEMU, which emulates the Arm processor and is slow. `servers/cloud/oracle.py` says how to start it |
 | `cargo test --test cut -- --ignored` | Leaves the computer without internet for a moment. It needs an administrator on Windows, and `sudo` without a password on Linux |

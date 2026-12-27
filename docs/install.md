@@ -2,9 +2,9 @@
 
 [Español](install.es.md) · [Back to the README](../README.md)
 
-Download the [latest version](https://github.com/0GMou/platform/releases/latest). On Windows, open `platform-windows-x86-64.msi`. On Linux, unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`. To update it, do the same with the new version. You can also [build the application](development.md#build).
+Download the [latest version](https://github.com/0GMou/platform/releases/latest). On Windows, open `platform-windows-x86-64.msi`. On Linux, unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`. To update it, do the same with the new version.
 
-**If Windows does not open the program.** It is not signed yet, so Windows may warn that it does not know it, and lets you choose “Run anyway”. If the computer has Smart App Control of Windows 11 turned on, it may block the program without that choice, even if you have built it yourself.
+**If Windows does not open the program.** It is not signed yet, so Windows may warn that it does not know it, and lets you choose “Run anyway”. If the computer has Smart App Control of Windows 11 turned on, it may block the program without that choice.
 
 ## Where your data is
 

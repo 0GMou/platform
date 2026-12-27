@@ -5,65 +5,64 @@
 # Learn on real machines
 
 Theory, quizzes, labs that grade themselves and mock exams.<br>
-On your own computer, free and without signing up.
+On your own computer, with Windows or Linux, free and without signing up.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/0GMou/platform/ci.yml?branch=main&style=flat-square&label=tests&labelColor=181818)](https://github.com/0GMou/platform/actions/workflows/ci.yml?query=branch%3Amain)
-[![License](https://img.shields.io/github/license/0GMou/platform?style=flat-square&labelColor=181818&color=d1121c)](LICENSE)
-![Systems](https://img.shields.io/badge/for-Windows_and_Linux-484848?style=flat-square&labelColor=181818)
-
-**English** · [Español](README.es.md)
-
-[Get started](#get-started) · [Labs](docs/labs.md) · [Mock exams](docs/exams.md) · [Create content](#create-your-own-content) · [Development](docs/development.md)
+**[Download](https://github.com/0GMou/platform/releases/latest)** · [Get started](#get-started) · [Create content](#create-your-own-content) · [Documentation](#documentation) · [Español](README.es.md)
 
 </div>
 
-![An exercise that has been graded: the task, the objectives achieved and the two machines of the lab](docs/images/exercise.webp)
+<br>
 
-> [!NOTE]
-> The official catalog is still empty. To try the application in the meantime, there are the [fictional certifications](#get-started).
+<img src="docs/images/exercise.webp" alt="An exercise that has been graded: the task, the objectives achieved, the score and the two machines of the lab" width="100%">
 
-## What it does
+## Practice, and know if you got it right
 
-- **Real labs.** It creates the machines and networks that each exercise needs, and you connect from your own terminal.
-- **Automatic grading.** It looks at the state you left the machines in and tells you which objectives you achieved. If the exercise asks for it, it restarts them first, to check that your work lasts.
-- **Practice you cannot memorize.** Names, addresses and ports can change in each attempt, and you can always repeat one with the same data.
-- **Mistakes are free.** Save a recovery point and go back to it if something goes wrong.
-- **Mock exams like the real one.** With a clock, without internet if the exam is like that, and with the machines frozen when you hand it in.
+Each exercise creates its own machines, and you connect from your terminal. To grade it, the application looks at how you left them and tells you which objectives you achieved. Names, addresses and ports can change in each attempt, so memorizing does not help.
+
+## Make mistakes without fear
+
+Save a recovery point before you try something, and go back to it if it goes wrong. Each lab has its own networks, separate from the others, and deleting it removes its machines and its disks.
+
+<img src="docs/images/lab.webp" alt="The machines of a lab, its recovery points and its network" width="100%">
+
+## Reach the exam having already done it
+
+A mock exam has its clock, its tasks and its allowed material. If the exam is without internet, so is the mock exam. When you hand it in, the machines are frozen and graded.
+
+<img src="docs/images/exam.webp" alt="A mock exam in progress: the task, its objectives, the time left and the machines" width="100%">
+
+## Everything stays in your hands
+
 - **Your data is yours.** Your progress stays on your computer, and the application [collects nothing about you](PRIVACY.md).
-- **Open.** Each certification, which is a complete course, is written in text files. Anyone can create and share their own.
-
-| Your labs | Your mock exams |
-| --- | --- |
-| ![A running lab, with its two machines, its network and its recovery points](docs/images/lab.webp) | ![A mock exam in progress, with the time left and a task](docs/images/exam.webp) |
-
-<sub>The screenshots show a fictional certification from <a href="https://github.com/0GMou/mocks">mocks</a>, with real machines in Hyper-V.</sub>
+- **The content is open.** Each certification is a complete course written in text files, with a [standard](https://github.com/0GMou/standard) that anyone can use.
+- **So is the code.** You can read it, change it and share it.
 
 ## Where labs run
 
 On your computer first. If it cannot run them, on your server, and in the cloud only if nothing else works. You can choose another order.
 
-| Environment | What you need | What it has been tested with |
+| Where | With what | What you need |
 | --- | --- | --- |
-| **Hyper-V** | Windows, except the Home edition | Real machines |
-| **KVM** | 64-bit Linux (x86-64) | Real machines |
-| **Podman or Docker** | Windows or Linux | Real containers, on Linux |
-| **Proxmox VE** | Your server | A test server, not a physical one yet |
-| **Cisco Modeling Labs** | Yours, or the one that the application installs | The free edition, in Hyper-V |
-| **Oracle Cloud** | An account. It only uses what is free | A real account |
-| **AWS** | An account. Amazon charges you for what you use | A real account, before the permissions it asks for changed |
+| **Your computer** | Hyper-V | Windows, except the Home edition |
+| | KVM | 64-bit Linux (x86-64) |
+| | Podman or Docker | Windows or Linux |
+| **Your server** | Proxmox VE | A server that runs it |
+| | Cisco Modeling Labs | Yours, or the one that the application installs on your computer |
+| **The cloud** | Oracle Cloud | An account. It only uses what is free |
+| | AWS | An account. Amazon charges you for what you use |
 
-The exact requirements, costs and limits of each one are in [Labs](docs/labs.md).
+The exact requirements, the costs, the limits and how far each one has been tested are in [Labs](docs/labs.md).
 
 ## Get started
 
-1. Download the [latest version](https://github.com/0GMou/platform/releases/latest).
+1. Download the [latest version](https://github.com/0GMou/platform/releases/latest) and install it.
    - **Windows:** open `platform-windows-x86-64.msi`.
    - **Linux:** unpack `platform-linux-x86-64.tar.gz` and run its `install.sh`.
-2. Open it. It appears in your browser, and closes with its last tab.
-3. In **Catalog**, choose **Link a catalog** and enter `https://github.com/0GMou/mocks`. Its certifications are fictional, but you can try everything with them.
-4. Install one and start. “Cartography of Lumen” needs no labs. In the others, the application tells you if your computer is missing something.
+2. Open it. It appears in your browser.
+3. In **Catalog**, install a certification. To add those of someone else, or your own, choose **Link a catalog** and enter its address or its folder.
+4. Start with the theory, a quiz or an exercise. If your computer is missing something for a lab, the application tells you.
 
-You can also [build it](docs/development.md#build). Where it keeps your data and how to uninstall it is in [Install](docs/install.md). If Windows does not open the program, [this is why](docs/install.md).
+If Windows does not open the program, or you want to know where your data is, see [Install](docs/install.md).
 
 ## Create your own content
 
@@ -79,33 +78,17 @@ title = "The user {{var.user}} exists"
 checks = [{ kind = "user", name = "{{var.user}}" }]
 ```
 
-The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains it step by step, also for doing it with an AI. `platform --test <folder>` tries every exercise of a catalog with its solution.
+The [author guide](https://github.com/0GMou/standard/blob/main/author-kit/guide.md) explains it step by step, also for doing it with an AI.
 
-## How it fits together
+## The platform and the standard
 
-```mermaid
-flowchart LR
-    standard["<b>standard</b><br>The format"]
-    subgraph catalogs [Catalogs]
-        certs["<b>certs</b><br>The official one"]
-        mocks["<b>mocks</b><br>The one for testing"]
-        yours["Yours, or<br>anyone else's"]
-    end
-    platform["<b>platform</b><br>The application"]
-    labs["<b>Labs</b><br>On your computer,<br>server or cloud"]
-    standard -.->|defines| catalogs
-    catalogs -->|are linked to| platform
-    platform -->|creates and grades| labs
-```
+The application knows nothing about any specific certification. It reads any catalog that follows the standard, and all of them are linked in the same way.
 
 | Repository | Content |
 | --- | --- |
 | [platform](https://github.com/0GMou/platform) | The application |
-| [standard](https://github.com/0GMou/standard) | The format for certifications, its validator, conformance tests and author kit |
-| [certs](https://github.com/0GMou/certs) | The official catalog |
-| [mocks](https://github.com/0GMou/mocks) | Fictional certifications for testing the application |
-
-The application knows nothing about any specific certification. Every catalog, including the official one, is linked in the same way.
+| [standard](https://github.com/0GMou/standard) | The format for certifications, its validator and the author guide |
+| [certs](https://github.com/0GMou/certs) | The catalog of [0GMou](https://github.com/0GMou). Anyone can publish their own |
 
 ## Documentation
 
@@ -115,12 +98,11 @@ The application knows nothing about any specific certification. Every catalog, i
 | Know how the clock, the internet cut and handing in work | [Mock exams](docs/exams.md) |
 | Install it, find your data or remove it without leaving anything | [Install](docs/install.md) |
 | Know what it connects to and what it sends | [Privacy](PRIVACY.md) |
-| Build it, test it and know what is in each folder | [Development](docs/development.md) |
 | See what has changed | [Changelog](CHANGELOG.md) |
 
 ## Contributing and security
 
-Issues and pull requests are welcome, in English or Spanish. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the [code of conduct](CODE_OF_CONDUCT.md). They apply to the four repositories.
+Issues and pull requests are welcome, in English or Spanish. Before you open a pull request, read the [contribution rules](CONTRIBUTING.md), which also say what you accept when you contribute, and the [code of conduct](CODE_OF_CONDUCT.md). Security problems are reported [in private](SECURITY.md).
 
 ## License
 
