@@ -44,6 +44,8 @@ Several labs can be on at the same time:
 - **Memory:** each machine gets up to the ideal amount that its certification declares, and never less than the minimum. If another lab needs it, they give up what they do not use. If it still does not fit, it does not start: the application says how much is missing and lets you choose which one to save. In **Settings** you choose how much is always left free for the computer.
 - **Network:** each lab has its own networks, apart from the others. If the certification asks for internet, its machines go out without seeing other labs, this computer or your network, except to ask this computer for their address and for the names of the internet. In Hyper-V they do it through its `Default Switch` network, and in KVM through the application itself. No NAT network and no firewall is created or changed.
 
+Some scenarios draw their practices: each one links several exercises at random, and the next one goes on in the same machines. If you skip one that another needs, the application leaves it solved. **Another practice** makes a new lab with other exercises and values, and **Repeat the practice** makes the same one again.
+
 Some exercises also check which programs you use. Only then, and telling you before, the machines write down those that you run, with everything that you write after their name. That record does not leave the lab and is deleted with it.
 
 Some exercises leave a machine that does not start, or that nobody can enter. In them you only have its **console**: what its screen would show from the moment it is turned on, with the menu of the start, in your own terminal and with the command that the page gives you. There are consoles in Hyper-V, KVM and Proxmox.

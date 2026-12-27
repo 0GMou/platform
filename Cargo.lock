@@ -754,7 +754,7 @@ checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 [[package]]
 name = "schema"
 version = "1.0.0"
-source = "git+https://github.com/0GMou/standard?rev=f73d16ad3b7007df8ce4c3451f884a10bb70255a#f73d16ad3b7007df8ce4c3451f884a10bb70255a"
+source = "git+https://github.com/0GMou/standard?rev=66d5b17db79fe8042c9989fca49e0f12a8b1239b#66d5b17db79fe8042c9989fca49e0f12a8b1239b"
 dependencies = [
  "regex",
  "serde_json",
@@ -912,7 +912,7 @@ dependencies = [
 [[package]]
 name = "standard"
 version = "1.0.0"
-source = "git+https://github.com/0GMou/standard?rev=f73d16ad3b7007df8ce4c3451f884a10bb70255a#f73d16ad3b7007df8ce4c3451f884a10bb70255a"
+source = "git+https://github.com/0GMou/standard?rev=66d5b17db79fe8042c9989fca49e0f12a8b1239b#66d5b17db79fe8042c9989fca49e0f12a8b1239b"
 dependencies = [
  "pulldown-cmark",
  "regex",

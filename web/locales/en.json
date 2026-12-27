@@ -883,5 +883,19 @@
   "hyper-v.understood": "Got it",
   "uninstall.labs": "Some labs have not been deleted. If you continue, their machines stay where they are, and the ones in the cloud may keep costing money. To delete them, cancel, open {name} and choose Settings, Delete everything.",
   "uninstall.permission": "Windows will ask for permission to remove your user from “Hyper-V Administrators”, where {name} added it. If you say no, it stays in that group.",
-  "uninstall.data": "Your progress and backups stay in this folder, in case you install {name} again:\n\n{folder}"
+  "uninstall.data": "Your progress and backups stay in this folder, in case you install {name} again:\n\n{folder}",
+  "next.practice": "Practice",
+  "practice.drawn": "Practices",
+  "practice.amount.one": "{count} exercise, different each time",
+  "practice.amount.other": "{count} linked exercises, different each time",
+  "practice.new": "New practice",
+  "practice.new.question": "Other exercises and other values are drawn. The lab of the practice that you have halfway is deleted.",
+  "practice.another": "Another practice",
+  "practice.this": "This practice",
+  "practice.repeat": "Repeat the practice",
+  "practice.repeat.help": "Each practice changes the exercises and the values. You can repeat this one as it was.",
+  "practice.leaves": "This exercise is not of the practice that you have open, which ends.",
+  "practice.state.solved": "Solved without you",
+  "test.drawn.one": "{count} each time",
+  "test.drawn.other": "{count} each time"
 }

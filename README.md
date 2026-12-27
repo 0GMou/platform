@@ -17,7 +17,7 @@ On your own computer, with Windows or Linux, free and without signing up.
 
 ## Practice, and know if you got it right
 
-Each exercise creates its own machines, and you connect from your terminal. To grade it, the application looks at how you left them and tells you which objectives you achieved. Names, addresses and ports can change in each attempt, so memorizing does not help.
+Each exercise creates its own machines, and you connect from your terminal. To grade it, the application looks at how you left them and tells you which objectives you achieved. Names, addresses and ports can change in each attempt, and so can the exercises of each practice and of each mock exam, so memorizing does not help.
 
 ## Make mistakes without fear
 

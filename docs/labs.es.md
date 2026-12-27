@@ -44,6 +44,8 @@ Puede haber varios laboratorios encendidos a la vez:
 - **Memoria:** cada máquina recibe hasta lo ideal que declara su certificación y nunca menos que el mínimo. Si otro laboratorio la necesita, ceden la que no usan. Si aun así no cabe, no se enciende: la aplicación dice cuánta falta y te deja elegir cuál guardar. En **Ajustes** eliges cuánta queda siempre libre para el equipo.
 - **Red:** cada laboratorio tiene sus propias redes, separadas de las demás. Si la certificación pide internet, sus máquinas salen sin ver otros laboratorios, este equipo ni tu red, salvo para pedirle a este equipo su dirección y los nombres de internet. En Hyper-V lo hacen por la red `Default Switch`, y en KVM por la propia aplicación. No se crea ni cambia ninguna red NAT ni el cortafuegos.
 
+Algunos escenarios sortean sus prácticas: cada una encadena varios ejercicios al azar, y el siguiente continúa en las mismas máquinas. Si te saltas uno que otro necesita, la aplicación lo deja resuelto. **Otra práctica** crea un laboratorio nuevo con otros ejercicios y datos, y **Repetir la práctica** vuelve a crear la misma.
+
 Algunos ejercicios también comprueban qué programas usas. Solo entonces, y avisándote antes, las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él.
 
 Algunos ejercicios dejan una máquina que no arranca o a la que nadie puede entrar. En ellos solo tienes su **consola**: lo que mostraría su pantalla desde que se enciende, con el menú de arranque, en tu propio terminal y con la orden que te da la página. Hay consola en Hyper-V, KVM y Proxmox.

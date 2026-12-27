@@ -534,6 +534,7 @@ impl App {
             .filter(|(_, entry)| is_newer(&entry.version, &content.installed.current.version));
         overview["update"] = json!(newer.map(|(_, entry)| entry.version));
         overview["busy"] = json!(self.is_reserved(key));
+        overview["practices"] = self.practices(&content)?;
         overview["draft"] = self.draft(&content.installed, language);
         Ok(overview)
     }

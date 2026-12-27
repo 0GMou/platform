@@ -140,6 +140,7 @@ pub fn overview(store: &Store, content: &Content, environments: &Environments) -
                         "id": id,
                         "title": set["title"],
                         "questions": states.iter().map(|state| state.name()).collect::<Vec<_>>(),
+                        "count": set["count"],
                         "open": open.get(id),
                     })
                 })

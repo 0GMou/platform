@@ -4,7 +4,7 @@ import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
-import { button, card, facts, h, tag } from "../dom.js";
+import { button, card, facts, h, line, lines, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
 import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
@@ -36,7 +36,7 @@ export async function show({ key, exercise: id }) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    ...(attempt ? doing(item, key, start, certification) : await before(item, start, certification, cost)),
+    ...(attempt ? doing(item, key, start, certification) : await before(item, key, start, certification, cost)),
   };
 }
 
@@ -47,12 +47,12 @@ let last = {};
 function asSeen(item, address) {
   const isAgain = item.busy && !item.attempt && last.address === address;
   if (!isAgain) last = item.attempt ? { address, item } : {};
-  const { attempt, lab, next } = last.item ?? {};
-  return isAgain ? { ...item, attempt, lab: item.lab ?? lab, next } : item;
+  const { attempt, lab, next, practice: drawn } = last.item ?? {};
+  return isAgain ? { ...item, attempt, lab: item.lab ?? lab, next, practice: item.practice ?? drawn } : item;
 }
 
 // Without a lab there are no values yet, so the statement cannot be shown.
-async function before(item, start, certification, cost) {
+async function before(item, key, start, certification, cost) {
   if (item.problems.length) {
     const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
     return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons), item.problems.includes("own-image") && h("a", { class: "button main", href: "/systems" }, t("own.choose")), item.problems.includes("learner-data") && h("a", { class: "button main", href: "/connections" }, t("data.write"))) };
@@ -70,6 +70,7 @@ async function before(item, start, certification, cost) {
     plan?.apply.length > 0 && t("exercise.applies", { names: plan.apply.join(", ") }),
     plan?.abandons && t("exercise.abandons", { name: plan.abandons }),
     plan?.again && t("exercise.starts-over"),
+    plan?.leaves && t("practice.leaves"),
   ].filter(Boolean);
   const loses = plan?.abandons || plan?.again;
   const ask = () => confirm(t("exercise.start"), lab?.space ? deleted(lab, warnings.join(" ")) : warnings.join(" "), t("exercise.start"), start);
@@ -85,6 +86,7 @@ async function before(item, start, certification, cost) {
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
       trial(certification, item),
+      course(item, key),
       card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
@@ -97,8 +99,33 @@ function doing(item, key, start, certification) {
   const write = (answer) => keep(`attempts/${attempt.id}/answers`, () => ({ answer: answer() }));
   return {
     content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt), write: !attempt.finished && write })),
-    side: [own(item, key, start), toUse(lab), trial(certification, item)],
+    side: [own(item, key, start), course(item, key), toUse(lab), trial(certification, item)],
   };
+}
+
+const COURSE = { passed: ["exercise.state.passed", "good"], solved: ["practice.state.solved", ""], current: ["activity.state.running", "notice"], new: ["exercise.state.new", ""] };
+
+// The practice of which it is part, with another one and this one again.
+function course({ id, practice: drawn, attempt, busy }, key) {
+  if (!drawn) return null;
+  const { scenario, exercises } = drawn;
+  const isOver = exercises.every(({ state }) => state === "passed" || state === "solved");
+  const one = (exercise, index) => {
+    const [text, tone] = COURSE[exercise.state];
+    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: exercise.title, side: tag(t(text), tone) });
+    if (exercise.id === id) element.setAttribute("aria-current", "page");
+    return element;
+  };
+  return card(
+    { title: t("practice.this"), image: "practice", flush: true },
+    lines(exercises.map(one)),
+    h(
+      "div",
+      { class: "note row" },
+      button(t("practice.another"), () => practice.start(key, scenario, !isOver), isOver ? "main" : "", { disabled: busy }),
+      attempt && button(t("practice.repeat"), () => practice.repeat(key, attempt), "", { disabled: busy }),
+    ),
+  );
 }
 
 // How the attempt goes, and what can be done with it.

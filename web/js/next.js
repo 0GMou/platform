@@ -1,8 +1,8 @@
 // What the learner can go on with in a certification: first what is started, and then what is new.
 
-import { bar, h, icon, line, lines, picture, tag } from "./dom.js";
+import { bar, button, h, icon, line, lines, picture, tag } from "./dom.js";
 import { percent, t } from "./i18n.js";
-import { isPending } from "./modules/practice.js";
+import { isOpen, isPending, start } from "./modules/practice.js";
 
 // Each step says to which module it belongs.
 export function stepsOf(certification, labs) {
@@ -12,16 +12,21 @@ export function stepsOf(certification, labs) {
   const lesson = all("lessons").find((lesson) => !lesson.read);
   const set = all("sets").find((set) => !set.open && set.questions.some((state) => state === "new" || state === "failed"));
   const exercise = all("exercises").find((item) => isPending(item) && !item.problems.length && item.id !== lab?.current.exercise);
+  // One that is drawn is done with others, and not alone.
+  const practice = exercise && certification.practices.find(({ exercises }) => exercises.includes(exercise.id));
+  const open = certification.practices.filter((one) => isOpen(one) && one.open.exercise !== lab?.current.exercise);
   const step = (module, href, title, text, started = false) => ({ module, href, title, text, started });
   const exam = certification.exams.find((exam) => exam.open);
   // Until it ends, nothing else can be practised.
   if (exam) return [step("exam", `/attempts/${exam.open}`, exam.title, t("next.exam"), true)];
   return [
     lab && step("practice", `${address}/exercises/${lab.current.exercise}`, lab.current.title, t("next.exercise"), true),
+    ...open.map((one) => step("practice", `${address}/exercises/${one.open.exercise}`, one.title, t("next.practice"), true)),
     ...all("sets").filter((set) => set.open).map((set) => step("tests", `/attempts/${set.open.id}`, set.title, t("next.test"), true)),
     lesson && step("theory", `${address}/lessons/${lesson.id}`, lesson.title, t("next.lesson")),
     set && step("tests", `${address}/tests`, set.title, t("next.test")),
-    exercise && step("practice", `${address}/exercises/${exercise.id}`, exercise.title, t("next.exercise")),
+    practice && !isOpen(practice) && { ...step("practice", `${address}/practice`, practice.title, t("next.practice")), begin: () => start(certification.key, practice.id) },
+    exercise && !practice && step("practice", `${address}/exercises/${exercise.id}`, exercise.title, t("next.exercise")),
   ].filter(Boolean);
 }
 
@@ -32,14 +37,14 @@ function stepLine({ module, href, title, text, started }) {
   return line({ href, image: icon(module), title, text, side: started && tag(t("progress.open"), "notice") });
 }
 
-// One step, with the button to do it.
-export function lead({ module, href, title, text, started }) {
+// One step, with the button to do it. `begin` does it when there is nothing to open yet.
+export function lead({ module, href, title, text, started, begin }) {
   return h(
     "div",
     { class: "row lead" },
     h("span", { class: "sign" }, icon(module)),
     h("div", { class: "grow" }, h("p", { class: "small soft" }, text), h("p", { class: "name" }, title)),
-    h("a", { class: "button main", href }, t(started ? "test.continue" : "test.start")),
+    begin ? button(t("practice.new"), begin, "main") : h("a", { class: "button main", href }, t(started ? "test.continue" : "test.start")),
   );
 }
 

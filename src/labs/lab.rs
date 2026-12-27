@@ -81,6 +81,9 @@ pub struct Lab {
     pub networks: Vec<Network>,
     /// Exercises whose result is in place.
     pub done: Vec<String>,
+    /// The exercises of the practice, in order, if they were drawn.
+    #[serde(default)]
+    pub drawn: Vec<String>,
     pub current: Option<Current>,
     pub points: Vec<Point>,
     /// Point to which it has to go back, because a preparation has not ended.

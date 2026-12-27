@@ -883,5 +883,19 @@
   "hyper-v.understood": "Entendido",
   "uninstall.labs": "Hay laboratorios sin borrar. Si sigues, sus máquinas se quedan donde están, y las de la nube pueden seguir costando dinero. Para borrarlos, cancela, abre {name} y elige Ajustes, Borrar todo.",
   "uninstall.permission": "Windows te pedirá permiso para quitar a tu usuario de «Administradores de Hyper-V», donde lo puso {name}. Si no lo das, seguirá en ese grupo.",
-  "uninstall.data": "Tu progreso y tus copias de seguridad se quedan en esta carpeta, por si vuelves a instalar {name}:\n\n{folder}"
+  "uninstall.data": "Tu progreso y tus copias de seguridad se quedan en esta carpeta, por si vuelves a instalar {name}:\n\n{folder}",
+  "next.practice": "Práctica",
+  "practice.drawn": "Prácticas",
+  "practice.amount.one": "{count} ejercicio, distinto cada vez",
+  "practice.amount.other": "{count} ejercicios encadenados, distintos cada vez",
+  "practice.new": "Nueva práctica",
+  "practice.new.question": "Se sortean otros ejercicios y otros datos. El laboratorio de la práctica que tienes a medias se borra.",
+  "practice.another": "Otra práctica",
+  "practice.this": "Esta práctica",
+  "practice.repeat": "Repetir la práctica",
+  "practice.repeat.help": "Cada práctica cambia los ejercicios y los datos. Puedes repetir esta tal como fue.",
+  "practice.leaves": "Este ejercicio no es de la práctica que tienes abierta, que se termina.",
+  "practice.state.solved": "Resuelto sin ti",
+  "test.drawn.one": "{count} cada vez",
+  "test.drawn.other": "{count} cada vez"
 }

@@ -198,9 +198,12 @@ impl Server {
                     accepts_cost,
                 )?)
             }
+            ("POST", ["certifications", key, "scenarios", id]) => {
+                json!({ "exercise": app.open_practice(key, id, language)? })
+            }
 
             ("POST", ["certifications", key, "exercises", id, "test"]) => {
-                done(app.try_exercise(key, id, language, false)?)
+                done(app.try_exercise(key, id, language, None)?)
             }
             ("GET", ["certifications", key, "exams", id]) => app.exam(key, id, language)?,
             ("POST", ["certifications", key, "exams", id]) => {

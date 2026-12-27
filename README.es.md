@@ -17,7 +17,7 @@ En tu propio equipo, con Windows o Linux, gratis y sin registrarte.
 
 ## Practica, y sabe si lo has hecho bien
 
-Cada ejercicio crea sus propias máquinas y tú entras desde tu terminal. Al corregir, la aplicación mira cómo han quedado y te dice qué objetivos has conseguido. Los nombres, las direcciones y los puertos pueden cambiar en cada intento, así que no sirve memorizar.
+Cada ejercicio crea sus propias máquinas y tú entras desde tu terminal. Al corregir, la aplicación mira cómo han quedado y te dice qué objetivos has conseguido. Los nombres, las direcciones y los puertos pueden cambiar en cada intento, y también los ejercicios de cada práctica y de cada simulacro, así que no sirve memorizar.
 
 ## Equivócate sin miedo
 

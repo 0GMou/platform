@@ -118,7 +118,7 @@ fn two_certifications_show_different_modules_without_internet() {
     assert_eq!(last(&app)["state"], "failed");
     let catalogs = app.catalogs("en").unwrap();
     assert_eq!(catalogs[0]["problem"], "refused");
-    assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 8);
+    assert_eq!(catalogs[0]["certifications"].as_array().unwrap().len(), 9);
 }
 
 /// Changes the index of a catalog without touching its certifications.
@@ -137,7 +137,7 @@ fn a_wrong_entry_does_not_hide_the_others() {
         let amount = catalogs[0]["certifications"].as_array().unwrap().len();
         (amount, catalogs[0]["problem"].clone())
     };
-    assert_eq!(count(&app), (8, Value::Null));
+    assert_eq!(count(&app), (9, Value::Null));
     change_index(&catalog, |index| {
         let entries = index["certifications"].as_array_mut().unwrap();
         entries[0]["labs"] = json!("none");
@@ -145,7 +145,7 @@ fn a_wrong_entry_does_not_hide_the_others() {
         entries.push(entries[1].clone());
     });
     refresh(&app);
-    assert_eq!(count(&app), (7, json!("unreadable-entries")));
+    assert_eq!(count(&app), (8, json!("unreadable-entries")));
     bring(&app, &catalog.key(THEORY));
 }
 

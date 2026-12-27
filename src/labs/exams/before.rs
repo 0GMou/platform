@@ -33,7 +33,7 @@ impl App {
                     quota.map_or(all, |quota| quota as usize)
                 })
                 .sum();
-            let tasks = list(&section["exercises"]).len();
+            let tasks = choice::most_tasks(section);
             let items = section["count"]
                 .as_u64()
                 .unwrap_or((questions + tasks) as u64);
@@ -110,12 +110,15 @@ impl App {
     /// exist, with two points for each starting point.
     fn exam_needs(&self, content: &Content, declared: &Value) -> Value {
         let resolved = &content.resolved;
+        let most = list(&declared["sections"]).iter().map(choice::most_tasks);
+        let most: usize = most.sum();
         let mut scenarios = BTreeMap::new();
         for (_, exercise) in choice::possible_exercises(resolved, declared) {
             let scenario = exercise["scenario"].as_str().unwrap_or_default();
             let starts = scenarios.entry(scenario).or_insert(0);
             // Those that share the machines have the same points.
-            if *starts == 0 || declared["shared-machines"] != true {
+            let is_shared = declared["shared-machines"] == true;
+            if *starts == 0 || (!is_shared && *starts < most as u64) {
                 *starts += 1;
             }
         }
@@ -291,7 +294,7 @@ impl App {
                 self.run_steps(lab, &exercise[part], Some(&other), work)?;
             }
         }
-        for id in order::sort(&lab.content["exercises"], group.to_vec())? {
+        for id in order::sorted(&lab.content["exercises"], group) {
             self.run_steps(lab, &lab.exercise(&id)["prepare"], Some(&id), work)?;
         }
         let group = group.iter();

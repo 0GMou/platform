@@ -1,9 +1,7 @@
 //! What has to happen in a scenario before an exercise, from what the exercises declare.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::Value;
-use standard::certification::strings;
+use standard::ladder::Ladder;
 
 use crate::error::{Code, Error, Result};
 
@@ -15,77 +13,126 @@ pub struct Plan {
     pub apply: Vec<String>,
 }
 
-/// `exercises` are those of the scenario, by id, and `done` those whose result is in place.
-pub fn plan(exercises: &Value, done: &[String], target: &str) -> Result<Plan> {
-    let needed = needed(exercises, target);
-    let is_done = |id: &str| done.iter().any(|done| done == id);
-    let undone = |id: &str| {
-        let destroyers = done.iter().map(String::as_str);
-        destroyers
-            .filter(|other| *other != id && !needed.contains(other))
-            .any(|other| strings(&exercises[other]["undoes"]).any(|undone| undone == id))
+/// The exercises of a scenario, or of several, by id.
+pub fn ladder(exercises: &Value) -> Ladder<'_> {
+    let all = exercises.as_object().into_iter().flatten();
+    Ladder::new(all.map(|(id, exercise)| (id.as_str(), exercise)))
+}
+
+/// `exercises` are those of the scenario, by id, and `done` those whose result is in place, as they were
+/// done. Of those that do the same, one of `preferred` goes before the others.
+pub fn plan(
+    exercises: &Value,
+    done: &[String],
+    preferred: &[String],
+    target: &str,
+) -> Result<Plan> {
+    let ladder = ladder(exercises);
+    let find = |ids: &[String]| -> Vec<usize> {
+        let positions = ids.iter().filter_map(|id| ladder.position(id));
+        positions.collect()
     };
-    let again = is_done(target) || undone(target) || needed.iter().any(|id| undone(id));
-    let mut left: Vec<&str> = needed.iter().copied().collect();
-    left.retain(|id| again || !is_done(id));
-    let apply = sort(exercises, left)?;
+    let (done, preferred) = (find(done), find(preferred));
+    let unknown = || Error::new(Code::NotFound, target);
+    let target = ladder.position(target).ok_or_else(unknown)?;
+    let mut rank = ladder.plain_rank();
+    let count = rank.len() as u64;
+    let others = |position: &usize| !preferred.contains(position);
+    (0..rank.len())
+        .filter(others)
+        .for_each(|one| rank[one] += count);
+    let before = |placed: &[usize]| {
+        let mut all = ladder.missing(placed, &[target], &rank)?;
+        all.push(target);
+        let mut sorted = ladder.order(placed, &all)?;
+        sorted.retain(|one| *one != target);
+        Some(sorted)
+    };
+    let goes_on = |apply: &Vec<usize>| {
+        let new: Vec<usize> = apply.iter().copied().chain([target]).collect();
+        let is_past = |one: &usize| {
+            let mut done = done.iter();
+            done.any(|other| {
+                one == other || ladder.are_alternatives(*other, *one) || ladder.undoes(*other, *one)
+            })
+        };
+        !new.iter().any(is_past) && ladder.follows(&done, &new)
+    };
+    let (again, apply) = match before(&done).filter(goes_on) {
+        Some(apply) => (false, apply),
+        // The standard guarantees that there is a way.
+        None => (true, before(&[]).ok_or_else(|| lost(ladder.id(target)))?),
+    };
+    let apply = names(&ladder, apply);
     Ok(Plan { again, apply })
+}
+
+/// The exercises that can take the place of those that go before one, because they leave what it requires.
+/// Each one says another way of getting to it.
+pub fn other_ways(exercises: &Value, target: &str) -> Result<Vec<String>> {
+    let mut seen = plan(exercises, &[], &[], target)?.apply;
+    let ladder = ladder(exercises);
+    let position = ladder.position(target);
+    let mut ways = Vec::new();
+    for other in 0..ladder.plain_rank().len() {
+        let id = ladder.id(other).to_string();
+        if seen.contains(&id) || !position.is_some_and(|one| ladder.requires(one, other)) {
+            continue;
+        }
+        let way = plan(exercises, &[], std::slice::from_ref(&id), target)?.apply;
+        if way.contains(&id) {
+            seen.extend(way);
+            ways.push(id);
+        }
+    }
+    Ok(ways)
+}
+
+fn lost(detail: &str) -> Error {
+    Error::new(Code::InvalidCertification, detail)
+}
+
+pub fn names(ladder: &Ladder, positions: Vec<usize>) -> Vec<String> {
+    let names = positions.into_iter().map(|one| ladder.id(one).to_string());
+    names.collect()
 }
 
 /// What has to be solved before some exercises that are going to be done together, in order.
 pub fn before(exercises: &Value, together: &[&str]) -> Result<Vec<String>> {
-    let needed = together.iter().flat_map(|id| needed(exercises, id));
-    let needed: BTreeSet<&str> = needed.filter(|id| !together.contains(id)).collect();
-    sort(exercises, needed.into_iter().collect())
-}
-
-/// The exercises that have to happen before one, also through others.
-fn needed<'a>(exercises: &'a Value, target: &str) -> BTreeSet<&'a str> {
-    let mut needed = BTreeSet::new();
-    let mut pending: Vec<&str> = strings(&exercises[target]["requires"]).collect();
-    while let Some(id) = pending.pop() {
-        if needed.insert(id) {
-            pending.extend(strings(&exercises[id]["requires"]));
-        }
-    }
-    needed
+    let ladder = ladder(exercises);
+    let targets: Vec<usize> = together
+        .iter()
+        .filter_map(|id| ladder.position(id))
+        .collect();
+    let missing = ladder.missing(&[], &targets, &ladder.plain_rank());
+    let sorted = missing.and_then(|missing| {
+        let all: Vec<usize> = missing.iter().chain(&targets).copied().collect();
+        let mut sorted = ladder.order(&[], &all)?;
+        sorted.retain(|one| missing.contains(one));
+        Some(sorted)
+    });
+    let sorted = sorted.ok_or_else(|| lost(&together.join(", ")))?;
+    Ok(names(&ladder, sorted))
 }
 
 /// Changes the order of some exercises as little as possible, until each one goes after those that
-/// have to happen before.
-pub fn sort(exercises: &Value, mut left: Vec<&str>) -> Result<Vec<String>> {
-    // Those that have to happen before each one: the ones that it needs, and the ones that are, or
-    // require, something that it destroys.
-    let mut requirers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for id in &left {
-        for required in strings(&exercises[id]["requires"]) {
-            requirers.entry(required).or_default().push(id);
-        }
-    }
-    let mut before: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for id in &left {
-        let undone = strings(&exercises[id]["undoes"]);
-        let undone = undone.flat_map(|undone| {
-            let requirers = requirers.get(undone).into_iter().flatten().copied();
-            requirers.chain([undone])
-        });
-        let mut own = needed(exercises, id);
-        own.extend(undone);
-        own.remove(id);
-        before.insert(id, own);
-    }
-    let mut sorted = Vec::new();
-    let mut pending: BTreeSet<&str> = left.iter().copied().collect();
-    while !left.is_empty() {
-        let is_next = |id: &&str| !before[*id].iter().any(|other| pending.contains(other));
-        let first = left.iter().position(is_next);
-        // The standard guarantees that there is an order.
-        let first = first.ok_or_else(|| Error::new(Code::InvalidCertification, left.join(", ")))?;
-        let first = left.remove(first);
-        pending.remove(first);
-        sorted.push(first.to_string());
-    }
-    Ok(sorted)
+/// have to happen before. Those that could not happen one after another stay as they are.
+pub fn sort(ladder: &Ladder, left: Vec<usize>) -> Vec<usize> {
+    let missing = ladder.missing(&[], &left, &ladder.plain_rank());
+    let sorted = missing.and_then(|missing| {
+        let all: Vec<usize> = missing.iter().chain(&left).copied().collect();
+        let mut sorted = ladder.order(&[], &all)?;
+        sorted.retain(|one| left.contains(one));
+        Some(sorted)
+    });
+    sorted.unwrap_or(left)
+}
+
+/// The same, by their ids.
+pub fn sorted(exercises: &Value, ids: &[&str]) -> Vec<String> {
+    let ladder = ladder(exercises);
+    let positions = ids.iter().filter_map(|id| ladder.position(id));
+    names(&ladder, sort(&ladder, positions.collect()))
 }
 
 #[cfg(test)]
@@ -106,7 +153,7 @@ mod tests {
 
     fn planned(done: &[&str], target: &str) -> (bool, Vec<String>) {
         let done: Vec<String> = done.iter().map(|id| id.to_string()).collect();
-        let plan = plan(&exercises(), &done, target).unwrap();
+        let plan = plan(&exercises(), &done, &[], target).unwrap();
         (plan.again, plan.apply)
     }
 
@@ -135,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_list_is_sorted_with_what_it_has() {
-        let sorted = |ids: &[&str]| sort(&exercises(), ids.to_vec()).unwrap();
+        let sorted = |ids: &[&str]| sorted(&exercises(), ids);
         assert_eq!(sorted(&["share", "group"]), ["group", "share"]);
         assert_eq!(
             sorted(&["after", "delete", "share", "user"]),
@@ -151,8 +198,8 @@ mod tests {
             exercises[format!("e{n}")] = json!({ "requires": requires, "undoes": [] });
         }
         let names: Vec<_> = (0..1000).map(|n| format!("e{n}")).collect();
-        let reversed = names.iter().rev().map(String::as_str).collect();
-        assert_eq!(sort(&exercises, reversed).unwrap(), names);
+        let reversed: Vec<&str> = names.iter().rev().map(String::as_str).collect();
+        assert_eq!(sorted(&exercises, &reversed), names);
     }
 
     #[test]
@@ -166,5 +213,36 @@ mod tests {
             planned(&["group", "user", "share", "delete"], "after"),
             applied(false, &[])
         );
+    }
+
+    #[test]
+    fn any_exercise_that_gives_a_state_is_enough() {
+        let mut exercises = exercises();
+        exercises["user"]["gives"] = json!(["account"]);
+        exercises["other-user"] =
+            json!({ "requires": ["group"], "undoes": [], "gives": ["account"] });
+        exercises["share"]["requires"] = json!(["account"]);
+        let planned = |done: &[&str], preferred: &[&str], target: &str| {
+            let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+            let plan = plan(&exercises, &owned(done), &owned(preferred), target).unwrap();
+            (plan.again, plan.apply)
+        };
+        assert_eq!(
+            planned(&[], &["other-user"], "share"),
+            applied(false, &["group", "other-user"])
+        );
+        // The one that is done stays, whatever is preferred.
+        let done = ["group", "user"];
+        assert_eq!(
+            planned(&done, &["other-user"], "share"),
+            applied(false, &[])
+        );
+        assert_eq!(other_ways(&exercises, "share").unwrap(), ["user"]);
+        assert_eq!(
+            other_ways(&exercises, "group").unwrap(),
+            Vec::<String>::new()
+        );
+        // Another way of doing it needs a new beginning.
+        assert_eq!(planned(&done, &[], "other-user"), applied(true, &["group"]));
     }
 }

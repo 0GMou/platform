@@ -6,6 +6,7 @@ import { draw, go } from "../app.js";
 import { bar, button, card, facts, h, rich } from "../dom.js";
 import { date, t } from "../i18n.js";
 import * as exercise from "../exercise.js";
+import * as practice from "../modules/practice.js";
 import { control, feedback, resultOf, statement, toneOf } from "../questions.js";
 import { attempt as run, confirm } from "../ui.js";
 import * as exam from "./exam.js";
@@ -44,7 +45,9 @@ function review(attempt) {
     content: exercise.paper(exercise.statement(attempt, { more: exercise.helps(attempt) }), exercise.objectives(attempt)),
     side: [
       card({ title: t("progress.result"), image: "practice" }, attempt.graded && exercise.score(attempt), h("a", { class: "button main", href: `/${address}` }, t("exercise.open"))),
-      exercise.repeating(t("test.repeat.help"), repeat),
+      attempt.drawn.length
+        ? exercise.repeating(t("practice.repeat.help"), () => practice.repeat(attempt.certification, attempt), t("practice.repeat"))
+        : exercise.repeating(t("test.repeat.help"), repeat),
     ],
   };
 }

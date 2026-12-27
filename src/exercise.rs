@@ -1,11 +1,11 @@
 //! Attempts of the exercises: what was asked, with its values, and how it was graded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use markdown::render;
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use crate::attempts::{self, New};
 use crate::engine::{checks, procedure};
@@ -24,6 +24,7 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
     checks::fill(&mut content, &lab.lookup(&lab.values_for(Some(id))));
     content["lab"] = json!(lab.id);
     content["values"] = json!(lab.values);
+    content["drawn"] = json!(lab.drawn);
     let new = New {
         kind: KIND,
         certification: &lab.certification,
@@ -152,11 +153,69 @@ fn helps(content: &Value) -> usize {
     list(&content["hints"]).len() + usize::from(content["solution"].is_string())
 }
 
-/// Values with which an exercise was done, by group, and the version it belongs to.
-pub fn values(store: &Store, id: i64) -> Result<(String, String, Value)> {
+/// With what an exercise was done.
+pub struct Conditions {
+    pub exercise: String,
+    pub version: String,
+    /// The values, by group.
+    pub values: Value,
+    /// The practice of which it was part.
+    pub drawn: Vec<String>,
+}
+
+pub fn conditions(store: &Store, id: i64) -> Result<Conditions> {
     let attempt = read(store, id)?;
-    let values = attempt.content["values"].clone();
-    Ok((attempt.exercise, attempt.version, values))
+    Ok(Conditions {
+        exercise: attempt.exercise,
+        version: attempt.version,
+        values: attempt.content["values"].clone(),
+        drawn: drawn(&attempt.content),
+    })
+}
+
+fn drawn(content: &Value) -> Vec<String> {
+    let ids = strings(&content["drawn"]);
+    ids.map(str::to_string).collect()
+}
+
+/// The last practice that was drawn in a scenario, if something of it was graded.
+pub fn last_drawn(store: &Store, certification: &str, scenario: &str) -> Result<Vec<String>> {
+    let connection = store.lock();
+    let sql = "SELECT json_object('drawn', json_extract(content, '$.drawn')) FROM attempts
+               WHERE certification = ? AND kind = ? AND json_extract(content, '$.scenario') = ?
+               ORDER BY id DESC LIMIT 1";
+    let found = connection.query_row(sql, (certification, KIND, scenario), |row| {
+        row.get::<_, String>(0)
+    });
+    let found = found.optional()?;
+    Ok(found.map_or(Ok(Vec::new()), |text| {
+        serde_json::from_str(&text).map(|content| drawn(&content))
+    })?)
+}
+
+/// How many times each exercise has been done.
+pub fn times(store: &Store, certification: &str) -> Result<BTreeMap<String, u64>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT source, count(*) FROM attempts
+         WHERE certification = ? AND kind = ? AND result IS NOT NULL GROUP BY source",
+    )?;
+    let times = query.query_map((certification, KIND), |row| {
+        Ok((row.get(0)?, row.get::<_, i64>(1)? as u64))
+    })?;
+    Ok(times.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The exercises that the learner has achieved in a lab.
+pub fn achieved_in(store: &Store, lab: &Lab) -> Result<BTreeSet<String>> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached(
+        "SELECT source FROM attempts WHERE certification = ? AND kind = ? AND points >= maximum
+                AND json_extract(content, '$.lab') = ?",
+    )?;
+    let given = (&lab.certification, KIND, &lab.id);
+    let exercises = query.query_map(given, |row| row.get(0))?;
+    Ok(exercises.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The objectives of an exercise, with what each one gave in a grading.
@@ -204,6 +263,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "kind": KIND,
         "certification": attempt.certification,
         "exercise": attempt.exercise,
+        "drawn": drawn(content),
         "version": attempt.version,
         "title": content["title"],
         "introduction": html(&content["introduction"]),

@@ -18,6 +18,7 @@ use standard::diagnostic::{Diagnostic, Language};
 use crate::app::App;
 use crate::catalog::source::{self, Source};
 use crate::catalog::{self, Catalog};
+use crate::engine::order;
 use crate::error::{Code, Error, Result};
 use crate::install::{self, Installed};
 use crate::labs::{lab, support};
@@ -202,7 +203,13 @@ impl App {
                     continue;
                 }
                 tried += 1;
-                failed += usize::from(!self.try_one(&content, id, &name, &mut say)?);
+                let mut is_right = self.try_one(&content, id, None, &name, &mut say)?;
+                // Another one can leave the same, and it has to be of use too.
+                for after in order::other_ways(&content.resolved["exercises"], id)? {
+                    let name = format!("{name}, after {after}");
+                    is_right &= self.try_one(&content, id, Some(&after), &name, &mut say)?;
+                }
+                failed += usize::from(!is_right);
             }
             self.delete_all_labs()?;
         }
@@ -217,12 +224,13 @@ impl App {
         self: &Arc<Self>,
         content: &Content,
         id: &str,
+        after: Option<&str>,
         name: &str,
         say: &mut impl FnMut(&str),
     ) -> Result<bool> {
-        self.try_exercise(&content.key, id, "en", false)?;
+        self.try_exercise(&content.key, id, "en", after)?;
         self.wait();
-        let result = self.trial(content, id);
+        let result = self.trial(content, id, after);
         let Some(state) = result["state"].as_str() else {
             let scenario = &content.resolved["exercises"][id]["scenario"];
             let place = lab::place(&content.key, scenario.as_str().unwrap_or_default());

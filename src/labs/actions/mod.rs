@@ -2,7 +2,7 @@
 //! time in each lab.
 
 pub(super) mod grade;
-mod open;
+pub(super) mod open;
 mod points;
 mod power;
 mod remove;

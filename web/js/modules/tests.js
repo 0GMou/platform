@@ -27,7 +27,7 @@ export function show(certification) {
     const text = t("test.passed", { done, total });
     return line({
       title: set.title,
-      text: [text, bar(done, total, text)],
+      text: [set.count ? `${text} · ${t("test.drawn", { count: set.count })}` : text, bar(done, total, text)],
       side: [
         count > 0 && tag(t("test.changed", { count }), "notice"),
         button(set.open ? t("test.again") : t("test.start"), () => start(set), set.open ? "" : "main"),
