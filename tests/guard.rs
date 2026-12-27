@@ -134,7 +134,7 @@ fn another_run_can_close_the_open_one() {
 
 #[test]
 fn erasing_deletes_what_the_application_made_and_nothing_else() {
-    let folder = workspace("erase");
+    let folder = workspace("erase-guard");
     let own = folder.join("of the learner");
     fs::write(&own, "").unwrap();
     assert!(is_done(&folder, "--erase"));
