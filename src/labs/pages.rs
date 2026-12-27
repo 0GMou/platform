@@ -148,7 +148,7 @@ fn join(browser: TcpStream, mut way: Command) -> io::Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut way, super::hyperv::WITHOUT_WINDOW);
+    std::os::windows::process::CommandExt::creation_flags(&mut way, super::hyperv::AHEAD);
     let mut child = way.spawn()?;
     let (input, output) = (child.stdin.take(), child.stdout.take());
     let (Some(mut input), Some(mut output)) = (input, output) else {

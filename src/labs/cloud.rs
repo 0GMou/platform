@@ -296,10 +296,7 @@ impl Way {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut command,
-            super::hyperv::WITHOUT_WINDOW,
-        );
+        std::os::windows::process::CommandExt::creation_flags(&mut command, super::hyperv::AHEAD);
         let missing = |error| Error::new(Code::NoAccessTool, error);
         let mut child = command.spawn().map_err(missing)?;
         let (input, output) = (child.stdin.take(), child.stdout.take());

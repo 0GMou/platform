@@ -29,6 +29,9 @@ use crate::system::package;
 
 const SCRIPT: &str = include_str!("worker.ps1");
 pub const WITHOUT_WINDOW: u32 = 0x0800_0000;
+/// The same for the client of SSH, which goes a little ahead of the rest. With the processor full, it
+/// waited so long for each turn that a new machine of a cloud did not receive its program in time.
+pub const AHEAD: u32 = WITHOUT_WINDOW | 0x8000;
 /// A machine that is starting does not refuse the connection: it says nothing.
 const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(120);
