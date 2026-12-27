@@ -18,6 +18,9 @@ pub const SILENCE: Duration = Duration::from_millis(300);
 /// Silence after which the device is asked to say again what it waits for. It also accepts what it
 /// proposes, if it was asking for a confirmation.
 const NUDGE: Duration = Duration::from_secs(2);
+/// The same after answering what it asks. A slow one would take what is written meanwhile as the answer of
+/// its next question.
+const ANSWER_NUDGE: Duration = Duration::from_secs(20);
 /// Times that it is asked for nothing before stopping what it does.
 const PATIENCE: u32 = 3;
 /// Longest text that is kept of an answer.
@@ -110,6 +113,8 @@ pub struct Console<'a> {
     /// The command that has been written, if the device repeats what it reads.
     written: Option<String>,
     is_echoing: bool,
+    /// How much there was to see after answering it. While there is no more, it is still thinking.
+    seen: Option<usize>,
     /// What the learner has left in it can be interrupted.
     interrupts: bool,
     user_expression: Regex,
@@ -131,6 +136,7 @@ impl<'a> Console<'a> {
             has_said_user: false,
             written: None,
             is_echoing: false,
+            seen: None,
             interrupts: false,
             user_expression: expression(r"(?i)(login|user ?name|user)\s*:\s*$"),
             password_expression: expression(r"(?i)password[^:]*:\s*$"),
@@ -145,7 +151,7 @@ impl<'a> Console<'a> {
         self.reach_prompt(end)?;
         self.interrupts = false;
         // The learner could be in the middle of a menu, or of a line.
-        self.screen.clear();
+        self.clear();
         self.write(INTERRUPT)?;
         self.write(ENTER)?;
         self.is_nudged = true;
@@ -163,7 +169,7 @@ impl<'a> Console<'a> {
                     break;
                 }
                 turn += self.asked;
-                self.screen.clear();
+                self.clear();
             }
         }
         self.turn = 0;
@@ -217,7 +223,7 @@ impl<'a> Console<'a> {
             while self.read()? {}
             self.is_nudged = false;
         }
-        self.screen.clear();
+        self.clear();
         self.write(command.as_bytes())?;
         self.write(ENTER)?;
         self.written = self.is_echoing.then(|| command.trim().to_string());
@@ -238,6 +244,21 @@ impl<'a> Console<'a> {
 
     /// Answers whatever it asks until it waits for a command.
     fn reach_prompt(&mut self, end: Instant) -> Result<()> {
+        let reached = self.answer_all(end);
+        if reached
+            .as_ref()
+            .is_err_and(|error| error.code == Code::Locked)
+        {
+            // It stays asking for a password, and the learner did not leave it so.
+            for _ in 0..PATIENCE {
+                self.write(ENTER)?;
+            }
+            self.leave();
+        }
+        reached
+    }
+
+    fn answer_all(&mut self, end: Instant) -> Result<()> {
         loop {
             match self.wait(end)? {
                 Wait::Command => return Ok(()),
@@ -276,6 +297,8 @@ impl<'a> Console<'a> {
     fn answer(&mut self, text: &str) -> Result<()> {
         // What it asked must not be found again.
         self.screen.end_line();
+        // The answer itself is repeated.
+        self.seen = Some(self.visible() + text.len());
         self.write(text.as_bytes())?;
         self.write(ENTER)
     }
@@ -305,7 +328,10 @@ impl<'a> Console<'a> {
                 return Err(Error::new(Code::NoAnswer, detail.trim_end()));
             }
             // A notice that comes after the prompt hides it, and some devices wait for a key.
-            if heard.elapsed() >= NUDGE {
+            let is_silent = heard.elapsed() >= NUDGE;
+            let is_waiting = || self.seen.is_none_or(|seen| self.visible() > seen);
+            if is_silent && (is_waiting() || heard.elapsed() >= ANSWER_NUDGE) {
+                self.seen = None;
                 nudges += 1;
                 if self.interrupts && nudges % PATIENCE == 0 {
                     self.write(INTERRUPT)?;
@@ -315,6 +341,17 @@ impl<'a> Console<'a> {
                 heard = Instant::now();
             }
         }
+    }
+
+    fn clear(&mut self) {
+        self.screen.clear();
+        self.seen = None;
+    }
+
+    /// How much there is to see.
+    fn visible(&self) -> usize {
+        let text = self.screen.text();
+        text.chars().filter(|c| !c.is_whitespace()).count()
     }
 
     fn recognize(&self, line: &str) -> Option<Wait> {
@@ -633,6 +670,9 @@ mod tests {
         let unknown = switch(|switch| switch.secret = Some("another"));
         let mut console = Console::new(unknown, &shell);
         assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
+        // The learner finds it as if nobody had tried.
+        while console.read().unwrap() {}
+        assert_eq!(console.screen.line().trim_end(), "S1>");
     }
 
     #[test]
@@ -673,6 +713,62 @@ mod tests {
             }
         });
         let shell = shell(&[]);
+        let cable = Cable {
+            typed,
+            said: heard,
+            left: Vec::new(),
+        };
+        let mut console = Console::new(Box::new(cable), &shell);
+        console.greet(LIMIT).unwrap();
+    }
+
+    #[test]
+    fn one_that_takes_a_while_after_a_password_is_not_hurried() {
+        let (typed, keys) = channel::<Vec<u8>>();
+        let (said, heard) = channel();
+        thread::spawn(move || {
+            let mut line = Vec::new();
+            let say = |text: &str| drop(said.send(text.as_bytes().to_vec()));
+            let mut asked = "login";
+            say("Login: ");
+            for byte in keys.into_iter().flatten() {
+                if byte != b'\r' {
+                    line.push(byte);
+                    continue;
+                }
+                match (asked, &std::mem::take(&mut line)[..]) {
+                    ("login", b"") => say("\r\nLogin: "),
+                    ("login", _) => {
+                        asked = "password";
+                        say("admin\r\nPassword: ");
+                    }
+                    ("password", _) => {
+                        asked = "license";
+                        say("\r\n");
+                        // What is written meanwhile is read later.
+                        thread::sleep(NUDGE * 2);
+                        say("Do you want to see the license? [Y/n]: ");
+                    }
+                    ("license", b"n") => {
+                        asked = "command";
+                        say("n\r\n[admin@router] > ");
+                    }
+                    // Without a clear answer it is shown, and it does not end.
+                    ("license", _) => {
+                        asked = "reading";
+                        say("LICENSE\r\n-- more --");
+                    }
+                    ("command", _) => say("\r\n[admin@router] > "),
+                    _ => say("\r\n-- more --"),
+                }
+            }
+        });
+        let image = json!({ "os": "other", "shell": {
+            "prompt": r"^\[[^\]]+\] > ?$",
+            "answers": [{ "when": r"\[Y/n\]: ?$", "write": "n" }],
+        }});
+        let own = [json!({ "user": "admin", "password": "" })];
+        let shell = Shell::of(&image, &own).unwrap();
         let cable = Cable {
             typed,
             said: heard,

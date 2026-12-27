@@ -147,6 +147,11 @@ impl Bench {
     }
 
     fn learner_of(&self, lab: &str, machine: &str, commands: &str) -> String {
+        self.learner_with(lab, machine, commands, &[])
+    }
+
+    /// `own` are the passwords that only the learner knows.
+    fn learner_with(&self, lab: &str, machine: &str, commands: &str, own: &[Value]) -> String {
         let lab = self.app.lab(lab).unwrap();
         let machine = lab.machines.iter().find(|one| one.id == machine).unwrap();
         let machines = lab.content["lab"]["machines"].as_array().unwrap();
@@ -155,12 +160,23 @@ impl Bench {
             .find(|one| one["id"] == *machine.id)
             .unwrap();
         let image = &lab.content["images"][declared["image"].as_str().unwrap()];
-        let shell = Shell::of(image, &[]).unwrap();
+        let shell = Shell::of(image, own).unwrap();
         let mut console = Console::new(self.cml.console(&machine.name, SILENCE).unwrap(), &shell);
         console.enter(LIMIT).unwrap();
         let facts = console.run(commands, LIMIT).unwrap();
         assert_eq!(facts["code"], 0, "{facts}");
         facts["output"].as_str().unwrap().to_string()
+    }
+
+    /// Writes something in a console and leaves it as it stays.
+    fn abandon(&self, machine: &str, written: &str) {
+        let lab = self.app.lab(&self.lab()).unwrap();
+        let machine = lab.machines.iter().find(|one| one.id == machine).unwrap();
+        let mut console = self.cml.console(&machine.name, SILENCE).unwrap();
+        for line in written.lines() {
+            console.write_all(format!("{line}\r").as_bytes()).unwrap();
+            thread::sleep(Duration::from_millis(500));
+        }
     }
 
     fn power(&self, wanted: &str) {
@@ -197,14 +213,19 @@ fn the_routers_of_a_lab_are_configured_saved_and_graded() {
 
 fn use_routers(bench: &Bench) {
     bench.open("join-routers");
-    assert_eq!(bench.grade("join-routers"), [false, false]);
+    assert_eq!(bench.grade("join-routers"), [false, false, false]);
     bench.learner("r1", ADDRESS);
     bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
-    assert_eq!(bench.grade("join-routers"), [true, true]);
+    assert_eq!(bench.grade("join-routers"), [true, true, true]);
+    // The learner was in the middle of a long text.
+    bench.abandon("r1", "terminal length 24\nshow running-config");
+    let start = Instant::now();
+    assert_eq!(bench.grade("join-routers"), [true, true, true]);
+    assert!(start.elapsed() < LIMIT, "{:?}", start.elapsed());
     // What is not saved in the router is not lost when the application saves the lab.
     bench.power("saved");
     bench.power("on");
-    assert_eq!(bench.grade("join-routers"), [true, true]);
+    assert_eq!(bench.grade("join-routers"), [true, true, true]);
 
     // But it is when they are turned off, which is what this one asks for.
     bench.open("routes");
@@ -220,8 +241,21 @@ fn use_routers(bench: &Bench) {
     bench.open("protect-router");
     let lab = bench.app.lab(&bench.lab()).unwrap();
     let password = lab.values["wide"]["password"].clone();
+    // Another one is wrong, wherever the console is left, and it is told apart from a failure.
+    let own = [json!({ "user": "", "password": "AnotherOne1" })];
+    for left in ["", "\ndisable"] {
+        let wrong = format!("configure terminal\nenable secret AnotherOne1\nend{left}");
+        bench.learner_with(&lab.id, "r1", &wrong, &own);
+        assert_eq!(bench.grade("protect-router"), [false]);
+        let attempt = bench.exercise("protect-router")["attempt"].clone();
+        let reason = &attempt["objectives"][0]["result"]["reasons"][0];
+        assert_eq!(
+            (&reason["property"], &reason["machine"]),
+            (&json!("locked"), &json!("r1"))
+        );
+    }
     let secret = format!("configure terminal\nenable secret {password}\nend\ndisable");
-    bench.learner("r1", &secret);
+    bench.learner_with(&lab.id, "r1", &secret, &own);
     assert_eq!(bench.grade("protect-router"), [true]);
 
     // Going back to when it was not there.
@@ -274,7 +308,7 @@ fn use_after_rest(bench: &Bench) {
     bench.open("join-routers");
     bench.learner("r1", ADDRESS);
     bench.learner("r2", &ADDRESS.replace("0.1 ", "0.2 "));
-    assert_eq!(bench.grade("join-routers"), [true, true]);
+    assert_eq!(bench.grade("join-routers"), [true, true, true]);
     let home = bench.view(true)["id"].as_str().unwrap().to_string();
     bench.app.change_power(&home, "off").unwrap();
     bench.wait();
@@ -283,7 +317,7 @@ fn use_after_rest(bench: &Bench) {
         assert!(machines.all(|one| one["power"] == "off"));
     }
     bench.power("on");
-    assert_eq!(bench.grade("join-routers"), [true, true]);
+    assert_eq!(bench.grade("join-routers"), [true, true, true]);
 }
 
 #[test]
@@ -363,7 +397,34 @@ fn the_application_installs_it_in_this_computer_and_uses_it() {
 #[test]
 #[ignore = "it needs the server of the tests"]
 fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
-    let bench = Bench::new("cml-exam");
+    let result = sit("cml-exam", |bench, lab| {
+        for (router, address) in [("r1", "0.1 "), ("r2", "0.2 ")] {
+            bench.learner_of(lab, router, &ADDRESS.replace("0.1 ", address));
+        }
+        true
+    });
+    let blocks = result["blocks"].as_array().unwrap().iter();
+    let shares: Vec<_> = blocks.map(|block| &block["share"]).collect();
+    assert_eq!(shares, [&json!(1.0), &json!(0.0)]);
+}
+
+#[test]
+#[ignore = "it needs the server of the tests"]
+fn a_password_of_the_learner_does_not_stop_an_exam() {
+    let result = sit("cml-locked", |bench, lab| {
+        bench.learner_of(lab, "r2", &ADDRESS.replace("0.1 ", "0.2 "));
+        let secret = "\nconfigure terminal\nenable secret AnotherOne1\nend\ndisable";
+        bench.learner_of(lab, "r1", &format!("{ADDRESS}{secret}"));
+        false
+    });
+    // What can be looked at counts, and the rest does not.
+    let share = result["blocks"][0]["share"].as_f64().unwrap();
+    assert!(share > 0.0 && share < 0.5, "{result:#}");
+}
+
+/// Takes the exam. `work` is what is done in the task of the routers, and says whether it is stopped.
+fn sit(name: &str, work: impl Fn(&Bench, &str) -> bool) -> Value {
+    let bench = Bench::new(name);
     let app = &bench.app;
     let id = app.open_exam(&bench.key, "faro", "es", None).unwrap();
     let view = |phase: &str| {
@@ -378,7 +439,7 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
     };
     view("ready");
     app.begin_exam(id, false, 0).unwrap();
-    let address = [ADDRESS.to_string(), ADDRESS.replace("0.1 ", "0.2 ")];
+    let mut stops = true;
     for position in 0..2 {
         if position > 0 {
             app.visit_exam(id, position).unwrap();
@@ -386,15 +447,15 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
         let view = view("running");
         // Only the routers are done as they are asked.
         if view["task"] == "join-routers" {
-            for (router, address) in ["r1", "r2"].iter().zip(&address) {
-                bench.learner_of(view["lab"]["id"].as_str().unwrap(), router, address);
-            }
+            stops = work(&bench, view["lab"]["id"].as_str().unwrap());
         }
     }
-    app.pause_exam(id).unwrap();
-    view("paused");
-    app.resume_exam(id).unwrap();
-    view("running");
+    if stops {
+        app.pause_exam(id).unwrap();
+        view("paused");
+        app.resume_exam(id).unwrap();
+        view("running");
+    }
     app.hand_in(id).unwrap();
     let start = Instant::now();
     while app.exam_attempt(id).unwrap()["phase"] != "done" {
@@ -404,11 +465,9 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
         thread::sleep(Duration::from_millis(200));
     }
     let result = view("done")["result"].clone();
-    let blocks = result["blocks"].as_array().unwrap().iter();
-    let shares: Vec<_> = blocks.map(|block| &block["share"]).collect();
-    assert_eq!(shares, [&json!(1.0), &json!(0.0)]);
     bench.wait();
     assert_eq!(bench.cml.names("").unwrap(), Vec::<String>::new());
+    result
 }
 
 /// Leaves nothing in the computer, however the test ends.

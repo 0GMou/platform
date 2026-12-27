@@ -104,7 +104,7 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 23] = [
+pub const STAGES: [&str; 24] = [
     "wait",
     "verify",
     "download",
@@ -121,6 +121,7 @@ pub const STAGES: [&str; 23] = [
     "point",
     "restore",
     "restart",
+    "again",
     "check",
     "stop",
     "release",

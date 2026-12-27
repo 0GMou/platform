@@ -73,12 +73,16 @@ impl App {
             let Err(error) = self.make_lab(content, &mut lab, provider, limit, work) else {
                 return Ok(lab);
             };
+            let is_last = error.code != Code::NoAnswer || limit == START_LIMIT;
+            if !is_last {
+                work.stage("again");
+            }
             // If something is left, the record stays and it is deleted in the next start.
             let destroyed = self.destroy_lab(&lab, work);
             if let Err(left) = &destroyed {
                 work.log(&left.to_string());
             }
-            if error.code != Code::NoAnswer || destroyed.is_err() || limit == START_LIMIT {
+            if is_last || destroyed.is_err() {
                 return Err(error);
             }
             work.log(&format!("{error}; it is made again"));

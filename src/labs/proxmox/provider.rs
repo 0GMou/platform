@@ -511,7 +511,7 @@ impl Provider for Proxmox {
             return Err(Error::new(Code::NoAnswer, machine));
         }
         let path = format!("qemu/{}", found.number);
-        Ok(Box::new(console::Console::open(&server, &path, wait)?))
+        Ok(Box::new(console::Console::open(server, &path, wait)?))
     }
 
     fn channel(&self) -> Channel {
