@@ -428,9 +428,8 @@ impl Attempt {
     /// Keeps an answer, which can be changed until the end. A blank one takes away the previous one.
     pub fn answer(&mut self, position: usize, answer: &Value) -> Result<()> {
         self.check_running()?;
-        let question = self.items().get(position).map(|item| &item["question"]);
-        let question = question.filter(|question| !question.is_null());
-        let question = question.ok_or_else(|| Error::new(Code::NotFound, position))?;
+        let item = self.items().get(position);
+        let item = item.ok_or_else(|| Error::new(Code::NotFound, position))?;
         let is_closed = self.is_forward_only() && position != self.state.place;
         if is_closed || self.crosses(position) {
             return Err(Error::new(Code::InvalidRequest, position));
@@ -440,7 +439,11 @@ impl Attempt {
             return Ok(());
         }
         // Whether it is right is not said to anyone yet.
-        questions::grade(question, answer)?;
+        match item["kind"] == "question" {
+            true => _ = questions::grade(&item["question"], answer)?,
+            false if checks::can_have(&item["exercise"], answer) => {}
+            false => return Err(Error::new(Code::InvalidRequest, position)),
+        }
         self.state.answers.insert(position, answer.clone());
         Ok(())
     }

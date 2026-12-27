@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{APPLIED, Bench, START, bench_with, reopen};
+use common::machines::{APPLIED, Bench, START, WRITTEN, bench_with, reopen};
 use common::wait;
 use platform::activity;
 use platform::app::App;
@@ -221,6 +221,49 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
     let history = exam::history(&app.store, &bench.key).unwrap();
     assert_eq!(history[0]["passed"], true);
     assert!(app.answer_exam(sitting.id, 0, &json!("late")).is_err());
+}
+
+#[test]
+fn an_exam_can_ask_for_what_is_found_out() {
+    for (name, answer, points) in [("exam-found", "the", 4.0), ("exam-lost", "not the", 3.0)] {
+        let sitting = sit(name, "single-server", "accounts", &[WRITTEN]);
+        let app = sitting.app();
+        sitting.begin();
+        let view = sitting.visit(1);
+        let asks = |position: usize| view["items"][position]["asks"].clone();
+        assert_eq!((asks(0), asks(1)), (json!(false), json!(true)));
+        let [number, user, team] = ["number", "user", "team"].map(|name| sitting.value(name));
+        assert!(!view.to_string().contains(&format!("the {team}")));
+        sitting
+            .bench
+            .fake
+            .learner(&format!("useradd -m -u {number} -G {team} {user}"));
+        for wrong in [json!({ "tool": "x" }), json!("x")] {
+            assert!(app.answer_exam(sitting.id, 1, &wrong).is_err());
+        }
+        assert!(
+            app.answer_exam(sitting.id, 0, &json!({ "group": "x" }))
+                .is_err()
+        );
+        sitting.answer(1, &json!({ "member": "first" }));
+        sitting.answer(1, &json!({ "member": "" }));
+        assert_eq!(sitting.running()["items"][1]["answered"], false);
+        let given = json!({ "member": format!("{answer} {team}") });
+        sitting.answer(1, &given);
+        // It says nothing about it, and it is still there when coming back.
+        sitting.visit(0);
+        let view = sitting.visit(1);
+        assert_eq!(view["item"]["given"], given);
+        assert_eq!(view["items"][1]["answered"], true);
+        assert!(view["item"]["objectives"][1]["accepted"].is_null());
+
+        let result = sitting.finish();
+        let item = &result["items"][1];
+        assert_eq!((&item["points"], &item["given"]), (&json!(points), &given));
+        // At the end there is nothing to hide.
+        let accepted = &item["objectives"][1]["accepted"];
+        assert_eq!(accepted[1], format!("the {team}"));
+    }
 }
 
 #[test]

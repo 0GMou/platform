@@ -11,6 +11,7 @@ import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
 import { attempt as run, confirm } from "../ui.js";
+import { keep, saved } from "../writing.js";
 import { attemptsOf, lastAttempts } from "./progress.js";
 
 export async function show({ key, exercise: id }) {
@@ -93,8 +94,9 @@ async function before(item, start, certification, cost) {
 
 function doing(item, key, start, certification) {
   const { attempt, lab } = item;
+  const write = (answer) => keep(`attempts/${attempt.id}/answers`, () => ({ answer: answer() }));
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt) })),
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt), write: !attempt.finished && write })),
     side: [own(item, key, start), toUse(lab), trial(certification, item)],
   };
 }
@@ -102,7 +104,11 @@ function doing(item, key, start, certification) {
 // How the attempt goes, and what can be done with it.
 function own({ attempt, lab, next, busy }, key, start) {
   const extra = { disabled: busy };
-  const grade = () => run(() => post(`labs/${lab.id}/grade`));
+  const grade = () =>
+    run(async () => {
+      await saved();
+      await post(`labs/${lab.id}/grade`);
+    });
   const loses = t("exercise.restart.question");
   const again = () => confirm(t("exercise.restart"), lab.space ? deleted(lab, loses) : loses, t("exercise.restart"), start);
   // The lab goes on as it is, so the next one starts at once.

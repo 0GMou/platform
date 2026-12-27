@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
-use super::procedure;
 use super::variables::fill_with;
+use super::{procedure, questions};
 
 /// Something that is not as it should.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -230,6 +230,48 @@ fn plain(value: &Value) -> String {
 pub fn is_supported(objective: &Value) -> bool {
     let checks = list(&objective["checks"]);
     checks.iter().all(|check| question(check).is_some())
+}
+
+/// Whether the learner has to write in an objective what they have found out.
+pub fn asks(objective: &Value) -> bool {
+    !list(&objective["accepted"]).is_empty()
+}
+
+/// Whether an exercise can have these answers: what is written in each objective that asks for it, by
+/// its id.
+pub fn can_have(exercise: &Value, answers: &Value) -> bool {
+    let asks = |id: &str| {
+        let mut objectives = list(&exercise["objectives"]).iter();
+        objectives.any(|objective| objective["id"] == id && asks(objective))
+    };
+    let answers = answers.as_object();
+    answers.is_some_and(|answers| {
+        answers
+            .iter()
+            .all(|(id, text)| asks(id) && text.is_string())
+    })
+}
+
+/// What is written in an objective, if it asks for something and that is not right.
+pub fn wrong_answer<'a>(objective: &Value, answers: &'a Value) -> Option<&'a str> {
+    let id = objective["id"].as_str().unwrap_or_default();
+    let given = answers[id].as_str().unwrap_or_default();
+    let is_wrong =
+        asks(objective) && !questions::is_accepted(objective, &objective["accepted"], given);
+    is_wrong.then_some(given)
+}
+
+/// Right answers for all the objectives of an exercise that ask for something.
+pub fn right_answers(exercise: &Value) -> Value {
+    let objectives = list(&exercise["objectives"]).iter();
+    let answers = objectives.filter_map(|objective| {
+        let id = objective["id"].as_str()?;
+        Some((
+            id.to_string(),
+            list(&objective["accepted"]).first()?.clone(),
+        ))
+    });
+    Value::Object(answers.collect())
 }
 
 /// Points of an exercise and the most it could give. An objective without result does not count.

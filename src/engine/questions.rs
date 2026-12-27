@@ -230,7 +230,8 @@ pub fn right_gaps(question: &Value, answer: Option<&Value>) -> BTreeMap<String, 
     gaps.collect()
 }
 
-fn is_accepted(question: &Value, accepted: &Value, given: &str) -> bool {
+/// Whether something written is one of the accepted answers of a question, or of an objective.
+pub fn is_accepted(question: &Value, accepted: &Value, given: &str) -> bool {
     let normal = |text: &str| text::normal(text, question["case-sensitive"] == true);
     strings(accepted).any(|accepted| normal(accepted) == normal(given))
 }

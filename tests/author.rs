@@ -4,7 +4,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, bench, reopen};
+use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, WRITTEN, bench, reopen};
 use common::{Catalog, wait, workspace};
 use platform::error::Code;
 use platform::paths::key;
@@ -89,6 +89,34 @@ fn an_exercise_is_tried_before_and_after_its_solution() {
     follow(&bench);
     attempt(&bench, "create-user");
     assert_ne!(bench.lab(), lab);
+}
+
+#[test]
+fn what_is_found_out_is_tried_with_its_answer() {
+    let bench = draft("trial-written", "single-server");
+    let (file, from, to) = WRITTEN;
+    bench.catalog.change(file, from, to);
+    follow(&bench);
+    let trial = attempt(&bench, "create-user");
+    assert_eq!(trial["state"], "passed", "{trial}");
+    let member = &trial["objectives"][1];
+    assert_eq!(
+        (&member["asks"], &member["before"]),
+        (&json!(true), &json!(false))
+    );
+
+    // One that is only answered needs no steps that solve it.
+    let checks = "checks = [{ kind = \"group\"";
+    let file = format!("{EXERCISES}/create-group.toml");
+    let whole = std::fs::read_to_string(bench.catalog.folder.join(&file)).unwrap();
+    let end = whole.find("[[objectives]]").unwrap();
+    assert!(whole[end..].contains(checks), "{whole}");
+    let answered =
+        "[[objectives]]\nid = \"team\"\ntitle = \"Name\"\naccepted = [\"{{var.team}}\"]\n";
+    bench.catalog.change(&file, &whole[end..], answered);
+    follow(&bench);
+    let trial = attempt(&bench, "create-group");
+    assert_eq!(trial["state"], "passed", "{trial}");
 }
 
 #[test]

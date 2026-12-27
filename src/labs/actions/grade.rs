@@ -29,7 +29,8 @@ impl App {
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
             let _held = app.hold_consoles(lab)?;
-            let (result, points, maximum) = app.look(lab, &current.exercise, work)?;
+            let answers = exercise::answers(&app.store, current.attempt)?;
+            let (result, points, maximum) = app.look(lab, &current.exercise, &answers, work)?;
             let mut attempt = current.attempt;
             if !exercise::is_open(&app.store, attempt, lab) {
                 attempt = exercise::start(&app.store, lab, &current.exercise)?;
@@ -44,11 +45,13 @@ impl App {
         })
     }
 
-    /// Grades an exercise outside an exam, and restarts its machines first if it asks for that.
+    /// Grades an exercise outside an exam, and restarts its machines first if it asks for that. `answers`
+    /// are what the learner has written in its objectives.
     pub(in crate::labs) fn look(
         &self,
         lab: &mut Lab,
         id: &str,
+        answers: &Value,
         work: &Work,
     ) -> Result<(Value, f64, f64)> {
         let exercise = lab.exercise(id).clone();
@@ -60,7 +63,7 @@ impl App {
             true => self.restart_machines(lab, work)?,
             false => BTreeMap::new(),
         };
-        self.examine(lab, id, restarts, &mut silent, work)
+        self.examine(lab, id, answers, restarts, &mut silent, work)
     }
 
     /// Grades an exercise by how the machines are now: what each objective gives, the points and the
@@ -70,6 +73,7 @@ impl App {
         &self,
         lab: &mut Lab,
         id: &str,
+        answers: &Value,
         restarts: bool,
         silent: &mut BTreeMap<String, String>,
         work: &Work,
@@ -84,12 +88,20 @@ impl App {
             silent.contains_key(id) || unable.contains(id)
         })?;
         let breaches = json!(procedure::breaches(&exercise["tool-limits"], &usage));
-        let results = match clean::is_needed(&exercise) {
+        let mut results = match clean::is_needed(&exercise) {
             true => self.in_clean(lab, id, silent, work, |lab, silent, failure| {
                 self.check_all(lab, id, &exercise, restarts, silent, &unable, failure, work)
             })?,
             false => self.check_all(lab, id, &exercise, restarts, silent, &unable, None, work)?,
         };
+        for (objective, reasons) in list(&exercise["objectives"]).iter().zip(&mut results) {
+            // It does not say what was expected, because the learner can go on looking for it.
+            if let (Some(reasons), Some(given)) =
+                (reasons, checks::wrong_answer(objective, answers))
+            {
+                reasons.push(reason("written", given));
+            }
+        }
         let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);
         let achieved: Vec<_> = results.iter().map(achieved).collect();
         let (mut points, maximum) = checks::score(&exercise, &achieved);

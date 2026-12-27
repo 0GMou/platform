@@ -13,6 +13,7 @@ use super::making::{complete_values, content_of, copy_folder};
 use super::{Work, consent};
 use crate::app::App;
 use crate::author::is_own;
+use crate::engine::checks;
 use crate::error::{Code, Error, Result};
 use crate::library::Content;
 use crate::paths::now;
@@ -67,9 +68,14 @@ impl App {
     fn solve(&self, lab: &mut Lab, id: &str, work: &Work) -> Result<Value> {
         let current = lab.current.clone().ok_or(Code::NotFound)?;
         let _held = self.hold_consoles(lab)?;
-        let (before, ..) = self.look(lab, id, work)?;
+        let (before, ..) = self.look(lab, id, &Value::Null, work)?;
         let exercise = lab.exercise(id).clone();
-        let has_solution = !list(&exercise["solve"]).is_empty();
+        let mut filled = exercise.clone();
+        checks::fill(&mut filled, &lab.lookup(&lab.values_for(Some(id))));
+        let mut objectives = list(&exercise["objectives"]).iter();
+        // What only has to be found out needs no step to be solved.
+        let is_written = objectives.all(|objective| list(&objective["checks"]).is_empty());
+        let has_solution = is_written || !list(&exercise["solve"]).is_empty();
         let mut after = Value::Null;
         if has_solution {
             if !list(&exercise["console"]).is_empty() {
@@ -82,9 +88,10 @@ impl App {
             }
             work.stage("solve");
             self.run_steps(lab, &exercise["solve"], Some(id), work)?;
-            after = self.look(lab, id, work)?.0;
+            let answers = checks::right_answers(&filled);
+            after = self.look(lab, id, &answers, work)?.0;
         }
-        Ok(judge(&exercise, &before, &after, &lab.certification))
+        Ok(judge(&filled, &before, &after, &lab.certification))
     }
 
     /// Gives a lab what its author has changed since it was made. Returns false if it is no longer of use,

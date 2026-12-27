@@ -101,6 +101,28 @@ pub fn save_result(
     Ok(())
 }
 
+/// What the learner has written in the objectives of an attempt, by their id.
+pub fn answers(store: &Store, id: i64) -> Result<Value> {
+    let connection = store.lock();
+    let sql = "SELECT json_extract(content, '$.given') FROM attempts WHERE id = ? AND kind = ?";
+    let found = connection.query_row(sql, (id, KIND), |row| row.get::<_, Option<String>>(0));
+    let text = found.optional()?.flatten();
+    Ok(text.map_or(Ok(Value::Null), |text| serde_json::from_str(&text))?)
+}
+
+/// Keeps what the learner has written in the objectives, which is graded with the machines.
+pub fn answer(store: &Store, id: i64, answers: &Value) -> Result<()> {
+    let attempt = read(store, id)?;
+    if attempt.finished.is_some() || !checks::can_have(&attempt.content, answers) {
+        return Err(Error::new(Code::InvalidRequest, id));
+    }
+    store.lock().execute(
+        "UPDATE attempts SET content = json_set(content, '$.given', json(?)) WHERE id = ?",
+        (answers.to_string(), id),
+    )?;
+    Ok(())
+}
+
 /// Closes an attempt that is not going to continue, or forgets it when nothing was graded.
 pub fn leave(store: &Store, id: i64) -> Result<()> {
     let connection = store.lock();
@@ -146,8 +168,10 @@ pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) ->
         let advice = objective["advice"].as_str();
         let advice = advice.filter(|_| result["achieved"] == false);
         json!({
+            "id": objective["id"],
             "title": objective["title"],
             "points": objective["points"],
+            "asks": checks::asks(objective),
             // In a machine of an old version, some cannot be graded.
             "supported": checks::is_supported(objective) && !(is_graded && result.is_null()),
             "result": result,
@@ -188,6 +212,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "clean": content["clean"],
         "applies": clean::is_needed(content),
         "grading": content["grading"],
+        "given": content["given"],
         "objectives": objectives_view(content, &attempt.result, &attempt.certification),
         "tool-limits": content["tool-limits"],
         "records": procedure::is_needed(content),

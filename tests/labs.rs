@@ -11,12 +11,13 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, bench, bench_with, reopen,
+    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, WRITTEN, bench, bench_with, reopen,
     reopen_with,
 };
 use common::wait;
 use platform::activity;
 use platform::error::Code;
+use platform::exercise;
 use platform::labs::environments::Environments;
 use platform::labs::provider::{Power, Provider};
 use platform::program::guard;
@@ -76,6 +77,47 @@ fn an_exercise_is_made_solved_graded_and_deleted() {
     );
     bench.remove_image();
     assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
+}
+
+#[test]
+fn what_is_found_out_is_written_and_graded_with_the_machines() {
+    let bench = bench_with("written", "single-server", &[WRITTEN]);
+    let view = bench.open("create-user");
+    let asks = |view: &Value| -> Vec<_> {
+        let objectives = view["objectives"].as_array().unwrap().iter();
+        objectives.map(|one| one["asks"] == true).collect()
+    };
+    assert_eq!(asks(&view["attempt"]), [false, true, false]);
+    let id = view["attempt"]["id"].as_i64().unwrap();
+    let write = |answer: Value| exercise::answer(&bench.app.store, id, &answer);
+    for wrong in [json!({ "user": "x" }), json!({ "member": 1 }), json!("x")] {
+        assert_eq!(write(wrong).unwrap_err().code, Code::InvalidRequest);
+    }
+
+    // Everything is done in the machine, but nothing is written.
+    bench.create_user();
+    let reasons = |view: &Value| view["objectives"][1]["result"]["reasons"].clone();
+    let blank = bench.grade("create-user");
+    assert_eq!(blank["points"], 3.0);
+    assert_eq!(reasons(&blank)[0]["property"], "written");
+    write(json!({ "member": "nobody" })).unwrap();
+    let failed = bench.grade("create-user");
+    assert_eq!(
+        (&failed["points"], &failed["given"]["member"]),
+        (&json!(3.0), &json!("nobody"))
+    );
+    let reason = &reasons(&failed)[0];
+    assert_eq!(
+        (&reason["found"], &reason["expected"]),
+        (&json!("nobody"), &json!(""))
+    );
+    // What was expected is not in anything that the page receives.
+    let team = bench.value("team");
+    assert!(!failed.to_string().contains(&format!("the {team}")));
+
+    write(json!({ "member": format!("  The  {} ", team.to_uppercase()) })).unwrap();
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    assert!(write(json!({ "member": "late" })).is_err());
 }
 
 #[test]
