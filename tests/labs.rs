@@ -173,8 +173,7 @@ fn the_exercises_of_a_scenario_follow_their_order() {
         bench.exercise("create-user")["attempt"]["statement"],
         statement
     );
-    let file = "certifications/single-server/certification.toml";
-    bench.catalog.publish(file, "\"1.1.0\"", "\"1.2.0\"");
+    bench.catalog.publish_later("single-server");
     bench.app.refresh().unwrap();
     wait(&bench.app);
     bench.app.install(&bench.key).unwrap();
@@ -1353,8 +1352,7 @@ fn what_takes_long_to_prepare_is_done_once() {
     bench
         .catalog
         .publish(lab, "groupadd keepers", "groupadd guards");
-    let about = "certifications/small-network/certification.toml";
-    bench.catalog.publish(about, "1.1.0", "1.2.0");
+    bench.catalog.publish_later("small-network");
     bench.app.refresh().unwrap();
     wait(&bench.app);
     bench.app.install(&bench.key).unwrap();

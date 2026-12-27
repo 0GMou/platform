@@ -95,6 +95,15 @@ impl Catalog {
         .unwrap();
     }
 
+    /// Publishes a certification as a later version, whatever the one it has.
+    pub fn publish_later(&self, certification: &str) {
+        let file = format!("certifications/{certification}/certification.toml");
+        let content = fs::read_to_string(self.folder.join(&file)).unwrap();
+        let mut lines = content.lines();
+        let version = lines.find(|line| line.starts_with("version = "));
+        self.publish(&file, version.unwrap(), "version = \"99.0.0\"");
+    }
+
     pub fn change(&self, file: &str, from: &str, to: &str) {
         let path = self.folder.join(file);
         // One that does not exist yet begins empty.
