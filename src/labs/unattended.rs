@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::lab::Lab;
-use super::provider::{Installer, Power, Provider};
+use super::provider::{Installer, Key, Power, Provider};
 use super::{Work, computer, windows};
 use crate::error::{Code, Error, Result};
 use crate::paths::write_private;
@@ -33,14 +33,14 @@ const OWN_ANSWERS: &str = include_str!("../../guest/install.ks");
 const BEGUN: &str = "installation: begun";
 const DONE: &str = "installation: done";
 const FAILED: &str = "installation: failed";
-/// What begins the text that is left in the disk, because there is no port at the beginning and what is said
-/// at the end can be lost with the machine. It ends as the port does.
+/// What begins the text that is left in the disk, because what is said at the end can be lost with the
+/// machine, and Windows has no port at the beginning. It ends as the port does.
 const LEFT: &[u8] = b"installation: said\r\n";
 const LONGEST_LEFT: usize = 16 * 1024;
-/// Longest time until the installer reads the answers. Before that, it can check its whole disc.
-const LIMIT_TO_BEGIN: Duration = Duration::from_secs(20 * 60);
-/// It says nothing until its files are in the disk.
-const WINDOWS_LIMIT_TO_BEGIN: Duration = Duration::from_secs(45 * 60);
+/// Longest time until the installer reads the answers. Windows says nothing until its files are in the disk.
+/// The others need a minute, but when the computer is too busy a machine of Hyper-V does not start, and
+/// begins again every two minutes until it can.
+const LIMIT_TO_BEGIN: Duration = Duration::from_secs(45 * 60);
 const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 const TIME_FOR_KEYS: Duration = Duration::from_secs(12);
 /// Any of those keys can come too late and open the menu of the disc, which waits there forever.
@@ -110,20 +110,38 @@ pub fn install(
         work.progress(done, total);
         work.check()
     };
-    let disk = provider.create_installer(&machine, &mut say)?;
-    work.app
-        .start_alone(provider, &name, machine.memory_mib, work)?;
-    follow(provider, &machine, &disk, work)?;
+    let mut can_fail = !is_windows;
+    let disk = loop {
+        let disk = provider.create_installer(&machine, &mut say)?;
+        work.app
+            .start_alone(provider, &name, machine.memory_mib, work)?;
+        match follow(provider, &machine, &disk, work) {
+            Ok(()) => break disk,
+            // When the computer is very busy, the installer itself can fail or stop halfway forever, and
+            // another one does not.
+            Err(error) if can_fail && error.code == Code::FailedInstallation => {
+                can_fail = false;
+                work.log(&error.to_string());
+                provider.remove_machine(&name, &folder)?;
+                remove(&disk)?;
+            }
+            Err(error) => return Err(error),
+        }
+    };
 
     work.stage("import");
     let base = provider.import(&disk, target, &mut say)?;
     provider.remove_machine(&name, &folder)?;
-    for file in [&disk, &seed] {
-        if file.exists() {
-            fs::remove_file(file)?;
-        }
-    }
+    remove(&disk)?;
+    remove(&seed)?;
     Ok(base)
+}
+
+fn remove(file: &Path) -> Result<()> {
+    if file.exists() {
+        fs::remove_file(file)?;
+    }
+    Ok(())
 }
 
 /// Waits until the machine turns itself off, and fails if it has not said that everything went well.
@@ -138,33 +156,37 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
         }
     };
     let mut lines = read_lines(port);
-    let limit_to_begin = match machine.is_windows {
-        true => WINDOWS_LIMIT_TO_BEGIN,
-        false => LIMIT_TO_BEGIN,
-    };
     let mut state = State::default();
     let mut looked = Instant::now();
     let mut pressed = Instant::now();
-    // It repeats which package it is with.
+    // It repeats which package it is with, and what matters, because the port loses some letters.
     let mut said = (Instant::now(), String::new());
     loop {
         work.check()?;
-        // Its disc only starts if someone presses a key in the first seconds. When the machine starts
-        // again nobody does, so it goes on from its disk.
-        if machine.is_windows && !state.has_begun {
-            if start.elapsed() < TIME_FOR_KEYS {
-                provider.press_enter(name)?;
+        if !state.has_begun {
+            // The disc of Windows only starts if someone presses a key in the first seconds. When the machine
+            // starts again nobody does, so it goes on from its disk. The others have a menu where "Install" is
+            // the first one, but the chosen one checks the whole disc before, which has already been done here
+            // and takes longer than the installation when the computer is busy.
+            let (time_for_menu, keys) = match machine.is_windows {
+                true => (TIME_FOR_MENU, &[Key::Enter][..]),
+                false => (LIMIT_TO_BEGIN, &[Key::Up, Key::Enter][..]),
+            };
+            if machine.is_windows && start.elapsed() < TIME_FOR_KEYS {
+                provider.press(name, Key::Enter)?;
                 pressed = Instant::now();
-            } else if start.elapsed() < TIME_FOR_MENU && pressed.elapsed() > PAUSE_IN_MENU {
+            } else if start.elapsed() < time_for_menu && pressed.elapsed() > PAUSE_IN_MENU {
                 // It can be already off, if something went wrong.
-                let _ = provider.press_enter(name);
+                for key in keys {
+                    let _ = provider.press(name, *key);
+                }
                 pressed = Instant::now();
             }
         }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => {
-                state.hear(&line, work);
                 if line != said.1 {
+                    state.hear(&line, work);
                     said = (Instant::now(), line);
                 }
             }
@@ -187,7 +209,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
         if found.is_none_or(|machine| machine.power == Power::Off) {
             break;
         }
-        if !state.has_begun && start.elapsed() > limit_to_begin {
+        if !state.has_begun && start.elapsed() > LIMIT_TO_BEGIN {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
         }
         if !machine.is_windows && state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
@@ -207,8 +229,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
     while let Ok(line) = lines.recv_timeout(PAUSE) {
         state.hear(&line, work);
     }
-    if machine.is_windows
-        && !state.is_done
+    if !state.is_done
         && let Some((is_done, left)) = said_in(disk)?
     {
         work.log(&left);
@@ -228,7 +249,11 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
 
 /// Whether everything went well and what else is said in the text that is left in a disk, whatever the
 /// format is, because a short file is never in pieces. Another one that was deleted before can still be there.
+/// The disk can be in another computer, and then nothing is known.
 fn said_in(disk: &Path) -> Result<Option<(bool, String)>> {
+    if !disk.is_file() {
+        return Ok(None);
+    }
     let mut disk = fs::File::open(disk)?;
     let mut content = Vec::new();
     loop {
@@ -277,6 +302,7 @@ impl State {
             FAILED => self.is_done = false,
             _ => {
                 if let Some((done, total)) = packages(line) {
+                    self.has_begun = true;
                     return work.progress(done, total);
                 }
                 if self.last.len() == LAST_LINES {
@@ -387,5 +413,13 @@ mod tests {
         for mark in [BEGUN, DONE, FAILED] {
             assert!(whole.contains(mark), "{mark}");
         }
+        // The installer leaves a copy of them in the disk, which cannot be taken for what is said there.
+        assert!(whole.contains(r"installation: said\r\ninstallation: done\r\n"));
+        assert!(
+            !whole
+                .as_bytes()
+                .windows(LEFT.len())
+                .any(|part| part == LEFT)
+        );
     }
 }

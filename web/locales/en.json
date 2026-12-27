@@ -782,7 +782,7 @@
   "activity.erase": "Delete everything",
   "activity.image-choose": "Use your own disk for {subject}",
   "error.installer-image": "This is an installation ISO, and this certification does not say how to install it. Choose the virtual machine disk (.qcow2, .vhdx, .vhd or .raw), which is usually on the same download page.",
-  "error.ignored-answers": "The installer did not read the certification’s answers. Make sure the ISO is the full one (DVD) of a Red Hat family system, or a 64-bit Windows one.",
+  "error.ignored-answers": "The installer did not read the certification’s answers. Make sure the ISO is the full one (DVD) of a Red Hat family system, or a 64-bit Windows one. If the computer was very busy, wait until it ends what it was doing and try again.",
   "error.failed-installation": "The system installation did not finish correctly. The log says why: usually it is a mistake in the certification, or an ISO that does not include every package.",
   "error.packed-image": "The file is compressed. Extract it and choose the disk inside it.",
   "error.not-a-disk": "This is not a disk that a machine can start from: .qcow2, .vhdx, .vhd or .raw.",

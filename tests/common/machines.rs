@@ -16,7 +16,7 @@ use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Found, Installer, Inventory, Kind, NewMachine, Power, Provider,
+    Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
     Resource, Stream,
 };
 use platform::system::permission::Prepared;
@@ -669,7 +669,7 @@ impl Provider for Fake {
         !self.state().is_container
     }
 
-    fn press_enter(&self, machine: &str) -> Result<()> {
+    fn press(&self, machine: &str, _: Key) -> Result<()> {
         self.state().keys.insert(machine.into());
         Ok(())
     }

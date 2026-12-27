@@ -165,10 +165,10 @@ $orders = @{
         Add-VMDvdDrive -VM $machine -Path $order.seed
         $disk
     }
-    'press-enter' = {
+    press = {
         $id = (Find-Machine $order.name).Id
         $keyboard = Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_Keyboard -Filter ('SystemName=''' + $id + '''')
-        Invoke-CimMethod -InputObject $keyboard -MethodName TypeKey -Arguments @{ keyCode = [uint32]13 } | Out-Null
+        Invoke-CimMethod -InputObject $keyboard -MethodName TypeKey -Arguments @{ keyCode = [uint32]$order.code } | Out-Null
     }
     keep = {
         # They are in the order in which they were added, and the one of its system goes first, which with BIOS

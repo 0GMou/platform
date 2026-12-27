@@ -18,8 +18,8 @@ use super::{
 use crate::error::{Code, Error, Result};
 use crate::labs::lab::{self, mark, written_hardware};
 use crate::labs::provider::{
-    Capacity, Channel, Firmware, Found, Installer, Inventory, NewMachine, Outside, Power, Provider,
-    Stream,
+    Capacity, Channel, Firmware, Found, Installer, Inventory, Key, NewMachine, Outside, Power,
+    Provider, Stream,
 };
 use crate::paths::{random_bytes, write_synced};
 use disk::Format;
@@ -442,10 +442,14 @@ impl Provider for Proxmox {
         true
     }
 
-    fn press_enter(&self, machine: &str) -> Result<()> {
+    fn press(&self, machine: &str, key: Key) -> Result<()> {
+        let key = match key {
+            Key::Enter => "ret",
+            Key::Up => "up",
+        };
         let server = self.server()?;
         let machine = Self::find(&server, machine)?;
-        server.run("PUT", &machine.path("sendkey"), &[("key", "ret")])
+        server.run("PUT", &machine.path("sendkey"), &[("key", key)])
     }
 
     fn has_screens(&self) -> bool {

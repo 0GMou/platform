@@ -22,7 +22,7 @@ use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use super::provider::{
-    Capacity, Channel, Firmware, Installer, Inventory, NewMachine, Provider, Stream,
+    Capacity, Channel, Firmware, Installer, Inventory, Key, NewMachine, Provider, Stream,
 };
 use crate::error::{Code, Error, Result};
 use crate::system::package;
@@ -254,8 +254,13 @@ impl Provider for HyperV {
         true
     }
 
-    fn press_enter(&self, machine: &str) -> Result<()> {
-        self.tell("press-enter", json!({ "name": machine }))
+    fn press(&self, machine: &str, key: Key) -> Result<()> {
+        // The virtual keys of Windows.
+        let code = match key {
+            Key::Enter => 0x0D,
+            Key::Up => 0x26,
+        };
+        self.tell("press", json!({ "name": machine, "code": code }))
     }
 
     fn has_screens(&self) -> bool {

@@ -21,7 +21,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::computer;
 use crate::labs::line::Line;
 use crate::labs::provider::{
-    Capacity, Firmware, Found, Installer, Inventory, NewMachine, Power, Provider, Stream,
+    Capacity, Firmware, Found, Installer, Inventory, Key, NewMachine, Power, Provider, Stream,
 };
 
 impl Provider for Kvm {
@@ -451,9 +451,13 @@ impl Provider for Kvm {
         false
     }
 
-    fn press_enter(&self, machine: &str) -> Result<()> {
+    fn press(&self, machine: &str, key: Key) -> Result<()> {
         let (folder, machine) = self.find(machine)?;
-        let keys = json!([{ "type": "qcode", "data": "ret" }]);
+        let code = match key {
+            Key::Enter => "ret",
+            Key::Up => "up",
+        };
+        let keys = json!([{ "type": "qcode", "data": code }]);
         let mut control = Self::control(&folder, &machine)?;
         control.ask("send-key", json!({ "keys": keys })).map(drop)
     }

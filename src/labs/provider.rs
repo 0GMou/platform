@@ -87,6 +87,12 @@ pub trait Account {
     fn key(&self, prefix: &str) -> String;
 }
 
+#[derive(Clone, Copy)]
+pub enum Key {
+    Enter,
+    Up,
+}
+
 pub trait Provider: Send + Sync {
     /// Its name in the standard.
     fn name(&self) -> &'static str;
@@ -210,9 +216,8 @@ pub trait Provider: Send + Sync {
     fn has_nosy_firmware(&self) -> bool {
         false
     }
-    /// Presses the key of Enter of a machine. The disc of Windows asks for any to start from it, and this
-    /// one also goes on from the menu that another key opens.
-    fn press_enter(&self, machine: &str) -> Result<()> {
+    /// Presses a key of a machine, for the menus that it shows before its system starts.
+    fn press(&self, machine: &str, _: Key) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Whether it can show the screen of a machine.

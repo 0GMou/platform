@@ -11,7 +11,7 @@ use standard::text::Placeholder;
 use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
-use super::provider::{Firmware, Found, Kind, Power, Provider};
+use super::provider::{Firmware, Found, Key, Kind, Power, Provider};
 use super::{AGENT_PORT, Work, agent, console, container, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
@@ -238,7 +238,7 @@ impl<'a> Guest<'a> {
             work.check()?;
             if can_be_in_menu && pressed.elapsed() > START_OF_WINDOWS {
                 pressed = Instant::now();
-                let _ = self.provider.press_enter(&self.machine.name);
+                let _ = self.provider.press(&self.machine.name, Key::Enter);
             }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
