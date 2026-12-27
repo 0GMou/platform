@@ -201,6 +201,8 @@ function changed(what) {
   waiting = setTimeout(async () => {
     const changes = [...pending];
     pending.clear();
+    // A screen that is still loading can show what there was before the change. If it fails, it says so.
+    await latest.catch(() => {});
     const { language } = state.settings;
     const warnings = state.warnings.join();
     if (changes.includes("settings")) state = await get("state");
@@ -214,6 +216,8 @@ function changed(what) {
 }
 
 const announced = new Map();
+// What had already ended when the page was opened is not told.
+let hasAnnounced = false;
 // Those that continue after the request, so nothing else tells how they end.
 const IN_BACKGROUND = ["install", "update", ...OPERATIONS];
 const SILENT = ["refresh", "link", "unlink"];
@@ -226,8 +230,10 @@ function isTold({ kind, state: result }) {
 }
 
 // Tells how each operation goes, on any screen.
-async function announce({ first = false } = {}) {
+async function announce() {
   const tasks = await get("activity");
+  const isFirst = !hasAnnounced;
+  hasAnnounced = true;
   tell({ tasks });
   for (const task of tasks) {
     const known = announced.get(task.id);
@@ -239,7 +245,7 @@ async function announce({ first = false } = {}) {
       // Its own screen says it better.
     } else if (task.state === "running") {
       element = toast([name, h("div", {})], 0);
-    } else if (!first && isTold(task)) {
+    } else if (!isFirst && isTold(task)) {
       const title = h("strong", {}, name);
       if (task.state === "failed") warn(title, h("div", {}, t(`error.${task.problem}`)));
       else toast([title, h("div", {}, t("activity.done"))]);
@@ -262,8 +268,8 @@ function listen() {
   };
   let failures = 0;
   events.onopen = () => {
-    // Something may have changed without connection.
-    if (failures) ["library", "labs", "exam"].forEach(changed);
+    // Something may have changed without connection, also between the first reading and this one.
+    ["library", "labs", "exam", "activity"].forEach(changed);
     failures = 0;
   };
   events.onerror = () => {
@@ -292,7 +298,6 @@ document.body.append(shell);
 try {
   await start();
   listen();
-  announce({ first: true });
 } catch (failure) {
   await useLanguage(null, await (await fetch("/locales")).json());
   showAlone(t("no-session.title"), t(failure.code === "no-session" ? "no-session.text" : "error.unknown"));

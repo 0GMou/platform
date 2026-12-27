@@ -196,10 +196,7 @@ impl App {
             let source = images::source_for(image, provider);
             let source = source.ok_or(Code::NotSupported)?;
             // Two labs with the same image do not prepare it twice.
-            let _turn = self
-                .importing
-                .lock()
-                .unwrap_or_else(|broken| broken.into_inner());
+            let _turn = work.turn(&images::id(source, provider.name()))?;
             work.check()?;
             let base = images::ensure(&self.paths, provider, image, source, lab, work)?;
             bases.insert(id.clone(), vec![base]);

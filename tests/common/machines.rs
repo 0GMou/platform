@@ -85,10 +85,8 @@ impl Inside {
                 }
                 i64::from(action == "-d" && !was_in)
             }
-            ["id", "-nG", name, "|", "grep", "-qw", group] => {
-                let user = self.users.get(name);
-                i64::from(!user.is_some_and(|(_, groups)| groups.iter().any(|own| own == group)))
-            }
+            ["visudo", "-cf", path, ..] => i64::from(!self.files.contains_key(path)),
+            ["sudo", "-l", "-U", name, "true", ..] => i64::from(!self.can_administer(name)),
             ["useradd", "-m", ref options @ .., name] if !options.contains(&"-G") => {
                 let number = options.last().copied().unwrap_or("1000");
                 let user = (number.into(), vec![name.into()]);
@@ -120,6 +118,13 @@ impl Inside {
         }
     }
 
+    /// Whether `sudo` lets a user do anything.
+    fn can_administer(&self, user: &str) -> bool {
+        let own = self.users.get(user);
+        own.is_some_and(|(_, groups)| groups.iter().any(|group| group == "sudo"))
+            || self.files.contains_key(&format!("/etc/sudoers.d/{user}"))
+    }
+
     /// Whether it waits in its start for a disk that it does not have.
     pub fn is_broken(&self) -> bool {
         self.files.contains_key("/etc/fstab")
@@ -138,6 +143,14 @@ impl Inside {
             // Whether the account of a domain works.
             "run" if text("command").contains("AccountDisabled") => {
                 json!({ "code": 0, "output": "True\r\n", "errors": "" })
+            }
+            "run" if text("command").starts_with("LC_ALL=C sudo -l -U ") => {
+                let user = text("command").split_whitespace().nth(4).unwrap();
+                let says = match self.can_administer(user) {
+                    true => "may run the following commands",
+                    false => "is not allowed to run sudo",
+                };
+                json!({ "code": 0, "output": format!("User {user} {says}\n"), "errors": "" })
             }
             "run" => {
                 let code = self.run(text("command"));

@@ -106,10 +106,17 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                 let said =
                     ["output", "errors"].map(|name| facts[name].as_str().unwrap_or_default());
                 let said = said.concat();
-                reasons.push(Reason {
-                    property: "script".to_string(),
-                    expected: plain(&check["script"]),
-                    found: shorten(said.trim()),
+                reasons.push(match said.trim() {
+                    "" => Reason {
+                        property: "silent".to_string(),
+                        expected: "0".to_string(),
+                        found: plain(&facts["code"]),
+                    },
+                    said => Reason {
+                        property: "script".to_string(),
+                        expected: String::new(),
+                        found: shorten(said),
+                    },
                 });
             }
         }
@@ -300,6 +307,23 @@ mod tests {
     fn wrong(check: Value, facts: Value) -> Vec<String> {
         let reasons = judge(&check, &facts);
         reasons.into_iter().map(|reason| reason.property).collect()
+    }
+
+    #[test]
+    fn a_script_that_says_nothing_gives_its_exit_code() {
+        let check = json!({ "kind": "script", "script": "scripts/look.sh" });
+        let facts = |said: &str| json!({ "code": 3, "output": said, "errors": "\n" });
+        let silent = judge(&check, &facts(""));
+        assert_eq!(
+            (
+                &*silent[0].property,
+                &*silent[0].expected,
+                &*silent[0].found
+            ),
+            ("silent", "0", "3")
+        );
+        assert_eq!(judge(&check, &facts("no notice"))[0].found, "no notice");
+        assert!(judge(&check, &json!({ "code": 0 })).is_empty());
     }
 
     #[test]

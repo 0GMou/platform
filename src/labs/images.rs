@@ -27,6 +27,8 @@ use disk::Format;
 const SILENCE: Duration = Duration::from_secs(60);
 /// Space that the preparation needs for each MiB of the download, which is compressed.
 const GROWTH: u64 = 15;
+/// Whose turn it is to install a system. The name of an image is never like this.
+const INSTALLATION: &str = "installation";
 /// Extension of the file that says what each image is.
 const DETAILS: &str = "json";
 
@@ -227,6 +229,8 @@ fn bring(
         if found.0 != text("checksum") {
             return Err(changed(found.0));
         }
+        // It takes a lot of memory and of the disk.
+        let _turn = work.turn(INSTALLATION)?;
         return keep(unattended::install(
             provider,
             source,

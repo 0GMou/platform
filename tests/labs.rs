@@ -1072,6 +1072,52 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
 }
 
 #[test]
+fn a_lab_only_waits_for_whoever_prepares_its_own_image() {
+    let (bench, _) = bench_with_installer("turns");
+    let app = &bench.app;
+    let other = bench.catalog.key("night-shift");
+    app.install(&other).unwrap();
+    bench.place_image_of(&other, "debian");
+    let until = |key: &str, id: &str, is_so: &dyn Fn(&Value) -> bool| {
+        let start = Instant::now();
+        loop {
+            let view = app.exercise(key, id, "es").unwrap();
+            if is_so(&view) {
+                break view;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "{view}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // An installation that does not end.
+    bench.fake.state().said = None;
+    bench.ask("create-user", None);
+    let installs = |view: &Value| view["stage"]["name"] == "install";
+    let first = until(&bench.key, "create-user", &installs);
+
+    // Another lab with the same system says that it waits, and can stop waiting.
+    bench.ask("mount-disk", None);
+    let waits = |view: &Value| view["stage"]["name"] == "wait";
+    let second = until(&bench.key, "mount-disk", &waits);
+    app.cancel(second["place"].as_str().unwrap());
+    let rests = |view: &Value| view["busy"] == false;
+    let second = until(&bench.key, "mount-disk", &rests);
+    assert!(second["problem"].is_null(), "{second}");
+
+    // One with another system does not wait.
+    app.open_exercise(&other, "leave-note", "es", None, false)
+        .unwrap();
+    let ready = until(&other, "leave-note", &rests);
+    assert!(ready["problem"].is_null(), "{ready}");
+    assert!(ready["attempt"].is_object(), "{ready}");
+
+    until(&bench.key, "create-user", &installs);
+    app.cancel(first["place"].as_str().unwrap());
+    until(&bench.key, "create-user", &rests);
+}
+
+#[test]
 fn an_installation_that_does_not_end_well_leaves_nothing() {
     let (bench, path) = bench_with_installer("failed-installer");
     for (said, error) in [

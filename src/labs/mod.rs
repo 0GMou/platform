@@ -38,6 +38,7 @@ mod room;
 mod seed;
 pub mod support;
 pub mod trial;
+mod turns;
 mod unattended;
 pub mod windows;
 
@@ -49,6 +50,9 @@ use crate::app::App;
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
+
+use turns::Turn;
+pub use turns::Turns;
 
 /// Ports of the internal channel in which a machine listens. Only its administrator can use them.
 pub const AGENT_PORT: u32 = 1000;
@@ -96,7 +100,8 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 22] = [
+pub const STAGES: [&str; 23] = [
+    "wait",
     "verify",
     "download",
     "install",
@@ -138,6 +143,14 @@ impl Work<'_> {
     pub fn stage(&self, name: &str) {
         debug_assert!(STAGES.contains(&name), "{name}");
         self.app.set_stage(self.place, name, None);
+    }
+
+    /// Waits while another lab prepares the same thing. The learner sees it, and can cancel it.
+    fn turn(&self, name: &str) -> Result<Turn<'_>> {
+        self.app.importing.take(name, || {
+            self.stage("wait");
+            self.check()
+        })
     }
 
     pub fn progress(&self, done: u64, total: u64) {

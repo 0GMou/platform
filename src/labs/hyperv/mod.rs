@@ -190,7 +190,9 @@ impl Provider for HyperV {
     ) -> Result<PathBuf> {
         let target = target.with_extension("vhdx");
         let order = json!({ "disk": disk, "target": target });
-        let imported = self.ask("import", order, PATIENCE_WITH_IMAGES);
+        // It can take minutes, and what the other labs ask does not wait for it.
+        let own = HyperV::default();
+        let imported = own.ask("import", order, PATIENCE_WITH_IMAGES);
         imported.map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
         Ok(target)
     }

@@ -176,10 +176,7 @@ impl App {
 
     pub fn remove_image(&self, id: &str) -> Result<()> {
         // Nothing can start using it meanwhile.
-        let _turn = self
-            .importing
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
+        let _turn = self.importing.wait(id)?;
         if self.images_in_use()?.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }

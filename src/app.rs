@@ -20,7 +20,7 @@ use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
-use crate::labs::{given, lab, own};
+use crate::labs::{Turns, given, lab, own};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{DATA, Paths, now};
 use crate::store::{Store, VERSION};
@@ -57,8 +57,8 @@ pub struct App {
     pub(crate) connections: Arc<Connections>,
     /// Only one lab at a time decides how much memory it takes.
     pub(crate) room: Mutex<()>,
-    /// Only one image is prepared at a time.
-    pub(crate) importing: Mutex<()>,
+    /// Each image is prepared by only one lab, and only one system is installed at a time.
+    pub(crate) importing: Turns,
     /// What failed in each lab the last time.
     pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
     /// Ports of this computer that lead to the pages of the machines.
@@ -146,7 +146,7 @@ impl App {
             environments,
             connections,
             room: Mutex::default(),
-            importing: Mutex::default(),
+            importing: Turns::default(),
             lab_problems: Mutex::default(),
             pages: Mutex::default(),
             trials: Mutex::default(),

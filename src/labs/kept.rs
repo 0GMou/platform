@@ -243,10 +243,7 @@ impl App {
         // It has what the programs of the machines ask for.
         write_private(&staging.join(RECORD), &serde_json::to_vec_pretty(&kept)?)?;
         let folder = self.paths.images.join(id);
-        let _turn = self
-            .importing
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
+        let _turn = self.importing.wait(id)?;
         if Kept::read(&self.paths, id).is_ok_and(|kept| kept.is_whole(&folder)) {
             // Another lab has been prepared at the same time.
             return Ok(());
