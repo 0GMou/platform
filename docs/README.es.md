@@ -42,4 +42,4 @@
 - **Contribuir:** [normas](../CONTRIBUTING.md), [código de conducta](../CODE_OF_CONDUCT.md) y [acuerdo por el que cedes los derechos de lo que aportas](../AGREEMENT.es.md). Los fallos de seguridad se comunican [en privado](../SECURITY.md).
 - **Licencia:** [GNU AGPL 3.0](../LICENSE). La tipografía tiene [la suya](../brand/typography-license.txt).
 
-Los nombres de productos y marcas son de sus dueños, y solo dicen con qué funciona. Este proyecto no está afiliado a ninguno de ellos ni cuenta con su respaldo. Tener derecho a usar cada sistema, como Windows o las imágenes de Cisco, te corresponde a ti.
+Tener derecho a usar cada sistema, como Windows o las imágenes de Cisco, te corresponde a ti.

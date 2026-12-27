@@ -220,7 +220,6 @@ sub figure { my ($name, $w, $h, $draw) = @_; ($out, $count, $loop, @rules) = (''
 # A number that the text explains.
 sub mark { my ($n, @at) = @_; my ($x, $y) = spot(@at); put sprintf '<circle cx="%.1f" cy="%.1f" r="19" fill="%s" stroke="#ffffff" stroke-width="3"/><text x="%.1f" y="%.1f" font-family="system-ui,sans-serif" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">%d</text>', $x, $y, $color{accent}, $x, $y + 7.6, $n }
 sub dashes { put '<path d="M', path(@_), '" fill="none" stroke="#9a9a9a" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>' }
-sub glass { my ($x, $y, $w, $d, $h) = @_; my ($X, $Y) = ($x + $w, $y + $d); put '<g fill-opacity=".14">'; face('#ffffff', '#c8c8c8', [$x, $Y, 0], [$X, $Y, 0], [$X, $Y, $h], [$x, $Y, $h]); face('#ffffff', '#c8c8c8', [$X, $y, 0], [$X, $Y, 0], [$X, $Y, $h], [$X, $y, $h]); face('#ffffff', '#c8c8c8', [$x, $y, $h], [$X, $y, $h], [$X, $Y, $h], [$x, $Y, $h]); put '</g>' }
 sub sheet { my ($x, $y) = @_; box($x, $y, 0, 11, 14, .5, 'white'); stroke($color{accent}, 6, [$x + 1.6, $y + 2.2, .5], [$x + 6.4, $y + 2.2, .5]); stroke('#777777', 4, [$x + 1.6, $y + $_, .5], [$x + ($_ == 9 ? 7 : 9.2), $y + $_, .5]) for 4.8, 6.9, 9 }
 sub chip { stroke('#9a9a9a', 4, [$_, 2.6, 0], [$_, 17.4, 0]), stroke('#9a9a9a', 4, [2.6, $_, 0], [17.4, $_, 0]) for map { 5.5 + $_ * 1.8 } 0 .. 5; box(4, 4, 0, 12, 12, 1.4, 'dark'); box(7, 7, 1.4, 6, 6, .7, 'red') }
 sub parcel { box(5, 5, 0, 10, 10, 7, 'white'); face($color{accent}, '', [9, 5, 7], [11, 5, 7], [11, 15, 7], [9, 15, 7]); face('#8A0D16', '', [9, 15, 4.6], [11, 15, 4.6], [11, 15, 7], [9, 15, 7]); stroke($color{accent}, 9, [10, 10, 17], [10, 10, 10]); stroke($color{accent}, 9, [8.2, 11.8, 12.4], [10, 10, 9.6], [11.8, 8.2, 12.4]) }
@@ -237,13 +236,6 @@ figure('how-labs-work', 1000, 562, sub { place(440, 78, 1.12, sub { island(52, 3
         [23, 3, 26, 24, sub { box(23, 3, 0, 26, 24, .7, 'tile'); stroke($color{accent}, 5, [23, 3, .7], [49, 3, .7], [49, 27, .7], [23, 27, .7], [23, 3, .7]); stroke('#0b0b0b', 7, [23, 21, .7], [41, 21, .7], [41, 9, .7]); stroke($color{accent}, 3, [23, 21, .7], [41, 21, .7], [41, 9, .7]); dashes([23.6, 8, .7], [28, 8, .7]);
             place(0, -7, 1, sub { stand(map { my ($x, $y, $n) = @$_; [$x, $y, 7, 7, sub { box($x, $y, 0, 7, 7, .6, 'dark'); server($x + 1, $y + 1, .6, $n) }] } [27, 5, 4], [38, 5, 3], [27, 17, 3]) }) }]);
     mark(1, 8, 27, 0); mark(2, 49, 27, .7); mark(3, 13, 3, 4) }) });
-
-# A mock exam, from beginning to end.
-figure('how-exams-work', 1000, 300, sub { my @steps = (sub { stand(machine(3.5, 3.5, 4)) }, sub { clock(1.5, 2.3) }, sub { stand(machine(3.5, 3.5, 4, 'dark')); glass(2.5, 2.5, 9, 9, 10.5) }, sub { place(0, 21, .8, sub { sheet(1.5, 0) }) });
-    for my $i (0 .. 3) { my $x = 130 + $i * 247; place($x, 116, .84, sub { island(14, 14); $steps[$i]->() }); place($x, 116, .84, sub { mark($i + 1, 14, 14, -.7) }); put sprintf '<path d="M%d 158l13 14l-13 14" fill="none" stroke="#9a9a9a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', $x + 117 if $i < 3 } });
-
-# Each lab with its own network, and none sees the others nor the computer.
-figure('how-networks-work', 1000, 330, sub { my @who = (\&linked, \&linked, $PLACES[0]); for my $i (0 .. 2) { my $x = 180 + $i * 320; place($x, 104, .86, sub { island(20, 20); stroke($color{accent}, 5, [0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0], [0, 0, 0]) if $i < 2; $who[$i]->(); mark($i + 1, 20, 20, -.7) }); put "<path d=\"M", $x + 160, " 34V289\" stroke=\"#9a9a9a\" stroke-width=\"4\" stroke-dasharray=\"3 9\" stroke-linecap=\"round\"/>" if $i < 2 } });
 
 for my $language ('en', 'es') { $LANGUAGE = $language;
     %words = map { /^(\S+) = (.*)$/ ? ($1, $2) : () } split /\r?\n/, slurp("docs/presentation/words.$language.txt");

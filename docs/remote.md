@@ -8,8 +8,8 @@ If your computer cannot run a lab, or you would rather not use it, connect anoth
 | --- | --- | --- | --- |
 | [Proxmox VE](#proxmox-ve) | Machines, with mock exams | Your server, with version 9 or later | Nothing more |
 | [Cisco Modeling Labs](#cisco-modeling-labs) | Network devices only | Yours, or the one the application installs on your computer | The free edition is enough |
-| [Oracle Cloud](#oracle-cloud) | Arm machines | An account | It only uses what is free |
-| [AWS](#aws), experimental | Machines, and exercises in your account | A separate account | **Amazon charges you for what you use** |
+| [Oracle Cloud](#oracle-cloud) | Arm machines, without mock exams | An account | It only uses what is free |
+| [AWS](#aws), experimental | Machines, without mock exams, and exercises in your account | A separate account | **Amazon charges you for what you use** |
 
 **What is used first:** your computer, then your server, and the cloud only if nothing else will do. You can choose another order on the same page.
 
@@ -76,7 +76,7 @@ If the region already has something that works, or can work, with a role, and it
 
 **When deleting,** only what carries the mark of the lab is deleted. If there is no connection, it is tried again until it is done, even after killing the application. Whatever carries the mark but does not belong to any lab on this computer is shown so that you can delete it.
 
-In the cloud, a saved machine keeps its files, but not what was running. That is why there are no mock exams in it.
+In the cloud, a saved machine keeps its files, but not what was running.
 
 ## What has been tested
 

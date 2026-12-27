@@ -2,16 +2,9 @@
 
 [Español](exams.es.md) · [Guide](README.md)
 
-## From start to finish
+## Before starting
 
-<img src="images/guide/how-exams-work.svg" alt="Four numbered steps: a machine, a clock, a machine frozen inside a glass box and a sheet with the result" width="100%">
-
-1. **Prepare.** The machines for every task are created. The clock is not running yet.
-2. **Start the clock.** When you say so.
-3. **Hand in.** When you do, or when time runs out, the machines are frozen and you can no longer get in.
-4. **Result.** It shows only what the certification says, which may be nothing, as in the real exam.
-
-Before starting you see the conditions: how long it lasts, whether you can go back, whether it can be paused and which material is allowed.
+The application shows you the conditions: how long it lasts, whether you can go back, whether it can be paused and which material is allowed. Then it creates the machines for every task. The clock does not run until you say so.
 
 If the certification has more tasks than fit in one exam, they are drawn each time: as many of each topic as it says, always about as long and as hard. You can also repeat an attempt with the same ones.
 
@@ -19,17 +12,21 @@ If the certification has more tasks than fit in one exam, they are drawn each ti
 
 <img src="images/guide/exam.webp" alt="A mock exam in progress, with six numbered parts: the time left, the tasks, Hand in, the machines, the allowed material and Go back to the start of the exercise" width="100%">
 
-1. **Time left.** If the exam asks for it, it is also shown in a small window above the others.
-2. **Tasks.** You can move between them, if the certification allows it. Each one stays as you left it.
-3. **Hand in.**
+1. **Time left.** If the exam asks for it, it is also shown in a small window above the others. When it reaches zero, the exam is handed in on its own.
+2. **Tasks.** The one with the red border is the one you are seeing. You can go to another one, if the certification allows it, and each one stays as you left it.
+3. **Hand in.** It ends the exam. The machines are frozen and you can no longer get in.
 4. **Machines** of the task you are on.
-5. **Allowed material.**
-6. **Go back to the start of the exercise** undoes only this task. Each one has its own starting point, so a mistake does not affect the others, unless the conditions say that they share the machines.
+5. **Allowed material.** The only thing you can look at, as in the real exam.
+6. **Go back to the start of the exercise.** It undoes only this task. The others do not change, unless the conditions say that they share the machines.
 
 > [!IMPORTANT]
 > If it cannot be paused, the clock keeps running even if you close the application. It only stops while the machines of a task are being prepared, and then you can see neither the task nor the machines.
 
 While a mock exam is open, you cannot do the quizzes or the exercises of that certification, because they could give away the answers.
+
+## The result
+
+It shows only what the certification says, which may be nothing, as in the real exam.
 
 ## Without internet
 

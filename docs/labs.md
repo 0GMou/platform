@@ -10,20 +10,23 @@
 2. **The machines are on their own network.** They are created for the exercise and deleted with the lab.
 3. **The application looks at them another way**, without using that network. That is why it can grade even if you have left it broken.
 
-## What you have at hand
+## The page of the lab
 
-<img src="images/guide/lab.webp" alt="Three numbered parts of the page of a lab: the machines, the recovery points and the networks" width="100%">
+Open it with the **Lab** link of the exercise, or from **Labs**. Besides the machines, it has:
 
-1. **Machines.** Copy the access command and paste it into a terminal.
-2. **Recovery points.** **Create a point** before trying something delicate, and **Go back to this point** if it goes wrong. Whatever you did after it is lost.
-3. **Networks.** Which machine is on each one, and with which address.
+<img src="images/guide/lab.webp" alt="Three numbered parts of the page of a lab: the recovery points, the networks and the Delete the lab button" width="100%">
 
-| To | Choose | What happens |
-| --- | --- | --- |
-| Continue another day | **Save and stop** | It stops using memory and picks up where it was |
-| Turn it off like a computer | **Shut down** | The disks are kept |
-| Go back to the beginning of the exercise | **Start again** | You lose what you have done in it |
-| Free up disk space | **Delete the lab** | Its machines, disks, points and networks are deleted. Your results are kept |
+1. **Recovery points.** Choose **Create a point** before trying something delicate, and **Go back to this point** if it goes wrong. Whatever you did after it is lost.
+2. **Networks.** Which machine is on each one, and with which address.
+3. **Delete the lab.** It frees up the disk: its machines, points and networks are deleted.
+
+## Stop and continue
+
+| Choose | What happens |
+| --- | --- |
+| **Save and stop** | It stops using memory. When you come back, everything is still running where it was |
+| **Shut down** | Like turning off a computer: the disks are kept, but not what was running |
+| **Start again** | Back to the beginning of the exercise. You lose what you have done in it |
 
 When you close the application, labs are saved on their own. In **Settings** you can keep them on.
 
@@ -42,9 +45,7 @@ If it still does not fit, the application says how much is missing and lets you 
 
 ## Networks and internet
 
-<img src="images/guide/how-networks-work.svg" alt="Two labs, marked with a 1 and a 2, and your computer, marked with a 3, separated from each other" width="100%">
-
-A lab (1) cannot see another one (2), nor your computer or your network (3). So you can have two with the same addresses, except with Docker.
+A lab cannot see the others, nor your computer, nor your network. That is why you can have two with the same addresses, except with Docker.
 
 If the certification asks for internet, its machines go out without seeing anything else, except to ask your computer for their address and for internet names. In Hyper-V they do it through the `Default Switch` network, and in KVM through the application itself. No NAT network and no firewall is created or changed.
 

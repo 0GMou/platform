@@ -8,8 +8,7 @@
 2. Ábrelo y sigue sus pasos.
 3. Abre la aplicación desde el menú Inicio. Aparece en tu navegador.
 
-> [!NOTE]
-> El programa todavía no está firmado, así que Windows puede avisar de que no lo conoce. Elige **Ejecutar de todas formas**. Si no te da esa opción, mira [Windows no abre el programa](problems.es.md#windows-no-abre-el-programa).
+> El programa todavía no está firmado, así que Windows puede avisar de que no lo conoce. Qué hacer está en [Windows no abre el programa](problems.es.md#windows-no-abre-el-programa).
 
 ## En Linux
 
@@ -37,8 +36,7 @@ Para llevarte tu progreso a otro equipo, usa **Ajustes**, **Guardar una copia**,
 1. En la aplicación, elige **Ajustes**, **Borrar todo**. Borra los laboratorios de este equipo, de tu servidor y de la nube, y después tus datos. **No se puede deshacer:** si quieres conservar tu progreso, guarda antes una copia.
 2. Desinstala el programa. En Windows, desde **Configuración**, **Aplicaciones**. En Linux, con `~/.local/opt/learning-platform/install.sh --uninstall`.
 
-> [!WARNING]
-> Si te saltas el primer paso, tu progreso se queda en la carpeta de los datos, por si vuelves. Pero las máquinas de tus laboratorios también se quedan donde están, y las de la nube pueden seguir costando dinero.
+> **Cuidado.** Si te saltas el primer paso, tu progreso se queda en la carpeta de los datos, por si vuelves. Pero las máquinas de tus laboratorios también se quedan donde están, y las de la nube pueden seguir costando dinero.
 
 Si la aplicación dio a tu usuario el permiso para usar Hyper-V, **Borrar todo** también se lo quita, y Windows te lo pregunta. `platform --erase` hace lo mismo que **Borrar todo** sin abrir la aplicación.
 

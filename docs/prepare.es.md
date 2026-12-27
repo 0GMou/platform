@@ -32,8 +32,7 @@ La virtualización del procesador tiene que estar activada en la BIOS. Los equip
 
 3. Reinicia el equipo.
 
-> [!WARNING]
-> El segundo paso es un permiso amplio: los programas que abras podrán manejar máquinas virtuales y discos casi como un administrador. Si el equipo no es tuyo, consúltalo antes.
+> **Cuidado.** El segundo paso es un permiso amplio: los programas que abras podrán manejar máquinas virtuales y discos casi como un administrador. Si el equipo no es tuyo, consúltalo antes.
 
 ## KVM
 
@@ -63,8 +62,8 @@ Se hace una sola vez. Las órdenes son para Debian y Ubuntu:
 
 Instala Podman o Docker. Un contenedor arranca en un momento y ocupa muy poco, pero no es una máquina completa:
 
-- **No sirve para todo.** No tiene servicios del sistema, discos propios ni registro de los programas que usas. El ejercicio que los necesita pide una máquina.
-- **Al guardarlo** conserva sus archivos, pero no lo que estaba en marcha. Por eso no hay simulacros con contenedores.
+- **No sirve para todo.** No tiene servicios del sistema, discos propios ni registro de los programas que usas. El ejercicio que los necesita pide una máquina, y los simulacros también.
+- **Al guardarlo** conserva sus archivos, pero no lo que estaba en marcha.
 - **Internet:** solo en Linux con Podman, `ip` y `nsenter`, porque con Docker vería tu red.
 - **Direcciones:** con Docker, dos laboratorios no pueden usar las mismas a la vez.
 
@@ -85,7 +84,8 @@ El laboratorio dice hasta cuándo funciona la evaluación. La de Windows 11 tien
 | Hyper-V | Máquinas reales |
 | KVM | Máquinas reales, en los equipos de GitHub |
 | Contenedores | Reales, en Linux, con Podman y con Docker |
-| Proxmox, Cisco, Oracle Cloud y AWS | Está en [Servidores y nube](remote.es.md#qué-se-ha-probado) |
+
+Lo demás está en [Servidores y nube](remote.es.md#qué-se-ha-probado).
 
 ---
 

@@ -42,4 +42,4 @@ Is this your first time? Read the first two pages in order. After that, go to wh
 - **Contributing:** [rules](../CONTRIBUTING.md), [code of conduct](../CODE_OF_CONDUCT.md) and the [agreement by which you assign the rights to what you contribute](../AGREEMENT.md). Security problems are reported [in private](../SECURITY.md).
 - **License:** [GNU AGPL 3.0](../LICENSE). The typeface has [its own](../brand/typography-license.txt).
 
-Product names and trademarks belong to their owners, and only say what it works with. This project is not affiliated with any of them or endorsed by them. Having the right to use each system, such as Windows or the Cisco images, is up to you.
+Having the right to use each system, such as Windows or the Cisco images, is up to you.

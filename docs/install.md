@@ -9,7 +9,7 @@
 3. Open the application from the Start menu. It appears in your browser.
 
 > [!NOTE]
-> The program is not signed yet, so Windows may warn you that it does not recognize it. Choose **Run anyway**. If you do not get that option, see [Windows does not open the program](problems.md#windows-does-not-open-the-program).
+> The program is not signed yet, so Windows may warn you that it does not recognize it. What to do is in [Windows does not open the program](problems.md#windows-does-not-open-the-program).
 
 ## On Linux
 

@@ -20,7 +20,7 @@ Open **Catalog**.
 
 In the certification, open **Practice** and choose one.
 
-<img src="images/guide/steps.webp" alt="Three parts of the page of an exercise: the Start button, marked with a 1; the button that copies the access to a machine, with a 2; and the score, with a 3" width="100%">
+<img src="images/guide/steps.webp" alt="Three parts of the page of an exercise: the Start button, marked with a 1; the button that copies the access to a machine, with a 2; and the Check button, with a 3" width="100%">
 
 1. **Start** creates the lab. Before that you see how much memory and disk it needs. The first time it downloads the system, so it takes longer.
 2. **Copy the access command** of a machine, paste it into your terminal and press Enter. You are in.
@@ -30,18 +30,18 @@ If your computer is missing something, the application tells you here. On Window
 
 ## 3. See what you have achieved
 
-<img src="images/guide/exercise.webp" alt="A graded exercise, with four numbered parts: the task, the objectives, the score and the machines" width="100%">
+<img src="images/guide/result.webp" alt="A graded exercise, with four numbered parts: the score, an achieved objective, the reason why another one is not achieved and what to review" width="100%">
 
-1. **Task.** Below it you can ask for hints and, at the end, for the solution.
-2. **Objectives.** Each one says whether you achieved it. If not, **See why** shows what was expected and what was found.
-3. **Your attempt.** The score, and the next exercise.
-4. **Machines.** They stay on so that you can try whatever you like.
+1. **The score.** Each objective adds its points. With all of them, the exercise is passed and the next one appears.
+2. **An achieved objective.**
+3. **See why.** On one that is not achieved, it shows what was expected and what was found.
+4. **What to review.** The advice of whoever wrote the exercise, if they left any.
 
-## 4. Leave it as you like
+Change what is missing in the machine and check again. If you get stuck, **Show a hint** gives you one at a time and, after the last one, the solution.
 
-- **Continue another day:** **Save and stop**, or close the application. When you come back, everything is where you left it.
-- **Repeat it:** **Start again** puts the lab back to the beginning of the exercise.
-- **Finish:** on the page of the lab, **Delete the lab**. Your results are kept.
+## 4. Stop whenever you want
+
+Close the application without worry: when you come back, the lab is where you left it. When you no longer need it, open it in **Labs** and choose **Delete the lab**. Your results are kept.
 
 ---
 

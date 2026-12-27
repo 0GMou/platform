@@ -8,8 +8,8 @@ Si tu equipo no puede hacer un laboratorio, o prefieres no usarlo, conecta otro 
 | --- | --- | --- | --- |
 | [Proxmox VE](#proxmox-ve) | Máquinas, con simulacros | Tu servidor, con la versión 9 o posterior | Nada más |
 | [Cisco Modeling Labs](#cisco-modeling-labs) | Solo equipos de red | El tuyo, o el que instala la aplicación en tu equipo | Basta la edición gratuita |
-| [Oracle Cloud](#oracle-cloud) | Máquinas Arm | Una cuenta | Solo usa lo gratuito |
-| [AWS](#aws), experimental | Máquinas, y ejercicios en tu cuenta | Una cuenta aparte | **Amazon te cobra lo que uses** |
+| [Oracle Cloud](#oracle-cloud) | Máquinas Arm, sin simulacros | Una cuenta | Solo usa lo gratuito |
+| [AWS](#aws), experimental | Máquinas, sin simulacros, y ejercicios en tu cuenta | Una cuenta aparte | **Amazon te cobra lo que uses** |
 
 **Qué se usa primero:** tu equipo, después tu servidor, y la nube solo si nada más sirve. En la misma página puedes elegir otro orden.
 
@@ -46,8 +46,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 
 ## AWS
 
-> [!CAUTION]
-> Amazon te cobra lo que uses y **no hay un tope de gasto**. Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
+> **Cuidado.** Amazon te cobra lo que uses y **no hay un tope de gasto**. Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
 
 - **Antes de crear nada** ves lo que cuesta en tu región, encendido y apagado, y tienes que aceptarlo. Si después cambia algo o sube el precio, se vuelve a preguntar.
 - **Lo que no se puede saber:** si la certificación crea algo más en tu cuenta, lo ves entero antes, pero su precio tienes que mirarlo en la página de Amazon.
@@ -71,12 +70,11 @@ Si en la región ya hay algo que funciona, o puede funcionar, con un rol, y es d
 | **Oracle Cloud** | Se apagan siempre | Se apagan solas a la media hora | Oracle las cuenta como encendidas hasta que vuelves a abrir la aplicación |
 | **AWS** | Se apagan siempre | Se apagan solas a la media hora | Los discos, hasta que borras el laboratorio. Si se apagó sola, también su dirección IP, hasta que vuelves a abrir la aplicación |
 
-> [!WARNING]
-> Una máquina que se ha quedado colgada no puede apagarse sola. Si tu equipo se estropea con un laboratorio de AWS encendido, mira la consola de Amazon.
+> **Cuidado.** Una máquina que se ha quedado colgada no puede apagarse sola. Si tu equipo se estropea con un laboratorio de AWS encendido, mira la consola de Amazon.
 
 **Al borrar,** solo se borra lo que lleva la marca del laboratorio. Si no hay conexión, se intenta de nuevo hasta conseguirlo, también después de cerrar la aplicación a la fuerza. Lo que lleva la marca pero no es de ningún laboratorio de este equipo se muestra para que puedas borrarlo.
 
-En la nube, una máquina guardada conserva sus archivos, pero no lo que estaba en marcha. Por eso no hay simulacros en ella.
+En la nube, una máquina guardada conserva sus archivos, pero no lo que estaba en marcha.
 
 ## Qué se ha probado
 

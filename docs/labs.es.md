@@ -10,20 +10,23 @@
 2. **Las máquinas están en su propia red.** Se crean para el ejercicio y se borran con el laboratorio.
 3. **La aplicación las mira por otro camino**, sin usar esa red. Por eso puede corregir aunque la hayas dejado rota.
 
-## Lo que tienes a mano
+## La página del laboratorio
 
-<img src="images/guide/lab.es.webp" alt="Tres partes de la página de un laboratorio, numeradas: las máquinas, los puntos de recuperación y las redes" width="100%">
+Se abre con el enlace **Laboratorio** del ejercicio, o desde **Laboratorios**. Además de las máquinas, tiene:
 
-1. **Máquinas.** Copia el acceso y pégalo en un terminal.
-2. **Puntos de recuperación.** **Crear un punto** antes de probar algo delicado, y **Volver a este punto** si sale mal. Lo que hayas hecho después se pierde.
-3. **Redes.** Qué máquina está en cada una y con qué dirección.
+<img src="images/guide/lab.es.webp" alt="Tres partes de la página de un laboratorio, numeradas: los puntos de recuperación, las redes y el botón Borrar el laboratorio" width="100%">
 
-| Para | Elige | Qué pasa |
-| --- | --- | --- |
-| Seguir otro día | **Guardar y parar** | Deja de usar memoria y sigue donde estaba |
-| Apagar como un ordenador | **Apagar** | Los discos se conservan |
-| Volver al principio del ejercicio | **Empezar de nuevo** | Pierdes lo que hayas hecho en él |
-| Liberar el disco | **Borrar el laboratorio** | Se borran sus máquinas, sus discos, sus puntos y sus redes. Tus resultados se conservan |
+1. **Puntos de recuperación.** Elige **Crear un punto** antes de probar algo delicado, y **Volver a este punto** si sale mal. Lo que hayas hecho después se pierde.
+2. **Redes.** Qué máquina está en cada una y con qué dirección.
+3. **Borrar el laboratorio.** Libera el disco: se borran sus máquinas, sus puntos y sus redes.
+
+## Parar y seguir
+
+| Elige | Qué pasa |
+| --- | --- |
+| **Guardar y parar** | Deja de usar memoria. Al volver, todo sigue en marcha donde estaba |
+| **Apagar** | Como apagar un ordenador: se conservan los discos, pero no lo que estaba en marcha |
+| **Empezar de nuevo** | Vuelve al principio del ejercicio. Pierdes lo que hayas hecho en él |
 
 Al cerrar la aplicación, los laboratorios se guardan solos. En **Ajustes** puedes dejarlos encendidos.
 
@@ -42,9 +45,7 @@ Si aun así no cabe, la aplicación dice cuánta falta y te deja elegir qué lab
 
 ## Redes e internet
 
-<img src="images/guide/how-networks-work.svg" alt="Dos laboratorios, con un 1 y un 2, y tu equipo, con un 3, separados entre sí" width="100%">
-
-Un laboratorio (1) no ve a otro (2), ni a tu equipo o tu red (3). Así puedes tener dos con las mismas direcciones, salvo con Docker.
+Un laboratorio no ve a los demás, ni a tu equipo, ni a tu red. Por eso puedes tener dos con las mismas direcciones, salvo con Docker.
 
 Si la certificación pide internet, sus máquinas salen sin ver nada más, salvo para pedirle a tu equipo su dirección y los nombres de internet. En Hyper-V lo hacen por la red `Default Switch`, y en KVM por la propia aplicación. No se crea ni cambia ninguna red NAT ni el cortafuegos.
 

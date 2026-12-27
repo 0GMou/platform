@@ -63,8 +63,8 @@ You only do this once. The commands are for Debian and Ubuntu:
 
 Install Podman or Docker. A container starts in a moment and takes up very little, but it is not a complete machine:
 
-- **It is not enough for everything.** It has no system services, no disks of its own and no record of the programs you use. An exercise that needs them asks for a machine.
-- **When it is saved** it keeps its files, but not what was running. That is why there are no mock exams with containers.
+- **It is not enough for everything.** It has no system services, no disks of its own and no record of the programs you use. An exercise that needs them asks for a machine, and so do mock exams.
+- **When it is saved** it keeps its files, but not what was running.
 - **Internet:** only on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
 - **Addresses:** with Docker, two labs cannot use the same ones at once.
 
@@ -85,7 +85,8 @@ The lab says how long the evaluation lasts. The Windows 11 one has to be activat
 | Hyper-V | Real machines |
 | KVM | Real machines, on GitHub's computers |
 | Containers | Real ones, on Linux, with Podman and with Docker |
-| Proxmox, Cisco, Oracle Cloud and AWS | See [Servers and cloud](remote.md#what-has-been-tested) |
+
+The rest is in [Servers and cloud](remote.md#what-has-been-tested).
 
 ---
 
