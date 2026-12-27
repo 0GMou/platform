@@ -1,6 +1,13 @@
-# Take a mock exam
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-exams-small.svg">
+  <img src="images/guide/cover-exams.svg" alt="Guide: Take a mock exam." width="100%">
+</picture>
+
+<p align="center">
 
 [Español](exams.es.md) · [Guide](README.md)
+
+</p>
 
 ## Before starting
 
@@ -10,7 +17,10 @@ If the certification has more tasks than fit in one exam, they are drawn each ti
 
 ## During the exam
 
-<img src="images/guide/exam.webp" alt="A mock exam in progress, with six numbered parts: the time left, the tasks, Hand in, the machines, the allowed material and Go back to the start of the exercise" width="100%">
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/exam-small.webp">
+  <img src="images/guide/exam.webp" alt="A mock exam in progress, with six numbered parts: the time left, the tasks, Hand in, the machines, the allowed material and Go back to the start of the exercise" width="100%">
+</picture>
 
 1. **Time left.** If the exam asks for it, it is also shown in a small window above the others. When it reaches zero, the exam is handed in on its own.
 2. **Tasks.** The one with the red border is the one you are seeing. You can go to another one, if the certification allows it, and each one stays as you left it.
@@ -30,10 +40,12 @@ It shows only what the certification says, which may be nothing, as in the real 
 
 ## Without internet
 
-| The exam asks for | What happens |
-| --- | --- |
-| Machines without internet | They have none. Your computer stays the same |
-| The whole computer without internet | Only if you turn it on and confirm it. Otherwise, only the machines are cut off |
+It depends on what the exam asks for:
+
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cutoff-small.svg">
+  <img src="images/guide/cutoff.svg" alt="Only the machines: your computer stays the same. The whole computer: only if you turn it on and confirm it. Otherwise, only the machines are cut off." width="100%">
+</picture>
 
 Cutting off the whole computer affects your other programs. A separate process does it, which needs administrator permission and can do nothing else. The system undoes it as soon as that process ends, even if the application is killed.
 

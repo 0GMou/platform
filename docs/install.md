@@ -1,6 +1,18 @@
-# Install
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-install-small.svg">
+  <img src="images/guide/cover-install.svg" alt="Guide: Install. Download it, open it and it appears in your browser." width="100%">
+</picture>
+
+<p align="center">
 
 [Español](install.es.md) · [Guide](README.md)
+
+</p>
+
+<p align="center">
+<a href="https://github.com/0GMou/platform/releases/latest/download/platform-windows-x86-64.msi"><img src="images/guide/card-windows.svg" alt="Download for Windows. .msi installer" width="468"></a>
+<a href="https://github.com/0GMou/platform/releases/latest/download/platform-linux-x86-64.tar.gz"><img src="images/guide/card-linux.svg" alt="Download for Linux. .tar.gz file" width="468"></a>
+</p>
 
 ## On Windows
 
@@ -55,6 +67,9 @@ The direct download is the main one. The application will also be in the Microso
 
 Each one has its own data. To move from one to the other, save a backup and restore it in the other.
 
----
+<br>
 
-Next: **[Your first lab](start.md)**
+<p align="center">
+<b>Next</b><br><br>
+<a href="start.md"><img src="images/guide/card-start.svg" alt="Your first lab. From zero to a graded exercise" width="468"></a>
+</p>

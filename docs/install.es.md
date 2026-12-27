@@ -1,6 +1,18 @@
-# Instalar
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-install-small.es.svg">
+  <img src="images/guide/cover-install.es.svg" alt="Guía: Instalar. Descárgala, ábrela y aparece en tu navegador." width="100%">
+</picture>
+
+<p align="center">
 
 [English](install.md) · [Guía](README.es.md)
+
+</p>
+
+<p align="center">
+<a href="https://github.com/0GMou/platform/releases/latest/download/platform-windows-x86-64.msi"><img src="images/guide/card-windows.es.svg" alt="Descargar para Windows. Instalador .msi" width="468"></a>
+<a href="https://github.com/0GMou/platform/releases/latest/download/platform-linux-x86-64.tar.gz"><img src="images/guide/card-linux.es.svg" alt="Descargar para Linux. Archivo .tar.gz" width="468"></a>
+</p>
 
 ## En Windows
 
@@ -53,6 +65,9 @@ La descarga directa es la principal. La aplicación estará también en la Micro
 
 Cada una tiene sus propios datos. Para pasar de una a otra, guarda una copia y recupérala en la otra.
 
----
+<br>
 
-Siguiente: **[Tu primer laboratorio](start.es.md)**
+<p align="center">
+<b>Siguiente</b><br><br>
+<a href="start.es.md"><img src="images/guide/card-start.es.svg" alt="Tu primer laboratorio. De cero a un ejercicio corregido" width="468"></a>
+</p>

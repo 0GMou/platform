@@ -1,8 +1,24 @@
-# Solve problems
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-problems-small.svg">
+  <img src="images/guide/cover-problems.svg" alt="Guide: Solve problems. Search this page for part of the message you see." width="100%">
+</picture>
+
+<p align="center">
 
 [Español](problems.es.md) · [Guide](README.md)
 
-Search this page for part of the message you see. If something has failed, **Activity** keeps every operation with its technical detail.
+</p>
+
+<p align="center">
+<a href="#when-opening-the-application"><img src="images/guide/card-opening.svg" alt="When opening the application" width="308"></a>
+<a href="#when-starting-a-lab"><img src="images/guide/card-starting.svg" alt="When starting a lab" width="308"></a>
+<a href="#when-doing-an-exercise"><img src="images/guide/card-doing.svg" alt="When doing an exercise" width="308"></a>
+<a href="#with-your-own-image"><img src="images/guide/card-image.svg" alt="With your own image" width="308"></a>
+<a href="#with-a-server-or-the-cloud"><img src="images/guide/card-server.svg" alt="With a server or the cloud" width="308"></a>
+<a href="#with-your-data"><img src="images/guide/card-data.svg" alt="With your data" width="308"></a>
+</p>
+
+If something has failed, **Activity** keeps every operation with its technical detail.
 
 ## When opening the application
 

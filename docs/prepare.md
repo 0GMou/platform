@@ -1,14 +1,21 @@
-# Set up your computer
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-prepare-small.svg">
+  <img src="images/guide/cover-prepare.svg" alt="Guide: Set up your computer. Labs run on what your system already knows how to use." width="100%">
+</picture>
+
+<p align="center">
 
 [Español](prepare.es.md) · [Guide](README.md)
 
-Labs run on what your computer already knows how to use. Find your case:
+</p>
 
-| You have | Use | You need |
-| --- | --- | --- |
-| Windows Pro, Enterprise or Education | [Hyper-V](#hyper-v) | To turn it on once |
-| Windows Home | [Containers](#containers), or [a server or the cloud](remote.md) | Podman or Docker. This edition does not have Hyper-V |
-| 64-bit Linux (x86-64) | [KVM](#kvm) | QEMU 7.2 or later, its UEFI firmware and OpenSSH |
+<p align="center">
+<a href="#hyper-v"><img src="images/guide/card-hyperv.svg" alt="Hyper-V. Windows Pro, Enterprise or Education" width="308"></a>
+<a href="#containers"><img src="images/guide/card-containers.svg" alt="Containers. Windows Home, which does not have Hyper-V" width="308"></a>
+<a href="#kvm"><img src="images/guide/card-kvm.svg" alt="KVM. 64-bit Linux (x86-64)" width="308"></a>
+</p>
+
+With Windows Home you can also use [a server or the cloud](remote.md).
 
 Processor virtualization must be turned on in the BIOS. Cisco network devices are a separate matter, in [Servers and cloud](remote.md#cisco-modeling-labs).
 
@@ -37,7 +44,7 @@ Processor virtualization must be turned on in the BIOS. Cisco network devices ar
 
 ## KVM
 
-You only do this once. The commands are for Debian and Ubuntu:
+You need QEMU 7.2 or later, its UEFI firmware and OpenSSH. You only do this once. The commands are for Debian and Ubuntu:
 
 1. Install QEMU.
 
@@ -88,6 +95,9 @@ The lab says how long the evaluation lasts. The Windows 11 one has to be activat
 
 The rest is in [Servers and cloud](remote.md#what-has-been-tested).
 
----
+<br>
 
-Next: **[Use the labs](labs.md)**
+<p align="center">
+<b>Next</b><br><br>
+<a href="labs.md"><img src="images/guide/card-labs.svg" alt="Use the labs. Saving, going back, memory and networks" width="468"></a>
+</p>

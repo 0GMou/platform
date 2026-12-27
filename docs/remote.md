@@ -1,21 +1,30 @@
-# Servers and cloud
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-remote-small.svg">
+  <img src="images/guide/cover-remote.svg" alt="Guide: Servers and cloud. In case your computer cannot run a lab, or you would rather not use it." width="100%">
+</picture>
+
+<p align="center">
 
 [Español](remote.es.md) · [Guide](README.md)
 
-If your computer cannot run a lab, or you would rather not use it, connect another place. You do it on the **Servers and cloud** page, which explains each step and gives you what you need to copy.
+</p>
 
-| Where | What it is for | What you need | Cost |
-| --- | --- | --- | --- |
-| [Proxmox VE](#proxmox-ve) | Machines, with mock exams | Your server, with version 9 or later | Nothing more |
-| [Cisco Modeling Labs](#cisco-modeling-labs) | Network devices only | Yours, or the one the application installs on your computer | The free edition is enough |
-| [Oracle Cloud](#oracle-cloud) | Arm machines, without mock exams | An account | It only uses what is free |
-| [AWS](#aws), experimental | Machines, without mock exams, and exercises in your account | A separate account | **Amazon charges you for what you use** |
+<p align="center">
+<a href="#proxmox-ve"><img src="images/guide/card-proxmox.svg" alt="Proxmox VE. On your server, with mock exams. It costs nothing more." width="468"></a>
+<a href="#cisco-modeling-labs"><img src="images/guide/card-cisco.svg" alt="Cisco Modeling Labs. Network devices only. The free edition is enough." width="468"></a>
+<a href="#oracle-cloud"><img src="images/guide/card-oracle.svg" alt="Oracle Cloud. Arm machines, without mock exams. It only uses what is free." width="468"></a>
+<a href="#aws"><img src="images/guide/card-aws.svg" alt="AWS, experimental. No mock exams. Amazon charges for what you use." width="468"></a>
+</p>
+
+You do it all on the **Servers and cloud** page, which explains each step and gives you what you need to copy.
 
 **What is used first:** your computer, then your server, and the cloud only if nothing else will do. You can choose another order on the same page.
 
 **Your keys** are only in the credential store of the system. They are not in backups or logs, and no certification receives them. Linux needs a store such as GNOME Keyring or KWallet, and `secret-tool`.
 
 ## Proxmox VE
+
+You need version 9 or later.
 
 1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs.
 2. At the end it shows the address, the token, the secret and the fingerprint. Enter them in the application.

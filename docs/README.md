@@ -1,27 +1,24 @@
-# Guide
+<picture>
+  <source media="(max-width: 600px)" srcset="images/guide/cover-guide-small.svg">
+  <img src="images/guide/cover-guide.svg" alt="Guide: Go straight to what you need. Is this your first time? Read the first two pages in order." width="100%">
+</picture>
+
+<p align="center">
 
 [Español](README.es.md) · [Back to the presentation](../README.md)
 
-Is this your first time? Read the first two pages in order. After that, go to whatever you need.
+</p>
 
-<table>
-<tr>
-<td align="center" width="480"><a href="install.md"><img src="images/guide/install.svg" alt="" width="150"></a><br><b><a href="install.md">1. Install</a></b><br>Download the application, update it and remove it without leaving anything behind</td>
-<td align="center" width="480"><a href="start.md"><img src="images/guide/start.svg" alt="" width="150"></a><br><b><a href="start.md">2. Your first lab</a></b><br>From zero to a graded exercise, step by step</td>
-</tr>
-<tr>
-<td align="center"><a href="prepare.md"><img src="images/guide/prepare.svg" alt="" width="150"></a><br><b><a href="prepare.md">Set up your computer</a></b><br>Hyper-V, KVM, containers and Windows</td>
-<td align="center"><a href="labs.md"><img src="images/guide/labs.svg" alt="" width="150"></a><br><b><a href="labs.md">Use the labs</a></b><br>Connecting, saving points, memory and networks</td>
-</tr>
-<tr>
-<td align="center"><a href="remote.md"><img src="images/guide/remote.svg" alt="" width="150"></a><br><b><a href="remote.md">Servers and cloud</a></b><br>Proxmox, Cisco, Oracle Cloud and AWS, and what they cost</td>
-<td align="center"><a href="exams.md"><img src="images/guide/exams.svg" alt="" width="150"></a><br><b><a href="exams.md">Take a mock exam</a></b><br>The clock, cutting off internet and handing in</td>
-</tr>
-<tr>
-<td align="center"><a href="problems.md"><img src="images/guide/problems.svg" alt="" width="150"></a><br><b><a href="problems.md">Solve problems</a></b><br>Find the message you see and what to do</td>
-<td align="center"><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md"><img src="images/guide/create.svg" alt="" width="150"></a><br><b><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md">Create content</a></b><br>Write your own certification, also with an AI</td>
-</tr>
-</table>
+<p align="center">
+<a href="install.md"><img src="images/guide/card-install.svg" alt="Install. Download, update and remove it all" width="468"></a>
+<a href="start.md"><img src="images/guide/card-start.svg" alt="Your first lab. From zero to a graded exercise" width="468"></a>
+<a href="prepare.md"><img src="images/guide/card-prepare.svg" alt="Set up your computer. Hyper-V, KVM, containers and Windows" width="468"></a>
+<a href="labs.md"><img src="images/guide/card-labs.svg" alt="Use the labs. Saving, going back, memory and networks" width="468"></a>
+<a href="remote.md"><img src="images/guide/card-remote.svg" alt="Servers and cloud. Proxmox, Cisco, Oracle and AWS, and their cost" width="468"></a>
+<a href="exams.md"><img src="images/guide/card-exams.svg" alt="Take a mock exam. The clock, cutting off internet and handing in" width="468"></a>
+<a href="problems.md"><img src="images/guide/card-problems.svg" alt="Solve problems. What to do with the message you see" width="468"></a>
+<a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md"><img src="images/guide/card-create.svg" alt="Create content. Your own certification, also with an AI" width="468"></a>
+</p>
 
 ## Words you will come across
 
