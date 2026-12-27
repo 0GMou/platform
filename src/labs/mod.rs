@@ -4,6 +4,7 @@ mod account;
 mod actions;
 mod agent;
 pub mod aws;
+mod budget;
 pub mod clean;
 mod cloud;
 pub mod cml;

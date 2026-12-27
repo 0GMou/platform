@@ -181,6 +181,7 @@ impl App {
 
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(in crate::labs) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        self.check_budget(lab)?;
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");

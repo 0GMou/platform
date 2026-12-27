@@ -63,6 +63,7 @@ impl App {
         for limit in limits {
             let mut lab = self.describe_lab(content, exercise, values, provider)?;
             lab.exam = exam.clone();
+            self.check_budget(&lab)?;
             if self.is_paid(&lab) {
                 consent::accept(&mut lab, provider, None, accepts_cost)?;
             }

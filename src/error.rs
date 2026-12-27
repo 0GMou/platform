@@ -88,6 +88,7 @@ codes! {
     FreeLimit "free-limit" 409
     NoQuota "no-quota" 409
     CostNotAccepted "cost-not-accepted" 409
+    SpendingLimit "spending-limit" 409
     UnclearResources "unclear-resources" 409
     MissingResource "missing-resource" 409
     RolesInAccount "roles-in-account" 409

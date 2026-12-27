@@ -28,7 +28,7 @@ use crate::system::{self, Cut, Desktop};
 use crate::{backup, exam, exercise, install, practice, progress};
 
 /// Settings with their initial values, as JSON.
-const SETTINGS: [(&str, &str); 7] = [
+const SETTINGS: [(&str, &str); 8] = [
     // Null follows the browser.
     ("language", "null"),
     ("theme", r#""dark""#),
@@ -41,6 +41,8 @@ const SETTINGS: [(&str, &str); 7] = [
     ("environment", "null"),
     // Memory that the labs never take, so that the computer goes on well.
     ("memory-reserve-mib", "1024"),
+    // The most that the paid labs can cost in a month, in dollars. Zero is without a limit.
+    ("cloud-limit", "5"),
 ];
 
 pub struct App {
@@ -295,6 +297,7 @@ impl App {
             "automatic-updates" => value.is_boolean(),
             "labs-on-close" => value == "save" || value == "keep",
             "memory-reserve-mib" => value.as_u64().is_some_and(|mib| mib <= RESERVE_LIMIT),
+            "cloud-limit" => value.as_u64().is_some_and(|limit| limit <= 10_000),
             "environment" => {
                 let mut names = self.environments.iter().map(|one| one.name());
                 value.is_null() || names.any(|name| value == name)
@@ -310,6 +313,7 @@ impl App {
             }
             self.store.set_setting(name, value)?;
         }
+        self.tell_budget()?;
         self.events.changed("settings");
         Ok(())
     }
@@ -639,7 +643,7 @@ impl App {
     }
 
     /// Whether it has changed.
-    fn warn(&self, what: &'static str, is_so: bool) -> bool {
+    pub(crate) fn warn(&self, what: &'static str, is_so: bool) -> bool {
         let mut warnings = self.warnings.lock().unwrap();
         let has_changed = match is_so {
             true => warnings.insert(what),

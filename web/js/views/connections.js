@@ -48,12 +48,14 @@ function known(one) {
     settings.token && [t("connection.token"), settings.token],
     settings.account && [t("connection.account"), settings.account],
     settings.region && [t("connection.region"), settings.region],
+    one.budget && [t("connection.spent"), money(one.budget.amount)],
     [t("menu.labs"), labs > 0 ? h("a", { href: "/labs" }, `${labs}`) : "0"],
   ];
   const works = () => h("p", {}, tag(t("connection.works"), "good"));
   return card(
     { title: nameOf(name), image: "connections" },
     facts(list),
+    one.budget && limit(),
     later(`check ${name}`, () => get(`connections/${name}`), works),
     name === "cloud:aws" && later(`balance ${name}`, () => get(`connections/${name}/balance`), balance, () => null),
     later(`lost ${name}`, () => get(`connections/${name}/lost`), (found) => lost(name, found), () => null),
@@ -61,6 +63,16 @@ function known(one) {
     texts.remove && fold(`remove ${name}`, {}, t("connection.undo"), h("p", { class: "small soft" }, t(`connection.${name}.undo`)), copying(t("connection.script.copy"), texts.remove)),
     h("div", { class: "buttons last" }, h("a", { class: "button", href: addressOf(one) }, t("connection.change")), button(t("connection.forget"), forget, "danger", { disabled: labs > 0 })),
   );
+}
+
+// The most that the labs can cost in a month. Zero is without a limit.
+function limit() {
+  const current = state.settings["cloud-limit"];
+  const amounts = [...new Set([2, 5, 10, 20, 50, current])].filter(Boolean).sort((one, other) => one - other);
+  const option = (amount) => h("option", { value: `${amount}`, selected: amount === current }, amount ? money(amount) : t("connection.limit.none"));
+  const onchange = (event) => quietly(() => patch("settings", { "cloud-limit": Number(event.target.value) }));
+  const select = h("select", { id: "cloud-limit", onchange }, [...amounts, 0].map(option));
+  return lines([line({ title: h("label", { for: "cloud-limit" }, t("connection.limit")), text: t("connection.limit.help"), side: select })]);
 }
 
 // What Amazon gives for free. An account from before it does not say anything.

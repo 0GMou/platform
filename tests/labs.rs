@@ -1625,6 +1625,35 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_ne!(bench.lab(), lab);
     begin("create-user");
 
+    // What it costs is counted, and once it is the limit nothing paid goes on.
+    let app = &bench.app;
+    let mut kept = app.lab(&bench.lab()).unwrap();
+    kept.created -= 3600;
+    kept.cost = Some(platform::labs::provider::Cost {
+        on_hour: 9.0,
+        ..Default::default()
+    });
+    kept.save(&app.paths).unwrap();
+    let power = || bench.labs()[0]["machines"][0]["power"].clone();
+    // The machines turn themselves off half an hour after nobody looks at them.
+    app.count_spending().unwrap();
+    assert_eq!((app.warnings(), power()), (vec!["cloud-near"], json!("on")));
+    app.change_settings(&json!({ "cloud-limit": 4 })).unwrap();
+    assert_eq!(app.warnings(), ["cloud-reached"]);
+    app.count_spending().unwrap();
+    common::wait(app);
+    assert_eq!(power(), "saved");
+    bench.ask("create-user", None);
+    let problem = bench.exercise("create-user")["problem"].clone();
+    assert_eq!(problem["error"], "spending-limit");
+    app.change_power(&bench.lab(), "on").unwrap();
+    common::wait(app);
+    assert_eq!(power(), "saved");
+    app.change_settings(&json!({ "cloud-limit": 0 })).unwrap();
+    assert!(app.warnings().is_empty());
+    begin("create-user");
+    assert_eq!(power(), "on");
+
     // Without a connection, what is in this computer is deleted, and the rest later.
     let lab = bench.lab();
     let known = bench.app.connections().unwrap();

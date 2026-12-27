@@ -36,6 +36,7 @@ impl App {
                 "settings": self.connections.settings(name),
                 "labs": labs.iter().filter(|lab| lab.is_in(name)).count(),
                 "texts": texts,
+                "budget": if name == aws::NAME { json!(self.budget().ok()) } else { Value::Null },
             })
         };
         let scripts = json!({
@@ -198,6 +199,8 @@ impl App {
                         }
                         app.watch_space(lab);
                     }
+                    // It is counted again in a while, since the last time that it could be.
+                    let _ = app.count_spending();
                     app.rest_simulator(&mut idle);
                     renewed = Instant::now();
                 }

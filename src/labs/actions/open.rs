@@ -167,6 +167,10 @@ impl App {
             is_new,
             mut accepts_cost,
         } = start;
+        if let Some(lab) = &lab {
+            // Before anything of it is deleted to make it again.
+            self.check_budget(lab)?;
+        }
         let own = lab.as_ref().map(|lab| &lab.drawn);
         let is_other = is_new || drawn.as_ref().is_some_and(|drawn| Some(drawn) != own);
         // Any other exercise ends the practice.

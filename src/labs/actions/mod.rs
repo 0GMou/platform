@@ -23,6 +23,14 @@ use crate::labs::provider::{Inventory, Provider};
 const FREEING: [&str; 3] = ["lab-save", "lab-stop", "lab-delete"];
 /// Operations that have nothing to do if where the lab is is off.
 const AT_REST: [&str; 3] = ["lab-save", "lab-stop", "lab-forget"];
+/// Those that do not turn anything on.
+const FREE: [&str; 5] = [
+    "lab-save",
+    "lab-stop",
+    "lab-forget",
+    "lab-delete",
+    "point-remove",
+];
 
 impl App {
     /// Runs something with the lab of a scenario in the background. What fails stays in the record
@@ -78,6 +86,9 @@ impl App {
         self.operate(kind, lab.place(), lab_title(&lab), move |app, tools| {
             // It could have changed while waiting.
             let mut lab = app.lab(&id)?;
+            if !FREE.contains(&kind) {
+                app.check_budget(&lab)?;
+            }
             if !AT_REST.contains(&kind) {
                 app.wake_simulator(app.provider_of(&lab)?, tools)?;
             }
