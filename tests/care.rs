@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
-use common::{connections, open, wait, workspace};
+use common::{Catalog, assert_copied, connections, open, wait, workspace};
 use platform::app::App;
 use platform::connections::{Connections, Entered};
 use platform::exam::{self, Phase};
@@ -18,7 +18,7 @@ use platform::labs::lab;
 use platform::paths::Paths;
 use platform::routes::{HEARTBEAT, Server};
 use platform::system::keys::{KeyStore, Secret};
-use platform::{activity, backup};
+use platform::{activity, backup, news, program};
 use serde_json::{Value, json};
 use web_server::{Body, Request};
 
@@ -32,7 +32,7 @@ fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
     let headers = [
         ("Host", "127.0.0.1:1"),
         ("Origin", "http://127.0.0.1:1"),
-        ("Cookie", "platform-session=s"),
+        ("Cookie", "platform-session-1=s"),
     ];
     let answer = server.respond(&Request {
         method: method.into(),
@@ -184,6 +184,78 @@ fn a_start_copies_what_the_last_run_left() {
     let last = backup::list(&app.paths).unwrap()[0];
     let last = backup::read(&app.paths, last).unwrap();
     assert!(last["tables"]["settings"].to_string().contains("777"));
+}
+
+#[test]
+fn what_is_done_is_copied_while_it_is_open() {
+    let folder = workspace("care-while").join("app");
+    let app = open(&folder);
+    let before = backup::list(&app.paths).unwrap().len();
+    app.change_settings(&json!({ "memory-reserve-mib": 777 }))
+        .unwrap();
+    let learner = app.clone();
+    let closed = thread::spawn(move || {
+        let start = Instant::now();
+        let copies = || backup::list(&learner.paths).unwrap().len();
+        while copies() == before && start.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        learner.close();
+    });
+    program::open::wait(&app, true, &folder, Duration::from_millis(500));
+    closed.join().unwrap();
+    // Only one, because nothing else has changed.
+    assert_eq!(backup::list(&app.paths).unwrap().len(), before + 1);
+    assert_copied(&app);
+}
+
+#[test]
+fn a_newer_version_is_said() {
+    let folder = workspace("care-news");
+    let catalog = Catalog::serve(&folder);
+    let app = open(&folder.join("app"));
+    let address = format!("{}/latest", catalog.address);
+    // Before the first one is published.
+    assert_eq!(news::read(&address).unwrap(), None);
+    let publish = |name: &str| {
+        let said = json!({ "tag_name": name }).to_string();
+        fs::write(catalog.folder.join("latest"), said).unwrap();
+    };
+    for old in ["v0.9.0", env!("CARGO_PKG_VERSION"), "tomorrow"] {
+        publish(old);
+        assert_eq!(news::read(&address).unwrap(), None, "{old}");
+    }
+    let said = || ask(&app, "GET", "api/state").1["newer-version"].clone();
+    assert_eq!(said(), Value::Null);
+    publish("v99.1.0");
+    app.look_for_news(address);
+    let start = Instant::now();
+    while said().is_null() && start.elapsed() < Duration::from_secs(60) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(said(), "99.1.0");
+}
+
+#[test]
+#[cfg(windows)]
+fn what_is_private_is_only_of_its_user_in_any_folder() {
+    let place = workspace("care-private").join("address");
+    platform::paths::write_private(&place, b"secret").unwrap();
+    assert_eq!(fs::read(&place).unwrap(), b"secret");
+    let order = "(Get-Acl -LiteralPath $env:PLACE).Sddl";
+    let said = Command::new("powershell")
+        .args(["-NoProfile", "-Command", order])
+        .env("PLACE", &place)
+        .output()
+        .unwrap();
+    let rights = String::from_utf8_lossy(&said.stdout).into_owned();
+    // Nothing comes from the folder, and there is no group of users.
+    let (_, rights) = rights.split_once("D:").unwrap();
+    assert!(rights.starts_with('P'), "{rights}");
+    assert_eq!(rights.matches("(A;").count(), 3, "{rights}");
+    for everyone in [";WD)", ";BU)", ";AU)"] {
+        assert!(!rights.contains(everyone), "{rights}");
+    }
 }
 
 #[test]

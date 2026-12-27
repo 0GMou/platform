@@ -575,6 +575,11 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     assert!(score["score"].as_f64().unwrap() > 60.0, "{score}");
     let history = exam::history(&app.store, &bench.key).unwrap();
     assert!(history[0]["points"].is_null() && history[0]["passed"].is_null());
+    // Nor does the record, which the learner can read.
+    let done = activity::list(&app.store).unwrap();
+    let graded = done.iter().find(|task| task["kind"] == "exam-grade");
+    let log = graded.unwrap()["log"].as_str().unwrap();
+    assert!(!log.contains(" / "), "{log}");
     exam::review(&app.store, sitting.id, &json!([[0]])).unwrap();
     assert_eq!(sitting.view()["result"]["works"][0]["checked"], json!([0]));
     bench.assert_nothing_left();
@@ -888,7 +893,7 @@ fn a_page_can_do_a_whole_exam() {
         let headers = [
             ("host", "127.0.0.1:1"),
             ("origin", "http://127.0.0.1:1"),
-            ("cookie", "platform-session=secret"),
+            ("cookie", "platform-session-1=secret"),
         ];
         let response = server.respond(&Request {
             method: method.into(),

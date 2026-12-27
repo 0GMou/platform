@@ -2,7 +2,7 @@
 
 [English](install.md) · [Volver al README](../README.es.md)
 
-Descarga la [última versión](https://github.com/0GMou/platform/releases/latest). En Windows, abre `platform-windows-x86-64.msi`. En Linux, descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`. Para actualizarla, haz lo mismo con la versión nueva.
+Descarga la [última versión](https://github.com/0GMou/platform/releases/latest). En Windows, abre `platform-windows-x86-64.msi`. En Linux, descomprime `platform-linux-x86-64.tar.gz` y ejecuta su `install.sh`. Cuando haya una versión nueva, la aplicación lo dice en Inicio. Para actualizarla, haz lo mismo con ella.
 
 **Si Windows no abre el programa.** Todavía no está firmado, así que Windows puede avisar de que no lo conoce y dejarte elegir «Ejecutar de todas formas». Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo sin darte esa opción.
 

@@ -683,7 +683,8 @@ impl Program {
         write!(
             stream,
             "{method} /api/{path}?language=es HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             Cookie: platform-session={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+             Cookie: platform-session-{}={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.port,
             self.session,
             body.len()
         )

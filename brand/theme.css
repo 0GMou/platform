@@ -26,7 +26,10 @@
   --plate: light-dark(#ffffff, #181818);
   --raised: light-dark(#f0f0f0, #232323);
   --line: light-dark(#dedede, #2e2e2e);
-  --edge: light-dark(#b8b8b8, #484848);
+  /* The edge of what can be pressed: at least 3 to 1 with any surface, for whoever sees little. */
+  --edge: light-dark(#878787, #747474);
+  /* What is left of a bar. */
+  --rest: light-dark(#b8b8b8, #484848);
   --ink: light-dark(#161616, #f0f0f0);
   --soft: light-dark(#565656, #a8a8a8);
 

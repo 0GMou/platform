@@ -140,7 +140,7 @@ fn agent_for(url: &str) -> &'static Agent {
 }
 
 /// Downloads a file, or nothing if it does not exist.
-fn download(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+pub fn download(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
     let describe = |code, error: ureq::Error| Error::new(code, format!("{url}: {error}"));
     let mut response = match agent_for(url).get(url).call() {
         Ok(response) => response,

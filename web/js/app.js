@@ -294,7 +294,6 @@ try {
   listen();
   announce({ first: true });
 } catch (failure) {
-  // Without a session there is no way to know which languages exist.
-  await useLanguage(null, ["es", "en"]);
+  await useLanguage(null, await (await fetch("/locales")).json());
   showAlone(t("no-session.title"), t(failure.code === "no-session" ? "no-session.text" : "error.unknown"));
 }

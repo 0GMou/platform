@@ -112,7 +112,10 @@ impl App {
             achieved.map(|achieved| json!({ "achieved": achieved, "reasons": reasons }))
         });
         let objectives: Vec<_> = objectives.collect();
-        work.log(&format!("{id}: {points} / {maximum}"));
+        // An exam may not say how it goes, and the learner can read this.
+        if lab.exam.is_none() {
+            work.log(&format!("{id}: {points} / {maximum}"));
+        }
         let result = json!({ "graded": now(), "objectives": objectives, "breaches": breaches });
         Ok((result, points, maximum))
     }

@@ -193,7 +193,18 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Foundation::GENERIC_WRITE;
+        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
+        // Nobody else can open it until it is closed.
+        options.access_mode(GENERIC_WRITE | WRITE_DAC).share_mode(0);
+    }
     let mut file = options.open(path)?;
+    // Some disks, such as those of a camera, have no rights.
+    #[cfg(windows)]
+    let _ = crate::system::private::keep(&file);
     io::Write::write_all(&mut file, content)?;
     file.sync_all()
 }
@@ -201,7 +212,8 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
 /// Writes a file that is in the disk when this ends, and not only in the memory of the system. One that
 /// is not would be there after a power cut, but empty.
 pub fn write_synced(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut file = fs::File::create(path)?;
+    // The one of a moment ago can still be held.
+    let mut file = patiently(|| fs::File::create(path))?;
     io::Write::write_all(&mut file, content)?;
     file.sync_all()
 }

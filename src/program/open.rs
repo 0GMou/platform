@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::embedded::{languages, text};
 use crate::error::{Code, Error, Result};
 use crate::routes::{HEARTBEAT, Server};
-use crate::{paths, system};
+use crate::{news, paths, system};
 
 /// Time without any open page after which the application closes.
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -84,7 +84,10 @@ fn serve(root: &Path, options: &Options) -> Result<()> {
     app.go_on_with_exam()?;
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
-    let guard = wait(&app, options.no_browser, root);
+    if let Some(address) = news::address() {
+        app.look_for_news(address);
+    }
+    let guard = wait(&app, options.no_browser, root, COPIES);
     let _ = fs::remove_file(&address_file);
     // First of all, because saving the machines can take longer than the system waits when it goes off.
     app.save_copy();
@@ -112,9 +115,14 @@ fn answers(address: &str) -> bool {
         .is_ok_and(|place| TcpStream::connect_timeout(&place, Duration::from_secs(1)).is_ok())
 }
 
-/// Waits until the learner closes the application or all its pages. Returns the guard, which only
-/// exists when there have been labs.
-fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> {
+/// Waits until the learner closes the application or all its pages, and copies what changes meanwhile, once
+/// in each `copies`. Returns the guard, which only exists when there have been labs.
+pub fn wait(
+    app: &Arc<App>,
+    without_pages: bool,
+    root: &Path,
+    copies: Duration,
+) -> Option<ChildStdin> {
     let mut guard = None;
     let mut last_seen = Instant::now();
     let mut copied = Instant::now();
@@ -127,7 +135,7 @@ fn wait(app: &Arc<App>, without_pages: bool, root: &Path) -> Option<ChildStdin> 
         if guard.is_none() && app.has_labs() {
             guard = guard::start(root);
         }
-        if copied.elapsed() > COPIES {
+        if copied.elapsed() > copies {
             app.save_copy();
             copied = Instant::now();
         }

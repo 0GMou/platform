@@ -4,11 +4,12 @@
 
 La aplicación no recoge nada sobre ti, no tiene cuentas propias y no envía nada a sus autores. Tu progreso, tus respuestas y tus ajustes solo están en tu equipo.
 
-Solo se conecta con otros para lo que tú le pides:
+Solo se conecta con otros para lo que tú le pides y para saber si hay una versión nueva:
 
 | Con | Cuándo | Qué recibe |
 | --- | --- | --- |
 | Los catálogos que vinculas, como los de GitHub | Al abrir la aplicación, al vincular uno o al buscar novedades | Tu dirección IP, como cualquier página |
+| GitHub, para saber si hay una versión nueva de la aplicación | Al abrir la aplicación, salvo la de la Microsoft Store | Tu dirección IP |
 | Quien ofrece el sistema de un laboratorio: su página de descargas o su registro de contenedores | La primera vez que haces un ejercicio con ese sistema | Tu dirección IP |
 | GitHub, de donde se descarga el servidor SSH de Microsoft | La primera vez que haces un ejercicio con Windows | Tu dirección IP |
 | Tu servidor Proxmox | Si lo conectas | Tu clave, y lo que necesitan los laboratorios |

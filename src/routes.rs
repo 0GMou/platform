@@ -22,7 +22,7 @@ use crate::{activity, backup, exam, exercise, install, practice, progress};
 /// The secret, in the address that opens the application.
 const SESSION: &str = "session";
 /// And as a cookie. The browser shares them between all the programs of `127.0.0.1`, whatever their port
-/// is, so it cannot have a name that another one would use.
+/// is, so its name says whose it is, and the port tells apart two of this one.
 const COOKIE: &str = "platform-session";
 const PAGE: &str = "index.html";
 /// The most that the page sends, apart from a copy of the data.
@@ -52,6 +52,10 @@ impl Server {
         format!("http://127.0.0.1:{}/?{SESSION}={}", self.port, self.session)
     }
 
+    fn cookie(&self) -> String {
+        format!("{COOKIE}-{}", self.port)
+    }
+
     pub fn respond(&self, request: &Request) -> Response {
         let response = answer(|| self.route(request));
         let has = |name| response.headers.iter().any(|(known, _)| *known == name);
@@ -76,12 +80,17 @@ impl Server {
             return self.start_session(session);
         }
         // The interface itself has no data, so it can explain that the session is missing.
-        let has_session = request.cookie(COOKIE) == Some(&self.session);
+        let has_session = request.cookie(&self.cookie()) == Some(&self.session);
         match path.as_slice() {
             ["api" | "cards" | "content", ..] if !has_session => Err(Code::NoSession.into()),
             ["api", path @ ..] => self.api(request, path),
             ["cards", catalog, name] => self.card(catalog, name),
             ["content", key, path @ ..] => self.content(key, &path.join("/"), request),
+            // The page also has to speak without a session.
+            ["locales"] => {
+                let known = json!(languages().collect::<Vec<_>>());
+                Ok(Response::new(kind(".json"), known.to_string()))
+            }
             path => Ok(interface(&path.join("/"))),
         }
     }
@@ -117,7 +126,10 @@ impl Server {
         if session != self.session {
             return Ok(interface(PAGE));
         }
-        let cookie = format!("{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/");
+        let cookie = format!(
+            "{}={session}; HttpOnly; SameSite=Strict; Path=/",
+            self.cookie()
+        );
         let response = Response {
             status: 303,
             ..Response::new("text/plain", "")
@@ -139,6 +151,7 @@ impl Server {
             ("GET", ["state"]) => json!({
                 "brand": { "name": BRAND["name"], "guide": BRAND["guide"] },
                 "version": env!("CARGO_PKG_VERSION"),
+                "newer-version": app.newer(),
                 "standard": SUPPORTED_STANDARD,
                 "repository": BRAND["repository"],
                 "languages": languages().collect::<Vec<_>>(),

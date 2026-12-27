@@ -12,6 +12,8 @@ Primera versión con descarga.
 - **Hyper-V:** se explica qué permiso da a tu usuario, y se quita al borrar todo o al desinstalar.
 - **Laboratorios de otra versión:** se ven y se pueden borrar.
 - **Avisos:** los de algo que ha fallado se quedan hasta que los cierras.
+- **Versiones nuevas:** la aplicación avisa en Inicio cuando hay una, y tú decides si la instalas.
+- **Uso sin ratón y ventanas bajas:** se puede saltar el menú, los bordes de lo que se pulsa se distinguen mejor, y «Ajustes» está siempre a la vista.
 - **Equipos de red:** laboratorios con routers y conmutadores de Cisco, en tu Cisco Modeling Labs, que la aplicación puede instalar en este equipo a partir de lo que descargas de Cisco. Se entra por su consola, y por ella los configura y corrige la aplicación. El formato sirve también para los de otras marcas.
 - **Tus propias imágenes:** en «Imágenes» puedes usar un disco tuyo, con el Linux que tengas, en lugar del que descarga la certificación. Se comprueba antes de usarlo, y una certificación puede decir qué archivos admite, por su SHA-256. Funcionan en Hyper-V, KVM y Proxmox, y no en contenedores ni en una nube.
 - **Sistemas desde su ISO:** si la certificación dice cómo, basta con la ISO de instalación de un sistema de la familia de Red Hat. La aplicación lo instala sola una vez, sin red, y usa ese disco en todos los laboratorios. En Hyper-V y KVM.

@@ -61,7 +61,7 @@ fn look(app: &Arc<App>, key: &str) -> Vec<String> {
             query: vec![("language".into(), "es".into())],
             headers: vec![
                 ("Host".into(), "127.0.0.1:1".into()),
-                ("Cookie".into(), "platform-session=s".into()),
+                ("Cookie".into(), "platform-session-1=s".into()),
             ],
             content: Vec::new().into(),
         };

@@ -31,7 +31,7 @@ The first time takes a few minutes. The program is left in `target/release/` and
 | `installer/` | Installers of Windows and Linux, the package for the Microsoft Store and their tests |
 | `crates/` | Own libraries, one for each piece that needs nothing of the application: disks of machines, web server, reader of XML… Each one has its tests, and can be replaced without touching the rest |
 | `web/` | Interface. Each file of `web/js/modules/` is a part that only appears when a certification uses it |
-| `web/locales/` | One file per language. Adding a file adds the language; for the page shown without a session, also add it in `web/js/app.js` |
+| `web/locales/` | One file per language. Adding a file adds the language |
 | `brand/` | Name, logo, colors and typography. Changing the brand only needs this folder |
 
 ## Tests

@@ -76,6 +76,8 @@ pub struct App {
     pub(crate) exam_runs: AtomicUsize,
     /// What the learner has to know in any screen, by its name in the texts of the interface.
     warnings: Mutex<BTreeSet<&'static str>>,
+    /// The last version of the application, if it is newer than this one.
+    newer: Mutex<Option<String>>,
     pub closing: AtomicBool,
     /// Whether the learner has deleted everything, so its folder goes after the application closes.
     pub is_erased: AtomicBool,
@@ -153,6 +155,7 @@ impl App {
             cutting: Mutex::default(),
             exam_runs: AtomicUsize::new(0),
             warnings: Mutex::default(),
+            newer: Mutex::default(),
             closing: AtomicBool::new(false),
             is_erased: AtomicBool::new(false),
         });
@@ -410,7 +413,10 @@ impl App {
                     && !rejected
                     && !in_exam
                 {
-                    let reservation = self.reserve(&entry.key)?;
+                    // One that is in use waits until the next time.
+                    let Ok(reservation) = self.reserve(&entry.key) else {
+                        continue;
+                    };
                     // Its result is in the record.
                     let _ = self.bring(&reservation, &catalog.address, &entry);
                     drop(reservation);
@@ -621,6 +627,15 @@ impl App {
     pub fn warnings(&self) -> Vec<&'static str> {
         let warnings = self.warnings.lock().unwrap();
         warnings.iter().copied().collect()
+    }
+
+    pub fn newer(&self) -> Option<String> {
+        self.newer.lock().unwrap().clone()
+    }
+
+    pub(crate) fn set_newer(&self, version: String) {
+        *self.newer.lock().unwrap() = Some(version);
+        self.events.changed("settings");
     }
 
     /// Whether it has changed.

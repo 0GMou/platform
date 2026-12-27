@@ -68,6 +68,8 @@ export function plain(html) {
   return rich(html).textContent.trim();
 }
 
+// What is chosen before doing something, which nobody else knows.
+const KEPT = "[data-kept][id]";
 const WRITTEN = ":is(input:not([type=checkbox], [type=radio], [type=file]), textarea)[id]";
 
 // Draws again the inside of an element, without losing the place of the keyboard nor what is written in
@@ -76,14 +78,22 @@ export function redraw(element, ...children) {
   const name = (one) => one.id || one.getAttribute("href") || one.textContent;
   const active = element.contains(document.activeElement) && document.activeElement;
   const written = [...element.querySelectorAll(WRITTEN)].filter((one) => one.value !== one.defaultValue);
+  const kept = [...element.querySelectorAll(KEPT)].map(({ id, value, checked }) => ({ id, value, checked }));
   element.replaceChildren(...children.flat(Infinity).filter(Boolean));
+  for (const { id, value, checked } of kept) {
+    const same = document.getElementById(id);
+    if (same?.matches(KEPT)) Object.assign(same, { value, checked });
+  }
   for (const { id, value } of written) {
     const same = document.getElementById(id);
     if (same?.matches(WRITTEN)) same.value = value;
   }
   if (!active || active === element) return;
   const others = [...element.querySelectorAll(active.tagName)];
-  others.find((other) => name(other) === name(active))?.focus({ preventScroll: true });
+  const same = others.find((other) => name(other) === name(active));
+  // What is gone leaves the keyboard at the beginning of the screen, and not at that of the page.
+  if (same) same.focus({ preventScroll: true });
+  else if (element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
 }
 
 const CIRCLE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18";

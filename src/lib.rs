@@ -17,6 +17,7 @@ pub mod exercise;
 pub mod install;
 pub mod labs;
 pub mod library;
+pub mod news;
 pub mod oci;
 pub mod paths;
 pub mod practice;

@@ -58,7 +58,8 @@ function question(attempt) {
   const place = places.get(attempt.id) ?? pending;
   const move = (to) => {
     places.set(attempt.id, to);
-    return draw();
+    // It is read from its beginning.
+    return draw({ moved: true });
   };
   const item = questions[place];
   const next = questions.findIndex((other, index) => index > place && !other.result);
@@ -83,11 +84,13 @@ function question(attempt) {
     closing.delete(attempt.id);
     draw({ moved: true });
   };
+  // Each one takes the place of the one before, also for the keyboard.
+  const id = "go-on";
   const main = attempt.finished
-    ? button(t("test.see-result"), see, "main")
+    ? button(t("test.see-result"), see, "main", { id })
     : item.result
-      ? button(t("question.next"), () => move(following), "main")
-      : h("button", { type: "submit", class: "button main" }, t("question.check"));
+      ? button(t("question.next"), () => move(following), "main", { id })
+      : h("button", { type: "submit", class: "button main", id }, t("question.check"));
   return {
     content: h(
       "form",

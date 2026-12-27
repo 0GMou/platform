@@ -94,7 +94,8 @@ pub fn save_result(
     points: f64,
     maximum: f64,
 ) -> Result<()> {
-    let passed = points >= maximum;
+    // When nothing could be graded there is nothing to pass.
+    let passed = maximum > 0.0 && points >= maximum;
     store.lock().execute(
         "UPDATE attempts SET result = ?, points = ?, maximum = ?, finished_at = ? WHERE id = ?",
         (result.to_string(), points, maximum, passed.then(now), id),
@@ -310,4 +311,28 @@ pub fn history(store: &Store, certification: &str) -> Result<Vec<Value>> {
 /// Whether an attempt is of an exercise, and not of a set of questions.
 pub fn is_one(store: &Store, id: i64) -> Result<bool> {
     attempts::is_of(store, KIND, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::VERSION;
+
+    #[test]
+    fn what_could_not_be_graded_is_not_passed() {
+        let store = Store::in_memory(VERSION).unwrap();
+        let grade = |points, maximum| {
+            let sql = "INSERT INTO attempts (certification, kind, source, version, language, seed,
+                       content, started_at) VALUES ('c', 'exercise', 'e', '1', 'en', 0, '{}', 0)";
+            store.lock().execute(sql, []).unwrap();
+            let id = store.lock().last_insert_rowid();
+            save_result(&store, id, &json!({}), points, maximum).unwrap();
+            read(&store, id).unwrap().finished.is_some()
+        };
+        store
+            .lock()
+            .execute_batch("PRAGMA foreign_keys = OFF")
+            .unwrap();
+        assert!(!grade(0.0, 0.0) && !grade(1.0, 2.0) && grade(2.0, 2.0));
+    }
 }

@@ -4,11 +4,12 @@
 
 The application collects nothing about you, has no accounts of its own and sends nothing to its authors. Your progress, your answers and your settings are only on your computer.
 
-It only connects to others for what you ask it to do:
+It only connects to others for what you ask it to do, and to know whether there is a new version:
 
 | With | When | What it receives |
 | --- | --- | --- |
 | The catalogs that you link, such as those of GitHub | When opening the application, if you link one or if you check for updates | Your IP address, as with any page |
+| GitHub, to know whether there is a new version of the application | When opening the application, except the one of the Microsoft Store | Your IP address |
 | Who offers the system of a lab: its download page or its registry of containers | The first time that you do an exercise with that system | Your IP address |
 | GitHub, from where the SSH server of Microsoft is downloaded | The first time that you do an exercise with Windows | Your IP address |
 | Your Proxmox server | If you connect it | Your key, and what the labs need |

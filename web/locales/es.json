@@ -1,5 +1,8 @@
 {
   "menu": "Menú",
+  "menu.skip": "Saltar al contenido",
+  "newer": "Ya está {name} {version}. Se instala encima de esta y conserva tu progreso.",
+  "newer.see": "Ver qué cambia y descargarla",
   "menu.library": "Mis certificaciones",
   "menu.catalog": "Catálogo",
   "menu.progress": "Progreso",

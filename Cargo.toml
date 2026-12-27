@@ -50,7 +50,8 @@ serde_json.workspace = true
 sha2.workspace = true
 signatures = { path = "crates/signatures" }
 standard.workspace = true
-ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
+# It uses what its authors can change in any version but the smallest ones.
+ureq = { version = "~3.6", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 web-server = { path = "crates/web-server" }
 websocket = { path = "crates/websocket" }
 xml = { path = "crates/xml" }
@@ -69,6 +70,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",

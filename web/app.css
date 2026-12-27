@@ -85,7 +85,7 @@ p.bad { color: var(--bad); }
   border-inline-end: 1px solid var(--line);
 }
 
-.brand > a {
+.brand > .home {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -95,6 +95,9 @@ p.bad { color: var(--bad); }
   font-weight: 600;
   text-decoration: none;
 }
+/* For the keyboard: the menu has many steps. */
+.skip { position: absolute; top: 12px; left: 12px; z-index: 1; }
+.skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
 .brand img { width: 34px; height: 34px; border-radius: 9px; }
 
 .groups { flex: 1; display: grid; gap: 16px; align-content: start; padding: 4px 12px 12px; }
@@ -386,7 +389,7 @@ option { background: var(--plate); }
 .message.notice { border: 1px dashed var(--ink); }
 .message.bad { background: var(--accent-soft); border-color: var(--bad); }
 
-.bar { height: 6px; border-radius: 99px; background: var(--edge); overflow: clip; }
+.bar { height: 6px; border-radius: 99px; background: var(--rest); overflow: clip; }
 .bar > div { height: 100%; border-radius: 99px; background: var(--ink); }
 .meter { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(64px, 1fr) minmax(7ch, auto); gap: 12px; align-items: center; font-size: 14px; }
 .meter > :last-child { text-align: end; }
@@ -395,8 +398,8 @@ option { background: var(--plate); }
   .meter > .bar { grid-column: 1 / -1; grid-row: 2; }
 }
 
-.ring { flex: none; display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--ink) var(--done), var(--edge) 0); }
-.ring.bad { background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--accent) var(--done), var(--edge) 0); }
+.ring { flex: none; display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--ink) var(--done), var(--rest) 0); }
+.ring.bad { background: radial-gradient(closest-side, var(--plate) 82%, transparent 83%), conic-gradient(var(--accent) var(--done), var(--rest) 0); }
 .ring strong { font-size: 18px; }
 .score { gap: 16px; }
 

@@ -119,10 +119,10 @@ function begin(item, key) {
 // Everything is made. The clock begins when the learner says so.
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
-  const whole = toggle({ id: "whole-computer", title: t("exam.cut"), text: t("exam.cut.help") });
+  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: t("exam.cut.help") });
   const cuts = () => asks && canCut && whole.control.checked;
   const extras = [0, 25, 50, 100].map((extra) => h("option", { value: `${extra}` }, extra ? t("exam.extra.more", { extra }) : t("exam.extra.none")));
-  const extra = h("select", { id: "extra-time" }, extras);
+  const extra = h("select", { id: "extra-time", "data-kept": "" }, extras);
   const begin = async () => {
     await post(`attempts/${open}/start`, { "whole-computer": cuts(), extra: Number(extra.value) });
     await go(`/attempts/${open}`);
@@ -239,7 +239,7 @@ function running(attempt) {
   const ways = [
     free && attempt.items[position - 1]?.open && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
     !isLast && button(t(endsPart ? "exam.part.end" : "question.next"), visit(position + 1), "main", { disabled: busy }),
-    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { disabled: attempt.held }),
+    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { id: "mark", disabled: attempt.held }),
     isOpen && restore(attempt, act),
   ].filter(Boolean);
   const steps = ways.length > 0 && h("div", { class: "row last" }, ways);
