@@ -3,10 +3,11 @@
 
 use std::collections::btree_map::Entry;
 use std::io::{self, Read, Write};
-use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -16,6 +17,16 @@ use super::{keys, seed};
 use crate::app::App;
 use crate::engine::variables::fill_with;
 use crate::error::{Code, Error, Result};
+
+/// Connections with one page at once. A browser opens six, and each one is a process.
+const CONNECTIONS: usize = 32;
+/// Time to reach a port of this same computer.
+const WAKE_LIMIT: Duration = Duration::from_secs(1);
+
+/// How the names of the pages of a lab begin.
+fn of_lab(id: &str) -> String {
+    format!("{id}/")
+}
 
 /// The pages of a machine, with the values of the lab.
 pub fn of(lab: &Lab, machine: &Machine) -> Value {
@@ -39,10 +50,11 @@ impl App {
             .and_then(|port| port.ok());
         let port = found["port"].as_u64().or(port).unwrap_or(0);
         let mut pages = self.pages.lock().unwrap();
-        let entry = match pages.entry(format!("{id}/{machine}/{page}")) {
+        let entry = match pages.entry(format!("{}{machine}/{page}", of_lab(id))) {
             Entry::Occupied(known) => *known.get(),
             Entry::Vacant(place) => *place.insert(self.serve(id, machine, port)?),
         };
+        let entry = entry.port();
         // Another name for this computer, because its cookies would reach the machine with the same one.
         let text = |name: &str| found[name].as_str().unwrap_or_default();
         let address = format!("{}://localhost:{entry}{}", text("scheme"), text("path"));
@@ -50,21 +62,55 @@ impl App {
     }
 
     /// Takes everyone who connects to a new port of this computer to one of a machine.
-    fn serve(self: &Arc<Self>, id: &str, machine: &str, target: u64) -> Result<u16> {
+    fn serve(self: &Arc<Self>, id: &str, machine: &str, target: u64) -> Result<SocketAddr> {
         let listener = listen()?;
-        let port = listener.local_addr()?.port();
+        let address = listener.local_addr()?;
         let (app, id, machine) = (self.clone(), id.to_string(), machine.to_string());
         thread::spawn(move || {
+            // Each connection holds a copy, so the copies say how many there are.
+            let open = Arc::new(());
             for browser in listener.incoming().flatten() {
-                // Meanwhile, the lab can have been deleted, or the exam can be over.
+                if !app.is_served(address) {
+                    return;
+                }
+                // Any program of this computer can connect.
+                if Arc::strong_count(&open) > CONNECTIONS {
+                    continue;
+                }
+                // Meanwhile, the exam can be over.
                 let lab = app.lab(&id);
                 let way = lab.and_then(|lab| app.way_to(&lab, &machine, target));
                 if let Ok(way) = way {
-                    thread::spawn(move || join(browser, way));
+                    let open = open.clone();
+                    thread::spawn(move || {
+                        let _open = open;
+                        join(browser, way)
+                    });
                 }
             }
         });
-        Ok(port)
+        Ok(address)
+    }
+
+    fn is_served(&self, address: SocketAddr) -> bool {
+        let pages = self.pages.lock().unwrap();
+        pages.values().any(|served| *served == address)
+    }
+
+    /// Closes the ports of the pages of a lab that is no longer there.
+    pub(super) fn close_pages(&self, id: &str) {
+        let mut closed = Vec::new();
+        self.pages.lock().unwrap().retain(|page, address| {
+            let is_other = !page.starts_with(&of_lab(id));
+            if !is_other {
+                closed.push(*address);
+            }
+            is_other
+        });
+        for address in closed {
+            // Whoever listens only looks at whether it goes on when someone arrives.
+            let _ = TcpStream::connect_timeout(&address, WAKE_LIMIT);
+        }
     }
 
     /// Command that talks to a port of a machine, if the learner can enter it now.

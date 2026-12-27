@@ -486,7 +486,10 @@ impl App {
             let result = remove().and_then(|()| {
                 turns -= 1;
                 match turns {
-                    0 => lab.remove_files(&self.paths),
+                    0 => {
+                        self.close_pages(&lab.id);
+                        lab.remove_files(&self.paths)
+                    }
                     _ => Ok(()),
                 }
             });

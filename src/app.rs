@@ -1,6 +1,7 @@
 //! Everything the application can do, for whoever serves the interface.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,7 +23,7 @@ use crate::labs::environments::Environments;
 use crate::labs::{given, lab, own};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{DATA, Paths, now};
-use crate::store::Store;
+use crate::store::{Store, VERSION};
 use crate::system::{self, Cut, Desktop};
 use crate::{backup, exam, exercise, install, practice, progress};
 
@@ -59,7 +60,7 @@ pub struct App {
     /// What failed in each lab the last time.
     pub(crate) lab_problems: Mutex<BTreeMap<String, Value>>,
     /// Ports of this computer that lead to the pages of the machines.
-    pub(crate) pages: Mutex<BTreeMap<String, u16>>,
+    pub(crate) pages: Mutex<BTreeMap<String, SocketAddr>>,
     /// What the last trial of each exercise gave.
     pub(crate) trials: Mutex<BTreeMap<String, Value>>,
     /// What the standard says of the catalogs that are folders, by address.
@@ -69,6 +70,8 @@ pub struct App {
     pub(crate) exams: Mutex<()>,
     /// What keeps the computer without internet.
     pub(crate) cut: Mutex<Option<Box<dyn Cut>>>,
+    /// Whoever cuts internet holds it while the learner is asked.
+    pub(crate) cutting: Mutex<()>,
     /// Clocks that are running.
     pub(crate) exam_runs: AtomicUsize,
     /// What the learner has to know in any screen, by its name in the texts of the interface.
@@ -147,6 +150,7 @@ impl App {
             desktop,
             exams: Mutex::default(),
             cut: Mutex::default(),
+            cutting: Mutex::default(),
             exam_runs: AtomicUsize::new(0),
             warnings: Mutex::default(),
             closing: AtomicBool::new(false),
@@ -656,7 +660,16 @@ impl App {
 /// whether it was.
 fn open_store(paths: &Paths) -> Result<(Store, bool)> {
     let file = paths.data.join(DATA);
-    let error = match Store::open(&file) {
+    let open = || -> Result<Store> {
+        let store = Store::open(&file)?;
+        // With the disk full it is not possible, and what is opened is what makes room.
+        if (1..VERSION).contains(&store.version()?) {
+            let _ = backup::save(&store, paths);
+        }
+        store.migrate(VERSION)?;
+        Ok(store)
+    };
+    let error = match open() {
         Ok(store) => return Ok((store, false)),
         Err(error) => error,
     };
@@ -674,7 +687,7 @@ fn open_store(paths: &Paths) -> Result<(Store, bool)> {
             let _ = fs::remove_file(old);
         }
     }
-    let store = Store::open(&file)?;
+    let store = open()?;
     for date in backup::list(paths)? {
         let copy = backup::read(paths, date);
         if copy.and_then(|copy| backup::import(&store, &copy)).is_ok() {

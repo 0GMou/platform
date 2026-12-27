@@ -552,6 +552,8 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 :is(.chip, .end) .clock { font-size: inherit; }
 .chip:has(.clock) { flex: none; max-width: none; }
 .clock.late { color: var(--bad); }
+/* Not everyone tells its color from the other one. */
+.clock.late::before { content: "! " / ""; }
 @media (min-width: 1101px) { .chip.own { display: none; } }
 .number { gap: 12px; }
 .number .input { width: 12em; }

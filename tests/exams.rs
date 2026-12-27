@@ -492,7 +492,14 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     // If the helper is closed, it can be cut again.
     bench.desk.is_cut.store(false, Ordering::Relaxed);
     assert_eq!(sitting.view()["cut"]["on"], false);
-    app.cut_again(sitting.id).unwrap();
+    // And two pages that ask for it at once only make one question.
+    let asked = bench.desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| app.cut_again(sitting.id).unwrap());
+        }
+    });
+    assert_eq!(bench.desk.asked.load(Ordering::Relaxed), asked + 1);
     assert_eq!(sitting.view()["cut"]["on"], true);
 
     // Going back to the start has a limit.

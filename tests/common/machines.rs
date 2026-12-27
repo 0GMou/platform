@@ -1,13 +1,13 @@
 //! Machines and a desktop that only exist in memory, and a certification to use with them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+use std::{fs, thread};
 
 use platform::app::App;
 use platform::client::behind::{self, Door};
@@ -947,6 +947,8 @@ impl Read for Line {
 /// The computer of the learner, who can refuse to lose the internet.
 #[derive(Clone, Default)]
 pub struct Desk {
+    /// Times that the learner has been asked to cut internet.
+    pub asked: Arc<AtomicUsize>,
     pub refuses: Arc<AtomicBool>,
     pub is_cut: Arc<AtomicBool>,
     pub clock: Arc<Mutex<Option<Clock>>>,
@@ -983,6 +985,9 @@ impl Desktop for Desk {
         if self.refuses.load(Ordering::Relaxed) {
             return Err(Code::NoCut.into());
         }
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        // The learner takes a while to answer.
+        thread::sleep(Duration::from_millis(200));
         self.is_cut.store(true, Ordering::Relaxed);
         Ok(Box::new(Off(self.is_cut.clone())))
     }

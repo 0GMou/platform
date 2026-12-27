@@ -12,8 +12,11 @@ use common::machines::{Bench, Desk, Fake, bench, reopen_with};
 use common::{copy, wait};
 use platform::app::App;
 use platform::labs::environments::Environments;
+use platform::paths::{DATA, Paths};
 use platform::routes::{HEARTBEAT, Server};
+use platform::store::VERSION;
 use platform::{backup, exam};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use web_server::{Body, Request};
 
@@ -383,6 +386,48 @@ fn any_copy_of_the_data() {
         );
     }
     assert!(wrong.is_empty(), "{} of {}", wrong.len(), cases.len());
+}
+
+#[test]
+fn data_of_another_version_is_copied_before_it_changes() {
+    let versions = [
+        include_str!("../src/store/1.sql"),
+        include_str!("../src/store/2.sql"),
+        include_str!("../src/store/3.sql"),
+    ];
+    assert_eq!(versions.len(), VERSION);
+    for old in 1..VERSION {
+        let folder = common::workspace(&format!("damage-old-{old}"));
+        let paths = Paths::create(&folder).unwrap();
+        let connection = Connection::open(paths.data.join(DATA)).unwrap();
+        for sql in &versions[..old] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", old as i64)
+            .unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO settings VALUES ('started', '1'), ('theme', '\"light\"');
+                 INSERT INTO catalogs (key, address, added_at) VALUES ('k', 'a', 1);
+                 INSERT INTO certifications VALUES ('c', 'a', 'one', 'One', NULL, 1);
+                 INSERT INTO lessons_read VALUES ('c', 'first', 5);",
+            )
+            .unwrap();
+        drop(connection);
+        let app = common::open(&folder);
+        assert_eq!(app.settings().unwrap()["theme"], "light");
+        let now = backup::export(&app.store).unwrap();
+        assert_eq!(now["version"], VERSION);
+        assert_eq!(now["tables"]["lessons_read"][0]["read_at"], 5);
+        let dates = backup::list(&app.paths).unwrap();
+        let before = backup::read(&app.paths, *dates.last().unwrap()).unwrap();
+        assert_eq!(before["version"], old);
+        assert_eq!(
+            before["tables"]["lessons_read"],
+            now["tables"]["lessons_read"]
+        );
+    }
 }
 
 #[test]

@@ -33,6 +33,8 @@ const DONE: &[u8] = b"cut";
 /// Time for that process to start and do it, once the learner has accepted.
 const PATIENCE: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_millis(50);
+/// Time to say who it is. It connects when it has already done everything.
+const GREETING: Duration = Duration::from_secs(2);
 
 /// Its own place among the rules of Windows.
 const PLACE: GUID = GUID::from_u128(0x5f0a8c1e_7f43_4d55_9b3c_3b8f2f1c60a6);
@@ -78,7 +80,7 @@ pub fn with(start: impl FnOnce(u16, &str) -> io::Result<()>) -> Result<Box<dyn C
 
 fn greet(mut stream: TcpStream, secret: &str) -> io::Result<Helper> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_read_timeout(Some(GREETING))?;
     let mut said = vec![0; secret.len() + DONE.len()];
     stream.read_exact(&mut said)?;
     if said != [secret.as_bytes(), DONE].concat() {
@@ -91,8 +93,8 @@ fn greet(mut stream: TcpStream, secret: &str) -> io::Result<Helper> {
 /// What the other process does: it cuts internet and waits until the application ends or no longer
 /// wants it.
 pub fn serve(port: u16, secret: &str) -> io::Result<()> {
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     let _rules = block()?;
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     stream.write_all(secret.as_bytes())?;
     stream.write_all(DONE)?;
     let _ = stream.read(&mut [0]);
@@ -204,4 +206,26 @@ fn is_address(server: u16) -> [FWPM_FILTER_CONDITION0; 2] {
             },
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_connects_and_says_nothing_does_not_prevent_it() {
+        let mut others = Vec::new();
+        let cut = with(|port, secret| {
+            let connect = || TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+            others.push(connect()?);
+            let mut wrong = connect()?;
+            wrong.write_all(&[b'0'; 128])?;
+            let mut own = connect()?;
+            own.write_all(secret.as_bytes())?;
+            own.write_all(DONE)?;
+            others.extend([wrong, own]);
+            Ok(())
+        });
+        assert!(cut.unwrap().is_on());
+    }
 }

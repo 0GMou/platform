@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
@@ -690,6 +690,17 @@ fn the_pages_of_a_machine_are_only_of_whoever_can_enter() {
     assert_eq!(open("control", "panel").unwrap()["address"], address);
     assert_eq!(open("control", "other").unwrap_err().code, Code::NotFound);
     assert!(open("other", "panel").is_err());
+    // Its port does not outlive it.
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    wait(&bench.app);
+    let start = Instant::now();
+    while is_there(Ipv6Addr::LOCALHOST.into()) || is_there(Ipv4Addr::LOCALHOST.into()) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "it is still open"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

@@ -4,11 +4,12 @@
 
 ## Unreleased
 
-- **Your data:** the backup is also made while you use the application, and if something is damaged it says so at the top until it is solved. It only uses folders of its own, and does not delete what it has not created.
+- **Your data:** the backup is also made while you use the application, and if something is damaged it says so at the top until it is solved. Another one is made before a new version changes your data. It only uses folders of its own, and does not delete what it has not created.
 - **What costs money:** you see everything that a certification is going to create in your account, and you are asked again if it changes. The AWS key needs new and stricter permissions: copy them again in “Servers and cloud”.
 - **Mock exams that cannot be graded:** they can be finished without losing what is already graded.
 - **Hyper-V:** it explains which permission it gives to your user, and takes it back when you delete everything or uninstall.
 - **Labs of another version:** they are shown and can be deleted.
+- **Messages:** those of something that has failed stay until you close them.
 - **Network devices:** labs with routers and switches of Cisco, in your Cisco Modeling Labs, which the application can install on this computer from what you download from Cisco. You enter by their console, and the application configures and checks them by it. The format is ready for those of other brands.
 - **Your own images:** in “Images” you can use a disk of yours, with whatever Linux you have, instead of the one that the certification downloads. It is checked before being used, and a certification can say which files it admits, by their SHA-256. They work in Hyper-V, KVM and Proxmox, and not in containers or in a cloud.
 - **Systems from their ISO:** if the certification says how, the installation ISO of a system of the Red Hat family is enough. The application installs it by itself once, without a network, and uses that disk in every lab. In Hyper-V and KVM.

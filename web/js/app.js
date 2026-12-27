@@ -6,7 +6,7 @@ import { bar, h, icon, redraw } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { main, moveTo, openMenu, shell, tell } from "./shell.js";
-import { empty, failed, problem, toast } from "./ui.js";
+import { empty, failed, problem, toast, warn } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
@@ -240,8 +240,9 @@ async function announce({ first = false } = {}) {
     } else if (task.state === "running") {
       element = toast([name, h("div", {})], 0);
     } else if (!first && isTold(task)) {
-      const text = task.state === "failed" ? t(`error.${task.problem}`) : t("activity.done");
-      toast([h("strong", {}, name), h("div", {}, text)]);
+      const title = h("strong", {}, name);
+      if (task.state === "failed") warn(title, h("div", {}, t(`error.${task.problem}`)));
+      else toast([title, h("div", {}, t("activity.done"))]);
     }
     announced.set(task.id, { state: task.state, element });
   }

@@ -211,6 +211,7 @@
   "activity.point-remove": "Quitar un punto de {subject}",
   "activity.point-restore": "Volver a un punto de {subject}",
   "copy": "Copiar",
+  "notice.close": "Cerrar este mensaje",
   "notice.note": "Nota",
   "notice.tip": "Consejo",
   "notice.important": "Importante",

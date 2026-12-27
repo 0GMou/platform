@@ -51,7 +51,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --lib the_system_keeps_a_key -- --ignored
           # What the machines with Windows have inside, which can be tried in any computer with it.
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\windows.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\windows.ps1 -Disposable
       # Here nobody can answer the question of the system.
       - if: runner.os == 'Linux'
         run: |

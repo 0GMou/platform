@@ -33,6 +33,7 @@ const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 
 pub fn export(store: &Store) -> Result<Value> {
+    let version = store.version()?;
     let connection = store.lock();
     let mut tables = Map::new();
     for table in TABLES {
@@ -51,7 +52,7 @@ pub fn export(store: &Store) -> Result<Value> {
     }
     Ok(json!({
         "format": BRAND["identifier"],
-        "version": VERSION,
+        "version": version,
         "created": now(),
         "tables": tables,
     }))

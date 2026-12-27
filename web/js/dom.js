@@ -60,7 +60,7 @@ function playable(player) {
   }
   player.addEventListener("error", () => {
     const name = player.getAttribute("aria-label");
-    player.replaceWith(h("a", { class: "button", href: player.src, download: true }, t("player.download", { name })));
+    player.replaceWith(h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name })));
   });
 }
 

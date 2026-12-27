@@ -1,7 +1,7 @@
 //! The port of the agent of QEMU in a machine, where one JSON goes in each line. QEMU only lets one in at
 //! once, so whoever asks something leaves as soon as it has its answer.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,8 @@ use crate::paths::random_bytes;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// This byte begins a conversation, whatever was left of the previous one.
 const START: u8 = 0xff;
+/// Longest line. The agent keeps at most 16 MB of what an order says, and encodes it.
+const LINE_LIMIT: u64 = 32 * 1024 * 1024;
 
 pub struct Agent {
     pub folder: PathBuf,
@@ -46,7 +48,8 @@ fn find_answer(stream: &mut impl BufRead, number: u32) -> Result<Value> {
     let mut is_own = false;
     loop {
         let mut line = Vec::new();
-        let size = stream.read_until(b'\n', &mut line).map_err(silent)?;
+        let mut limited = (&mut *stream).take(LINE_LIMIT);
+        let size = limited.read_until(b'\n', &mut line).map_err(silent)?;
         if size == 0 || start.elapsed() > PATIENCE {
             return Err(Error::new(Code::NoAnswer, "the agent"));
         }
@@ -99,5 +102,7 @@ mod tests {
         assert_eq!(read(&said).unwrap(), "right");
         let failed = b"\xff{\"return\":7}\n{\"error\":{\"desc\":\"off\"}}\n";
         assert_eq!(read(failed).unwrap_err().detail, "off");
+        // One that never ends its line.
+        assert!(find_answer(&mut BufReader::new(std::io::repeat(b'x')), 7).is_err());
     }
 }

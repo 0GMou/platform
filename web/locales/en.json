@@ -211,6 +211,7 @@
   "activity.point-remove": "Remove a recovery point from {subject}",
   "activity.point-restore": "Go back to a recovery point in {subject}",
   "copy": "Copy",
+  "notice.close": "Close this message",
   "notice.note": "Note",
   "notice.tip": "Tip",
   "notice.important": "Important",
