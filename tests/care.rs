@@ -103,9 +103,16 @@ fn a_folder_of_the_learner_is_neither_used_nor_erased() {
 fn the_data_say_whose_folder_it_is_without_its_mark() {
     let root = workspace("care-mark");
     let (own, other) = (root.join("own"), root.join("other"));
-    drop(open(&own));
-    fs::write(own.join("folder"), "damaged").unwrap();
-    assert!(Paths::create(&own).is_ok());
+    let app = open(&own);
+    let place = |name: &str| root.join(name).join("data/data.sqlite");
+    // What a run that is killed leaves: what is still open is not in the file yet.
+    write(&place("killed"), "");
+    fs::copy(place("own"), place("killed")).unwrap();
+    drop(app);
+    for name in ["own", "killed"] {
+        fs::write(root.join(name).join("folder"), "damaged").unwrap();
+        assert!(Paths::create(&root.join(name)).is_ok(), "{name}");
+    }
 
     // A database of another program, with everything else of someone else.
     fs::create_dir_all(other.join("data")).unwrap();

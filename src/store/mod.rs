@@ -40,6 +40,8 @@ impl Store {
         let known: i32 = connection.pragma_query_value(None, MARK, |row| row.get(0))?;
         if known != data_mark() {
             connection.pragma_update(None, MARK, data_mark())?;
+            // Whoever looks for it only reads the file itself.
+            connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         }
         Ok(())
     }
