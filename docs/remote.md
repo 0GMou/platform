@@ -9,7 +9,7 @@ If your computer cannot run a lab, or you would rather not use it, connect anoth
 | [Proxmox VE](#proxmox-ve) | Machines, with mock exams | Your server, with version 9 or later | Nothing more |
 | [Cisco Modeling Labs](#cisco-modeling-labs) | Network devices only | Yours, or the one the application installs on your computer | The free edition is enough |
 | [Oracle Cloud](#oracle-cloud) | Arm machines, without mock exams | An account | It only uses what is free |
-| [AWS](#aws), experimental | Machines, without mock exams, and exercises in your account | A separate account | **Amazon charges you for what you use** |
+| [AWS](#aws) | Machines, without mock exams, and exercises in your account | A separate account | **Amazon charges you for what you use** |
 
 **What is used first:** your computer, then your server, and the cloud only if nothing else will do. You can choose another order on the same page.
 
@@ -47,11 +47,14 @@ It only uses what your account has for free: 2 processors, 12 GB of memory, 200 
 ## AWS
 
 > [!CAUTION]
-> Amazon charges you for what you use and **there is no spending limit**. Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
+> **Amazon charges you for what you use.** Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
 
 - **Before anything is created** you see what it costs in your region, on and off, and you have to accept it. If something changes later or the price goes up, you are asked again.
 - **What cannot be known:** if the certification creates anything else in your account, you see all of it first, but you have to look up its price on the Amazon page.
 - **While it exists,** whatever keeps costing money is always in sight in the top bar.
+- **Limit per month:** it is 5 dollars at first, and you change it in **Servers and cloud**. The application counts what the machines that are on and the disks cost, tells you at 80% and, when it is reached, shuts the machines down and does not turn on or create any more. Disks keep costing money until you delete the lab.
+- **What the limit does not count:** recovery points, traffic, what you create in the account yourself and machines whose price was not known. For that, also create a budget with a notice by email in the Amazon console, which is free.
+- **Only one region:** the permissions you copy only allow changes in the region you choose when you connect.
 
 ### Exercises in your own account
 
@@ -87,4 +90,4 @@ In the cloud, a saved machine keeps its files, but not what was running.
 | **Oracle Cloud** | One account in Madrid, from Windows | Several machines at once, other regions and from Linux |
 | **AWS** | One account in Ireland, from Windows | Other regions, from Linux, and machines and account resources at once |
 
-In both clouds we have tested creating, connecting, grading, going back to a point, shutting down, turning on and deleting, also killing the application halfway, without leaving anything in the account. **After that, the permissions the AWS key needs changed,** and the new ones have not been tested in a real account yet.
+In both clouds we have tested creating, connecting, grading, going back to a point, shutting down, turning on and deleting, also killing the application halfway, without leaving anything in the account. In AWS, also creating resources of the account, the limit per month and what its key cannot do.

@@ -9,7 +9,7 @@ Si tu equipo no puede hacer un laboratorio, o prefieres no usarlo, conecta otro 
 | [Proxmox VE](#proxmox-ve) | Máquinas, con simulacros | Tu servidor, con la versión 9 o posterior | Nada más |
 | [Cisco Modeling Labs](#cisco-modeling-labs) | Solo equipos de red | El tuyo, o el que instala la aplicación en tu equipo | Basta la edición gratuita |
 | [Oracle Cloud](#oracle-cloud) | Máquinas Arm, sin simulacros | Una cuenta | Solo usa lo gratuito |
-| [AWS](#aws), experimental | Máquinas, sin simulacros, y ejercicios en tu cuenta | Una cuenta aparte | **Amazon te cobra lo que uses** |
+| [AWS](#aws) | Máquinas, sin simulacros, y ejercicios en tu cuenta | Una cuenta aparte | **Amazon te cobra lo que uses** |
 
 **Qué se usa primero:** tu equipo, después tu servidor, y la nube solo si nada más sirve. En la misma página puedes elegir otro orden.
 
@@ -46,11 +46,14 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 
 ## AWS
 
-> **Cuidado.** Amazon te cobra lo que uses y **no hay un tope de gasto**. Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
+> **Cuidado.** **Amazon te cobra lo que uses.** Usa una cuenta solo para esto: con la clave se puede cambiar todo lo que tenga la cuenta en los servicios que usen tus certificaciones. Borra los laboratorios al terminar.
 
 - **Antes de crear nada** ves lo que cuesta en tu región, encendido y apagado, y tienes que aceptarlo. Si después cambia algo o sube el precio, se vuelve a preguntar.
 - **Lo que no se puede saber:** si la certificación crea algo más en tu cuenta, lo ves entero antes, pero su precio tienes que mirarlo en la página de Amazon.
 - **Mientras exista,** lo que sigue costando está siempre a la vista en la barra de arriba.
+- **Tope al mes:** al principio son 5 dólares, y lo cambias en **Servidores y nube**. La aplicación cuenta lo que cuestan las máquinas encendidas y los discos, avisa al 80 % y, al llegar, apaga las máquinas y no enciende ni crea más. Los discos siguen costando hasta que borras el laboratorio.
+- **Lo que el tope no cuenta:** los puntos de recuperación, el tráfico, lo que creas tú en la cuenta y las máquinas cuyo precio no se supo. Para eso, crea además en la consola de Amazon un presupuesto con aviso por correo, que es gratis.
+- **Una sola región:** los permisos que copias solo dejan cambiar cosas en la región que eliges al conectar.
 
 ### Ejercicios en tu propia cuenta
 
@@ -85,4 +88,4 @@ En la nube, una máquina guardada conserva sus archivos, pero no lo que estaba e
 | **Oracle Cloud** | Una cuenta de Madrid, desde Windows | Varias máquinas a la vez, otras regiones y desde Linux |
 | **AWS** | Una cuenta de Irlanda, desde Windows | Otras regiones, desde Linux, y máquinas y recursos de la cuenta a la vez |
 
-En las dos nubes se ha probado crear, entrar, corregir, volver a un punto, apagar, encender y borrar, también cerrando la aplicación a la fuerza a mitad, sin dejar nada en la cuenta. **Después cambiaron los permisos que necesita la clave de AWS,** y los nuevos todavía no se han probado en una cuenta real.
+En las dos nubes se ha probado crear, entrar, corregir, volver a un punto, apagar, encender y borrar, también cerrando la aplicación a la fuerza a mitad, sin dejar nada en la cuenta. En AWS, también crear recursos de la cuenta, el tope al mes y lo que su clave no puede hacer.
