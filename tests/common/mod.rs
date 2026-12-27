@@ -174,10 +174,14 @@ pub fn start(name: &str) -> (Arc<App>, Catalog, PathBuf) {
     (app, catalog, folder)
 }
 
+/// After this, something has stopped. Some tests copy all the data in each change of the machines, which takes
+/// long in a computer that is slow or busy.
+pub const PATIENCE: Duration = Duration::from_secs(180);
+
 pub fn wait(app: &App) {
     let start = Instant::now();
     while app.is_busy() {
-        if start.elapsed() > Duration::from_secs(30) {
+        if start.elapsed() > PATIENCE {
             let mut tasks = platform::activity::list(&app.store).unwrap();
             tasks.retain(|task| task["state"] == "running");
             panic!("it does not finish: {tasks:#?}");

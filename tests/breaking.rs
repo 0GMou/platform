@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{Bench, Desk, Fake, bench, bench_with, reopen_with};
-use common::{copy, wait};
+use common::{PATIENCE, copy, wait};
 use platform::app::App;
 use platform::exam::{self, Phase};
 use platform::labs::environments::Environments;
@@ -103,9 +103,8 @@ impl Camera {
 fn until(app: &App, mut is_ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !is_ready() {
-        // Each change in the machines copies all the data, which takes long in a computer with a slow disk.
         assert!(
-            start.elapsed() < Duration::from_secs(180),
+            start.elapsed() < PATIENCE,
             "it does not finish: {:?}",
             platform::activity::list(&app.store)
                 .unwrap()
