@@ -8,7 +8,8 @@ use standard::certification::list;
 
 use super::server::{Server, is_gone};
 use super::{
-    LIST_LIMIT, MIB, OUTSIDE, Proxmox, SETTLE_LIMIT, START, STOP, STOP_LIMIT, TO_DISK, server,
+    LIST_LIMIT, MIB, OFF_LIMIT, OUTSIDE, Proxmox, SETTLE_LIMIT, START, STOP, STOP_LIMIT, TO_DISK,
+    server,
 };
 use crate::error::{Code, Error, Result};
 use crate::labs::lab::mark;
@@ -95,6 +96,7 @@ impl Proxmox {
 
     pub(super) fn find_all(server: &Server, names: &[&str]) -> Result<Vec<Machine>> {
         let mut is_sure = false;
+        let mut locked_since = None;
         loop {
             let mut found = Self::machines(server, &mark())?;
             let find = |name: &&str| {
@@ -107,16 +109,22 @@ impl Proxmox {
             if Self::settle(server, &numbers)? {
                 // How they were could have changed.
                 is_sure = false;
-                continue;
-            }
-            let is_halfway = |machine: &Machine| machine.is_locked || machine.is_stuck;
-            if !is_sure && found.iter().any(is_halfway) {
-                // The server could have ended with them just before it was asked what it was doing.
-                is_sure = true;
+                locked_since = None;
                 continue;
             }
             if let Some(locked) = found.iter().find(|machine| machine.is_locked) {
-                return Err(locked.lock_error());
+                // The server says that it has saved a machine before it goes off.
+                if locked_since.get_or_insert_with(Instant::now).elapsed() > OFF_LIMIT {
+                    return Err(locked.lock_error());
+                }
+                server.note_off();
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            if !is_sure && found.iter().any(|machine| machine.is_stuck) {
+                // The server could have ended with them just before it was asked what it was doing.
+                is_sure = true;
+                continue;
             }
             // The application could have ended while it kept a point of several machines.
             let stuck = found.iter().filter(|machine| machine.is_stuck);
@@ -391,6 +399,27 @@ mod tests {
         assert!(ask().unwrap().is_none());
         assert_eq!(ask().unwrap().unwrap()["net0"], "tag=7");
         assert_eq!(ask().unwrap_err().code, Code::Hypervisor);
+    }
+
+    #[test]
+    fn a_machine_that_is_still_going_off_is_not_locked() {
+        let leaving = json!({
+            "vmid": 100, "name": "learning-platform-one", "status": "running", "lock": "suspended",
+        });
+        let saved = json!({
+            "vmid": 100, "name": "learning-platform-one", "status": "stopped", "lock": "suspended",
+        });
+        let nothing = json!([]);
+        let server = server(vec![
+            ("/qemu?", 200, json!([leaving])),
+            ("/tasks", 200, nothing.clone()),
+            ("/qemu?", 200, json!([leaving])),
+            ("/tasks", 200, nothing.clone()),
+            ("/qemu?", 200, json!([saved])),
+            ("/tasks", 200, nothing),
+        ]);
+        let found = Proxmox::find(&server, "learning-platform-one").unwrap();
+        assert_eq!(found.power, Power::Saved);
     }
 
     #[test]

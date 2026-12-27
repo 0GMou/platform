@@ -50,6 +50,8 @@ const TO_DISK: server::Fields = &[("todisk", "1")];
 const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
 /// How long the server can fail to list its machines because one of them has just gone.
 const LIST_LIMIT: Duration = Duration::from_secs(10);
+/// How long a machine that the server has just saved can take to go off.
+const OFF_LIMIT: Duration = Duration::from_secs(30);
 /// How long the system of a machine can take to turn it off.
 const STOP_LIMIT: Duration = Duration::from_secs(60);
 
