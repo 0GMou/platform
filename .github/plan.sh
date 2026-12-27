@@ -48,6 +48,9 @@ owners='
 .github/workflows/release.yml
 installer/
 web/
+brand/logo.
+brand/theme.css
+brand/typography
 src/labs/hyperv/       hyper-v
 src/labs/kvm/          kvm cml cml-machine
 src/labs/proxmox/      proxmox
