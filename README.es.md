@@ -16,14 +16,14 @@
 <p><a href="docs/README.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/practice-small.es.svg">
-  <img src="docs/images/practice.es.svg" alt="Hazlo de verdad. Se corrige solo. El enunciado pide publicar una carpeta con un servicio, alguien escribe las órdenes en la terminal y pulsa Corregir, y los dos objetivos quedan conseguidos: 100 %" width="100%">
+  <img src="docs/images/practice.es.svg" alt="Resuélvelo tú. Se corrige solo. El enunciado pide publicar una carpeta con un servicio, alguien escribe las órdenes en la terminal y pulsa Corregir, y los dos objetivos quedan conseguidos: 100 %" width="100%">
 </picture>
 </a></p>
 
 <p><a href="docs/README.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/learn-small.es.svg">
-  <img src="docs/images/learn.es.svg" alt="Estudia: cursos completos, con teoría y tests. Equivócate: vuelve atrás cuando quieras. Una máquina se rompe y vuelve a un punto guardado" width="100%">
+  <img src="docs/images/learn.es.svg" alt="Estudia: cursos completos, con teoría y tests. Equivócate: guarda un punto y vuelve a él. Una máquina se rompe y vuelve a un punto guardado" width="100%">
 </picture>
 </a></p>
 
@@ -37,7 +37,7 @@
 <p><a href="PRIVACY.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/yours-small.es.svg">
-  <img src="docs/images/yours.es.svg" alt="Entiéndelo: en cada intento cambian la tarea, el usuario y el puerto, así que no sirve memorizar. Es tuyo: tu progreso no sale de tu equipo" width="100%">
+  <img src="docs/images/yours.es.svg" alt="Entiéndelo: la tarea, el usuario y el puerto cambian entre intentos, así que memorizar no basta. Es tuyo: tu progreso no sale de tu equipo" width="100%">
 </picture>
 </a></p>
 
@@ -51,7 +51,7 @@
 <p><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/create-small.es.svg">
-  <img src="docs/images/create.es.svg" alt="Escríbelo. Ya es un curso. Mientras alguien escribe un archivo de texto, el ejercicio aparece al lado, listo para hacerse" width="100%">
+  <img src="docs/images/create.es.svg" alt="Escribe un archivo. Ya es un ejercicio. Mientras alguien escribe un archivo de texto, el ejercicio aparece al lado, listo para hacerse" width="100%">
 </picture>
 </a></p>
 

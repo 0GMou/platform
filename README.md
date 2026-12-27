@@ -16,42 +16,42 @@
 <p><a href="docs/README.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/practice-small.svg">
-  <img src="docs/images/practice.svg" alt="Do it for real. It grades itself. The task asks to publish a folder with a service, someone types the commands in the terminal and presses Check, and both objectives are achieved: 100 %" width="100%">
+  <img src="docs/images/practice.svg" alt="You solve it. It grades itself. The task asks to publish a folder with a service, someone types the commands in the terminal and presses Check, and both objectives are achieved: 100%" width="100%">
 </picture>
 </a></p>
 
 <p><a href="docs/README.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/learn-small.svg">
-  <img src="docs/images/learn.svg" alt="Study: complete courses, with theory and quizzes. Break it: go back whenever you want. A machine falls apart and goes back to a saved point" width="100%">
+  <img src="docs/images/learn.svg" alt="Study: complete courses, with theory and quizzes. Break it: save a point and go back to it. A machine falls apart and goes back to a saved point" width="100%">
 </picture>
 </a></p>
 
 <p><a href="docs/exams.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/exam-small.svg">
-  <img src="docs/images/exam.svg" alt="The exam, before the exam. With its clock, its tasks and its rules. If it is offline, so is the mock exam" width="100%">
+  <img src="docs/images/exam.svg" alt="The exam, before the exam. With its clock, its tasks and its rules. If it has no internet, neither does this one" width="100%">
 </picture>
 </a></p>
 
 <p><a href="PRIVACY.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/yours-small.svg">
-  <img src="docs/images/yours.svg" alt="Understand it: every attempt changes the task, the user and the port, so memorizing is no use. It is yours: your progress does not leave your computer" width="100%">
+  <img src="docs/images/yours.svg" alt="Understand it: the task, the user and the port change between attempts, so memorizing is not enough. It is yours: your progress never leaves your computer" width="100%">
 </picture>
 </a></p>
 
 <p><a href="docs/labs.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/places-small.svg">
-  <img src="docs/images/places.svg" alt="On your computer, with Hyper-V, KVM or containers. Or where you prefer: on your server, with Proxmox or Cisco Modeling Labs, or in the cloud, with Oracle Cloud or AWS" width="100%">
+  <img src="docs/images/places.svg" alt="On your computer, with Hyper-V, KVM or containers. Or wherever you like: on your server, with Proxmox or Cisco Modeling Labs, or in the cloud, with Oracle Cloud or AWS" width="100%">
 </picture>
 </a></p>
 
 <p><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/create-small.svg">
-  <img src="docs/images/create.svg" alt="Write it. Now it is a course. As someone writes a text file, the exercise appears next to it, ready to be done" width="100%">
+  <img src="docs/images/create.svg" alt="Write a file. It is an exercise. As someone writes a text file, the exercise appears next to it, ready to be done" width="100%">
 </picture>
 </a></p>
 
