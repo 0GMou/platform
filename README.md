@@ -1,7 +1,7 @@
 <p><a href="https://github.com/0GMou/platform/releases/latest">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/hero-small.svg">
-  <img src="docs/images/hero.svg" alt="Anvil. Learn on real machines: theory, labs that grade themselves and mock exams. An anvil connected to a screen and several machines" width="100%">
+  <img src="docs/images/hero.svg" alt="Anvil. Learn by doing the job: on real machines, from the first lesson to the day of the exam. An anvil connected to a screen and several machines" width="100%">
 </picture>
 </a></p>
 
@@ -11,47 +11,41 @@
 **[Download](https://github.com/0GMou/platform/releases/latest)** · [Guide](docs/README.md) · [Español](README.es.md)
 
 </div>
+
 <br>
 
 <p><a href="docs/start.md">
 <picture>
+  <source media="(max-width: 600px)" srcset="docs/images/learn-small.svg">
+  <img src="docs/images/learn.svg" alt="1. Start by understanding it: read the theory, take the quizzes and go at your own pace" width="100%">
+</picture>
+</a></p>
+
+<p><a href="docs/start.md">
+<picture>
   <source media="(max-width: 600px)" srcset="docs/images/practice-small.svg">
-  <img src="docs/images/practice.svg" alt="You solve it. It grades itself. The task asks to publish a folder with a service, someone types the commands in the terminal and presses Check, and both objectives are achieved: 100%" width="100%">
+  <img src="docs/images/practice.svg" alt="2. Now, do it yourself. An exercise asks to publish a folder with a service, someone types the commands in the terminal and presses Check, and both objectives are achieved" width="100%">
 </picture>
 </a></p>
 
 <p><a href="docs/labs.md">
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/images/learn-small.svg">
-  <img src="docs/images/learn.svg" alt="Study: complete courses, with theory and quizzes. Break it: save a point and go back to it. A machine falls apart and goes back to a saved point" width="100%">
-</picture>
-</a></p>
-
-<p><a href="docs/exams.md">
-<picture>
-  <source media="(max-width: 600px)" srcset="docs/images/exam-small.svg">
-  <img src="docs/images/exam.svg" alt="The exam, before the exam. With its clock, its tasks and its rules. If it has no internet, neither does this one" width="100%">
-</picture>
-</a></p>
-
-<p><a href="PRIVACY.md">
-<picture>
-  <source media="(max-width: 600px)" srcset="docs/images/yours-small.svg">
-  <img src="docs/images/yours.svg" alt="Understand it: the task, the user and the port change between attempts, so memorizing is not enough. It is yours: your progress never leaves your computer" width="100%">
+  <source media="(max-width: 600px)" srcset="docs/images/again-small.svg">
+  <img src="docs/images/again.svg" alt="3. Broke it? Go back to the point you saved: a machine falls apart and comes back together. 4. Once more, but different: the task and the values can change. 5. Exam day feels familiar: same clock, same rules" width="100%">
 </picture>
 </a></p>
 
 <p><a href="docs/prepare.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/places-small.svg">
-  <img src="docs/images/places.svg" alt="On your computer, with Hyper-V, KVM or containers. Or wherever you like: on your server, with Proxmox or Cisco Modeling Labs, or in the cloud, with Oracle Cloud or AWS" width="100%">
+  <img src="docs/images/places.svg" alt="Your PC is enough, with Hyper-V, KVM or containers. Or go further: your server, with Proxmox or Cisco Modeling Labs, or the cloud, with Oracle Cloud or AWS. Your progress is kept on your computer and never leaves it" width="100%">
 </picture>
 </a></p>
 
 <p><a href="https://github.com/0GMou/standard/blob/main/author-kit/guide.md">
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/create-small.svg">
-  <img src="docs/images/create.svg" alt="Write a file. It is an exercise. As someone writes a text file, the exercise appears next to it, ready to be done" width="100%">
+  <img src="docs/images/create.svg" alt="Know something? Teach it. As someone writes a text file, the exercise appears next to it, ready to be done" width="100%">
 </picture>
 </a></p>
 
