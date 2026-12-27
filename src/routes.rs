@@ -144,7 +144,7 @@ impl Server {
                 "brand": { "name": BRAND["name"], "guide": BRAND["guide"] },
                 "version": env!("CARGO_PKG_VERSION"),
                 "standard": SUPPORTED_STANDARD,
-                "repository": env!("CARGO_PKG_REPOSITORY"),
+                "repository": BRAND["repository"],
                 "languages": languages().collect::<Vec<_>>(),
                 "settings": app.settings()?,
                 "warnings": app.warnings(),

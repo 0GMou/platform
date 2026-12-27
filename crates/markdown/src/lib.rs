@@ -114,6 +114,13 @@ fn link<'a>(url: &str, certification: &str) -> Event<'a> {
 fn page(path: &str) -> Option<String> {
     let (folder, name) = path.split_once('/')?;
     let (id, extension) = name.rsplit_once('.')?;
+    // Another one could lead to an address that is not of a certification.
+    if !id
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
     match (folder, extension) {
         ("lessons", "md") | ("exercises" | "exams", "toml") => Some(format!("{folder}/{id}")),
         ("questions", "toml") => Some("tests".into()),
@@ -226,6 +233,7 @@ mod tests {
             "[a](javascript:alert(1))",
             "[a](/api/quit)",
             "[a](data:text/html,x)",
+            "[a](lessons/../../../api/x.md)",
         ] {
             assert!(!render(unsafe_link, "k").contains("href"), "{unsafe_link}");
         }

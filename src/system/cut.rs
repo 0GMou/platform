@@ -23,8 +23,9 @@ use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 use windows_sys::core::GUID;
 
 use super::{Cut, administrator};
+use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
-use crate::paths::random_bytes;
+use crate::paths::{digest, random_bytes};
 
 /// Option with which the application starts the process that cuts. It is not for people.
 pub const OPTION: &str = "--cut-internet";
@@ -36,8 +37,11 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// Time to say who it is. It connects when it has already done everything.
 const GREETING: Duration = Duration::from_secs(2);
 
-/// Its own place among the rules of Windows.
-const PLACE: GUID = GUID::from_u128(0x5f0a8c1e_7f43_4d55_9b3c_3b8f2f1c60a6);
+/// Its own place among the rules of Windows. Another brand of the application has a different one.
+fn own_place() -> GUID {
+    let own = digest(format!("{} cut", BRAND["identifier"]).as_bytes());
+    GUID::from_u128(u128::from_str_radix(&own[..32], 16).unwrap_or_default())
+}
 
 /// Internet is cut while this connection with the process is open.
 struct Helper(TcpStream);
@@ -129,7 +133,7 @@ fn block() -> io::Result<Rules> {
         ))?;
         check(FwpmTransactionBegin0(engine, 0))?;
         let mut place: FWPM_SUBLAYER0 = mem::zeroed();
-        place.subLayerKey = PLACE;
+        place.subLayerKey = own_place();
         place.displayData.name = name.as_mut_ptr();
         place.weight = u16::MAX;
         check(FwpmSubLayerAdd0(engine, &place, ptr::null_mut()))?;
@@ -138,7 +142,7 @@ fn block() -> io::Result<Rules> {
             let mut filter: FWPM_FILTER0 = mem::zeroed();
             filter.displayData.name = name.as_mut_ptr();
             filter.layerKey = layer;
-            filter.subLayerKey = PLACE;
+            filter.subLayerKey = own_place();
             filter.weight.r#type = FWP_UINT8;
             filter.weight.Anonymous.uint8 = weight;
             filter.numFilterConditions = conditions.len() as u32;
