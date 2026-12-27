@@ -172,9 +172,10 @@ pub fn ensure(
     let own = own.and_then(|path| path.file_name()?.to_str());
     let title = own.or(image["title"].as_str()).unwrap_or_default();
     let mut details = json!({ "title": title, "environment": provider.name() });
-    // The file of a container only says which one it is.
+    // The file of a container only says which one it is, and so does that of another computer.
     let size = (source["kind"] == "container").then(|| &source["size-mib"]);
     details["size-mib"] = json!(size);
+    details["size"] = json!(provider.image_size(&path).unwrap_or(None));
     for name in ["url", "checksum", "reference"] {
         details[name] = source[name].clone();
     }
@@ -404,10 +405,12 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
         images.push(json!({
             "id": path.file_stem().map(|name| name.to_string_lossy()),
             "title": details["title"],
-            "size": match details["size-mib"].as_u64() {
-                Some(size) => size * 1024 * 1024,
-                None => fs::metadata(&path)?.len(),
+            "size": match (details["size"].as_u64(), details["size-mib"].as_u64()) {
+                (Some(size), _) => size,
+                (_, Some(size)) => size * 1024 * 1024,
+                _ => fs::metadata(&path)?.len(),
             },
+            "environment": details["environment"],
         }));
     }
     for folder in kept::folders(paths)? {

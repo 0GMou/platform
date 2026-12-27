@@ -387,13 +387,18 @@ impl Server {
         self.wait(task.as_str().unwrap_or_default())
     }
 
-    /// Files of the storage of the labs, of one kind.
-    pub fn files(&self, kind: &str) -> Result<Vec<String>> {
+    /// What there is in the storage of the labs, of one kind.
+    pub fn contents(&self, kind: &str) -> Result<Vec<Value>> {
         let path = format!("storage/{}/content", name());
-        let files = self.ask("GET", &path, &[("content", kind)])?;
-        let files = list(&files).iter();
-        let files = files.filter_map(|file| file["volid"].as_str()?.split_once('/'));
-        Ok(files.map(|(_, name)| name.to_string()).collect())
+        let found = self.ask("GET", &path, &[("content", kind)])?;
+        Ok(list(&found).to_vec())
+    }
+
+    /// Names of its files, of one kind.
+    pub fn files(&self, kind: &str) -> Result<Vec<String>> {
+        let files = self.contents(kind)?;
+        let names = files.iter().filter_map(file_name);
+        Ok(names.map(str::to_string).collect())
     }
 
     pub fn remove_file(&self, kind: &str, file: &str) -> Result<()> {
@@ -404,6 +409,24 @@ impl Server {
             &[],
         )
     }
+}
+
+/// The name of a file, as the storage lists it.
+pub fn file_name(listed: &Value) -> Option<&str> {
+    let (_, name) = listed["volid"].as_str()?.split_once('/')?;
+    Some(name)
+}
+
+/// The machine of a disk. Some versions of the server write its number between quotes.
+pub fn owner(listed: &Value) -> Option<u64> {
+    let number = &listed["vmid"];
+    number.as_u64().or_else(|| number.as_str()?.parse().ok())
+}
+
+/// Bytes that a file really takes, if the storage knows it.
+pub fn taken(listed: &Value) -> u64 {
+    let known = listed["used"].as_u64().or(listed["size"].as_u64());
+    known.unwrap_or(0)
 }
 
 /// How a machine names a file of the storage of the labs.
@@ -482,6 +505,17 @@ mod tests {
         for wrong in ["", "http://server", "user@server", "a b", "server:port:x"] {
             assert!(parse_address(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn what_a_disk_takes_is_what_the_storage_says_and_not_what_it_can_grow() {
+        let listed = serde_json::json!({
+            "volid": "labs:100/vm-100-disk-0.qcow2", "size": 9000, "used": 300, "vmid": "100",
+        });
+        assert_eq!((owner(&listed), taken(&listed)), (Some(100), 300));
+        let listed = serde_json::json!({ "volid": "labs:import/a.qcow2", "size": 20 });
+        assert_eq!((owner(&listed), taken(&listed)), (None, 20));
+        assert_eq!(file_name(&listed), Some("a.qcow2"));
     }
 
     #[test]

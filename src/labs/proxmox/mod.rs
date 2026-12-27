@@ -10,9 +10,10 @@ mod points;
 mod provider;
 pub mod server;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use codes::encode;
 use serde_json::Value;
@@ -65,6 +66,8 @@ pub struct Proxmox {
     server: Entered<Server>,
     /// Numbers of machines and networks are chosen by one at a time.
     turn: Mutex<()>,
+    /// What everything took from the storage, and when it was asked.
+    sizes: Mutex<Option<(Instant, BTreeMap<String, u64>)>>,
 }
 
 /// The agent of a machine, through the server that has it.
@@ -148,6 +151,7 @@ impl Proxmox {
             connections,
             server: Entered::default(),
             turn: Mutex::default(),
+            sizes: Mutex::default(),
         }
     }
 

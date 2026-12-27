@@ -48,13 +48,21 @@ impl App {
             self.turn_on(lab, work)?;
             on = self.machines_on(lab)?;
         }
+        let is_leaving = lab.exam.is_some() && lab.current.is_some();
         work.stage("point");
         if lab.exam.is_some() {
             self.hold_access(lab, &on)?;
         }
+        let mut locked = Vec::new();
         for machine in &on {
             // One that does not answer can also be saved as it is.
             match Guest::new(provider, lab, machine, &folder).sync() {
+                // The learner of an exam can always leave their task. What they have closed cannot be
+                // graded.
+                Err(error) if error.code == Code::Locked && is_leaving => {
+                    work.log(&error.to_string());
+                    locked.push(machine.id.clone());
+                }
                 Err(error) if is_forgetful(provider, lab, machine) => return Err(error),
                 Err(error) => work.log(&error.to_string()),
                 Ok(()) => {}
@@ -68,6 +76,7 @@ impl App {
             created: now(),
             done: lab.done.clone(),
             current: lab.current.clone(),
+            locked,
         });
         lab.save(&self.paths)?;
         if let Err(error) = provider.add_point(&lab.names(), &id) {

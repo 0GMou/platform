@@ -1,16 +1,17 @@
 //! What the application asks of any provider, done in this server.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use standard::certification::list;
 
 use super::hardware::{Hardware, borrowed, bus, installer_disc, outside};
 use super::machines::Machine;
 use super::points::point_name;
-use super::server::{name, volume};
+use super::server::{file_name, name, owner, taken, volume};
 use super::{
     INSIDE, INSTALLED, LEASE, MIB, NAME, NETWORK, NUMBER, NUMBERS, OUTSIDE, Proxmox, RECORD,
     SHUTDOWN, START, STOP, console,
@@ -63,6 +64,41 @@ impl Provider for Proxmox {
         let on = machines.filter(|machine| matches!(machine.power, Power::On | Power::Moving));
         let left = on.map(|machine| machine.memory_mib.saturating_sub(machine.used_mib));
         Ok(left.sum())
+    }
+
+    fn sizes(&self, age: Duration) -> Result<Option<BTreeMap<String, u64>>> {
+        // The server looks inside every disk to say it.
+        let mut known = self
+            .sizes
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        if let Some((asked, sizes)) = &*known
+            && asked.elapsed() < age
+        {
+            return Ok(Some(sizes.clone()));
+        }
+        let server = self.server()?;
+        let disks = server.contents("images")?;
+        let mut sizes = BTreeMap::new();
+        for machine in Self::machines(&server, "")? {
+            let own = disks
+                .iter()
+                .filter(|disk| owner(disk) == Some(machine.number));
+            sizes.insert(machine.name, own.map(taken).sum());
+        }
+        *known = Some((Instant::now(), sizes.clone()));
+        Ok(Some(sizes))
+    }
+
+    fn image_size(&self, base: &Path) -> Result<Option<u64>> {
+        let file = fs::read_to_string(base)?;
+        if file.starts_with(INSTALLED) {
+            let sizes = self.sizes(Duration::ZERO)?.unwrap_or_default();
+            return Ok(sizes.get(&file).copied());
+        }
+        let files = self.server()?.contents("import")?;
+        let is_it = |one: &&Value| file_name(one) == Some(file.as_str());
+        Ok(files.iter().find(is_it).map(taken))
     }
 
     fn format(&self) -> Format {

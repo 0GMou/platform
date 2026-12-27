@@ -1,14 +1,14 @@
 //! Checking what the learner has made in machines that are as the exercise gave them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
-use super::Work;
 use super::actions::grade::reason;
 use super::guest::Guest;
 use super::lab::{Lab, Machine};
+use super::{Silent, Work};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 
@@ -27,9 +27,9 @@ impl App {
         &self,
         lab: &mut Lab,
         id: &str,
-        silent: &mut BTreeMap<String, String>,
+        silent: &mut Silent,
         work: &Work,
-        check: impl FnOnce(&Lab, &mut BTreeMap<String, String>, Option<Value>) -> Result<T>,
+        check: impl FnOnce(&Lab, &mut Silent, Option<Value>) -> Result<T>,
     ) -> Result<T> {
         let start = lab.current.as_ref().map(|current| current.start.clone());
         let start = start.ok_or_else(|| Error::new(Code::NotFound, id))?;
@@ -60,7 +60,7 @@ impl App {
         lab: &Lab,
         id: &str,
         start: &str,
-        silent: &mut BTreeMap<String, String>,
+        silent: &mut Silent,
         work: &Work,
     ) -> Result<Option<Value>> {
         let exercise = lab.exercise(id).clone();
@@ -93,7 +93,9 @@ impl App {
         work.stage("apply");
         match self.run_steps(lab, &exercise["apply"], Some(id), work) {
             // It is something of the learner, so it is a result.
-            Err(error) if [Code::StepFailed, Code::NoAnswer].contains(&error.code) => {
+            Err(error)
+                if [Code::StepFailed, Code::NoAnswer, Code::Locked].contains(&error.code) =>
+            {
                 Ok(Some(reason("apply", &work.task.cover(&error.detail))))
             }
             result => result.map(|()| None),

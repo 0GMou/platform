@@ -14,7 +14,7 @@ use crate::exam::{self, Graded, Phase};
 use crate::exercise;
 use crate::labs::guest::Guest;
 use crate::labs::lab::Lab;
-use crate::labs::{Work, seed};
+use crate::labs::{Silent, Work, seed};
 
 impl App {
     /// Ends the time and grades. It can be asked again if the grading failed.
@@ -107,7 +107,7 @@ impl App {
             }
             // The machines that do not answer, and whether they have been restarted.
             let mut held = Vec::new();
-            let mut woken: Option<(BTreeMap<String, String>, bool)> = None;
+            let mut woken: Option<(Silent, bool)> = None;
             for task in tasks {
                 let position = positions[task.exercise.as_str()];
                 // One without an end was never opened.
@@ -133,6 +133,10 @@ impl App {
                             false => self.wake(&lab, work)?,
                         };
                         self.close_access(&lab, work);
+                        let point = lab.points.iter().find(|point| point.id == *end);
+                        let locked = point.into_iter().flat_map(|point| &point.locked);
+                        let locked = locked.map(|id| (id.clone(), Error::new(Code::Locked, id)));
+                        let silent = silent.into_iter().chain(locked).collect();
                         (silent, is_restarted)
                     }
                 };

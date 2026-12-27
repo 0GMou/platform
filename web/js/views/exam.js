@@ -2,10 +2,11 @@
 // its result, with as much as the real one says.
 
 import { get, post, remove } from "../api.js";
-import { draw, go } from "../app.js";
+import { draw, go, state } from "../app.js";
 import { clock, time } from "../clock.js";
+import { nameOf } from "../costs.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated } from "../exercise.js";
+import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, works } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
@@ -98,6 +99,8 @@ function begin(item, key) {
   }
   if (open) return card({ ...box, side: busy ? tag(t("activity.state.running"), "", "running") : tag(t("exam.ready"), "good") }, ready(item));
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
+  const wanted = state.settings.environment;
+  const isElsewhere = needs && wanted && !needs.environments.includes(wanted);
   const prepare = () =>
     run(async () => {
       await post(`certifications/${key}/exams/${item.id}`, {});
@@ -108,10 +111,12 @@ function begin(item, key) {
     h("p", { class: "soft" }, t(needs ? "exam.prepare.labs" : "exam.prepare.help")),
     needs &&
       facts([
+        [t("connections.where"), needs.environments.map((name) => (name ? nameOf(name) : t("connections.here"))).join(", ")],
         [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
         [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
         needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
       ]),
+    isElsewhere && h("p", { class: "message" }, t("exam.elsewhere", { name: nameOf(wanted) })),
     button(t("exam.prepare"), prepare, "main big", { disabled: busy }),
   );
 }
@@ -437,7 +442,7 @@ function done(attempt) {
   const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
   const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1), minimum: percent(minimum, 1) }), share, 1);
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
-  const corrections = [...works(attempt), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
+  const corrections = [...works({ id: attempt.id, works: result.works }), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
   const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
@@ -490,25 +495,4 @@ function corrected(item, index, total, attempt) {
       item.solution && fold(`solution ${attempt.id} ${index}`, {}, t("exercise.solution"), rich(item.solution)),
     ),
   );
-}
-
-// Written works. The application cannot grade them, so the learner compares them with a list.
-function works({ id, result }) {
-  const checked = result.works.map((work) => new Set(work.checked ?? []));
-  const mark = (work, point) => (event) => {
-    if (event.target.checked) checked[work].add(point);
-    else checked[work].delete(point);
-    quietly(() => post(`attempts/${id}/review`, { checked: checked.map((points) => [...points]) }));
-  };
-  return result.works.map((work, index) => {
-    const isOpen = work.until && work.until > Date.now() / 1000;
-    const points = (work.checklist ?? []).map((text, point) =>
-      toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
-    );
-    return card(
-      { title: work.title, image: "theory", side: work.until && (isOpen ? clock({ deadline: work.until }) : tag(t("exam.work.over"))), size: "wide" },
-      rich(work.instructions),
-      points.length > 0 && [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)],
-    );
-  });
 }

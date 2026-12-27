@@ -48,7 +48,7 @@ function source(image) {
   const state = own ? (own.admitted ? ["own.yours", "good"] : ["own.old", "bad"]) : needed && ["own.needed", "notice"];
   return card(
     { title: image.title, image: "systems", side: image.busy ? tag(t("activity.state.running"), "", "running") : state && tag(t(state[0]), state[1]) },
-    facts([[t("own.for"), image["certification-title"]], own ? [t("own.file"), own.path] : !needed && [t("own.disk"), t("own.downloaded")], own && [t("systems.size"), bytes(own.size)]]),
+    facts([[t("own.for"), image["certification-title"]], own ? [t("own.file"), own.path] : !needed && [t("own.disk"), t(image.ready ? "own.ready" : "own.downloaded")], own && [t("systems.size"), bytes(own.size)]]),
     needed && !own && help,
     lastProblem(image),
     image.busy

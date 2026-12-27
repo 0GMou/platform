@@ -99,6 +99,10 @@ codes! {
     NoAccessTool "no-access-tool" 409
     Hypervisor "hypervisor" 502
     NoAnswer "no-answer" 502
+    // Its license does not admit more machines that are on.
+    FullSimulator "full-simulator" 409
+    // The learner has put a password that nobody else knows.
+    Locked "locked" 409
     MissingMachine "missing-machine" 409
     NotSupported "not-supported" 409
     NotEnoughMemory "not-enough-memory" 409
@@ -127,7 +131,7 @@ codes! {
     WentBack "went-back" 409
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Error {
     pub code: Code,
     /// Technical detail, without translation.

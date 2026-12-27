@@ -500,7 +500,9 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .text :not(pre) > code, .reason code { padding: 1px 6px; background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
 .text blockquote { margin-inline: 0; padding: 12px 16px; background: var(--raised); border-radius: 12px; }
 .text blockquote > p { margin: 0; }
-.text img { display: block; width: min(100%, 560px); border-radius: 12px; }
+/* A drawing without its own size takes the whole width, and a photograph is never enlarged. */
+.text img { display: block; max-width: min(100%, 560px); border-radius: 12px; }
+.text img[src$=".svg"] { width: min(100%, 560px); }
 .text video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 12px; }
 .text audio { display: block; width: 100%; }
 .text blockquote.message { display: grid; gap: 4px; }
@@ -568,7 +570,8 @@ span.gap { min-width: 0; }
 .area { position: absolute; box-shadow: 0 0 0 1px var(--plate); display: grid; place-items: center; border: 2px dashed var(--ink); border-radius: 8px; background: color-mix(in srgb, var(--plate) 25%, transparent); cursor: pointer; }
 .area:hover, .area:has(:focus-visible) { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 .area:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
-.area:has(:checked), .area.good { border-style: solid; background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.area:has(:checked) { border-style: solid; }
+.area:has(:checked), .area.good { background: color-mix(in srgb, var(--ink) 30%, transparent); }
 .area.bad { border: 2px solid var(--bad); }
 .area:has(:disabled) { cursor: default; }
 .area input { position: absolute; opacity: 0; inset: 0; margin: 0; }
@@ -585,6 +588,10 @@ span.gap { min-width: 0; }
 .brief .line { flex-wrap: nowrap; min-height: 47px; padding-block: 4px; line-height: 1.35; }
 .brief .line > .grow { flex: 1; gap: 0; }
 .brief .line > :not(.grow) { flex: none; }
+/* What has a title of its own goes under the name, which would have no room at its side. */
+.brief .line:has(> .button.all) { flex-wrap: wrap; row-gap: 4px; padding-bottom: 8px; }
+.brief .line > .grow:has(~ .button.all) { flex-basis: 100px; }
+.brief .line > .button.all { flex: 1 0 100%; }
 .brief .name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .enter { gap: 8px; }
 

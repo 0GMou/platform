@@ -2,7 +2,7 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, picture, section, tag } from "../dom.js";
+import { button, card, facts, h, picture, rich, section, tag } from "../dom.js";
 import { bytes, date, language, languageName, t } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm, dialog, empty } from "../ui.js";
@@ -187,7 +187,7 @@ function system(image) {
   const list = [[t("image.source"), [...new Set(sources)].join(", ")]];
   if (image.license) {
     list.push([t("install.license"), image.license.name]);
-    if (image.license.notice) list.push([t("image.notice"), image.license.notice]);
+    if (image.license.notice) list.push([t("image.notice"), rich(image.license.notice)]);
   }
   return list;
 }

@@ -15,6 +15,7 @@ use crate::attempts::{self, New};
 use crate::engine::random::Random;
 use crate::engine::{checks, procedure, questions};
 use crate::error::{Code, Error, Result};
+use crate::exercise;
 use crate::library::Content;
 use crate::paths::{now, random_bytes};
 use crate::store::Store;
@@ -533,10 +534,7 @@ fn missing(exercise: &Value, is_known: bool) -> Graded {
 
 /// Keeps what the learner has checked of the written works: for each one, the numbers of its points.
 pub fn review(store: &Store, id: i64, checked: &Value) -> Result<()> {
-    let is_valid = list(checked)
-        .iter()
-        .all(|work| list(work).iter().all(Value::is_u64));
-    if !checked.is_array() || !is_valid {
+    if !exercise::can_be_checked(checked) {
         return Err(Error::new(Code::InvalidRequest, "checked"));
     }
     change(store, id, |attempt| {

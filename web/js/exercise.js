@@ -1,8 +1,10 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { button, card, h, lamp, rich, ring, tag } from "./dom.js";
+import { post } from "./api.js";
+import { clock } from "./clock.js";
+import { button, card, h, lamp, lines, rich, ring, tag, toggle } from "./dom.js";
 import { date, number, percent, t } from "./i18n.js";
-import { fold } from "./ui.js";
+import { fold, quietly } from "./ui.js";
 
 // `title` and `side` tell it from others, when there are several. `more` goes after it.
 export function statement(attempt, { title = t("exercise.statement"), side, more } = {}) {
@@ -21,7 +23,7 @@ export function limits(item) {
   if (!list.length) return null;
   const one = ({ program, "max-machines": most, "on-breach": breach }) => {
     const text = most ? t("limit.most", { program, count: most }) : t("limit.none", { program });
-    return h("li", {}, text, " ", h("span", { class: "soft" }, t(`limit.${breach}`)));
+    return h("li", {}, text, " ", h("span", { class: "soft" }, t(`limit.${most ? "more." : ""}${breach}`)));
   };
   return h("ul", { class: "plain small" }, list.map(one));
 }
@@ -34,7 +36,7 @@ export function breaches(list) {
 
 // What happens with the machines when it is checked.
 export function treated({ reboot, clean = [], applies }) {
-  const texts = [clean.length ? t("exercise.clean", { names: clean.join(", ") }) : applies && t("exercise.apply"), reboot && t("exercise.reboots")];
+  const texts = [clean.length ? t("exercise.clean", { names: clean.join(", "), count: clean.length }) : applies && t("exercise.apply"), reboot && t("exercise.reboots")];
   return texts.filter(Boolean).map((text) => h("p", { class: "small soft" }, text));
 }
 
@@ -116,13 +118,13 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
 // Why an objective is not achieved. It can give the solution away, so it is closed at first.
 function reasons(list, key) {
   const text = (value) => (value === "true" ? t("yes") : value === "false" ? t("no") : value);
-  const rows = list.map(({ property, expected, found, subject }) =>
+  const rows = list.map(({ property, expected, found, subject, machine, from }) =>
     h(
       "div",
       { class: "stack tight reason" },
-      h("p", {}, h("strong", {}, t(`reason.${property}`)), subject && [" · ", h("code", {}, `${subject}`)]),
+      h("p", {}, h("strong", {}, t(`reason.${property}`)), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
       expected && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
-      h("p", { class: "small" }, t("reason.found"), " ", found ? h("code", {}, text(found)) : t("reason.nothing")),
+      property !== "locked" && h("p", { class: "small" }, t("reason.found"), " ", found ? h("code", {}, text(found)) : t("reason.nothing")),
     ),
   );
   return fold(key, {}, t("exercise.why"), rows);
@@ -140,4 +142,26 @@ export function helps(attempt, more) {
     attempt.solution && help(t("exercise.solution"), attempt.solution),
     more,
   );
+}
+
+// Written works. The application cannot grade them, so the learner compares them with a list, which is
+// only there once what asks for them has ended.
+export function works({ id, works: list = [] }) {
+  const checked = list.map((work) => new Set(work.checked ?? []));
+  const mark = (work, point) => (event) => {
+    if (event.target.checked) checked[work].add(point);
+    else checked[work].delete(point);
+    quietly(() => post(`attempts/${id}/review`, { checked: checked.map((points) => [...points]) }));
+  };
+  return list.map((work, index) => {
+    const isOpen = work.until && work.until > Date.now() / 1000;
+    const points = (work.checklist ?? []).map((text, point) =>
+      toggle({ title: text, checked: checked[index].has(point), onchange: mark(index, point) }),
+    );
+    return card(
+      { title: work.title, image: "theory", side: work.until && (isOpen ? clock({ deadline: work.until }) : tag(t("exam.work.over"))), size: "wide" },
+      rich(work.instructions),
+      points.length > 0 ? [h("p", { class: "small soft" }, t("exam.work.help")), lines(points)] : h("p", { class: "small soft" }, t("exam.work.later")),
+    );
+  });
 }

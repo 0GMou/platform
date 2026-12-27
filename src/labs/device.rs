@@ -270,7 +270,7 @@ impl<'a> Console<'a> {
 
     fn credential(&self) -> Result<&[String; 2]> {
         let found = self.shell.credentials.get(self.turn);
-        found.ok_or_else(|| Error::new(Code::NoAnswer, "it does not admit the known passwords"))
+        found.ok_or_else(|| Error::new(Code::Locked, "it does not admit the known passwords"))
     }
 
     fn answer(&mut self, text: &str) -> Result<()> {
@@ -632,7 +632,7 @@ mod tests {
         }
         let unknown = switch(|switch| switch.secret = Some("another"));
         let mut console = Console::new(unknown, &shell);
-        assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::NoAnswer);
+        assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
     }
 
     #[test]

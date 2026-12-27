@@ -30,6 +30,17 @@ pub fn check(code: Code, needed: u64, free: u64) -> Result<()> {
     Err(error.with(json!({ "needed": needed, "free": free })))
 }
 
+/// The same with what an environment gives. If it is not this computer, it says which one it is.
+pub fn check_in(provider: &dyn Provider, code: Code, needed: u64, free: u64) -> Result<()> {
+    check(code, needed, free).map_err(|error| {
+        let mut facts = error.facts.clone();
+        if provider.is_remote() {
+            facts["environment"] = json!(provider.name());
+        }
+        error.with(facts)
+    })
+}
+
 /// What is left of an amount that could be negative with something more.
 fn sum(amount: i64, more: u64) -> u64 {
     amount.saturating_add_unsigned(more).max(0) as u64
@@ -106,8 +117,13 @@ impl App {
     /// Space that the labs that exist can still take, because it was promised to them.
     pub(super) fn promised_disk(&self, provider: &dyn Provider) -> Result<u64> {
         let labs = self.labs_beside(provider.name())?;
+        let sizes = provider.sizes(Duration::ZERO)?;
         let left = labs.iter().map(|lab| {
-            let used = lab.size(&self.paths) / (1024 * 1024);
+            let used = match &sizes {
+                Some(sizes) => lab.size_in(sizes),
+                None => lab.size(&self.paths),
+            };
+            let used = used / (1024 * 1024);
             minimum(&lab.content["lab"]).disk_mib.saturating_sub(used)
         });
         Ok(left.sum())
@@ -131,7 +147,7 @@ impl App {
             false => Vec::new(),
         };
         let spare: u64 = holders.iter().map(|holder| holder.spare).sum();
-        check(Code::NotEnoughMemory, needed, sum(free, spare))?;
+        check_in(provider, Code::NotEnoughMemory, needed, sum(free, spare))?;
         Ok((free, holders))
     }
 
@@ -216,7 +232,8 @@ impl App {
         loop {
             let free = sum(self.free_memory(provider)?, 0);
             if needed <= free || start.elapsed() > RELEASE_LIMIT {
-                return check(Code::NotEnoughMemory, needed, free).map(|()| free - needed);
+                return check_in(provider, Code::NotEnoughMemory, needed, free)
+                    .map(|()| free - needed);
             }
             thread::sleep(PAUSE);
         }

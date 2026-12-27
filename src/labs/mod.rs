@@ -42,6 +42,7 @@ mod turns;
 mod unattended;
 pub mod windows;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -53,6 +54,9 @@ use crate::paths::Paths;
 
 use turns::Turn;
 pub use turns::Turns;
+
+/// The machines in which nothing can be looked at, and why.
+pub type Silent = BTreeMap<String, Error>;
 
 /// Ports of the internal channel in which a machine listens. Only its administrator can use them.
 pub const AGENT_PORT: u32 = 1000;

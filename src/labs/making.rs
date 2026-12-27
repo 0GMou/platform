@@ -114,8 +114,9 @@ impl App {
             .sum();
         let free = provider.capacity(&self.paths.labs)?;
         self.check_memory(provider, least.memory_mib)?;
-        room::check(Code::NotEnoughProcessors, least.processors, free.processors)?;
-        room::check(
+        let check = |code, needed, free| room::check_in(provider, code, needed, free);
+        check(Code::NotEnoughProcessors, least.processors, free.processors)?;
+        check(
             Code::NotEnoughDisk,
             least.disk_mib + download,
             free.disk_mib.saturating_sub(self.promised_disk(provider)?),

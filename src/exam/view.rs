@@ -7,7 +7,7 @@ use standard::certification::list;
 use super::{Attempt, KIND, Phase, exercises, read};
 use crate::engine::checks;
 use crate::error::Result;
-use crate::exercise::objectives_view;
+use crate::exercise::{objectives_view, work as work_view};
 use crate::practice::{Closed, question_view};
 use crate::store::Store;
 
@@ -263,14 +263,8 @@ impl Attempt {
         let works = std::iter::once(&self.content["deliverable"]).chain(exercises);
         let works = works.filter(|work| !work.is_null()).enumerate();
         let works = works.map(|(position, work)| {
-            let mut work = work.clone();
-            let text = work["instructions"].as_str().unwrap_or_default();
-            work["instructions"] = json!(render(text, &self.certification));
-            let minutes = work["minutes"].as_i64();
-            let end = self.state.handed.zip(minutes);
-            work["until"] = json!(end.map(|(handed, minutes)| handed + minutes * 60));
-            work["checked"] = self.state.review[position].clone();
-            work
+            let checked = &self.state.review[position];
+            work_view(work, self.state.handed, checked, &self.certification)
         });
         works.collect()
     }

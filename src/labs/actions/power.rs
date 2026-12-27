@@ -1,6 +1,5 @@
 //! Turning the machines on and off, and what has to be done around it.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -15,7 +14,7 @@ use crate::exam;
 use crate::labs::guest::{Guest, is_forgetful};
 use crate::labs::lab::{Lab, Machine};
 use crate::labs::provider::{Found, Power};
-use crate::labs::{Work, seed, windows};
+use crate::labs::{Silent, Work, seed, windows};
 
 const STOP_LIMIT: Duration = Duration::from_secs(90);
 
@@ -98,7 +97,7 @@ impl App {
                 app.turn_on(lab, work)?;
                 let silent = app.restart_machines(lab, work)?;
                 match silent.into_values().next() {
-                    Some(detail) => Err(Error::new(Code::NoAnswer, detail)),
+                    Some(error) => Err(error),
                     None => Ok(()),
                 }
             }),
@@ -292,12 +291,12 @@ impl App {
 
     /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
     /// that is a result, and not a failure. Returns those, and why.
-    pub(in crate::labs) fn wake(&self, lab: &Lab, work: &Work) -> Result<BTreeMap<String, String>> {
+    pub(in crate::labs) fn wake(&self, lab: &Lab, work: &Work) -> Result<Silent> {
         let off = self.off(lab)?;
         let started = self.start_machines(lab, work)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
-        let mut silent = BTreeMap::new();
+        let mut silent = Silent::new();
         for machine in lab.systems() {
             let provider = self.provider_of(lab)?;
             let guest = Guest::new(provider, lab, machine, &folder);
@@ -308,7 +307,7 @@ impl App {
             };
             match answered {
                 Err(error) if error.code == Code::NoAnswer => {
-                    silent.insert(machine.id.clone(), error.detail);
+                    silent.insert(machine.id.clone(), error);
                 }
                 result => result?,
             }
@@ -326,17 +325,13 @@ impl App {
     pub(in crate::labs) fn wake_all(&self, lab: &Lab, work: &Work) -> Result<()> {
         work.stage("start");
         match self.wake(lab, work)?.into_values().next() {
-            Some(detail) => Err(Error::new(Code::NoAnswer, detail)),
+            Some(error) => Err(error),
             None => Ok(()),
         }
     }
 
     /// Restarts all the machines at once. Returns those that do not answer afterwards, and why.
-    pub(in crate::labs) fn restart_machines(
-        &self,
-        lab: &Lab,
-        work: &Work,
-    ) -> Result<BTreeMap<String, String>> {
+    pub(in crate::labs) fn restart_machines(&self, lab: &Lab, work: &Work) -> Result<Silent> {
         work.stage("restart");
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
@@ -350,13 +345,13 @@ impl App {
         let guests = lab.machines.iter();
         let guests = guests.map(|machine| (machine, Guest::new(provider, lab, machine, &folder)));
         let guests: Vec<_> = guests.collect();
-        let mut silent = BTreeMap::new();
+        let mut silent = Silent::new();
         let mut restarting = Vec::new();
         for (machine, guest) in &guests {
             match guest.launch_restart() {
                 Ok(boot) => restarting.push((machine, guest, boot)),
                 Err(error) if error.code == Code::NoAnswer => {
-                    silent.insert(machine.id.clone(), error.detail);
+                    silent.insert(machine.id.clone(), error);
                 }
                 Err(error) => return Err(error),
             }
@@ -364,7 +359,7 @@ impl App {
         for (machine, guest, boot) in restarting {
             match guest.wait(work, Some(&boot)) {
                 Err(error) if error.code == Code::NoAnswer => {
-                    silent.insert(machine.id.clone(), error.detail);
+                    silent.insert(machine.id.clone(), error);
                 }
                 result => result?,
             }
@@ -455,7 +450,12 @@ impl App {
         let forgetful = forgetful.filter(|machine| is_forgetful(provider, lab, machine));
         let guests = forgetful.map(|machine| Guest::new(provider, lab, machine, &folder));
         let guests: Vec<_> = guests.collect();
-        guests.iter().try_for_each(Guest::sync)?;
+        // What the learner of an exam has left in a task is already in a point.
+        let is_kept = lab.exam.is_some() && lab.current.is_none();
+        guests.iter().try_for_each(|guest| match guest.sync() {
+            Err(error) if error.code == Code::Locked && is_kept => Ok(()),
+            result => result,
+        })?;
         provider.save(&on)?;
         guests.iter().try_for_each(Guest::end_saving)
     }

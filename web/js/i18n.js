@@ -31,8 +31,14 @@ export function has(name) {
   return name in texts;
 }
 
-export function number(value, digits = 1) {
+// Some points are quarters.
+export function number(value, digits = 2) {
   return new Intl.NumberFormat(language, { maximumFractionDigits: digits, signDisplay: "negative" }).format(value);
+}
+
+// A number that is an answer, without rounding it or parting its thousands.
+export function exact(value) {
+  return new Intl.NumberFormat(language, { maximumFractionDigits: 20, useGrouping: false }).format(value);
 }
 
 // Small amounts need more digits: a machine costs cents each hour.

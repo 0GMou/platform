@@ -334,6 +334,10 @@ pub struct State {
     pub kept: Vec<Inside>,
     /// It is a cloud, which only has what is made in the account of the learner.
     pub account: Option<Space>,
+    /// What its disk has free.
+    pub disk_mib: Option<u64>,
+    /// It is another computer, in which each machine takes these bytes.
+    pub server: Option<u64>,
     /// Called before and after anything changes in each machine or network.
     pub moment: Option<Moment>,
 }
@@ -570,9 +574,26 @@ impl Provider for Fake {
         self.state().account.is_some()
     }
 
+    fn is_remote(&self) -> bool {
+        self.state().server.is_some()
+    }
+
+    fn sizes(&self, _: Duration) -> Result<Option<BTreeMap<String, u64>>> {
+        let state = self.state();
+        let sizes = |each| {
+            state
+                .machines
+                .keys()
+                .map(|name| (name.clone(), each))
+                .collect()
+        };
+        Ok(state.server.map(sizes))
+    }
+
     fn name(&self) -> &'static str {
         let state = self.state();
         match state.is_container {
+            _ if state.server.is_some() => "proxmox",
             _ if state.account.is_some() => "cloud:aws",
             true => "container",
             false => "hyper-v",
@@ -598,10 +619,11 @@ impl Provider for Fake {
     }
 
     fn capacity(&self, _: &Path) -> Result<Capacity> {
+        let state = self.state();
         Ok(Capacity {
-            memory_mib: self.state().free_memory(),
+            memory_mib: state.free_memory(),
             processors: 8,
-            disk_mib: 1024 * 1024,
+            disk_mib: state.disk_mib.unwrap_or(1024 * 1024),
         })
     }
 
@@ -1154,7 +1176,11 @@ impl Bench {
         super::wait(&self.app);
         let content = self.app.content(certification, "es").unwrap();
         let source = &content.resolved["images"][image]["sources"][0];
-        let name = images::id(source, "hyper-v");
+        let provider = match self.fake.is_remote() {
+            true => "proxmox",
+            false => "hyper-v",
+        };
+        let name = images::id(source, provider);
         let images = &self.app.paths.images;
         fs::write(images.join(&name).with_extension("base"), "disk").unwrap();
         fs::write(

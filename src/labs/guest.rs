@@ -168,7 +168,11 @@ impl<'a> Guest<'a> {
     pub fn boot(&self) -> Result<String> {
         if self.is_device() {
             let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
-            return greeted.map(|()| ON.to_string());
+            return match greeted {
+                // It answers, although nobody else can enter in it.
+                Err(error) if error.code != Code::Locked => Err(error),
+                _ => Ok(ON.to_string()),
+            };
         }
         let answer = self.ask(&json!({ "do": "hello" }), &[])?;
         Ok(answer["boot"].as_str().unwrap_or_default().to_string())

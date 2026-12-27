@@ -2,9 +2,16 @@
 
 import { has, language, t } from "./i18n.js";
 
+// What to say of an error. Closing programs of this computer does nothing if it is another one that
+// lacks something.
+export function reasonOf(code, facts) {
+  const elsewhere = `error.${code}.elsewhere`;
+  return facts?.environment && has(elsewhere) ? t(elsewhere, { name: t(`environment.${facts.environment}`) }) : t(`error.${code}`);
+}
+
 export class Failure extends Error {
   constructor(code, detail, facts) {
-    super(has(`error.${code}`) ? t(`error.${code}`) : t("error.unknown"));
+    super(has(`error.${code}`) ? reasonOf(code, facts) : t("error.unknown"));
     this.code = code;
     this.detail = detail;
     this.facts = facts;

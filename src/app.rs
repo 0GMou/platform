@@ -354,6 +354,15 @@ impl App {
         card["title"] = texts["title"].clone();
         card["description"] = texts["description"].clone();
         card["key"] = json!(entry.key);
+        for image in card["images"].as_array_mut().into_iter().flatten() {
+            let notice = &image["license"]["notice"];
+            if let Some(notice) = notice
+                .as_str()
+                .map(|text| markdown::render(text, &entry.key))
+            {
+                image["license"]["notice"] = json!(notice);
+            }
+        }
         card["image"] = catalog::card_address(&self.paths, catalog, entry);
         card["size"] = json!(entry.size());
         card["compatibility"] = json!(compatibility(&entry.standard));

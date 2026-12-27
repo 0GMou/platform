@@ -1,6 +1,7 @@
 //! What the interface shows of the labs and their exercises.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -12,11 +13,14 @@ use crate::engine::order;
 use crate::engine::variables::fill_with;
 use crate::error::{Code, Error, Result};
 use crate::labs::lab::{self, Card, Lab, place, written_hardware};
-use crate::labs::provider::{Inventory, Power};
+use crate::labs::provider::{Found, Inventory, Power, Provider};
 use crate::labs::{console, images, pages, seed, support, windows};
 use crate::library::{Content, sorted};
 use crate::system::package;
 use crate::{exam, exercise};
+
+/// How old what another computer said of its disks can be, to show it. It takes a while to know it.
+const SIZES_AGE: Duration = Duration::from_secs(60);
 
 impl App {
     /// Everything about the labs of this computer.
@@ -30,6 +34,11 @@ impl App {
         let mut images = images::list_ready(&self.paths)?;
         for image in &mut images {
             image["used"] = json!(used.iter().any(|used| image["id"] == **used));
+            let provider = image["environment"]
+                .as_str()
+                .map(|name| self.environments.get(name));
+            let is_remote = provider.is_some_and(|one| one.is_ok_and(Provider::is_remote));
+            image["remote"] = json!(is_remote);
         }
         let views = labs.iter().map(|lab| self.lab_view(lab, &found));
         let foreign = lab::foreign(&self.paths)?.into_iter();
@@ -130,7 +139,7 @@ impl App {
             ("complete", json!(lab.complete)),
             ("machines", machines.collect()),
             ("networks", json!(networks)),
-            ("size", json!(lab.size(&self.paths))),
+            ("size", json!(self.size_view(lab, provider, found))),
             ("cost", json!(lab.cost)),
             ("space", self.space_view(lab)),
             ("account", json!(lab.cloud())),
@@ -161,6 +170,27 @@ impl App {
             view[name] = value;
         }
         view
+    }
+
+    /// Bytes that it takes, wherever it is, or nothing if that is not known.
+    fn size_view(
+        &self,
+        lab: &Lab,
+        provider: Option<&dyn Provider>,
+        found: &Inventory,
+    ) -> Option<u64> {
+        let Some(provider) = provider.filter(|provider| provider.is_remote()) else {
+            return Some(lab.size(&self.paths));
+        };
+        // One that does not answer would make the page wait.
+        let names = lab.names();
+        let is_own = |found: &Found| names.contains(&found.name.as_str());
+        let sizes = found
+            .machines
+            .iter()
+            .any(is_own)
+            .then(|| provider.sizes(SIZES_AGE))?;
+        Some(lab.size_in(&sizes.ok()??))
     }
 
     /// An exercise, with its lab and what would happen when starting it.
@@ -207,8 +237,6 @@ impl App {
         }
         let scenarios = &resolved["scenarios"][scenario];
         let declared_lab = &resolved["labs"][scenarios["lab"].as_str().unwrap_or_default()];
-        let needs = lab::minimum(declared_lab);
-        let download = self.missing_download(resolved, std::iter::once(declared_lab));
         let own_attempt = lab.as_ref().and_then(|lab| lab.current.as_ref());
         let own_attempt = own_attempt.filter(|current| current.exercise == id);
         // It can have the answers of what an exam that is open asks.
@@ -225,7 +253,12 @@ impl App {
         let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
         let preferred = &self.settings()?["environment"];
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
-        let place_of_lab = place_of_lab.first().filter(|first| first.is_remote());
+        let place_of_lab = place_of_lab.first().copied();
+        let needs = lab::minimum(declared_lab);
+        let download = self.missing_download(resolved, [(declared_lab, place_of_lab)].into_iter());
+        let is_rented = place_of_lab.is_some_and(|first| first.is_rented());
+        let of_learner = |amount: u64| if is_rented { 0 } else { amount };
+        let place_of_lab = place_of_lab.filter(|first| first.is_remote());
         let mut view = self.operation(&place, &inventory);
         for (name, value) in [
             ("busy", json!(is_busy)),
@@ -238,9 +271,9 @@ impl App {
             (
                 "needs",
                 json!({
-                    "memory-mib": needs.memory_mib,
+                    "memory-mib": of_learner(needs.memory_mib),
                     "processors": needs.processors,
-                    "disk-mib": needs.disk_mib,
+                    "disk-mib": of_learner(needs.disk_mib),
                     "download-mib": download,
                 }),
             ),
@@ -335,26 +368,22 @@ impl App {
         Ok(practices.collect())
     }
 
-    /// MiB of the images of some labs that are not in this computer yet.
+    /// MiB of the images of some labs that are not in this computer yet, with where each one would be made.
     pub(in crate::labs) fn missing_download<'a>(
         &self,
         resolved: &Value,
-        labs: impl Iterator<Item = &'a Value>,
+        labs: impl Iterator<Item = (&'a Value, Option<&'a dyn Provider>)>,
     ) -> u64 {
-        let sources = labs.flat_map(|lab| {
+        let sources = labs.flat_map(|(lab, provider)| {
             let machines = list(&lab["machines"]).iter();
             let images: Vec<_> = machines
                 .filter_map(|machine| resolved["images"].get(machine["image"].as_str()?))
                 .collect();
-            // The first environment that can have all of them.
-            let mut environments = self.environments.iter().map(|provider| {
-                let sources = images.iter().map(|image| {
-                    let source = images::source_for(image, provider)?;
-                    Some((source, provider.name()))
-                });
-                sources.collect::<Option<Vec<_>>>()
+            let sources = images.into_iter().filter_map(move |image| {
+                let provider = provider?;
+                Some((images::source_for(image, provider)?, provider.name()))
             });
-            environments.find_map(|sources| sources).unwrap_or_default()
+            sources.collect::<Vec<_>>()
         });
         let sources = sources.map(|(source, provider)| {
             let id = images::id(source, provider);

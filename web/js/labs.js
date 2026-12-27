@@ -1,6 +1,6 @@
 // Pieces of a lab that several screens share.
 
-import { post, remove } from "./api.js";
+import { post, reasonOf, remove } from "./api.js";
 import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
@@ -66,12 +66,12 @@ export function lastProblem(view) {
   const found = view.problem;
   if (!found) return null;
   const { error, detail, facts, labs = [] } = found;
-  // Only these two are amounts of space of this computer.
+  // Only these two are amounts of space of a computer.
   const space = ["not-enough-memory", "not-enough-disk"].includes(error) && facts;
   const amount = (name) => bytes(facts[name] * MIB);
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
-  const message = [t(`error.${error}`), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const message = [reasonOf(error, facts), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }
@@ -201,7 +201,7 @@ function pressPower(lab, { id }) {
 // The buttons that open the pages of a machine.
 function pages(lab, machine) {
   const open = (page) => () => visit(() => post(`labs/${lab.id}/machines/${machine.id}/pages/${page.id}`));
-  return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small", { disabled: !isOn(machine) }));
+  return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small all", { disabled: !isOn(machine) }));
 }
 
 // The machines with how to enter, for the screens where they are used.
@@ -217,8 +217,8 @@ function inMachines(lab, more) {
     const disabled = !isOn(machine);
     const terminal = access && tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled });
     if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
-    if (screen) return [...pages(lab, machine), tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal];
-    if (access) return [...pages(lab, machine), terminal];
+    if (screen) return [tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal, ...pages(lab, machine)];
+    if (access) return [terminal, ...pages(lab, machine)];
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
   };
   return card(
@@ -278,13 +278,14 @@ export function whole(machine, lab) {
 export function usage({ labs, images }, size) {
   const sum = (list) => bytes(list.reduce((total, value) => total + value, 0));
   const on = labs.filter((lab) => !lab.remote && lab.machines.some(isOn));
+  const isHere = (one) => !one.remote;
   const cost = rate(labs);
   return card(
     { title: t("labs.usage"), image: "progress", size },
     facts([
       [t("labs.usage.memory"), sum(on.flatMap((lab) => lab.machines.filter(isOn).map((machine) => machine["memory-mib"] * MIB)))],
-      [t("labs.usage.labs"), sum(labs.map((lab) => lab.size))],
-      [t("labs.usage.images"), sum(images.map((image) => image.size))],
+      [t("labs.usage.labs"), sum(labs.filter(isHere).map((lab) => lab.size))],
+      [t("labs.usage.images"), sum(images.filter(isHere).map((image) => image.size))],
       [t("settings.reserve"), bytes(state.settings["memory-reserve-mib"] * MIB)],
       cost && [t("cost.now"), cost],
     ]),

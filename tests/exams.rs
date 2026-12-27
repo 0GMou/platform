@@ -303,7 +303,7 @@ fn each_section_has_its_time_and_its_rest() {
     let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\
                     allowed-material = []\n\n\
                     [[sections]]\nid = \"last\"\ntitle = \"Last\"\n\
-                    exercises = [\"create-user\", \"share-folder\"]\nshuffle = false\nminimum = 90";
+                    exercises = [\"create-user\", \"share-folder\"]\nshuffle = false\nminimum = 90\nbreak-minutes = 3";
     let changes = [
         (
             ACCOUNTS,
@@ -318,6 +318,13 @@ fn each_section_has_its_time_and_its_rest() {
     ];
     let sitting = sit("exam-sections", "single-server", "accounts", &changes);
     let (app, id) = (sitting.app(), sitting.id);
+    let before = app.exam(&sitting.bench.key, "accounts", "es").unwrap();
+    let rests = before["sections"].as_array().unwrap().iter();
+    let rests: Vec<_> = rests
+        .map(|section| section["break-minutes"].clone())
+        .collect();
+    // There is none after the last one.
+    assert_eq!(rests, [json!(2), Value::Null]);
     let left = |view: &Value, name: &str| view[name].as_i64().unwrap() - platform::paths::now();
     // Everything lasts a half more.
     app.begin_exam(id, false, 50).unwrap();
@@ -815,6 +822,7 @@ fn a_task_that_was_going_back_when_the_application_was_killed_ends_before_anyone
         let mut state = bench.fake.state();
         let made = state.machine("");
         made.inside = made.points[&start].0.clone();
+        made.power = Power::Moving;
         assert!(made.inside.is_closed);
     }
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);

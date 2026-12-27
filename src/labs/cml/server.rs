@@ -228,6 +228,8 @@ fn problem(path: &str, status: u16, said: &Value) -> Error {
         404 => Code::MissingMachine,
         // Its door answers, but not the service behind it.
         502..=504 => Code::Unreachable,
+        // Its license only admits some devices that are on.
+        400 if said.to_string().contains("slots are in use") => Code::FullSimulator,
         _ => Code::Hypervisor,
     };
     Error::new(code, detail(path, status, said))

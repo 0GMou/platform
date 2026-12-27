@@ -120,19 +120,24 @@ const running = () => known.tasks.filter((task) => task.state === "running");
 
 function happening() {
   const count = running().length;
-  // What is paid is always seen, also when it is off.
-  const labs = known.labs.filter((lab) => isPaid(lab) || lab.machines.some((machine) => machine.power === "on"));
-  const cost = rate(labs);
-  const priced = (text) => [text, cost].filter(Boolean).join(" · ");
+  // What is paid is always seen, also when it is off, and apart from what is not.
+  const paid = known.labs.filter(isPaid);
+  const free = known.labs.filter((lab) => !isPaid(lab) && lab.machines.some((machine) => machine.power === "on"));
+  const priced = (text, cost) => [text, cost].filter(Boolean).join(" · ");
   const chip = (href, image, text, kind = "") => h("a", { class: `tag chip ${kind}`, href, title: text.textContent ?? text }, icon(image), h("span", {}, text));
   const { exam } = known;
+  const inUse = (labs, name) => {
+    if (!labs.length) return null;
+    const [href, text] = labs.length === 1 ? [`/labs/${labs[0].id}`, labs[0].title ?? t("lost.lab")] : ["/labs", t(name, { count: labs.length })];
+    return chip(href, "labs", priced(text, rate(labs)));
+  };
   const isOwn = location.pathname === `/attempts/${exam?.id}`;
   return [
     // Its own screen shows the time at its side, if it has room for it.
     exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : exam.title, isOwn && "own"),
     count > 0 && chip("/activity", "running", t("menu.running", { count })),
-    labs.length === 1 && chip(`/labs/${labs[0].id}`, "labs", priced(labs[0].title ?? t("lost.lab"))),
-    labs.length > 1 && chip("/labs", "labs", priced(t(labs.some(isPaid) ? "menu.labs-paid" : "menu.labs-on", { count: labs.length }))),
+    inUse(paid, "menu.labs-paid"),
+    inUse(free, "menu.labs-on"),
   ];
 }
 

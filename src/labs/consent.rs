@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
+use standard::text::Placeholder;
 
 use super::lab::{Lab, needs};
 use super::provider::{Cost, Provider};
@@ -64,7 +65,12 @@ fn made(lab: &Lab) -> Result<Vec<Value>> {
                 "name": step["name"],
                 "properties": step["properties"],
             });
-            fill_with(&mut step, &lab.lookup(&values));
+            let lookup = lab.lookup(&values);
+            fill_with(&mut step, &|placeholder| match placeholder {
+                // What will identify it is not known until it is made, so it is said by its name.
+                Placeholder::Resource(id) => lab.resource(id).map(|(_, name)| name),
+                other => lookup(other),
+            });
             found.push(step);
         }
     };
@@ -215,7 +221,7 @@ mod tests {
             content: json!({
                 "scenario": { "prepare": [step("one"), { "run": "true" }] },
                 "exercises": { "first": {
-                    "prepare": [step("two")],
+                    "prepare": [json!({ "id": "own", "resource": "AWS::EC2::VPC", "name": "two", "properties": { "with": "{{resource.own}}" } })],
                     "solve": [step("three")],
                     "objectives": [{ "checks": [step("not a step")] }],
                 } },
@@ -228,6 +234,8 @@ mod tests {
             .map(|one| one["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["one", "two", "three"]);
+        // Before it is made, it is only known by its name.
+        assert_eq!(found[1]["properties"]["with"], "two");
         lab.content["lab"]["prepare"] = json!(vec![step("many"); MOST]);
         assert_eq!(made(&lab).unwrap_err().code, Code::InvalidCertification);
     }

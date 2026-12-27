@@ -1,7 +1,7 @@
 // How each kind of question is answered, and how its correction is seen.
 
 import { h, icon, lamp, plain, rich, tag } from "./dom.js";
-import { percent, number as written, t } from "./i18n.js";
+import { exact, percent, t } from "./i18n.js";
 
 export function resultOf(item) {
   const { fraction } = item.result;
@@ -30,7 +30,7 @@ export function feedback(item) {
   const { right, explanation } = item.result;
   const { points, maximum } = item.result;
   const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
-  const answers = { text: () => right.join(", "), number: () => [written(right), item.unit].filter(Boolean).join(" ") }[item.kind];
+  const answers = { text: () => right.join(", "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
   const accepted = answers && resultOf(item) !== "passed";
   return h(
     "div",
@@ -238,6 +238,12 @@ function gap({ id, choices }, position, item, result) {
   return input;
 }
 
+// Over the image there is only room for how each area was.
+function chosenOf({ areas }, given) {
+  const names = areas.filter(({ id }) => given.includes(id)).map(({ title }) => title);
+  return names.length > 0 && h("p", { class: "small" }, `${t("question.text")}: ${names.join(", ")}`);
+}
+
 // Its areas are always marked, so that they can also be chosen without seeing the image.
 function hotspot(item, result) {
   const name = `question-${names++}`;
@@ -246,8 +252,9 @@ function hotspot(item, result) {
     const chosen = given.includes(area.id);
     const isRight = result?.right.includes(area.id);
     const tone = result && (isRight ? "good" : chosen ? "bad" : "");
-    const input = h("input", { type: item.several ? "checkbox" : "radio", name, value: area.id, checked: chosen, disabled: Boolean(result), "aria-label": area.title });
-    const element = h("label", { class: `area ${tone || ""}`, title: area.title }, input, tone && lamp(tone));
+    const title = result && chosen ? `${area.title}. ${t("question.text")}` : area.title;
+    const input = h("input", { type: item.several ? "checkbox" : "radio", name, value: area.id, checked: chosen, disabled: Boolean(result), "aria-label": title });
+    const element = h("label", { class: `area ${tone || ""}`, title }, input, tone && lamp(tone));
     const { x, y, width, height } = area;
     Object.assign(element.style, { left: `${x}%`, top: `${y}%`, width: `${width}%`, height: `${height}%` });
     return element;
@@ -257,6 +264,7 @@ function hotspot(item, result) {
     { class: "choices", "aria-label": t("question.hotspot") },
     item.several && !result && h("p", { class: "soft" }, t("question.multiple")),
     h("div", { class: "hotspot" }, h("img", { src: item.image, alt: "" }), areas),
+    result && chosenOf(item, given),
   );
   return { element, value: () => [...element.querySelectorAll("input:checked")].map((input) => input.value) };
 }

@@ -1,6 +1,6 @@
 //! Grading an exercise: each check, in its machine, and what it says.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use crate::engine::{checks, procedure};
 use crate::error::{Code, Result};
 use crate::labs::guest::{Guest, is_device};
 use crate::labs::lab::{Current, Lab, Machine};
-use crate::labs::{Work, clean};
+use crate::labs::{Silent, Work, clean};
 use crate::paths::now;
 use crate::{exam, exercise};
 
@@ -61,7 +61,7 @@ impl App {
         let restarts = exercise["reboot"] == true && !has_console;
         let mut silent = match has_console {
             true => self.restart_machines(lab, work)?,
-            false => BTreeMap::new(),
+            false => Silent::new(),
         };
         self.examine(lab, id, answers, restarts, &mut silent, work)
     }
@@ -75,7 +75,7 @@ impl App {
         id: &str,
         answers: &Value,
         restarts: bool,
-        silent: &mut BTreeMap<String, String>,
+        silent: &mut Silent,
         work: &Work,
     ) -> Result<(Value, f64, f64)> {
         let mut exercise = lab.exercise(id).clone();
@@ -129,7 +129,7 @@ impl App {
         id: &str,
         exercise: &Value,
         restarts: bool,
-        silent: &mut BTreeMap<String, String>,
+        silent: &mut Silent,
         unable: &BTreeSet<String>,
         failure: Option<Value>,
         work: &Work,
@@ -144,7 +144,7 @@ impl App {
             let lost = list(&objective["checks"])
                 .iter()
                 .flat_map(|check| [&check["machine"], &check["from"]])
-                .find_map(|machine| silent.get(machine.as_str()?));
+                .find_map(|machine| silent.get_key_value(machine.as_str()?));
             // It was not recorded when the exercise began, so what the learner did is not known.
             let is_unknown = list(&objective["checks"]).iter().any(|check| {
                 let machine = check["machine"].as_str().unwrap_or_default();
@@ -153,7 +153,16 @@ impl App {
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
                 _ if failure.is_some() => Some(failure.clone().into_iter().collect()),
-                Some(detail) => Some(vec![reason("reboot", detail)]),
+                Some((machine, error)) => {
+                    let mut reason = match error.code {
+                        Code::Locked => reason("locked", ""),
+                        _ => reason("reboot", &error.detail),
+                    };
+                    if lab.machines.len() > 1 {
+                        reason["machine"] = json!(machine);
+                    }
+                    Some(vec![reason])
+                }
                 None => Some(self.check_objective(lab, id, objective, work)?),
             };
             results.push(result);
@@ -162,11 +171,7 @@ impl App {
     }
 
     /// Machines of a lab made by a version that did not record the programs.
-    fn without_record(
-        &self,
-        lab: &Lab,
-        silent: &BTreeMap<String, String>,
-    ) -> Result<BTreeSet<String>> {
+    fn without_record(&self, lab: &Lab, silent: &Silent) -> Result<BTreeSet<String>> {
         let folder = lab.folder(&self.paths);
         let mut unable = BTreeSet::new();
         for machine in lab.systems() {
@@ -258,6 +263,13 @@ impl App {
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
             let limit = Duration::from_secs(check["retry-seconds"].as_u64().unwrap_or(0));
             let start = Instant::now();
+            let name_machines = |reason: &mut Value| {
+                // With only one it is known.
+                if lab.machines.len() > 1 {
+                    reason["machine"] = check["machine"].clone();
+                    reason["from"] = check["from"].clone();
+                }
+            };
             let reasons = loop {
                 work.check()?;
                 let facts = match check["kind"].as_str() {
@@ -272,6 +284,13 @@ impl App {
                         expected: String::new(),
                         found: error.detail,
                     }],
+                    // Nothing else can be looked at in it, and it is something of the learner.
+                    Err(error) if error.code == Code::Locked => {
+                        let mut reason = reason("locked", "");
+                        name_machines(&mut reason);
+                        wrong.push(reason);
+                        return Ok(wrong);
+                    }
                     Err(error) => return Err(error),
                 };
                 if reasons.is_empty() || start.elapsed() >= limit {
@@ -279,7 +298,11 @@ impl App {
                 }
                 thread::sleep(PAUSE);
             };
-            wrong.extend(reasons.into_iter().map(|reason| explain(reason, check)));
+            wrong.extend(reasons.into_iter().map(|reason| {
+                let mut reason = explain(reason, check);
+                name_machines(&mut reason);
+                reason
+            }));
         }
         Ok(wrong)
     }

@@ -335,6 +335,10 @@ impl Server {
                 exercise::answer(store, id, &body()?["answer"])?;
                 return exercise::view(store, id);
             }
+            "review" if exercise::is_one(store, id)? => {
+                exercise::review(store, id, &body()?["checked"])?;
+                return exercise::view(store, id);
+            }
             "answers" => {
                 let body = body()?;
                 let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;

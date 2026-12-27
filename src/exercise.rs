@@ -241,6 +241,35 @@ pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) ->
     objectives.collect()
 }
 
+/// A written work, which the learner reviews once its time begins, when what asks for it ends.
+pub fn work(declared: &Value, ended: Option<i64>, checked: &Value, certification: &str) -> Value {
+    let mut work = declared.clone();
+    let text = work["instructions"].as_str().unwrap_or_default();
+    work["instructions"] = json!(render(text, certification));
+    let end = ended.zip(work["minutes"].as_i64());
+    work["until"] = json!(end.map(|(ended, minutes)| ended + minutes * 60));
+    work["checked"] = checked.clone();
+    work
+}
+
+/// Whether it can be what the learner has checked of some works: for each one, the numbers of its points.
+pub fn can_be_checked(checked: &Value) -> bool {
+    let is_one = |work: &Value| list(work).iter().all(Value::is_u64);
+    checked.is_array() && list(checked).iter().all(is_one)
+}
+
+/// Keeps what the learner has checked of the written work of an exercise.
+pub fn review(store: &Store, id: i64, checked: &Value) -> Result<()> {
+    if read(store, id)?.finished.is_none() || !can_be_checked(checked) {
+        return Err(Error::new(Code::InvalidRequest, "checked"));
+    }
+    store.lock().execute(
+        "UPDATE attempts SET content = json_set(content, '$.review', json(?)) WHERE id = ?",
+        (checked.to_string(), id),
+    )?;
+    Ok(())
+}
+
 /// Whether its machines are restarted before grading it. One about their start always does it.
 pub fn restarts(content: &Value) -> bool {
     content["reboot"] == true || !list(&content["console"]).is_empty()
@@ -259,6 +288,23 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         Some(_) => usize::MAX,
         None => attempt.hints,
     };
+    let declared = [&content["deliverable"]];
+    let works = declared
+        .iter()
+        .filter(|work| !work.is_null())
+        .map(|declared| {
+            let mut work = work(
+                declared,
+                attempt.finished,
+                &content["review"][0],
+                &attempt.certification,
+            );
+            // Its points can say what is missing.
+            if attempt.finished.is_none() {
+                work["checklist"] = Value::Null;
+            }
+            work
+        });
     Ok(json!({
         "id": id,
         "kind": KIND,
@@ -278,6 +324,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "tool-limits": content["tool-limits"],
         "records": procedure::is_needed(content),
         "breaches": attempt.result["breaches"],
+        "works": works.collect::<Vec<_>>(),
         "hints": hints.iter().take(seen).map(&html).collect::<Vec<_>>(),
         "hints-total": hints.len(),
         "has-solution": content["solution"].is_string(),

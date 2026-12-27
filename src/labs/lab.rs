@@ -254,6 +254,9 @@ pub struct Point {
     pub created: i64,
     pub done: Vec<String>,
     pub current: Option<Current>,
+    /// Machines that nobody else could enter then, so they are kept as they were before.
+    #[serde(default)]
+    pub locked: Vec<String>,
 }
 
 /// Start of the name of everything the application makes outside its folder.
@@ -337,6 +340,12 @@ impl Lab {
     pub fn machine(&self, id: &Value) -> Result<&Machine> {
         let found = self.machines.iter().find(|machine| *id == machine.id);
         found.ok_or_else(|| Error::new(Code::InvalidCertification, id))
+    }
+
+    /// The same in another computer, with what each machine takes in it.
+    pub fn size_in(&self, sizes: &BTreeMap<String, u64>) -> u64 {
+        let own = self.names().into_iter().filter_map(|name| sizes.get(name));
+        own.sum()
     }
 
     /// What it takes from the disk, in bytes.

@@ -42,7 +42,7 @@ function review(attempt) {
       await go(`/${address}`);
     });
   return {
-    content: exercise.paper(exercise.statement(attempt, { more: exercise.helps(attempt) }), exercise.objectives(attempt)),
+    content: exercise.paper(exercise.statement(attempt, { more: exercise.helps(attempt) }), exercise.objectives(attempt), exercise.works(attempt)),
     side: [
       card({ title: t("progress.result"), image: "practice" }, attempt.graded && exercise.score(attempt), h("a", { class: "button main", href: `/${address}` }, t("exercise.open"))),
       attempt.drawn.length

@@ -342,6 +342,7 @@ fn a_start_that_does_not_end_is_tried_once_more_without_losing_anything() {
     bench.fake.state().machine("-web").hangs = 2;
     let lost = bench.grade("publish-notice");
     let reason = &lost["objectives"][0]["result"]["reasons"][0];
+    assert_eq!(reason["machine"], "web", "{lost}");
     assert_eq!(reason["property"], "reboot", "{lost}");
     bench.fake.state().machine("-web").is_mute = false;
 
@@ -682,6 +683,7 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     assert_eq!(failed["points"], 0.0, "{failed}");
     let first = &failed["objectives"][0];
     assert_eq!(first["result"]["reasons"][0]["property"], "exists");
+    assert_eq!(first["result"]["reasons"][0]["machine"], "beacon");
     // The advice leads to the lesson.
     assert!(first["advice"].as_str().unwrap().contains("/lessons/lamp"));
     // The learner finds it as it was, and turned on.
@@ -1943,4 +1945,118 @@ fn going_back_ends_when_the_application_opens() {
     assert_eq!(bench.grade("create-user")["points"], 0.0);
     bench.create_user();
     assert_eq!(bench.grade("create-user")["points"], 4.0);
+}
+
+#[test]
+fn what_a_rented_machine_takes_is_not_asked_of_the_learner() {
+    let mut bench = bench("rented");
+    let cloud = Fake::default();
+    cloud.state().account = Some(Space::default());
+    let both = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud)]);
+    bench.app = reopen_with(&bench.folder, both, &bench.desk);
+    let exam = || bench.app.exam(&bench.key, "accounts", "es").unwrap()["needs"].clone();
+    let needs = || bench.exercise("create-user")["needs"].clone();
+    assert_eq!(needs()["memory-mib"], 512);
+    let change = json!({ "environment": "cloud:aws" });
+    bench.app.change_settings(&change).unwrap();
+    for name in ["memory-mib", "disk-mib", "download-mib"] {
+        assert_eq!(needs()[name], 0, "{name}");
+    }
+    // An exam is not made there, and the learner knows it.
+    assert_eq!(exam()["environments"], json!([null]));
+    assert_eq!(exam()["memory-mib"], 512);
+}
+
+#[test]
+fn the_written_work_of_an_exercise_is_reviewed_once_it_is_right() {
+    let exercise = "certifications/single-server/exercises/create-user.toml";
+    let work = "[deliverable]\ntitle = \"Report\"\ninstructions = \"Name `{{var.user}}`.\"\nminutes = 15\n\
+                checklist = [\"It names it.\", \"It is short.\"]\n\n[[objectives]]";
+    let bench = bench_with(
+        "works",
+        "single-server",
+        &[(exercise, "[[objectives]]", work)],
+    );
+    let view = bench.open("create-user");
+    let id = view["attempt"]["id"].as_i64().unwrap();
+    let work = &view["attempt"]["works"][0];
+    let text = work["instructions"].as_str().unwrap();
+    assert!(text.contains(&bench.value("user")), "{text}");
+    // The points could say what is missing.
+    assert!(work["checklist"].is_null() && work["until"].is_null());
+    let review = |checked: Value| exercise::review(&bench.app.store, id, &checked);
+    assert!(review(json!([[0]])).is_err());
+    bench.create_user();
+    let passed = bench.grade("create-user");
+    let work = &passed["works"][0];
+    assert_eq!(work["checklist"].as_array().unwrap().len(), 2);
+    let finished = passed["finished"].as_i64().unwrap();
+    assert_eq!(work["until"], finished + 15 * 60);
+    assert!(review(json!([["0"]])).is_err());
+    review(json!([[1]])).unwrap();
+    let view = exercise::view(&bench.app.store, id).unwrap();
+    assert_eq!(view["works"][0]["checked"], json!([1]));
+}
+
+#[test]
+fn a_machine_that_was_left_frozen_goes_on_when_the_application_opens() {
+    // An environment can leave it so when it ends going back, and the application could have been killed
+    // before or after writing down that it had ended.
+    let bench = bench("frozen");
+    bench.open("create-user");
+    bench.app.save_point(&bench.lab(), "Before").unwrap();
+    let power = || bench.fake.state().machine("").power;
+    let until_on = || {
+        let start = Instant::now();
+        while power() != Power::On || bench.app.is_busy() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{:?}", power());
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for left in [Power::Off, Power::Saved, Power::Moving] {
+        go_back_alone(&bench);
+        bench.fake.state().machine("").power = left;
+        bench.app.finish_labs().unwrap();
+        until_on();
+    }
+    bench.fake.state().machine("").power = Power::Moving;
+    bench.app.finish_labs().unwrap();
+    until_on();
+    // One that the learner has turned off stays so.
+    bench.app.change_power(&bench.lab(), "off").unwrap();
+    wait(&bench.app);
+    bench.app.finish_labs().unwrap();
+    thread::sleep(Duration::from_millis(500));
+    wait(&bench.app);
+    assert_eq!(power(), Power::Off);
+}
+
+#[test]
+fn what_a_lab_takes_in_another_computer_is_known() {
+    const MIB: u64 = 1024 * 1024;
+    let bench = bench("server");
+    let server = bench.fake.clone();
+    server.state().server = Some(9 * 1024 * MIB);
+    bench.place_image();
+    bench.open("create-user");
+    let lab = &bench.labs()[0];
+    assert_eq!(lab["size"], 9 * 1024 * MIB);
+    assert_eq!(lab["remote"], true);
+    // Each one can take nine and a half, so half is still promised to this one, and not all of it.
+    let start = || {
+        bench
+            .app
+            .open_exercise(&bench.key, "mount-disk", "es", None, false)
+    };
+    server.state().disk_mib = Some(9 * 1024);
+    start().unwrap();
+    wait(&bench.app);
+    let problem = bench.exercise("mount-disk")["problem"].clone();
+    assert_eq!(problem["error"], "not-enough-disk");
+    assert_eq!(problem["facts"]["environment"], "proxmox");
+    server.state().disk_mib = Some(10 * 1024);
+    start().unwrap();
+    wait(&bench.app);
+    assert_eq!(bench.exercise("mount-disk")["problem"], Value::Null);
+    assert_eq!(bench.labs().len(), 2);
 }

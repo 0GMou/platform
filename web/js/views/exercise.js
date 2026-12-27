@@ -6,7 +6,7 @@ import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, line, lines, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, works } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -104,7 +104,7 @@ function doing(item, key, start, certification) {
   const { attempt, lab } = item;
   const write = (answer) => keep(`attempts/${attempt.id}/answers`, () => ({ answer: answer() }));
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt), write: !attempt.finished && write })),
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt), write: !attempt.finished && write }), works(attempt)),
     side: [own(item, key, start), course(item, key), toUse(lab), trial(certification, item)],
   };
 }
@@ -150,13 +150,15 @@ function own({ attempt, lab, next, busy }, key, start) {
       await post(`certifications/${key}/exercises/${next.id}`, {});
       go(`/certifications/${key}/exercises/${next.id}`);
     });
-  const { finished, graded } = attempt;
+  const { finished, graded, points, maximum } = attempt;
+  // It is also over when it is left to start again.
+  const isPassed = finished && maximum > 0 && points >= maximum;
   return card(
-    { title: t("exercise.attempt"), image: "practice", side: finished ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
+    { title: t("exercise.attempt"), image: "practice", side: isPassed ? tag(t("exercise.state.passed"), "good") : tag(t("activity.state.running")) },
     graded ? score(attempt) : ungraded(t(helpOf(lab))),
     attempt.breaches?.length > 0 && breaches(attempt.breaches),
     !finished && button(t("exercise.check"), grade, "main", extra),
-    next && finished && button(t("exercise.next", { name: next.title }), open, "main", extra),
+    next && isPassed && button(t("exercise.next", { name: next.title }), open, "main", extra),
     button(t("exercise.restart"), again, "", extra),
   );
 }

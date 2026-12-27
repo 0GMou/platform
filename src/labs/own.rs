@@ -199,6 +199,7 @@ impl App {
                     ),
                     ("id", json!(id)),
                     ("title", image["title"].clone()),
+                    ("ready", json!(self.is_ready(image))),
                     // Without it, there is no lab.
                     ("needed", json!(!has_disk)),
                     ("url", json!(source.map(|source| &source["url"]))),
@@ -223,6 +224,14 @@ impl App {
             }
         }
         Ok(json!(views))
+    }
+
+    /// Whether what a certification says to download is already in some of the environments.
+    fn is_ready(&self, image: &Value) -> bool {
+        self.environments.iter().any(|provider| {
+            let source = images::source_for(image, provider);
+            source.is_some_and(|one| images::ready(&self.paths, one, provider.name()).is_some())
+        })
     }
 
     /// Uses a file of the learner for an image. What it has inside is looked at before answering, and

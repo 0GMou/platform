@@ -1,6 +1,6 @@
 //! Before an exam: what it needs, and preparing its machines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase, choice};
 use crate::labs::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
 use crate::labs::making::Groups;
-use crate::labs::provider::Inventory;
+use crate::labs::provider::{Inventory, Provider};
 use crate::labs::{Work, support};
 use crate::library::Content;
 
@@ -24,7 +24,11 @@ impl App {
         let declared = resolved["exams"].get(id);
         let declared = declared.ok_or_else(|| Error::new(Code::NotFound, id))?;
         let exercises = choice::possible_exercises(resolved, declared);
-        let sections = list(&declared["sections"]).iter().map(|section| {
+        let declared_sections = list(&declared["sections"]);
+        let sections = declared_sections.iter().enumerate();
+        let sections = sections.map(|(position, section)| {
+            // There is no rest after the last one.
+            let is_last = position + 1 == declared_sections.len();
             let sets = strings(&section["questions"]);
             let questions: usize = sets
                 .map(|set| {
@@ -42,7 +46,7 @@ impl App {
                 "items": items,
                 "minutes": section["duration-minutes"],
                 "minimum": section["minimum"],
-                "break-minutes": section["break-minutes"],
+                "break-minutes": if is_last { &Value::Null } else { &section["break-minutes"] },
             })
         });
         let open = exam::open(&self.store)?;
@@ -69,7 +73,7 @@ impl App {
                 json!(declared["timer"] == "floating" && self.desktop.has_timer()),
             ),
             ("problems", json!(self.exam_problems(&content, declared))),
-            ("needs", self.exam_needs(&content, declared)),
+            ("needs", self.exam_needs(&content, declared)?),
             ("open", json!(open.as_ref().map(|open| open.id))),
             ("own", json!(open.as_ref().is_some_and(is_own))),
             ("attempts", json!(attempts)),
@@ -108,7 +112,7 @@ impl App {
 
     /// The most that it could need. Only one of its labs is on at the same time, but all of them
     /// exist, with two points for each starting point.
-    fn exam_needs(&self, content: &Content, declared: &Value) -> Value {
+    fn exam_needs(&self, content: &Content, declared: &Value) -> Result<Value> {
         let resolved = &content.resolved;
         let most = list(&declared["sections"]).iter().map(choice::most_tasks);
         let most: usize = most.sum();
@@ -123,30 +127,47 @@ impl App {
             }
         }
         if scenarios.is_empty() {
-            return Value::Null;
+            return Ok(Value::Null);
         }
+        // It is made as `create_lab` does.
+        let computers = self.environments.computers();
+        let preferred = &self.settings()?["environment"];
+        let mut places = BTreeMap::new();
+        for (_, exercise) in choice::possible_exercises(resolved, declared) {
+            let scenario = exercise["scenario"].as_str().unwrap_or_default();
+            let place = computers.in_order(resolved, exercise, preferred);
+            places.entry(scenario).or_insert(place.first().copied());
+        }
+        let remote = places.values().flatten();
+        let remote: BTreeSet<_> = remote
+            .map(|place| place.is_remote().then(|| place.name()))
+            .collect();
         let labs = scenarios.iter().map(|(scenario, exercises)| {
             let id = &resolved["scenarios"][*scenario]["lab"];
             (
                 &resolved["labs"][id.as_str().unwrap_or_default()],
                 *exercises,
+                places.get(scenario).copied().flatten(),
             )
         });
-        let labs: Vec<(&Value, u64)> = labs.collect();
-        let needs = labs.iter().map(|(lab, _)| minimum(lab));
+        let labs: Vec<(&Value, u64, Option<&dyn Provider>)> = labs.collect();
+        let needs = labs.iter().map(|(lab, _, _)| minimum(lab));
         let (memory, processors) = needs.fold((0, 0), |most, needs| {
             (most.0.max(needs.memory_mib), most.1.max(needs.processors))
         });
-        let disk = labs.iter().map(|(lab, exercises)| {
+        let disk = labs.iter().map(|(lab, exercises, _)| {
             let needs = minimum(lab);
             needs.disk_mib + 2 * exercises * needs.memory_mib
         });
-        json!({
+        let images = labs.iter().map(|(lab, _, place)| (*lab, *place));
+        Ok(json!({
+            // Nothing if it is this computer.
+            "environments": remote,
             "memory-mib": memory,
             "processors": processors,
             "disk-mib": disk.sum::<u64>(),
-            "download-mib": self.missing_download(resolved, labs.iter().map(|(lab, _)| *lab)),
-        })
+            "download-mib": self.missing_download(resolved, images),
+        }))
     }
 
     /// Chooses what the exam is going to ask and prepares its labs. `repeated` is another attempt,

@@ -102,6 +102,10 @@ pub trait Provider: Send + Sync {
     fn is_remote(&self) -> bool {
         false
     }
+    /// Whether its machines are rented, so that they take nothing from any computer of the learner.
+    fn is_rented(&self) -> bool {
+        self.name().starts_with("cloud:")
+    }
     /// The processor of its machines, as the standard calls it.
     fn architecture(&self) -> &'static str {
         match std::env::consts::ARCH {
@@ -145,6 +149,17 @@ pub trait Provider: Send + Sync {
     /// Memory that its machines have been given and still have not taken, so it only seems free.
     fn promised_memory(&self) -> Result<u64> {
         Ok(0)
+    }
+
+    /// What the disks of its machines take in bytes, by name, if it is not known by the files of this
+    /// computer. It can have been looked at as long ago as `age`.
+    fn sizes(&self, _age: Duration) -> Result<Option<BTreeMap<String, u64>>> {
+        Ok(None)
+    }
+
+    /// What an image takes in bytes, with the same condition.
+    fn image_size(&self, _base: &Path) -> Result<Option<u64>> {
+        Ok(None)
     }
 
     /// Turns a disk into a base that is only read. The target has no extension: each environment has
