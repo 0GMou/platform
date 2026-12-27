@@ -140,3 +140,15 @@ export function visit(ask) {
     }
   });
 }
+
+// Why something cannot be done here, and where each thing that the learner can put right is.
+export function missing(problems) {
+  const reasons = problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
+  const link = (text, href, ...known) => known.some((reason) => problems.includes(reason)) && h("a", { class: "button main", href }, text);
+  const links = [
+    link(t("own.choose"), "/systems", "own-image"),
+    link(t("data.write"), "/connections", "learner-data"),
+    link(t("connection.connect"), "/connections", "cloud", "connection"),
+  ].filter(Boolean);
+  return [h("ul", { class: "plain" }, reasons), links.length > 0 && h("div", { class: "buttons" }, links)];
+}

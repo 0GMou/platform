@@ -10,7 +10,7 @@ import { breaches, helps, objectives, paper, recorded, score, statement, treated
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
-import { attempt as run, confirm } from "../ui.js";
+import { attempt as run, confirm, missing } from "../ui.js";
 import { keep, saved } from "../writing.js";
 import { attemptsOf, lastAttempts } from "./progress.js";
 
@@ -60,8 +60,7 @@ function asSeen(item, address) {
 // Without a lab there are no values yet, so the statement cannot be shown.
 async function before(item, key, start, certification, cost) {
   if (item.problems.length) {
-    const reasons = item.problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
-    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), h("ul", { class: "plain" }, reasons), item.problems.includes("own-image") && h("a", { class: "button main", href: "/systems" }, t("own.choose")), item.problems.includes("learner-data") && h("a", { class: "button main", href: "/connections" }, t("data.write"))) };
+    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), missing(item.problems)) };
   }
   const { needs, plan, lab } = item;
   const amount = (name) => bytes(needs[name] * 1024 * 1024);
@@ -86,7 +85,7 @@ async function before(item, key, start, certification, cost) {
     content: [
       cost || card(
         { title: t("lab.title"), image: "labs" },
-        h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
+        !plan?.again && h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
         !lab?.complete && facts(costs),
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),

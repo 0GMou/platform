@@ -10,9 +10,10 @@ use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 13] = [
+pub const REASONS: [&str; 14] = [
     "environment",
     "cloud",
+    "connection",
     "image",
     "own-image",
     "learner-data",
@@ -80,12 +81,20 @@ pub fn problems_in(
         images::source_for(image, provider).is_none()
             && images::is_for_learner(image, provider.name())
     };
-    add(
-        "image",
-        own.iter().any(|image| {
-            !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
-        }),
-    );
+    let lacks = |image: &Value| {
+        !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
+    };
+    // Some other computer has it, and the learner has not connected it yet.
+    let is_to_connect = |image: &Value| {
+        let mut others = environments
+            .shared()
+            .filter(|one| one.is_remote() && !one.is_set_up());
+        images::can_prepare(image) && others.any(|one| images::source_for(image, &**one).is_some())
+    };
+    let mut lacking = own.iter().filter(|image| lacks(image)).peekable();
+    let is_known = lacking.peek().is_some() && lacking.clone().all(|image| is_to_connect(image));
+    add("connection", is_known);
+    add("image", !is_known && lacking.next().is_some());
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));

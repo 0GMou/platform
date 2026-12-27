@@ -18,8 +18,10 @@ use common::wait;
 use platform::activity;
 use platform::error::Code;
 use platform::exercise;
+use platform::labs::cml::Cml;
 use platform::labs::environments::Environments;
 use platform::labs::provider::{Power, Provider};
+use platform::paths::Paths;
 use platform::program::guard;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -2059,4 +2061,21 @@ fn what_a_lab_takes_in_another_computer_is_known() {
     wait(&bench.app);
     assert_eq!(bench.exercise("mount-disk")["problem"], Value::Null);
     assert_eq!(bench.labs().len(), 2);
+}
+
+#[test]
+fn what_needs_a_server_that_is_not_connected_says_so() {
+    let bench = bench("not-connected");
+    let key = bench.catalog.key("network-devices");
+    bench.app.install(&key).unwrap();
+    wait(&bench.app);
+    let folder = bench.folder.join("app");
+    let paths = Paths::create(&folder).unwrap();
+    let simulator = Cml::new(&paths, common::connections(&folder), Vec::new());
+    let environments: [Arc<dyn Provider>; 2] = [Arc::new(bench.fake.clone()), Arc::new(simulator)];
+    let app = common::open_with(&folder, Environments::new(environments.into()));
+    let view = app.exercise(&key, "join-routers", "es").unwrap();
+    assert_eq!(view["problems"], json!(["connection"]));
+    let view = app.exam(&key, "faro", "es").unwrap();
+    assert_eq!(view["problems"], json!(["connection"]));
 }

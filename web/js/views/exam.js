@@ -12,7 +12,7 @@ import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, penalty, statement } from "../questions.js";
-import { attempt as run, confirm, fold, quietly } from "../ui.js";
+import { attempt as run, confirm, fold, missing, quietly } from "../ui.js";
 import { keep, saved } from "../writing.js";
 
 const LIVE = ["exam", "labs"];
@@ -91,8 +91,7 @@ function begin(item, key) {
   const { needs, problems, busy, open, own } = item;
   const box = { title: t("exam.begin"), image: "exam" };
   if (problems.length) {
-    const reasons = problems.map((reason) => h("li", {}, t(`unsupported.${reason}`)));
-    return card(box, h("p", {}, t("exam.unsupported")), h("ul", { class: "plain" }, reasons));
+    return card(box, h("p", {}, t("exam.unsupported")), missing(problems));
   }
   if (open && !own) {
     return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open}` }, t("exam.go-on")));

@@ -392,6 +392,7 @@
   "unsupported": "This exercise cannot be done here yet",
   "unsupported.checks": "This version cannot check any of its objectives.",
   "unsupported.cloud": "It takes place in your cloud account. Connect it in “Servers and cloud”.",
+  "unsupported.connection": "Its machines are created on a server or an account that you have not connected yet in “Servers and cloud”.",
   "unsupported.container": "It needs a full machine: a container has no services, no disks of its own and no record of what you do.",
   "unsupported.exam": "Mock exams need full machines, because a container cannot keep its state when you move from one exercise to another.",
   "unsupported.environment": "This computer cannot create machines, and no server or account is connected in “Servers and cloud”.",

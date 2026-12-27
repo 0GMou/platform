@@ -8,7 +8,7 @@ import { t } from "../i18n.js";
 import { chooseFolder } from "../files.js";
 import { lastProblem, working } from "../labs.js";
 import { dialog, empty, failed } from "../ui.js";
-import { copying } from "./connections.js";
+import { copying, inside } from "./connections.js";
 
 const AMAZON = "cloud:aws";
 const CISCO = "simulator:cml";
@@ -55,7 +55,7 @@ export async function show({ name }) {
   if (!one) return { ...place, title: t("error.not-found"), content: empty("connections", t("error.not-found")) };
   // Only that part changes by itself.
   const isMade = one.home && !one.settings;
-  return { ...place, title: nameOf(name), text: t(`connection.${name}.help`), live: isMade ? ["labs"] : [], content: [isMade && home(one), !one.home?.lab && [steps(one), form(one)]] };
+  return { ...place, title: nameOf(name), text: t(`connection.${name}.help`), live: isMade ? ["labs"] : [], content: [isMade && home(one), one.settings?.lab && inside(one), !one.home?.lab && [steps(one), form(one)]] };
 }
 
 // The one that the application installs in this computer, from what the learner has downloaded.

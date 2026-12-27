@@ -29,7 +29,7 @@ function missing(one) {
 }
 
 // The one that is in a machine of this computer, which is looked after as any other lab.
-function inside({ name, labs, home }) {
+export function inside({ name, labs, home }) {
   return card(
     { title: nameOf(name), image: "connections" },
     h("p", {}, t("connection.home.ready")),
