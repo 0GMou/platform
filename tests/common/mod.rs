@@ -177,10 +177,11 @@ pub fn start(name: &str) -> (Arc<App>, Catalog, PathBuf) {
 pub fn wait(app: &App) {
     let start = Instant::now();
     while app.is_busy() {
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "it does not finish"
-        );
+        if start.elapsed() > Duration::from_secs(30) {
+            let mut tasks = platform::activity::list(&app.store).unwrap();
+            tasks.retain(|task| task["state"] == "running");
+            panic!("it does not finish: {tasks:#?}");
+        }
         thread::sleep(Duration::from_millis(5));
     }
 }
