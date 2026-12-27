@@ -16,7 +16,6 @@
 2. Open it and follow its steps.
 3. Open the application from the Start menu. It appears in your browser.
 
-> [!NOTE]
 > The program is not signed yet, so Windows may warn you that it does not recognize it. What to do is in [Windows does not open the program](problems.md#windows-does-not-open-the-program).
 
 ## On Linux
@@ -45,8 +44,7 @@ To take your progress to another computer, use **Settings**, **Save a backup**, 
 1. In the application, choose **Settings**, **Delete everything**. It deletes the labs on this computer, on your server and in the cloud, and then your data. **It cannot be undone:** if you want to keep your progress, save a backup first.
 2. Uninstall the program. On Windows, from **Settings**, **Apps**. On Linux, with `~/.local/opt/learning-platform/install.sh --uninstall`.
 
-> [!WARNING]
-> If you skip the first step, your progress stays in the data folder in case you come back. But the machines of your labs also stay where they are, and those in the cloud may keep costing money.
+> **Warning.** If you skip the first step, your progress stays in the data folder in case you come back. But the machines of your labs also stay where they are, and those in the cloud may keep costing money.
 
 If the application gave your user permission to use Hyper-V, **Delete everything** also takes it back, and Windows asks you about it. `platform --erase` does the same as **Delete everything** without opening the application.
 

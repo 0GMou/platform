@@ -25,8 +25,7 @@ If the certification has more tasks than fit in one exam, they are drawn each ti
 5. **Allowed material.** What you can look at while it lasts.
 6. **Go back to the start of the exercise.** It undoes only this task. The others do not change, unless the conditions say that they share the machines.
 
-> [!IMPORTANT]
-> If it cannot be paused, the clock keeps running even if you close the application. It only stops while the machines of a task are being prepared, and then you can see neither the task nor the machines.
+> **Important.** If it cannot be paused, the clock keeps running even if you close the application. It only stops while the machines of a task are being prepared, and then you can see neither the task nor the machines.
 
 While a mock exam is open, you cannot do the quizzes or the exercises of that certification, because they could give away the answers.
 

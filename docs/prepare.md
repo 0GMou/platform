@@ -35,8 +35,7 @@ Processor virtualization must be turned on in the BIOS. Cisco network devices ar
 
 3. Restart the computer.
 
-> [!WARNING]
-> The second step is a broad permission: the programs you open will be able to manage virtual machines and disks almost like an administrator. If the computer is not yours, ask first.
+> **Warning.** The second step is a broad permission: the programs you open will be able to manage virtual machines and disks almost like an administrator. If the computer is not yours, ask first.
 
 ## KVM
 

@@ -51,8 +51,7 @@ It only uses what your account has for free: 2 processors, 12 GB of memory, 200 
 
 ## AWS
 
-> [!CAUTION]
-> Amazon charges you for what you use and **there is no spending limit**. Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
+> **Caution.** Amazon charges you for what you use and **there is no spending limit**. Use an account just for this: the key can change everything the account has in the services your certifications use. Delete the labs when you finish.
 
 - **Before anything is created** you see what it costs in your region, on and off, and you have to accept it. If something changes later or the price goes up, you are asked again.
 - **What cannot be known:** if the certification creates anything else in your account, you see all of it first, but you have to look up its price on the Amazon page.
@@ -76,8 +75,7 @@ If the region already has something that works, or can work, with a role, and it
 | **Oracle Cloud** | They are always shut down | They shut themselves down after half an hour | Oracle counts them as on until you open the application again |
 | **AWS** | They are always shut down | They shut themselves down after half an hour | The disks, until you delete the lab. If the machine shut itself down, also its IP address, until you open the application again |
 
-> [!WARNING]
-> A machine that has hung cannot shut itself down. If your computer breaks down with an AWS lab on, check the Amazon console.
+> **Warning.** A machine that has hung cannot shut itself down. If your computer breaks down with an AWS lab on, check the Amazon console.
 
 **When deleting,** only what carries the mark of the lab is deleted. If there is no connection, it is tried again until it is done, even after killing the application. Whatever carries the mark but does not belong to any lab on this computer is shown so that you can delete it.
 
