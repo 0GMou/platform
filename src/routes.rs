@@ -53,11 +53,7 @@ impl Server {
     }
 
     pub fn respond(&self, request: &Request) -> Response {
-        // A failure of the program itself is also an answer. Without one, the page would think that the
-        // application has been closed.
-        let response = catch_unwind(AssertUnwindSafe(|| self.route(request)));
-        let response = response.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
-        let response = response.unwrap_or_else(|error| failure(&error));
+        let response = answer(|| self.route(request));
         let has = |name| response.headers.iter().any(|(known, _)| *known == name);
         let (policy, cache) = (has("Content-Security-Policy"), has("Cache-Control"));
         let mut response = response
@@ -502,9 +498,28 @@ fn kind(path: &str) -> &'static str {
     }
 }
 
+/// A failure of the program itself is also an answer. Without one, the page would think that the
+/// application has been closed.
+fn answer(work: impl FnOnce() -> Result<Response>) -> Response {
+    let response = catch_unwind(AssertUnwindSafe(work));
+    let response = response.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
+    response.unwrap_or_else(|error| failure(&error))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_of_the_program_is_also_an_answer() {
+        let response = answer(|| panic!("out of its place"));
+        assert_eq!(response.status, Code::Unexpected.status());
+        let web_server::Body::Whole(content) = response.body else {
+            panic!("it is not whole")
+        };
+        let said: Value = serde_json::from_slice(&content).unwrap();
+        assert_eq!(said["detail"], "out of its place");
+    }
 
     #[test]
     fn a_name_cannot_lead_out_of_its_folder() {

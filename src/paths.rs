@@ -78,7 +78,7 @@ impl Paths {
 
     fn admit(&self) -> Result<bool> {
         // The mark can be damaged, and the first versions had none.
-        if self.read_mark()?.is_some() || self.data.join(DATA).is_file() {
+        if self.read_mark()?.is_some() || is_own_data(&self.data.join(DATA))? {
             return Ok(true);
         }
         let is_free = |path: &Path| match fs::read_dir(path) {
@@ -129,6 +129,33 @@ impl Paths {
 /// How the mark of a folder begins.
 fn owner() -> String {
     format!("{} ", BRAND["identifier"].as_str().unwrap_or_default())
+}
+
+/// The number that SQLite keeps in the header of a file to say which application it is of.
+pub fn data_mark() -> i32 {
+    let digest = Sha256::digest(owner());
+    i32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]])
+}
+
+/// Whether a file has the data of the application, and not those of another program. It is only read:
+/// opening it as a database could leave something next to what is of someone else.
+fn is_own_data(path: &Path) -> io::Result<bool> {
+    const START: &[u8] = b"SQLite format 3\0";
+    const MARK_AT: usize = 68;
+    let read = patiently(|| {
+        let mut header = [0; MARK_AT + 4];
+        io::Read::read_exact(&mut fs::File::open(path)?, &mut header)?;
+        Ok(header)
+    });
+    match read {
+        Ok(header) => {
+            Ok(header.starts_with(START) && header[MARK_AT..] == data_mark().to_be_bytes())
+        }
+        Err(error) => match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => Ok(false),
+            _ => Err(error),
+        },
+    }
 }
 
 /// Whether a folder is already of the application. It fails with one in which someone else has something with

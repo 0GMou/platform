@@ -4,8 +4,10 @@ mod common;
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
 use common::{connections, open, wait, workspace};
@@ -54,17 +56,36 @@ fn write(place: &Path, content: &str) {
 }
 
 fn is_done(folder: &Path, option: &str) -> bool {
-    let program = Command::new(env!("CARGO_BIN_EXE_platform"))
+    let mut program = Command::new(env!("CARGO_BIN_EXE_platform"))
         .args([option, "--folder"])
         .arg(folder)
-        .output();
-    program.unwrap().status.success()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    loop {
+        if let Some(status) = program.try_wait().unwrap() {
+            return status.success();
+        }
+        if start.elapsed() > Duration::from_secs(60) {
+            program.kill().unwrap();
+            program.wait().unwrap();
+            panic!("{option} has not ended");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
 fn a_folder_of_the_learner_is_neither_used_nor_erased() {
     // Names that the application also uses.
-    for name in ["data/thesis.txt", "labs/photos/a.jpg", "staging/work/b.txt"] {
+    for name in [
+        "data/thesis.txt",
+        "data/data.sqlite",
+        "labs/photos/a.jpg",
+        "staging/work/b.txt",
+    ] {
         let folder = workspace("care-taken").join("own");
         let own = folder.join(name);
         write(&own, "mine");
@@ -76,6 +97,32 @@ fn a_folder_of_the_learner_is_neither_used_nor_erased() {
         // Nothing is left in it either.
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "{name}");
     }
+}
+
+#[test]
+fn the_data_say_whose_folder_it_is_without_its_mark() {
+    let root = workspace("care-mark");
+    let (own, other) = (root.join("own"), root.join("other"));
+    drop(open(&own));
+    fs::write(own.join("folder"), "damaged").unwrap();
+    assert!(Paths::create(&own).is_ok());
+
+    // A database of another program, with everything else of someone else.
+    fs::create_dir_all(other.join("data")).unwrap();
+    let data = other.join("data/data.sqlite");
+    let connection = rusqlite::Connection::open(&data).unwrap();
+    connection
+        .execute_batch("CREATE TABLE photos (id)")
+        .unwrap();
+    drop(connection);
+    write(&other.join("labs/a.jpg"), "mine");
+    let before = fs::read(&data).unwrap();
+    for option in ["--erase", "--no-browser"] {
+        assert!(!is_done(&other, option), "{option}");
+    }
+    assert_eq!(fs::read(&data).unwrap(), before);
+    assert_eq!(fs::read_dir(other.join("data")).unwrap().count(), 1);
+    assert!(other.join("labs/a.jpg").is_file());
 }
 
 #[test]
@@ -114,6 +161,22 @@ fn what_is_done_is_copied_and_comes_back() {
         ask(&app, "GET", "api/state").1["warnings"],
         json!(["recovered"])
     );
+}
+
+#[test]
+fn a_start_copies_what_the_last_run_left() {
+    let folder = workspace("care-start").join("app");
+    let app = open(&folder);
+    app.change_settings(&json!({ "memory-reserve-mib": 777 }))
+        .unwrap();
+    let before = backup::list(&app.paths).unwrap().len();
+    // As if it had been killed.
+    drop(app);
+    let app = open(&folder);
+    assert_eq!(backup::list(&app.paths).unwrap().len(), before + 1);
+    let last = backup::list(&app.paths).unwrap()[0];
+    let last = backup::read(&app.paths, last).unwrap();
+    assert!(last["tables"]["settings"].to_string().contains("777"));
 }
 
 #[test]

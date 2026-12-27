@@ -7,7 +7,7 @@
 Primera versión con descarga.
 
 - **Tus datos:** la copia de seguridad se hace también mientras usas la aplicación, y si algo se estropea lo dice arriba de todo hasta que se resuelve. También se hace otra antes de que una versión nueva cambie los datos. Solo usa carpetas suyas, y no borra lo que no ha creado.
-- **Lo que cuesta dinero:** ves todo lo que una certificación va a crear en tu cuenta, y se vuelve a preguntar si cambia. La clave de AWS necesita permisos nuevos y más estrictos: cópialos otra vez en «Servidores y nube».
+- **Lo que cuesta dinero:** ves todo lo que una certificación va a crear en tu cuenta, y se vuelve a preguntar si cambia. AWS es experimental: su clave necesita permisos nuevos, que todavía no se han probado en una cuenta real. Cópialos otra vez en «Servidores y nube».
 - **Simulacros que no se pueden corregir:** se pueden terminar sin perder lo que ya está corregido.
 - **Hyper-V:** se explica qué permiso da a tu usuario, y se quita al borrar todo o al desinstalar.
 - **Laboratorios de otra versión:** se ven y se pueden borrar.

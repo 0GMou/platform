@@ -49,7 +49,7 @@ Primero en tu equipo. Si no puede, en tu servidor, y en la nube solo si nada má
 | **Tu servidor** | Proxmox VE | Un servidor con él |
 | | Cisco Modeling Labs | El tuyo, o el que la aplicación instala en tu equipo |
 | **La nube** | Oracle Cloud | Una cuenta. Solo usa lo gratuito |
-| | AWS | Una cuenta. Amazon te cobra lo que uses |
+| | AWS, experimental | Una cuenta. Amazon te cobra lo que uses |
 
 Los requisitos exactos, los costes, los límites y hasta dónde se ha probado cada uno están en [Laboratorios](docs/labs.es.md).
 

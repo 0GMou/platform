@@ -292,6 +292,10 @@ pub trait Provider: Send + Sync {
         let machines = found.machines.into_iter().map(|machine| machine.name);
         Ok(machines.chain(found.networks).collect())
     }
+    /// Whether what makes its machines is not even installed, so there cannot be any.
+    fn is_absent(&self) -> bool {
+        false
+    }
     /// Gives back what is paid for although the machines of a lab are off.
     fn rest(&self, _prefix: &str) -> Result<()> {
         Ok(())

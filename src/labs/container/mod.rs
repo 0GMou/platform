@@ -350,6 +350,10 @@ impl Provider for Containers {
         Ok(container.name)
     }
 
+    fn is_absent(&self) -> bool {
+        !Engine::is_any_installed()
+    }
+
     fn list(&self, prefix: &str) -> Result<Inventory> {
         let engine = self.engine()?;
         let said = engine.ask(&["ps", "--all", "--format", "{{.Names}}"])?;

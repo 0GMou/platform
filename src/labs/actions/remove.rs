@@ -104,7 +104,7 @@ impl App {
             let found = provider.names(&prefix).ok();
             let found = found.and_then(|names| Some((names, provider.list(&prefix).ok()?)));
             let Some((names, found)) = found else {
-                is_sure = false;
+                is_sure &= provider.is_absent();
                 continue;
             };
             // If it is in none of them, there are only files.

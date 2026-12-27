@@ -7,7 +7,7 @@
 First version with a download.
 
 - **Your data:** the backup is also made while you use the application, and if something is damaged it says so at the top until it is solved. Another one is made before a new version changes your data. It only uses folders of its own, and does not delete what it has not created.
-- **What costs money:** you see everything that a certification is going to create in your account, and you are asked again if it changes. The AWS key needs new and stricter permissions: copy them again in “Servers and cloud”.
+- **What costs money:** you see everything that a certification is going to create in your account, and you are asked again if it changes. AWS is experimental: its key needs new permissions, which have not been tested in a real account yet. Copy them again in “Servers and cloud”.
 - **Mock exams that cannot be graded:** they can be finished without losing what is already graded.
 - **Hyper-V:** it explains which permission it gives to your user, and takes it back when you delete everything or uninstall.
 - **Labs of another version:** they are shown and can be deleted.

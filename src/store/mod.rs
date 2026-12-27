@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::error::{Code, Error, Result};
+use crate::paths::data_mark;
 
 /// Each step takes the data from one version to the next. Published steps never change.
 const MIGRATIONS: &[&str] = &[
@@ -27,7 +28,20 @@ impl Store {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
-        Store::prepare(connection)
+        let store = Store::prepare(connection)?;
+        store.mark()?;
+        Ok(store)
+    }
+
+    /// Leaves written in the file which application it is of.
+    fn mark(&self) -> Result<()> {
+        const MARK: &str = "application_id";
+        let connection = self.lock();
+        let known: i32 = connection.pragma_query_value(None, MARK, |row| row.get(0))?;
+        if known != data_mark() {
+            connection.pragma_update(None, MARK, data_mark())?;
+        }
+        Ok(())
     }
 
     /// Data that only lives in memory, as another version of the application would have it.

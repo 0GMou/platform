@@ -3,7 +3,7 @@
 
 use std::collections::btree_map::Entry;
 use std::io::{self, Read, Write};
-use std::net::{Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -138,8 +138,8 @@ impl App {
 /// the browser to the other one, and it would take the cookies of the application to the machine.
 fn listen() -> io::Result<TcpListener> {
     let apart = TcpListener::bind((Ipv6Addr::LOCALHOST, 0));
-    // Not every computer has it.
-    apart.or_else(|_| web_server::bind(0))
+    // Not every computer has it. For the browser, this one is not that of the application either.
+    apart.or_else(|_| TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)))
 }
 
 /// Joins a connection with a command until either of them ends.

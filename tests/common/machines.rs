@@ -244,6 +244,8 @@ pub struct State {
     pub is_container: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
+    /// That program is not even installed.
+    pub is_absent: bool,
     /// It cannot be reached to delete anything.
     pub is_unreachable: bool,
     /// Memory of the computer, for the machines and what is always left free.
@@ -526,6 +528,10 @@ impl Provider for Fake {
             true => Kind::Container,
             false => Kind::Computer,
         }
+    }
+
+    fn is_absent(&self) -> bool {
+        self.state().is_absent
     }
 
     fn check(&self) -> Result<()> {

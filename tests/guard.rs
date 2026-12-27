@@ -10,7 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::workspace;
-use platform::paths::Paths;
+use platform::backup;
+use platform::paths::{DATA, Paths};
+use platform::store::Store;
+use serde_json::json;
 
 /// Longer than the pauses between attempts.
 const A_WHILE: Duration = Duration::from_millis(700);
@@ -116,8 +119,16 @@ fn another_run_can_close_the_open_one() {
     let mut address = String::new();
     let mut output = BufReader::new(program.stdout.take().unwrap());
     output.read_line(&mut address).unwrap();
+    let paths = Paths::create(&folder).unwrap();
+    let store = Store::open(&paths.data.join(DATA)).unwrap();
+    store
+        .set_setting("memory-reserve-mib", &json!(777))
+        .unwrap();
+    drop(store);
     assert!(is_done(&folder, "--close"));
     assert!(program.wait().unwrap().success());
+    let last = backup::read(&paths, backup::list(&paths).unwrap()[0]).unwrap();
+    assert!(last["tables"]["settings"].to_string().contains("777"));
     assert!(!folder.join("close").exists() && !folder.join("address").exists());
 }
 

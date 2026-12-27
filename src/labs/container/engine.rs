@@ -60,6 +60,14 @@ impl Engine {
         Err(Error::new(Code::NoContainers, problems.join("\n")))
     }
 
+    /// Whether this computer has one of them, even if it does not answer.
+    pub fn is_any_installed() -> bool {
+        [Engine::Podman, Engine::Docker].iter().any(|engine| {
+            let said = run(engine.command(&["--version"]), &[], PATIENCE);
+            !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        })
+    }
+
     pub fn program(self) -> &'static str {
         match self {
             Engine::Podman => "podman",

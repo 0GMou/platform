@@ -485,6 +485,15 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     assert!(view["problem"].is_null(), "{}", view["problem"]);
     let id = view["lab"]["id"].as_str().unwrap().to_string();
     assert_eq!(roles(), 1);
+    // Nobody can do more with the key of a lab than with that of the application.
+    let name = format!("{}space", common::prefix(&id));
+    let found = bench
+        .cloud
+        .ask(platform::aws::IDENTITIES, "GetRole", &[("RoleName", &name)])
+        .unwrap();
+    let limit = found["GetRoleResult"]["Role"]["PermissionsBoundary"].to_string();
+    let own = format!("policy/{}", platform::labs::aws::policy_name());
+    assert!(limit.contains(&own), "{found}");
     let entry = app.enter_space(&id).unwrap();
     let text = |name: &str| entry.variables[name].clone();
     let own = Key {

@@ -187,6 +187,20 @@ mod tests {
     }
 
     #[test]
+    fn the_penalty_of_the_exam_takes_the_place_of_the_others() {
+        let mut resolved = resolved();
+        resolved["questions"]["two"]["questions"][0]["penalty"] = json!(1.0);
+        let penalty = |exam: Value| {
+            let items = items(&resolved, &exam, &mut Random::new(1)).unwrap();
+            items[0]["question"]["penalty"].clone()
+        };
+        let sections = json!([{ "questions": ["two"] }]);
+        assert_eq!(penalty(json!({ "sections": sections })), 1.0);
+        let exam = json!({ "sections": sections, "penalty": 0.25 });
+        assert_eq!(penalty(exam), 0.25);
+    }
+
+    #[test]
     fn the_dependencies_are_respected_in_any_order() {
         let exam = json!({ "sections": [{
             "questions": ["two"], "exercises": ["first", "middle", "last"], "count": 3, "shuffle": true,

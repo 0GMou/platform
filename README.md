@@ -49,7 +49,7 @@ On your computer first. If it cannot run them, on your server, and in the cloud 
 | **Your server** | Proxmox VE | A server that runs it |
 | | Cisco Modeling Labs | Yours, or the one that the application installs on your computer |
 | **The cloud** | Oracle Cloud | An account. It only uses what is free |
-| | AWS | An account. Amazon charges you for what you use |
+| | AWS, experimental | An account. Amazon charges you for what you use |
 
 The exact requirements, the costs, the limits and how far each one has been tested are in [Labs](docs/labs.md).
 

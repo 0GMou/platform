@@ -458,7 +458,9 @@ fn only_the_page_of_the_application_can_use_it() {
 
     assert_eq!(status(ask("GET", "/api/state", &own, cookie)), "200");
     assert_eq!(status(ask("GET", &image, &own, cookie)), "200");
-    assert!(ask("GET", &image, &own, cookie).contains("sandbox"));
+    let policy =
+        "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\n";
+    assert!(ask("GET", &image, &own, cookie).contains(policy));
     for (path, host, extra) in [
         ("/api/state", own.as_str(), ""),
         (

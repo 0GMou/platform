@@ -679,7 +679,7 @@
   "connection.cloud:oci.limits": "La clave se crea en este equipo y su parte secreta no sale de él. Si este equipo deja de responder, las máquinas se apagan solas a la media hora, pero Oracle las sigue contando como encendidas hasta que vuelvas a abrir la aplicación.",
   "connection.cloud:oci.forget": "La clave se borra de este equipo. Si no vas a usarla más, borra también en Oracle Cloud lo que se llama {name}: el usuario, el grupo, la política, la cuota y, por último, el compartimento.",
   "connection.cloud:oci.answer": "Vista previa del archivo de configuración",
-  "connection.cloud:aws.help": "Los laboratorios se hacen en tu cuenta y Amazon te los cobra. Usa una cuenta solo para esto. Ves el coste antes de crear cada uno.",
+  "connection.cloud:aws.help": "Los laboratorios se hacen en tu cuenta y Amazon te los cobra. Usa una cuenta solo para esto. Ves el coste antes de crear cada uno. Es experimental: los permisos que pide todavía no se han probado en una cuenta real.",
   "connection.cloud:aws.step-1": "En IAM, «Políticas», elige «Crear política» y «JSON», y sustituye lo que haya por estos permisos. Llámala exactamente «{name}».",
   "connection.cloud:aws.step-2": "En «Usuarios», crea un usuario sin acceso a la consola. En sus permisos, elige «Adjuntar políticas directamente» y marca «{name}».",
   "connection.cloud:aws.step-3": "Abre el usuario. En «Credenciales de seguridad», elige «Crear clave de acceso» y, como caso de uso, «Otro».",

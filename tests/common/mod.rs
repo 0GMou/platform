@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use platform::app::App;
+use platform::backup;
 use platform::connections::Connections;
 use platform::embedded::BRAND;
 use platform::error::Result;
@@ -131,6 +132,16 @@ pub fn workspace(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     folder
+}
+
+/// Checks that the last copy has everything that there is now.
+pub fn assert_copied(app: &App) {
+    let last = backup::list(&app.paths).unwrap()[0];
+    let last = backup::read(&app.paths, last).unwrap();
+    assert_eq!(
+        last["tables"],
+        backup::export(&app.store).unwrap()["tables"]
+    );
 }
 
 /// Opens the application without the catalogs of the brand, which are on the internet.

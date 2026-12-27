@@ -1787,3 +1787,35 @@ fn a_lab_of_another_version_can_only_be_deleted() {
     bench.app.erase().unwrap();
     bench.assert_nothing_left();
 }
+
+#[test]
+fn what_is_not_installed_does_not_keep_a_lab_of_another_version() {
+    let mut bench = bench("foreign-alone");
+    let absent = Fake::default();
+    absent.state().is_container = true;
+    absent.state().is_missing = true;
+    bench.open("create-user");
+    let id = bench.lab();
+    let file = bench.app.paths.labs.join(&id).join("lab.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    record["format"] = json!(1000);
+    fs::write(&file, record.to_string()).unwrap();
+    // Someone has deleted its machines.
+    let (fake, folder) = (&bench.fake, bench.app.paths.labs.join(&id));
+    let found = fake.list(&common::prefix(&id)).unwrap();
+    for machine in found.machines {
+        fake.remove_machine(&machine.name, &folder).unwrap();
+    }
+    for network in found.networks {
+        fake.remove_network(&network).unwrap();
+    }
+    let environments: Vec<Arc<dyn Provider>> =
+        vec![Arc::new(bench.fake.clone()), Arc::new(absent.clone())];
+    bench.app = reopen_with(&bench.folder, Environments::new(environments), &bench.desk);
+    // It could be there, and nobody can look.
+    assert!(bench.app.delete_lab(&id).is_err());
+    absent.state().is_absent = true;
+    bench.app.delete_lab(&id).unwrap();
+    wait(&bench.app);
+    assert_eq!(bench.app.labs().unwrap()["foreign"], json!([]));
+}

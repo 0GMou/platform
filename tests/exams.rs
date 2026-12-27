@@ -466,6 +466,8 @@ fn an_exam_of_questions_only_goes_forward() {
     let result = sitting.finish();
     let score = result["score"].as_f64().unwrap();
     assert_eq!(score, 1000.0);
+    // It is already in a copy.
+    common::assert_copied(app);
     // Only the blocks, as the exam says.
     assert!(result["blocks"].as_array().unwrap().len() > 1);
     assert!(result["items"].is_null());
