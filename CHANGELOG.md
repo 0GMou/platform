@@ -21,7 +21,10 @@ First version with a download.
 - **Machines and cloud in the same lab:** an exercise can have machines and resources in your AWS account, and grade both sides. Not in mock exams yet, and it has only been tried with something that behaves like AWS.
 - **Machines that do not start:** exercises to recover a lost password or to repair a start, in which you only have the console of the machine, in your own terminal. In practice and in mock exams, with Hyper-V, KVM and Proxmox. If you already had a Proxmox server connected, run its script again.
 - **Machines installed by the network:** an exercise can have an empty machine that starts by the network, for you to prepare the server that installs it. With Hyper-V, KVM and Proxmox.
-- **Format 0.3:** it still reads the certifications written for 0.2.
+- **Format 1.0:** it is the first stable one. Certifications written for an earlier format have to be adapted.
+- **Exercises with an answer:** they can ask you to write what you find out inside the machines. In practice you are told if it is right, and in a mock exam not until the end.
+- **Penalty of a mock exam:** each one can say what a wrong answer takes away, as a part of its points. A question left blank never takes anything away.
+- **Systems with BIOS:** a machine can use one that does not start with UEFI. In Hyper-V, KVM and Proxmox.
 - **Links without addresses:** some exercises can leave the addresses of a network up to you. Not in containers nor in a cloud.
 - **Exercises in your account:** they can begin with something already made, and go on from another exercise.
 - **Mock exams on the same machines:** the exercises of a scenario can happen in the same ones, as in the exams with a single environment.

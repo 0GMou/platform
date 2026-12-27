@@ -21,7 +21,10 @@ Primera versión con descarga.
 - **Máquinas y nube en el mismo laboratorio:** un ejercicio puede tener máquinas y recursos en tu cuenta de AWS, y corregir los dos lados. Todavía no en los simulacros, y solo se ha probado con algo que se comporta como AWS.
 - **Máquinas que no arrancan:** ejercicios de recuperar una contraseña perdida o reparar un arranque, en los que solo tienes la consola de la máquina, en tu propio terminal. En práctica y en simulacros, con Hyper-V, KVM y Proxmox. Si ya tenías conectado un servidor Proxmox, vuelve a ejecutar su script.
 - **Máquinas que se instalan por la red:** un ejercicio puede tener una máquina vacía que arranca por la red, para que prepares el servidor que la instala. Con Hyper-V, KVM y Proxmox.
-- **Formato 0.3:** sigue leyendo las certificaciones escritas para la 0.2.
+- **Formato 1.0:** es el primero estable. Las certificaciones escritas para uno anterior hay que adaptarlas.
+- **Ejercicios con respuesta:** pueden pedirte que escribas lo que averiguas dentro de las máquinas. En práctica se te dice si es correcta, y en un simulacro no hasta el final.
+- **Penalización de un simulacro:** cada uno puede decir cuánto resta un fallo, como una parte de sus puntos. Una pregunta en blanco nunca resta.
+- **Sistemas con BIOS:** una máquina puede usar uno que no arranca con UEFI. En Hyper-V, KVM y Proxmox.
 - **Enlaces sin direcciones:** algunos ejercicios pueden dejar en tus manos las direcciones de una red. No en contenedores ni en una nube.
 - **Ejercicios en tu cuenta:** pueden partir de algo ya creado y continuar desde otro ejercicio.
 - **Simulacros en las mismas máquinas:** los ejercicios de un escenario pueden ocurrir en las mismas, como en los exámenes con un solo entorno.
