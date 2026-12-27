@@ -242,7 +242,8 @@ fn what_is_private_is_only_of_its_user_in_any_folder() {
     let place = workspace("care-private").join("address");
     platform::paths::write_private(&place, b"secret").unwrap();
     assert_eq!(fs::read(&place).unwrap(), b"secret");
-    let order = "(Get-Acl -LiteralPath $env:PLACE).Sddl";
+    // Without its modules, which are not found if a newer PowerShell started this.
+    let order = "[IO.File]::GetAccessControl($env:PLACE).GetSecurityDescriptorSddlForm('Access')";
     let said = Command::new("powershell")
         .args(["-NoProfile", "-Command", order])
         .env("PLACE", &place)
