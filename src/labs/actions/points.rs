@@ -1,6 +1,7 @@
 //! The points to which a lab can go back.
 
 use std::sync::Arc;
+use std::thread;
 
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -8,7 +9,7 @@ use crate::exercise;
 use crate::labs::Work;
 use crate::labs::guest::{Guest, is_forgetful};
 use crate::labs::lab::{self, Current, Lab, Point};
-use crate::labs::provider::{Found, Power};
+use crate::labs::provider::{Found, Kind, Power, Provider};
 use crate::paths::{now, unique};
 
 impl App {
@@ -204,23 +205,54 @@ impl App {
     /// Ends going back in the labs in which the application was killed meanwhile, before the learner goes
     /// on with them. Those of an exam have their own way.
     pub fn finish_labs(self: &Arc<Self>) -> Result<()> {
+        let is_on = |found: &Found| matches!(found.power, Power::On | Power::Moving);
         for lab in lab::all(&self.paths)? {
             if !lab.complete || lab.unsettled.is_none() || lab.exam.is_some() {
                 continue;
             }
             // What cannot be done now stays with the lab, and is done before the next operation.
-            let _ = self.operate_lab("point-restore", &lab.id, |app, lab, work| {
-                let found = app.found(lab)?;
-                let is_on = |found: &Found| matches!(found.power, Power::On | Power::Moving);
-                let was_on = found.iter().any(is_on);
+            let _ = self.operate_lab("point-restore", &lab.id, move |app, lab, work| {
+                let was_on = app.found(lab)?.iter().any(is_on);
+                let is_rented = app.provider_of(lab)?.is_rented();
                 app.settle_kept(lab, work)?;
-                match was_on {
+                // What stopped was going to end with them on, and going back can leave them frozen. One
+                // that is rented is off, and only the learner decides when it costs.
+                match was_on || !is_rented {
                     true => app.turn_on(lab, work),
                     false => Ok(()),
                 }
             });
         }
+        // Another computer can take a while to say how its machines are.
+        let app = self.clone();
+        thread::spawn(move || app.wake_labs());
         Ok(())
+    }
+
+    /// Turns on the labs with a machine that was frozen for an operation when the application was killed.
+    /// Nobody else would, because it is neither on nor off.
+    fn wake_labs(self: &Arc<Self>) {
+        for lab in lab::all(&self.paths).unwrap_or_default() {
+            let is_other = !lab.complete || lab.unsettled.is_some() || lab.exam.is_some();
+            if is_other || !self.is_frozen(&lab) {
+                continue;
+            }
+            let _ = self.operate_lab("lab-start", &lab.id, |app, lab, work| {
+                // It could have been changing because of the learner.
+                match app.is_frozen(lab) {
+                    true => app.turn_on(lab, work),
+                    false => Ok(()),
+                }
+            });
+        }
+    }
+
+    pub(in crate::labs) fn is_frozen(&self, lab: &Lab) -> bool {
+        // The others are never frozen: they are starting or stopping.
+        let can_be = |one: &dyn Provider| one.keeps_memory() || one.kind() == Kind::Container;
+        let found = self.found(lab).unwrap_or_default();
+        self.provider_of(lab).is_ok_and(can_be)
+            && found.iter().any(|found| found.power == Power::Moving)
     }
 
     pub(in crate::labs) fn tidy_points(&self, lab: &mut Lab) -> Result<()> {
