@@ -1,7 +1,7 @@
 // Dialogs and messages that several screens share.
 
 import { drawAfter } from "./app.js";
-import { button, h, icon } from "./dom.js";
+import { button, h, icon, tool } from "./dom.js";
 import { t } from "./i18n.js";
 
 export function dialog(title, content, actions) {
@@ -63,7 +63,7 @@ export function failed(failure) {
   // The page already explains that the application is closed.
   if (failure.code === "closed") return;
   if (!failure.code) console.error(failure);
-  toast(failure.code ? failure.message : t("error.unknown"));
+  warn(failure.code ? failure.message : t("error.unknown"));
 }
 
 const TOASTS = 3;
@@ -79,6 +79,12 @@ export function toast(content, seconds = 5) {
   while (toasts.children.length > TOASTS) toasts.firstChild.remove();
   if (seconds) setTimeout(() => element.remove(), seconds * 1000);
   return element;
+}
+
+// Something that has gone wrong stays until it is closed, because it can take a while to read.
+export function warn(...content) {
+  const close = tool("cross", t("notice.close"), () => element.remove());
+  const element = toast(h("div", { class: "row" }, h("div", { class: "grow" }, content), close), 0);
 }
 
 export function problem(failure, ...more) {

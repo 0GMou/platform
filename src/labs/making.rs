@@ -13,9 +13,9 @@ use standard::network;
 
 use super::guest::{Guest, START_LIMIT, is_device};
 use super::kept::Kept;
-use super::lab::{Card, Lab, Machine, Network, Sitting, minimum, needs};
-use super::provider::{Cost, Kind, NewCard, NewMachine, Provider};
-use super::{Work, agent, cml, given, images, keys, room, seed, unattended, windows};
+use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
+use super::provider::{Kind, NewCard, NewMachine, Provider};
+use super::{Work, agent, cml, consent, given, images, keys, room, seed, unattended, windows};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -64,7 +64,7 @@ impl App {
             let mut lab = self.describe_lab(content, exercise, values, provider)?;
             lab.exam = exam.clone();
             if self.is_paid(&lab) {
-                lab.cost = accept_cost(&lab, provider, accepts_cost)?;
+                consent::accept(&mut lab, provider, None, accepts_cost)?;
             }
             let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
             provider.check_room(&needed)?;
@@ -124,7 +124,7 @@ impl App {
         if let Some((_, kept)) = &kept {
             values.extend(kept.values.clone());
         }
-        let id = hexadecimal(&random_bytes::<4>());
+        let id = lab::new_id();
         let mut lab = Lab {
             environment: provider.name().to_string(),
             certification: content.key.clone(),
@@ -486,7 +486,10 @@ impl App {
             let result = remove().and_then(|()| {
                 turns -= 1;
                 match turns {
-                    0 => lab.remove_files(&self.paths),
+                    0 => {
+                        self.close_pages(&lab.id);
+                        lab.remove_files(&self.paths)
+                    }
                     _ => Ok(()),
                 }
             });
@@ -509,33 +512,6 @@ impl App {
             }
         }
     }
-}
-
-/// Finds out what a lab is going to cost. Nothing that is paid is made without the learner having seen it.
-fn accept_cost(lab: &Lab, provider: &dyn Provider, is_accepted: bool) -> Result<Option<Cost>> {
-    // What the learner is going to make in the account is not known.
-    let kinds = &lab.content["lab"]["cloud"]["resources"];
-    let are_paid = provider.is_paid() && !lab.machines.is_empty();
-    let cost = match are_paid {
-        true => provider.cost(&needs(
-            &lab.content["lab"],
-            &lab.content["images"],
-            provider,
-        )),
-        false => Ok(None),
-    };
-    if is_accepted {
-        return Ok(cost.unwrap_or_default());
-    }
-    let (cost, problem) = match cost {
-        Ok(cost) => (cost, None),
-        // It is not free: the learner decides without knowing it, and knows that.
-        Err(error) if error.code == Code::NotSupported => return Err(error),
-        Err(error) => (None, Some(error.view())),
-    };
-    let environment = are_paid.then(|| provider.name());
-    let facts = json!({ "environment": environment, "cost": cost, "problem": problem, "account": lab.cloud(), "resources": kinds });
-    Err(Error::new(Code::CostNotAccepted, provider.name()).with(facts))
 }
 
 /// What a lab keeps of its certification: its scenario, with all that is done in it.

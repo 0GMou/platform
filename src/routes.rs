@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
+use crate::system::permission;
 use crate::{activity, backup, exam, exercise, install, practice, progress};
 
 /// The secret, in the address that opens the application.
@@ -51,7 +53,10 @@ impl Server {
     }
 
     pub fn respond(&self, request: &Request) -> Response {
-        let response = self.route(request);
+        // A failure of the program itself is also an answer. Without one, the page would think that the
+        // application has been closed.
+        let response = catch_unwind(AssertUnwindSafe(|| self.route(request)));
+        let response = response.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
         let response = response.unwrap_or_else(|error| failure(&error));
         let has = |name| response.headers.iter().any(|(known, _)| *known == name);
         let (policy, cache) = (has("Content-Security-Policy"), has("Cache-Control"));
@@ -136,12 +141,14 @@ impl Server {
         };
         let result = match (request.method.as_str(), path) {
             ("GET", ["state"]) => json!({
-                "brand": { "name": BRAND["name"] },
+                "brand": { "name": BRAND["name"], "guide": BRAND["guide"] },
                 "version": env!("CARGO_PKG_VERSION"),
                 "standard": SUPPORTED_STANDARD,
-                "repository": env!("CARGO_PKG_REPOSITORY"),
+                "repository": BRAND["repository"],
                 "languages": languages().collect::<Vec<_>>(),
                 "settings": app.settings()?,
+                "warnings": app.warnings(),
+                "has-permission": permission::is_given(&app.paths),
                 "folder": app.paths.data.parent().map(|folder| folder.display().to_string()),
             }),
             ("PATCH", ["settings"]) => {
@@ -216,7 +223,7 @@ impl Server {
                 done(app.install_simulator(text(&body()?, "folder")?)?)
             }
 
-            ("POST", ["hyper-v"]) => json!({ "next": app.desktop.prepare_hyper_v()? }),
+            ("POST", ["hyper-v"]) => json!({ "next": app.prepare_hyper_v()? }),
             ("GET", ["labs"]) => app.labs()?,
             ("DELETE", ["labs", id]) => done(app.delete_lab(id)?),
             ("POST", ["labs", id, "forget"]) => done(app.forget_lab(id)?),
@@ -286,7 +293,7 @@ impl Server {
 
             ("GET", ["backup"]) => {
                 // It has the answers of the exam that is open.
-                exam::refuse_open(&app.store, None)?;
+                exam::refuse_unanswered(&app.store)?;
                 backup::export(&app.store)?
             }
             ("POST", ["backup"]) => {
@@ -366,6 +373,7 @@ impl Server {
             ("POST", ["pause"]) => app.pause_exam(id)?,
             ("POST", ["resume"]) => app.resume_exam(id)?,
             ("POST", ["finish"]) => app.hand_in(id)?,
+            ("POST", ["give-up"]) => app.give_up_grading(id)?,
             ("POST", ["review"]) => exam::review(&app.store, id, &body()?["checked"])?,
             _ => return Err(Error::new(Code::NotFound, action.join("/"))),
         }
@@ -404,9 +412,13 @@ impl Server {
             return Err(missing());
         }
         let installed = install::read(&self.app.paths, key).ok_or_else(missing)?;
+        let is_download = markdown::is_download(path);
+        if is_download && !self.app.gives_file(key, path)? {
+            return Err(missing());
+        }
         let folder = install::folder(&self.app.paths, key, &installed.current);
         let response = file(&folder.join(path))?;
-        Ok(match markdown::is_download(path) {
+        Ok(match is_download {
             true => response.with("Content-Disposition", "attachment"),
             false => response.part(request.header("range")),
         })
@@ -474,6 +486,7 @@ fn kind(path: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "ico" => "image/x-icon",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
@@ -482,5 +495,20 @@ fn kind(path: &str) -> &'static str {
         "vtt" => "text/vtt; charset=utf-8",
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_cannot_lead_out_of_its_folder() {
+        assert!(is_plain("3f2a.png") && is_plain("abc"));
+        for name in [
+            ".", "..", ".hidden", "a/b", r"a\b", "c:a", "a b", "%2e", "ñ",
+        ] {
+            assert!(!is_plain(name), "{name}");
+        }
     }
 }

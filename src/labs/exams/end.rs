@@ -1,6 +1,6 @@
 //! Handing in an exam and grading it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -26,7 +26,7 @@ impl App {
         self.events.changed("exam");
         let attempt = exam::read(&self.store, id)?;
         if self.exam_labs(id)?.is_empty() {
-            return self.finish_exam(id);
+            return self.finish_exam(id, &BTreeSet::new());
         }
         // Something could be happening in the lab, such as going to another exercise.
         let app = self.clone();
@@ -51,14 +51,34 @@ impl App {
         Ok(())
     }
 
-    fn finish_exam(&self, id: i64) -> Result<()> {
+    /// Ends an exam whose machines cannot be graded, because they are broken or gone. What was graded
+    /// before stays, with the answers to the questions.
+    pub fn give_up_grading(self: &Arc<Self>, id: i64) -> Result<()> {
+        let attempt = exam::read(&self.store, id)?;
+        if attempt.state.phase != Phase::Grading {
+            return Err(Error::new(Code::InvalidRequest, id));
+        }
+        self.operate_exam("exam-give-up", &attempt, move |app, work| {
+            let attempt = exam::read(&app.store, id)?;
+            // One that was never opened is blank, unless something was done in its machines from another.
+            let is_shared = attempt.content["shared-machines"] == true;
+            let ungraded = exam::exercises(&attempt.content)
+                .map(|(position, _)| position)
+                .filter(|position| is_shared || attempt.state.visited.contains(position));
+            app.finish_exam(id, &ungraded.collect())?;
+            app.destroy_exam_labs(id, work)
+        })
+    }
+
+    fn finish_exam(&self, id: i64, ungraded: &BTreeSet<usize>) -> Result<()> {
         exam::change(&self.store, id, |attempt| {
             // It could have been asked twice.
             if attempt.state.phase == Phase::Grading {
-                attempt.finish();
+                attempt.finish(ungraded);
             }
             Ok(())
         })?;
+        self.save_copy();
         for what in ["exam", "library"] {
             self.events.changed(what);
         }
@@ -140,7 +160,7 @@ impl App {
             drop(held);
             self.destroy_lab(&lab, work)?;
         }
-        self.finish_exam(id)
+        self.finish_exam(id, &BTreeSet::new())
     }
 
     /// The learner has nothing more to do in the machines.

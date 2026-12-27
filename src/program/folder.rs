@@ -10,6 +10,7 @@ use super::{guard, open};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::paths;
+use crate::system::permission;
 
 /// Longest time that a previous run may need to end, which includes saving its machines. Those of other
 /// computers take longer.
@@ -21,10 +22,26 @@ pub const ADDRESS: &str = "address";
 /// Where the exercises are tried, apart from what the learner has.
 pub const TRIALS: &str = "trials";
 const LOCK: &str = "lock";
+/// Everything that is outside the folders of the application.
+const FILES: [&str; 5] = [ADDRESS, CLOSE_REQUEST, guard::RECORD, open::FAILURE, LOCK];
+
+/// Fails with a folder in which someone else has something that the application would delete.
+fn admit(root: &Path) -> Result<()> {
+    if paths::admit(root)? {
+        return Ok(());
+    }
+    // A run that was killed when it was starting only leaves empty ones.
+    let mut files = FILES.iter().map(|name| root.join(name));
+    match files.find(|file| fs::metadata(file).is_ok_and(|data| data.len() > 0)) {
+        Some(taken) => Err(Error::new(Code::FolderTaken, taken.display())),
+        None => Ok(()),
+    }
+}
 
 /// Keeps the folder for this run, unless another one has it. The system releases it even if the
-/// application is killed.
+/// application is killed. It fails with a folder that is of someone else.
 pub fn lock(root: &Path) -> Result<Option<File>> {
+    admit(root)?;
     let path = root.join(LOCK);
     let file = match File::create(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -80,7 +97,8 @@ pub fn close(root: &Path) -> Result<Option<File>> {
 
 /// Deletes all that the application has made, and nothing else that the folder has.
 pub fn erase(root: &Path) -> Result<()> {
-    if root.join(TRIALS).is_dir() {
+    // The learner can have another one with that name.
+    if paths::admit(&root.join(TRIALS)).unwrap_or(false) {
         erase(&root.join(TRIALS))?;
     }
     let Some(lock) = close(root)? else {
@@ -89,15 +107,18 @@ pub fn erase(root: &Path) -> Result<()> {
     let app = App::open(root)?;
     app.erase()?;
     let folders = app.paths.clone();
+    // The learner can say no, and has been told what happens then.
+    let _ = permission::take_back(&folders);
     // The files of the data are open until then.
     drop(app);
     for folder in folders.all() {
         paths::remove_folder(folder)?;
     }
     drop(lock);
-    for file in [ADDRESS, guard::RECORD, open::FAILURE, LOCK] {
+    for file in FILES {
         let _ = fs::remove_file(root.join(file));
     }
+    folders.leave()?;
     // It stays if there is something of the learner in it.
     let _ = fs::remove_dir(root);
     Ok(())

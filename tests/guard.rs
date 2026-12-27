@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::workspace;
+use platform::paths::Paths;
 
 /// Longer than the pauses between attempts.
 const A_WHILE: Duration = Duration::from_millis(700);
@@ -29,6 +30,7 @@ fn run(folder: &Path, option: &str) -> Child {
 /// The folder as a killed run leaves it, while the system still keeps its lock.
 fn killed(test: &str) -> (PathBuf, File) {
     let folder = workspace(test);
+    Paths::create(&folder).unwrap();
     fs::write(folder.join("address"), OLD).unwrap();
     let lock = File::create(folder.join("lock")).unwrap();
     lock.try_lock().unwrap();

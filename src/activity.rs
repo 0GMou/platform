@@ -174,6 +174,16 @@ impl Task {
     }
 }
 
+/// Writes down something that has already happened.
+pub fn note(store: &Store, kind: &str, detail: &dyn std::fmt::Display) -> Result<()> {
+    store.lock().execute(
+        "INSERT INTO activity (kind, subject, state, log, started_at, finished_at)
+         VALUES (?1, '', 'done', ?2, ?3, ?3)",
+        (kind, format!("{detail}\n"), now()),
+    )?;
+    Ok(())
+}
+
 pub fn list(store: &Store) -> Result<Vec<Value>> {
     let connection = store.lock();
     let mut query = connection.prepare_cached(

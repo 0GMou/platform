@@ -5,29 +5,61 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::consent::Offer;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
 use crate::embedded::BRAND;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, now, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, random_bytes, write_whole};
 
 const RECORD: &str = "lab.json";
+/// What the identifier of a lab has, which is written with two digits for each one.
+const ID_BYTES: usize = 4;
+
+/// The identifier of a new lab.
+pub fn new_id() -> String {
+    hexadecimal(&random_bytes::<ID_BYTES>())
+}
 
 /// The only one that there was before the labs said which one was theirs.
 fn first_environment() -> String {
     "hyper-v".into()
 }
 
+/// How a record is written. One of a later way is not read, because it would be misunderstood.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, PartialOrd, Serialize)]
+pub struct Format(u32);
+
+impl Format {
+    /// The records that did not say it.
+    const FIRST: Self = Format(1);
+    /// It goes up whenever a previous version of the application would do something wrong with a record.
+    const CURRENT: Self = Format(1);
+
+    fn first() -> Self {
+        Self::FIRST
+    }
+}
+
+impl Default for Format {
+    fn default() -> Self {
+        Self::CURRENT
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Lab {
     pub id: String,
+    #[serde(default = "Format::first")]
+    pub format: Format,
     /// Name of the environment in which it is.
     #[serde(default = "first_environment")]
     pub environment: String,
@@ -65,6 +97,9 @@ pub struct Lab {
     /// What it costs, as it was when it was made. A lab of which it is not known does not say it.
     #[serde(default)]
     pub cost: Option<Cost>,
+    /// What the learner accepted that it brings with it, if it is paid.
+    #[serde(default)]
+    pub offer: Option<Offer>,
     /// The one that was kept from which its machines come.
     #[serde(default)]
     pub kept: Option<String>,
@@ -239,7 +274,15 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Ok(serde_json::from_slice(&fs::read(folder.join(RECORD))?)?)
+        Self::parse(&fs::read(folder.join(RECORD))?)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self> {
+        let lab: Self = serde_json::from_slice(record)?;
+        match lab.format <= Format::CURRENT {
+            true => Ok(lab),
+            false => Err(Error::new(Code::NotSupported, &lab.id)),
+        }
     }
 
     /// Name of the cloud in whose account part of it happens, or all of it.
@@ -472,8 +515,7 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
         let rest = name.strip_prefix(&mark()).unwrap_or_default();
         // Anyone can give a name to a machine, and this one becomes the name of a folder.
         if let Some((id, _)) = rest.split_once('-')
-            && !id.is_empty()
-            && id.chars().all(|c| c.is_ascii_hexdigit())
+            && is_id(id)
         {
             labs.entry(id.to_string()).or_default().push(name);
         }
@@ -481,18 +523,37 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Every lab with a record, from oldest to newest.
+/// Every lab with a record that this version understands, from oldest to newest.
 pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
     let entries = fs::read_dir(&paths.labs)?.flatten();
-    let records = entries.filter_map(|entry| fs::read(entry.path().join(RECORD)).ok());
-    let labs = records.filter_map(|record| serde_json::from_slice::<Lab>(&record).ok());
-    let mut labs: Vec<Lab> = labs.collect();
+    let mut labs: Vec<Lab> = entries
+        .filter_map(|entry| Lab::read(&entry.path()).ok())
+        .collect();
     labs.sort_by_key(|lab| lab.created);
     Ok(labs)
 }
 
+/// Those with the record of another version of the application, which this one does not understand: their
+/// names, and their titles if they say them. They can only be deleted.
+pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let foreign = entries.filter_map(|entry| {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        // It is read only once: any other lab can be deleted meanwhile, and it would look like one of these.
+        let record = fs::read(entry.path().join(RECORD)).ok()?;
+        let is_known = Lab::parse(&record).is_ok();
+        let record: Value = serde_json::from_slice(&record).ok()?;
+        let is_foreign = is_id(&id) && record.is_object() && !is_known;
+        let title = record["content"]["scenario"]["title"]
+            .as_str()
+            .map(str::to_string);
+        is_foreign.then_some((id, title))
+    });
+    Ok(foreign.collect())
+}
+
 /// Names of the folders without a record, or with one that is not even a record, as after a failure of the
-/// disk. One that this version does not understand is not here.
+/// disk.
 pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
     let entries = fs::read_dir(&paths.labs)?.flatten();
     let damaged = entries.filter(|entry| {
@@ -503,8 +564,7 @@ pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
         }
     });
     let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
-    let is_own = |name: &String| !name.is_empty() && name.chars().all(|c| c.is_ascii_hexdigit());
-    Ok(names.filter(is_own).collect())
+    Ok(names.filter(|name| is_id(name)).collect())
 }
 
 /// Names of the environments in which some labs are.
@@ -512,10 +572,16 @@ pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
     labs.iter().map(|lab| lab.environment.as_str()).collect()
 }
 
+/// Whether it is the identifier of a lab. What is called in another way is not of the application.
+pub fn is_id(name: &str) -> bool {
+    is_code(name, 2 * ID_BYTES)
+}
+
 /// Folders without a record. It is written first and deleted last, so they only have files.
 pub fn sweep(paths: &Paths) -> Result<()> {
     for entry in fs::read_dir(&paths.labs)?.flatten() {
-        if !entry.path().join(RECORD).exists() {
+        let is_own = is_id(&entry.file_name().to_string_lossy());
+        if is_own && !entry.path().join(RECORD).exists() {
             let _ = crate::paths::remove_folder(&entry.path());
         }
     }

@@ -269,18 +269,19 @@ impl Account for Amazon {
         if !lend.is_empty() {
             return Err(Error::new(Code::RolesInAccount, lend.join(", ")));
         }
-        let settings = self.connections.settings(NAME).unwrap_or_default();
-        let account = settings["account"].as_str().unwrap_or_default();
+        let (account, who) = cloud.identity()?;
         let name = role(prefix);
         let trust = json!({ "Version": "2012-10-17", "Statement": [{
             "Effect": "Allow",
             "Action": "sts:AssumeRole",
-            "Principal": { "AWS": format!("arn:aws:iam::{account}:root") },
+            "Principal": { "AWS": who },
         }] });
+        let limit = format!("arn:aws:iam::{account}:policy/{}", super::policy_name());
         let policy = policy(&needs.permissions, &cloud.region);
         let fields = [
             ("RoleName", name.as_str()),
             ("AssumeRolePolicyDocument", &trust.to_string()),
+            ("PermissionsBoundary", &limit),
         ];
         match cloud.ask(IDENTITIES, "CreateRole", &fields) {
             Err(error) if error.detail.contains("EntityAlreadyExists") => {}

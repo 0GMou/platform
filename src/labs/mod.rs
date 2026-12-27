@@ -8,6 +8,7 @@ pub mod clean;
 mod cloud;
 pub mod cml;
 mod computer;
+pub mod consent;
 pub mod console;
 pub mod container;
 pub mod device;

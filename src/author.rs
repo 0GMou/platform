@@ -62,6 +62,11 @@ impl App {
             // By address: the last look, and the one whose content is already here.
             let mut seen: BTreeMap<String, (u64, Option<u64>)> = BTreeMap::new();
             while !app.closing.load(Ordering::Relaxed) {
+                thread::sleep(PAUSE);
+                // Going through all the files is only worth it while someone sees what changes.
+                if !app.events.are_listened() {
+                    continue;
+                }
                 for catalog in catalog::list(&app.store).unwrap_or_default() {
                     let Ok((_, Source::Folder(folder))) = source::parse(&catalog.address) else {
                         continue;
@@ -75,7 +80,6 @@ impl App {
                         *read = Some(now);
                     }
                 }
-                thread::sleep(PAUSE);
             }
         });
     }

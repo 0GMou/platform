@@ -160,6 +160,10 @@ impl Containers {
             &processors,
             "--pids-limit",
             PROGRAMS,
+            // Both leave it out by themselves, unless someone has configured them in another way. With it, a
+            // container could undo what closes its network.
+            "--cap-drop",
+            "NET_ADMIN",
         ]
         .map(str::to_string)
         .to_vec();

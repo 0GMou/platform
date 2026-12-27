@@ -17,7 +17,7 @@ use platform::connections::Connections;
 use platform::embedded::BRAND;
 use platform::error::Result;
 use platform::labs::environments::Environments;
-use platform::paths::{Paths, key};
+use platform::paths::{Paths, key, patiently};
 use platform::system::keys::{KeyStore, Secret};
 use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
@@ -62,7 +62,9 @@ impl Catalog {
                 if !is_online.load(Ordering::Relaxed) {
                     return failure(503);
                 }
-                match fs::read(root.join(request.path.join("/"))) {
+                // It can have just been written, and be open in another program of the system.
+                let place = root.join(request.path.join("/"));
+                match patiently(|| fs::read(&place)) {
                     Ok(content) => Response::new("application/octet-stream", content),
                     Err(_) => failure(404),
                 }
@@ -175,10 +177,11 @@ pub fn start(name: &str) -> (Arc<App>, Catalog, PathBuf) {
 pub fn wait(app: &App) {
     let start = Instant::now();
     while app.is_busy() {
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "it does not finish"
-        );
+        if start.elapsed() > Duration::from_secs(30) {
+            let mut tasks = platform::activity::list(&app.store).unwrap();
+            tasks.retain(|task| task["state"] == "running");
+            panic!("it does not finish: {tasks:#?}");
+        }
         thread::sleep(Duration::from_millis(5));
     }
 }

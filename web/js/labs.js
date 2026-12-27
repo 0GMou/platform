@@ -82,7 +82,7 @@ function preparation() {
     const { next } = await post("hyper-v");
     dialog(t("hyper-v.prepare"), h("p", {}, t(`hyper-v.${next}`)), (close) => [button(t("hyper-v.understood"), close, "main")]);
   };
-  return h("div", { class: "stack tight" }, h("p", {}, t("hyper-v.help")), h("div", { class: "row" }, button(t("hyper-v.prepare"), () => attempt(prepare))));
+  return h("div", { class: "stack tight" }, h("p", {}, t("hyper-v.help")), h("p", {}, t("hyper-v.power")), h("div", { class: "row" }, button(t("hyper-v.prepare"), () => attempt(prepare))));
 }
 
 // The learner chooses which one waits. None is saved without asking.
@@ -131,7 +131,7 @@ export function aboutOf(lab) {
 }
 
 // Of one that this computer did not know, there is only its name.
-export const titleOf = (lab) => lab.title ?? t("lost.lab");
+export const titleOf = (lab, unknown = "lost.lab") => lab.title ?? t(unknown);
 
 // A lab in one line.
 export function summary(lab) {

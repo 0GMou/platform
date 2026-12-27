@@ -40,7 +40,8 @@ fn for_the_system(arguments: &[&OsStr]) -> Option<ExitCode> {
             ))
         }
         // The codes of the errors of Windows do not fit in what an ExitCode can say.
-        [option] if *option == prepare::OPTION => std::process::exit(prepare::serve()),
+        [option] if *option == prepare::OPTION => std::process::exit(prepare::serve(false)),
+        [option] if *option == prepare::LEAVE_OPTION => std::process::exit(prepare::serve(true)),
         [option, level] if *option == leaving::OPTION => {
             Some(code(before_uninstalling(*level != leaving::NOBODY)))
         }

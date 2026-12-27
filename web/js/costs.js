@@ -11,8 +11,9 @@ export const needsPrice = (view) => !view.busy && view.problem?.error === "cost-
 
 // What it would cost to make a lab, with the button to do it anyway.
 export function price({ problem: { facts: found } }, accept) {
-  const { environment, cost, account, resources, problem: failure } = found;
+  const { environment, cost, account, resources, made, changed, problem: failure } = found;
   return [
+    changed && h("p", { class: "message" }, t("cost.changed")),
     environment && [
       h("p", {}, t("cost.before", { name: nameOf(environment) })),
       cost && facts(pricesOf(cost)),
@@ -22,10 +23,18 @@ export function price({ problem: { facts: found } }, accept) {
     account && [
       h("p", {}, t("cost.account", { name: nameOf(account) })),
       h("div", { class: "row" }, resources.map((kind) => h("code", { class: "small" }, kind))),
+      made.length > 0 && [h("p", {}, t("cost.made")), lines(made.map(ready), "brief")],
       h("p", { class: "small soft" }, t("cost.account.help")),
     ],
     button(t("cost.accept"), accept, "main"),
   ];
+}
+
+// Something that the application makes by itself, with everything that decides what it costs.
+function ready({ resource, name, properties }) {
+  const shown = (value) => (typeof value === "object" ? JSON.stringify(value) : `${value}`);
+  const details = Object.entries(properties ?? {}).map(([key, value]) => `${key}: ${shown(value)}`);
+  return line({ title: name, text: [resource, ...details].join(" · ") });
 }
 
 function pricesOf(cost) {
@@ -101,6 +110,7 @@ export function resources(lab) {
 
 // What is going to be deleted, with its names. `machines` is what happens to them, if it has any.
 export function deleted(lab, machines) {
+  if (!lab.space) return h("p", {}, machines);
   return h(
     "div",
     { class: "stack" },

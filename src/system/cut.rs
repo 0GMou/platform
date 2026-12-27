@@ -23,8 +23,9 @@ use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 use windows_sys::core::GUID;
 
 use super::{Cut, administrator};
+use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
-use crate::paths::random_bytes;
+use crate::paths::{digest, random_bytes};
 
 /// Option with which the application starts the process that cuts. It is not for people.
 pub const OPTION: &str = "--cut-internet";
@@ -33,9 +34,14 @@ const DONE: &[u8] = b"cut";
 /// Time for that process to start and do it, once the learner has accepted.
 const PATIENCE: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_millis(50);
+/// Time to say who it is. It connects when it has already done everything.
+const GREETING: Duration = Duration::from_secs(2);
 
-/// Its own place among the rules of Windows.
-const PLACE: GUID = GUID::from_u128(0x5f0a8c1e_7f43_4d55_9b3c_3b8f2f1c60a6);
+/// Its own place among the rules of Windows. Another brand of the application has a different one.
+fn own_place() -> GUID {
+    let own = digest(format!("{} cut", BRAND["identifier"]).as_bytes());
+    GUID::from_u128(u128::from_str_radix(&own[..32], 16).unwrap_or_default())
+}
 
 /// Internet is cut while this connection with the process is open.
 struct Helper(TcpStream);
@@ -78,7 +84,7 @@ pub fn with(start: impl FnOnce(u16, &str) -> io::Result<()>) -> Result<Box<dyn C
 
 fn greet(mut stream: TcpStream, secret: &str) -> io::Result<Helper> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_read_timeout(Some(GREETING))?;
     let mut said = vec![0; secret.len() + DONE.len()];
     stream.read_exact(&mut said)?;
     if said != [secret.as_bytes(), DONE].concat() {
@@ -91,8 +97,8 @@ fn greet(mut stream: TcpStream, secret: &str) -> io::Result<Helper> {
 /// What the other process does: it cuts internet and waits until the application ends or no longer
 /// wants it.
 pub fn serve(port: u16, secret: &str) -> io::Result<()> {
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     let _rules = block()?;
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     stream.write_all(secret.as_bytes())?;
     stream.write_all(DONE)?;
     let _ = stream.read(&mut [0]);
@@ -127,7 +133,7 @@ fn block() -> io::Result<Rules> {
         ))?;
         check(FwpmTransactionBegin0(engine, 0))?;
         let mut place: FWPM_SUBLAYER0 = mem::zeroed();
-        place.subLayerKey = PLACE;
+        place.subLayerKey = own_place();
         place.displayData.name = name.as_mut_ptr();
         place.weight = u16::MAX;
         check(FwpmSubLayerAdd0(engine, &place, ptr::null_mut()))?;
@@ -136,7 +142,7 @@ fn block() -> io::Result<Rules> {
             let mut filter: FWPM_FILTER0 = mem::zeroed();
             filter.displayData.name = name.as_mut_ptr();
             filter.layerKey = layer;
-            filter.subLayerKey = PLACE;
+            filter.subLayerKey = own_place();
             filter.weight.r#type = FWP_UINT8;
             filter.weight.Anonymous.uint8 = weight;
             filter.numFilterConditions = conditions.len() as u32;
@@ -204,4 +210,26 @@ fn is_address(server: u16) -> [FWPM_FILTER_CONDITION0; 2] {
             },
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_connects_and_says_nothing_does_not_prevent_it() {
+        let mut others = Vec::new();
+        let cut = with(|port, secret| {
+            let connect = || TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+            others.push(connect()?);
+            let mut wrong = connect()?;
+            wrong.write_all(&[b'0'; 128])?;
+            let mut own = connect()?;
+            own.write_all(secret.as_bytes())?;
+            own.write_all(DONE)?;
+            others.extend([wrong, own]);
+            Ok(())
+        });
+        assert!(cut.unwrap().is_on());
+    }
 }

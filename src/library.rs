@@ -126,6 +126,26 @@ impl Library {
         })
     }
 
+    /// Whether some text of a certification, in any of its languages, gives a file to the learner. The
+    /// others are only for the machines, and can have the answers in them.
+    pub fn gives(&self, paths: &Paths, key: &str, path: &str, in_exam: bool) -> Result<bool> {
+        let missing = || Error::new(Code::MissingContent, key);
+        let installed = install::read(paths, key).ok_or_else(missing)?;
+        let certification = self.certification(paths, key, &installed)?;
+        let languages = certification
+            .translations
+            .keys()
+            .map(|one| Some(one.as_str()));
+        let mut all = std::iter::once(None).chain(languages);
+        Ok(all.any(|language| {
+            is_given(
+                &resolution::resolve(&certification, language),
+                path,
+                in_exam,
+            )
+        }))
+    }
+
     fn certification(
         &self,
         paths: &Paths,
@@ -142,6 +162,26 @@ impl Library {
         opened.retain(|other, _| !other.starts_with(&format!("{key}/")));
         opened.insert(name, certification.clone());
         Ok(certification)
+    }
+}
+
+/// What the machines do, which nobody reads.
+const FOR_MACHINES: [&str; 2] = ["prepare", "solve"];
+/// What cannot be read during an exam.
+const CLOSED: [&str; 4] = ["lessons", "hints", "solution", "explanation"];
+
+fn is_given(place: &Value, path: &str, in_exam: bool) -> bool {
+    match place {
+        Value::String(text) => {
+            text.contains(path) && markdown::downloads(text).iter().any(|one| one == path)
+        }
+        Value::Array(items) => items.iter().any(|item| is_given(item, path, in_exam)),
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            let name = name.as_str();
+            let is_read = !FOR_MACHINES.contains(&name) && !(in_exam && CLOSED.contains(&name));
+            is_read && is_given(value, path, in_exam)
+        }),
+        _ => false,
     }
 }
 

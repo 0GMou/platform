@@ -6,7 +6,7 @@ import { bar, h, icon, redraw } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { main, moveTo, openMenu, shell, tell } from "./shell.js";
-import { failed, problem, toast } from "./ui.js";
+import { empty, failed, problem, toast, warn } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
 import * as catalog from "./views/catalog.js";
@@ -96,7 +96,9 @@ async function paint(turn) {
   const { notice, side } = result;
   const content = h("div", { class: "board" }, result.content);
   const read = side ? main.querySelector(".side")?.scrollTop : 0;
-  redraw(main, header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
+  // What is written in a screen is not for another one.
+  if (moved) main.replaceChildren();
+  redraw(main, state.warnings.map(warning), header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
   layOut({ moved });
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {
@@ -108,6 +110,9 @@ async function paint(turn) {
   else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
 }
+
+// What has to be known in any screen, for as long as it is so.
+const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`warning.${name}`));
 
 // Where the learner is. The text of some screens already begins with its own title.
 function heading({ title, titled, trail = [] }) {
@@ -129,7 +134,8 @@ function find(path) {
     const match = path.match(pattern);
     if (match) return [view, match.groups ?? {}];
   }
-  return [{ show: () => ({ title: t("error.not-found") }) }, {}];
+  const home = () => h("a", { class: "button main", href: "/" }, t("menu.home"));
+  return [{ show: () => ({ title: t("error.not-found"), content: empty("help", t("error.not-found"), home()) }) }, {}];
 }
 
 function showAlone(title, text) {
@@ -196,9 +202,11 @@ function changed(what) {
     const changes = [...pending];
     pending.clear();
     const { language } = state.settings;
+    const warnings = state.warnings.join();
     if (changes.includes("settings")) state = await get("state");
     // Another language changes everything.
     if (state.settings.language !== language) return start();
+    if (state.warnings.join() !== warnings) draw();
     if (shown.live?.some((name) => changes.includes(name))) draw();
     changes.forEach(look);
     if (changes.includes("activity")) announce();
@@ -232,8 +240,9 @@ async function announce({ first = false } = {}) {
     } else if (task.state === "running") {
       element = toast([name, h("div", {})], 0);
     } else if (!first && isTold(task)) {
-      const text = task.state === "failed" ? t(`error.${task.problem}`) : t("activity.done");
-      toast([h("strong", {}, name), h("div", {}, text)]);
+      const title = h("strong", {}, name);
+      if (task.state === "failed") warn(title, h("div", {}, t(`error.${task.problem}`)));
+      else toast([title, h("div", {}, t("activity.done"))]);
     }
     announced.set(task.id, { state: task.state, element });
   }

@@ -49,6 +49,20 @@ pub fn render(text: &str, certification: &str) -> String {
     output
 }
 
+/// The files that a text gives to the learner.
+pub fn downloads(text: &str) -> Vec<String> {
+    let links = Parser::new_ext(text, OPTIONS).filter_map(|event| match event {
+        Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url),
+        _ => None,
+    });
+    let paths = links.map(|url| {
+        url.split_once('#')
+            .map_or(&*url, |(path, _)| path)
+            .to_string()
+    });
+    paths.filter(|path| is_download(path)).collect()
+}
+
 /// What plays a video or a sound. It never starts by itself.
 fn player(path: &str, subtitles: &str, name: &str, certification: &str) -> String {
     let tag = match folder::asset(path) {
@@ -100,6 +114,13 @@ fn link<'a>(url: &str, certification: &str) -> Event<'a> {
 fn page(path: &str) -> Option<String> {
     let (folder, name) = path.split_once('/')?;
     let (id, extension) = name.rsplit_once('.')?;
+    // Another one could lead to an address that is not of a certification.
+    if !id
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
     match (folder, extension) {
         ("lessons", "md") | ("exercises" | "exams", "toml") => Some(format!("{folder}/{id}")),
         ("questions", "toml") => Some("tests".into()),
@@ -212,6 +233,7 @@ mod tests {
             "[a](javascript:alert(1))",
             "[a](/api/quit)",
             "[a](data:text/html,x)",
+            "[a](lessons/../../../api/x.md)",
         ] {
             assert!(!render(unsafe_link, "k").contains("href"), "{unsafe_link}");
         }
@@ -243,6 +265,15 @@ mod tests {
                 "{hidden}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_links_to_files_give_them() {
+        let text = "[a](files/a.txt#b) `files/b` [c](assets/c.svg) [d][d]\n\n[d]: translations/es/files/d.txt";
+        assert_eq!(
+            downloads(text),
+            ["files/a.txt", "translations/es/files/d.txt"]
+        );
     }
 
     #[test]

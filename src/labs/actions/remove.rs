@@ -14,6 +14,7 @@ use crate::{exam, exercise};
 
 impl App {
     pub fn delete_lab(self: &Arc<Self>, id: &str) -> Result<()> {
+        self.understand(id)?;
         if let Some(sitting) = &self.lab(id)?.exam
             && exam::clock(&self.store, sitting.attempt)?.is_some()
         {
@@ -77,6 +78,22 @@ impl App {
         Ok(())
     }
 
+    /// Leaves a lab of another version so that this one can delete it.
+    pub(in crate::labs) fn understand(&self, id: &str) -> Result<()> {
+        let is_foreign = |id: &str| -> Result<bool> {
+            let foreign = lab::foreign(&self.paths)?;
+            Ok(foreign.iter().any(|(other, _)| other == id))
+        };
+        if is_foreign(id)? {
+            self.find_again(id)?;
+            // It could be where nobody has answered.
+            if is_foreign(id)? {
+                return Err(Error::new(Code::Unreachable, id));
+            }
+        }
+        Ok(())
+    }
+
     /// Writes the record of a lab again from what it has in the environments, to delete it. Nobody can
     /// enter in its machines without what was in the old one.
     fn find_again(&self, id: &str) -> Result<()> {
@@ -95,6 +112,7 @@ impl App {
                 continue;
             }
             let mut lab = Lab::lost(id, provider.name(), &names);
+            self.adopt(&lab, provider, &names)?;
             let is_network = |name: &String| found.networks.contains(name);
             lab.machines.retain(|machine| !is_network(&machine.name));
             lab.networks = found

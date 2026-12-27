@@ -139,7 +139,7 @@ impl App {
     /// With a certification, what it asked for goes away.
     pub(crate) fn forget_all_data(&self, key: &str) -> Result<()> {
         self.remove_kept_with(key, None)?;
-        let names = self.connections.names().into_iter();
+        let names = self.connections.names()?.into_iter();
         for name in names.filter(|name| name.starts_with(&start_of(key))) {
             self.connections.remove(&name)?;
         }

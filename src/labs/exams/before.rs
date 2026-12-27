@@ -342,14 +342,19 @@ impl App {
     }
 
     fn discard(&self, id: i64, work: &Work) -> Result<()> {
+        self.destroy_exam_labs(id, work)?;
+        exam::forget(&self.store, id)?;
+        self.events.changed("exam");
+        Ok(())
+    }
+
+    pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
         for lab in self.exam_labs(id)? {
             // If something is left, the next start deletes it.
             if let Err(left) = self.destroy_lab(&lab, work) {
                 work.log(&left.to_string());
             }
         }
-        exam::forget(&self.store, id)?;
-        self.events.changed("exam");
         Ok(())
     }
 

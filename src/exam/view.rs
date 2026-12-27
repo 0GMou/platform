@@ -180,11 +180,14 @@ impl Attempt {
             "breaches": self.breaches(),
             "works": self.works(),
         });
+        view["partial"] = json!(self.is_partial());
         if feedback == "none" {
             return view;
         }
-        view["score"] = score["score"].clone();
-        view["passed"] = score["passed"].clone();
+        if !self.is_partial() {
+            view["score"] = score["score"].clone();
+            view["passed"] = score["passed"].clone();
+        }
         if ["blocks", "full"].contains(&feedback) {
             let blocks = list(&self.content["blocks"]);
             let named = list(&score["blocks"]).iter().map(|own| {
@@ -230,6 +233,7 @@ impl Attempt {
             view["objectives"] = objectives_view(exercise, &graded.result, &self.certification);
             view["breaches"] = graded.result["breaches"].clone();
             view["blank"] = json!(graded.result["blank"] == true);
+            view["ungraded"] = json!(graded.result["ungraded"] == true);
         }
         let (points, maximum) = self.points(position);
         view["points"] = json!(points);

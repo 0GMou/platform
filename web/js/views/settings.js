@@ -2,6 +2,7 @@
 
 import { get, patch, post } from "../api.js";
 import { state } from "../app.js";
+import { deleted } from "../costs.js";
 import { button, card, facts, h, line, lines, segments, toggle } from "../dom.js";
 import { bytes, date, languageName, t } from "../i18n.js";
 import { attempt, confirm, fold, quietly } from "../ui.js";
@@ -123,6 +124,12 @@ function about() {
 }
 
 function erase() {
-  const ask = () => confirm(t("erase"), t("erase.question"), t("erase"), () => post("erase"), "danger");
+  const ask = () =>
+    attempt(async () => {
+      // What is in an account is seen before deleting it.
+      const [{ labs: all }, now] = await Promise.all([get("labs"), get("state")]);
+      const spaces = all.filter((lab) => lab.space).map((lab) => deleted(lab, lab.title));
+      confirm(t("erase"), h("div", { class: "stack" }, h("p", {}, t("erase.question")), now["has-permission"] && h("p", {}, t("erase.permission")), spaces), t("erase"), () => post("erase"), "danger");
+    });
   return card({ title: t("erase"), image: "cross" }, h("p", { class: "small soft" }, t("erase.help")), button(t("erase"), ask, "danger"));
 }

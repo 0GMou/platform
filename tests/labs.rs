@@ -4,8 +4,10 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
@@ -17,6 +19,7 @@ use platform::activity;
 use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::labs::provider::{Power, Provider};
+use platform::program::guard;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -414,6 +417,27 @@ fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
 }
 
 #[test]
+fn the_guard_stops_the_labs_of_a_killed_run() {
+    let bench = bench("guard");
+    bench.open("create-user");
+    let root = bench.folder.join("app");
+    let is = |power: Power| {
+        let state = bench.fake.state();
+        state.machines.values().all(|made| made.power == power)
+    };
+    let watch = |heard: &[u8]| {
+        let open = |_: &Path| Ok(reopen(&bench.folder, &bench.fake, &bench.desk));
+        guard::watch(&root, heard, open).unwrap()
+    };
+    // One that ended well has already done it, or the learner wanted them on.
+    assert!(watch(guard::GOODBYE).contains("ended well"));
+    assert!(is(Power::On));
+    let end = watch(b"");
+    assert!(end.starts_with("done"), "{end}");
+    assert!(is(Power::Saved));
+}
+
+#[test]
 fn what_this_version_cannot_do_is_known_before() {
     let bench = bench("limits");
     let key = bench.catalog.key("other-environments");
@@ -656,9 +680,27 @@ fn the_pages_of_a_machine_are_only_of_whoever_can_enter() {
     let address = open("control", "panel").unwrap()["address"].clone();
     // Not the name with which the application is opened, so its cookies stay out.
     assert!(address.as_str().unwrap().starts_with("http://localhost:"));
+    // Nor is it in the other address, to which the page could send the browser.
+    let own = address.as_str().unwrap().split([':', '/']).nth(4).unwrap();
+    let own = own.parse().unwrap();
+    let is_there = |address: IpAddr| TcpStream::connect((address, own)).is_ok();
+    if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok() {
+        assert!(is_there(Ipv6Addr::LOCALHOST.into()) && !is_there(Ipv4Addr::LOCALHOST.into()));
+    }
     assert_eq!(open("control", "panel").unwrap()["address"], address);
     assert_eq!(open("control", "other").unwrap_err().code, Code::NotFound);
     assert!(open("other", "panel").is_err());
+    // Its port does not outlive it.
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    wait(&bench.app);
+    let start = Instant::now();
+    while is_there(Ipv6Addr::LOCALHOST.into()) || is_there(Ipv4Addr::LOCALHOST.into()) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "it is still open"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -1491,6 +1533,10 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(problem["error"], "cost-not-accepted");
     assert_eq!(problem["facts"]["environment"], Value::Null);
     assert_eq!(problem["facts"]["account"], "cloud:aws");
+    // What the certification makes by itself is also seen before.
+    let made = problem["facts"]["made"].as_array().unwrap().iter();
+    let made: Vec<_> = made.map(|one| one["name"].as_str().unwrap()).collect();
+    assert_eq!(made, ["far", "near"]);
     assert_eq!(fake.names(), Vec::<String>::new());
 
     let begin = |id: &str| {
@@ -1528,6 +1574,34 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(fake.state().machine("-server").points.len(), 1);
     let refused = bench.app.save_point(&bench.lab(), "one").unwrap_err();
     assert_eq!(refused.code, Code::NotSupported);
+
+    // To begin with the values of another attempt, everything is made again. What was accepted is not
+    // asked again, and what was not, is asked before deleting anything.
+    bench.ask(id, None);
+    let attempt = bench.exercise(id)["attempt"]["id"].as_i64();
+    let lab = bench.lab();
+    let change = |offer: bool| {
+        let mut kept = bench.app.lab(&bench.lab()).unwrap();
+        kept.values.clear();
+        kept.offer = kept.offer.filter(|_| offer);
+        kept.save(&bench.app.paths).unwrap();
+    };
+    change(false);
+    bench.ask(id, attempt);
+    let problem = bench.exercise(id)["problem"].clone();
+    assert_eq!(problem["error"], "cost-not-accepted");
+    assert_eq!(problem["facts"]["changed"], true);
+    assert_eq!((bench.lab(), resources().len()), (lab.clone(), 2));
+    let opened = bench.app.open_exercise(&bench.key, id, "es", attempt, true);
+    opened.unwrap();
+    assert!(bench.exercise(id)["problem"].is_null());
+    assert_ne!(bench.lab(), lab);
+    let lab = bench.lab();
+    change(true);
+    bench.ask(id, bench.exercise(id)["attempt"]["id"].as_i64());
+    assert!(bench.exercise(id)["problem"].is_null());
+    assert_ne!(bench.lab(), lab);
+    begin("create-user");
 
     // Without a connection, what is in this computer is deleted, and the rest later.
     let lab = bench.lab();
@@ -1648,4 +1722,46 @@ checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
     fake.state().without_network_start = true;
     let problems = bench.exercise("copy-notice")["problems"].clone();
     assert_eq!(problems, json!(["network-start"]));
+}
+
+#[test]
+fn a_lab_of_another_version_can_only_be_deleted() {
+    let bench = bench("foreign");
+    // One says that it is of a later version, and the other one only has something else.
+    let changes: [fn(&mut Value); 2] = [
+        |record| record["format"] = json!(1000),
+        |record| record["machines"] = json!({ "server": "other" }),
+    ];
+    let foreign = |change: fn(&mut Value)| {
+        bench.open("create-user");
+        let id = bench.lab();
+        let file = bench.app.paths.labs.join(&id).join("lab.json");
+        let made = bench.fake.names();
+        let mut record = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        change(&mut record);
+        fs::write(&file, record.to_string()).unwrap();
+        let labs = bench.app.labs().unwrap();
+        assert_eq!(labs["labs"], json!([]));
+        assert_eq!(labs["foreign"][0]["id"], json!(id));
+        assert!(labs["foreign"][0]["title"].is_string());
+        // A start does not touch it.
+        let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+        wait(&again);
+        assert_eq!(bench.fake.names(), made);
+        id
+    };
+    for change in changes {
+        let id = foreign(change);
+        // Without an answer, nothing of it is forgotten.
+        bench.fake.state().is_missing = true;
+        assert!(bench.app.delete_lab(&id).is_err());
+        assert_eq!(bench.app.labs().unwrap()["foreign"][0]["id"], json!(id));
+        bench.fake.state().is_missing = false;
+        bench.app.delete_lab(&id).unwrap();
+        wait(&bench.app);
+        bench.assert_nothing_left();
+    }
+    foreign(changes[0]);
+    bench.app.erase().unwrap();
+    bench.assert_nothing_left();
 }

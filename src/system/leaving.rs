@@ -11,6 +11,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::embedded::{BRAND, text};
+use crate::paths::Paths;
+use crate::system::permission;
 
 /// Option with which the installer asks it, before how much it can show. It is not for people.
 pub const OPTION: &str = "--before-uninstalling";
@@ -33,15 +35,24 @@ pub fn can_go(root: &Path, is_anybody_there: bool) -> bool {
         let said = text(&language, what).replace("{name}", name);
         said.replace("{folder}", &root.to_string_lossy())
     };
-    let kept = say("uninstall.data");
-    match has_labs {
-        true => ask(
-            name,
-            &format!("{}\n\n{kept}", say("uninstall.labs")),
-            MB_ICONWARNING | MB_DEFBUTTON2,
-        ),
-        false => ask(name, &kept, MB_ICONINFORMATION),
+    let paths = Paths::at(root);
+    let has_permission = permission::is_given(&paths);
+    let parts = [
+        has_labs.then_some("uninstall.labs"),
+        has_permission.then_some("uninstall.permission"),
+        Some("uninstall.data"),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().map(say).collect();
+    let look = match has_labs {
+        true => MB_ICONWARNING | MB_DEFBUTTON2,
+        false => MB_ICONINFORMATION,
+    };
+    let goes = ask(name, &parts.join("\n\n"), look);
+    if goes {
+        // The learner can say no, and it is uninstalled anyway.
+        let _ = permission::take_back(&paths);
     }
+    goes
 }
 
 fn ask(title: &str, text: &str, look: u32) -> bool {

@@ -31,7 +31,13 @@ impl App {
             image["used"] = json!(used.iter().any(|used| image["id"] == **used));
         }
         let views = labs.iter().map(|lab| self.lab_view(lab, &found));
-        Ok(json!({ "labs": views.collect::<Vec<_>>(), "images": images }))
+        let foreign = lab::foreign(&self.paths)?.into_iter();
+        let foreign = foreign.map(|(id, title)| json!({ "id": id, "title": title }));
+        Ok(json!({
+            "labs": views.collect::<Vec<_>>(),
+            "foreign": foreign.collect::<Vec<_>>(),
+            "images": images,
+        }))
     }
 
     /// Whether it matters how its machines are. While it is made or deleted, only that is shown, and

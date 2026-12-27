@@ -184,6 +184,10 @@ fn agent(https_only: bool) -> Agent {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
     use super::*;
 
     fn web(written: &str) -> (String, String) {
@@ -220,6 +224,25 @@ mod tests {
         );
         web("http://127.0.0.1:8000");
         web("http://localhost:8000/one");
+    }
+
+    #[test]
+    fn an_index_that_never_ends_is_refused() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let sender = thread::spawn(move || {
+            let mut stream = server.accept().unwrap().0;
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let piece = vec![b' '; 1024 * 1024];
+            // It ends when nobody is listening.
+            (0..=2 * INDEX_LIMIT / piece.len() as u64)
+                .take_while(|_| stream.write_all(&piece).is_ok())
+                .count()
+        });
+        let error = Source::Web(address).index().unwrap_err();
+        assert_eq!(error.code, Code::TooLarge);
+        assert!(sender.join().unwrap() as u64 <= 2 * INDEX_LIMIT / (1024 * 1024));
     }
 
     #[test]

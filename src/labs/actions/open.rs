@@ -79,8 +79,7 @@ impl App {
         let mut accepts_cost = accepts_cost;
         let mut returned = None;
         if let Some(found) = &mut lab {
-            // What the same one costs is already known.
-            accepts_cost |= self.is_paid(found);
+            let is_paid = self.is_paid(found);
             let same = values.as_ref().is_none_or(|values| *values == found.values);
             let mut is_current = true;
             if found.complete && same {
@@ -91,7 +90,7 @@ impl App {
                 self.settle_lab(found)?;
                 returned = self.leave_exercise(found, id, work)?;
                 values = Some(found.values.clone());
-                is_current = self.renew(found, content)?;
+                is_current = self.renew(found, content, accepts_cost)?;
             }
             let again =
                 || order::plan(&found.content["exercises"], &found.done, id).map(|plan| plan.again);
@@ -105,6 +104,10 @@ impl App {
             );
             let fits = declared.is_null() || fits.is_empty();
             if !found.complete || !same || !is_current || !fits || again()? {
+                if is_paid && !accepts_cost {
+                    values = Some(self.accept_again(found, content, id, values)?);
+                    accepts_cost = true;
+                }
                 match self.close_lab(found, work) {
                     Err(error) if error.code == Code::NotReleased => work.log(&error.to_string()),
                     result => result?,

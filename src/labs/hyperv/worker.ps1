@@ -36,25 +36,39 @@ function Find-Point($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $na
 
 # All the machines of the computer share that switch. With these rules, one only hears the switch
 # itself, so it does not see any other machine, and it cannot reach this computer nor its network.
-function Add-Rules($found) {
-    Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress Any -Direction Inbound -Action Deny
-    $weight = 0
-    $private = '10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10'
-    foreach ($range in $private) {
-        $weight++
-        Add-VMNetworkAdapterExtendedAcl -VMNetworkAdapter $found -Direction Outbound -Action Deny -RemoteIPAddress $range -Weight $weight
-    }
-    # The names and the address of the machine do come from this computer.
-    foreach ($service in @(('UDP', 53), ('TCP', 53), ('UDP', 67))) {
-        $weight++
-        Add-VMNetworkAdapterExtendedAcl -VMNetworkAdapter $found -Direction Outbound -Action Allow -Protocol $service[0] -RemotePort $service[1] -Weight $weight
-    }
-}
-# The address of the switch can change when the computer starts.
+# The address of the switch can change when the computer starts, so they are looked at each time.
 function Update-Rules($found) {
-    $own = Read-Steadily { Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $internet }
-    $own = $own.MacAddress -replace '(..)(?=.)', '$1-'
-    $allowed = @(Read-Steadily { Get-VMNetworkAdapterAcl -VMNetworkAdapter $found | Where-Object Action -eq 'Allow' })
+    $own = (Read-Steadily { Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $internet }).MacAddress
+    $cards = [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+    $here = @($cards | Where-Object { $_.GetPhysicalAddress().ToString() -eq $own } |
+        ForEach-Object { $_.GetIPProperties().UnicastAddresses.Address } |
+        Where-Object AddressFamily -eq 'InterNetwork' | ForEach-Object ToString)
+    if (-not $here) { throw 'The switch with internet has no address yet.' }
+
+    $wanted = @('10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/3', 'fc00::/7', 'fe80::/10', 'ff00::/8' |
+        ForEach-Object { @{ Action = 'Deny'; RemoteIPAddress = $_ } })
+    # The names and the address of the machine do come from this computer. It asks everyone for the second.
+    $wanted += @(foreach ($service in @('UDP', 53), @('TCP', 53), @('UDP', 67)) {
+        foreach ($place in $here) { @{ Action = 'Allow'; RemoteIPAddress = $place; Protocol = $service[0]; RemotePort = $service[1] } }
+    })
+    $wanted += @{ Action = 'Allow'; RemoteIPAddress = '255.255.255.255'; Protocol = 'UDP'; RemotePort = 67 }
+    $known = @(Read-Steadily { Get-VMNetworkAdapterExtendedAcl -VMNetworkAdapter $found } | Sort-Object Weight)
+    $describe = { '{0} {1}' -f $_.Action, $_.RemoteIPAddress }
+    if ((($known | ForEach-Object $describe) -join ',') -ne (($wanted | ForEach-Object $describe) -join ',')) {
+        $known | Remove-VMNetworkAdapterExtendedAcl
+        $weight = 0
+        foreach ($rule in $wanted) {
+            $weight++
+            Add-VMNetworkAdapterExtendedAcl -VMNetworkAdapter $found -Direction Outbound -Weight $weight @rule
+        }
+    }
+
+    $own = $own -replace '(..)(?=.)', '$1-'
+    $known = @(Read-Steadily { Get-VMNetworkAdapterAcl -VMNetworkAdapter $found })
+    if (-not ($known | Where-Object Action -eq 'Deny')) {
+        Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress Any -Direction Inbound -Action Deny
+    }
+    $allowed = @($known | Where-Object Action -eq 'Allow')
     if ($allowed.Count -eq 1 -and $allowed[0].RemoteAddress -eq $own) { return }
     $allowed | Remove-VMNetworkAdapterAcl
     Add-VMNetworkAdapterAcl -VMNetworkAdapter $found -RemoteMacAddress $own -Direction Inbound -Action Allow
@@ -124,7 +138,7 @@ $orders = @{
         foreach ($link in $order.cards) { Add-VMNetworkAdapter -VM $machine -SwitchName $link[0] -StaticMacAddress $link[1] }
         if ($order.internet) {
             $found = Add-VMNetworkAdapter -VM $machine -Name $card -StaticMacAddress $order.internet -Passthru
-            Add-Rules $found
+            Update-Rules $found
             Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
         }
         if ($order.seed) { Add-VMDvdDrive -VM $machine -Path $order.seed }

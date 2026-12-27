@@ -1,5 +1,6 @@
 //! Copies of the learner's data in one JSON file that any later version can read.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -24,11 +25,15 @@ const TABLES: [&str; 6] = [
     "answers",
 ];
 
+/// The newest copies, which are always kept, and the days of which the last one is kept too. An afternoon
+/// with many changes does not take away those of the days before.
 const KEPT: usize = 10;
+const DAYS_KEPT: usize = 10;
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 
 pub fn export(store: &Store) -> Result<Value> {
+    let version = store.version()?;
     let connection = store.lock();
     let mut tables = Map::new();
     for table in TABLES {
@@ -47,7 +52,7 @@ pub fn export(store: &Store) -> Result<Value> {
     }
     Ok(json!({
         "format": BRAND["identifier"],
-        "version": VERSION,
+        "version": version,
         "created": now(),
         "tables": tables,
     }))
@@ -57,7 +62,9 @@ pub fn export(store: &Store) -> Result<Value> {
 pub fn from_outside(content: &[u8]) -> Result<Value> {
     let invalid = |error| Error::new(Code::InvalidBackup, error);
     let mut copy: Value = serde_json::from_slice(content).map_err(invalid)?;
-    if let Some(catalogs) = copy["tables"]["catalogs"].as_array_mut() {
+    // It can have any shape.
+    let catalogs = copy.pointer_mut("/tables/catalogs");
+    if let Some(catalogs) = catalogs.and_then(Value::as_array_mut) {
         // Looking in a folder of another computer is enough for Windows to tell it who the learner is.
         // They can link it again.
         catalogs.retain(|catalog| {
@@ -186,14 +193,31 @@ fn from_json(value: &Value) -> Option<Cell> {
 
 /// Saves an automatic copy and deletes the oldest ones.
 pub fn save(store: &Store, paths: &Paths) -> Result<()> {
+    keep(&export(store)?, paths)
+}
+
+fn keep(copy: &Value, paths: &Paths) -> Result<()> {
     let last = list(paths)?.first().copied().unwrap_or(0);
     // Two copies in the same second would have the same name.
     let time = now().max(last + 1);
-    write_whole(&path(paths, time), export(store)?.to_string().as_bytes())?;
-    for old in list(paths)?.into_iter().skip(KEPT) {
+    write_whole(&path(paths, time), copy.to_string().as_bytes())?;
+    for old in surplus(&list(paths)?) {
         let _ = fs::remove_file(path(paths, old));
     }
     Ok(())
+}
+
+/// Those that are no longer kept, of some dates from newest to oldest.
+fn surplus(dates: &[i64]) -> Vec<i64> {
+    let mut days = BTreeSet::new();
+    let mut surplus = Vec::new();
+    for (index, date) in dates.iter().enumerate() {
+        let is_last_of_day = days.insert(date.div_euclid(DAY)) && days.len() <= DAYS_KEPT;
+        if index >= KEPT && !is_last_of_day {
+            surplus.push(*date);
+        }
+    }
+    surplus
 }
 
 /// Gives a date of now to the copies that were made with the clock ahead of time. Otherwise, there would
@@ -211,12 +235,21 @@ fn bring_back(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// Saves a copy if the last one is from another day.
-pub fn save_daily(store: &Store, paths: &Paths) -> Result<()> {
+/// Saves a copy if something has changed since the last one.
+pub fn save_changes(store: &Store, paths: &Paths) -> Result<()> {
     bring_back(paths)?;
-    match list(paths)?.first() {
-        Some(last) if now() - last < DAY => Ok(()),
-        _ => save(store, paths),
+    let copy = export(store)?;
+    let last = list(paths)?
+        .first()
+        .and_then(|date| read(paths, *date).ok());
+    let is_same = |last: Value| {
+        ["version", "tables"]
+            .iter()
+            .all(|part| last[part] == copy[part])
+    };
+    match last.is_some_and(is_same) {
+        true => Ok(()),
+        false => keep(&copy, paths),
     }
 }
 
@@ -240,4 +273,27 @@ pub fn read(paths: &Paths, date: i64) -> Result<Value> {
 
 fn path(paths: &Paths, date: i64) -> PathBuf {
     paths.backups.join(format!("{date}.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_copies_of_one_day_do_not_take_away_the_others() {
+        let today = 20_000 * DAY + 20 * HOUR;
+        let often = (0..30).map(|index| today - index * 600);
+        let before = (1..15).flat_map(|day| [today - day * DAY, today - day * DAY - HOUR]);
+        let dates: Vec<i64> = often.chain(before).collect();
+        let surplus = surplus(&dates);
+        let kept: Vec<_> = dates
+            .iter()
+            .filter(|date| !surplus.contains(date))
+            .collect();
+        assert_eq!(kept.len(), KEPT + DAYS_KEPT - 1);
+        assert_eq!(kept[..KEPT], dates.iter().take(KEPT).collect::<Vec<_>>());
+        for day in 1..DAYS_KEPT as i64 {
+            assert!(kept.contains(&&(today - day * DAY)), "{day}");
+        }
+    }
 }

@@ -22,35 +22,43 @@ pub struct Store {
 }
 
 impl Store {
+    /// The data as whoever used it last left it, which can be a previous version of the application.
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
-        Store::prepare(connection, VERSION)
+        Store::prepare(connection)
     }
 
     /// Data that only lives in memory, as another version of the application would have it.
     pub fn in_memory(version: usize) -> Result<Self> {
-        Store::prepare(Connection::open_in_memory()?, version)
+        let store = Store::prepare(Connection::open_in_memory()?)?;
+        store.migrate(version)?;
+        Ok(store)
     }
 
-    fn prepare(connection: Connection, version: usize) -> Result<Self> {
+    fn prepare(connection: Connection) -> Result<Self> {
         let state: String = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
         if state != "ok" {
             return Err(Error::new(Code::Storage, state));
         }
         connection.pragma_update(None, "foreign_keys", true)?;
-        let store = Store {
+        Ok(Store {
             connection: Mutex::new(connection),
-        };
-        store.migrate(version)?;
-        Ok(store)
+        })
+    }
+
+    /// The one that wrote the data, or zero if there is none yet.
+    pub fn version(&self) -> Result<usize> {
+        let version = self
+            .lock()
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+        Ok(version as usize)
     }
 
     pub fn migrate(&self, version: usize) -> Result<()> {
+        let current = self.version()?;
         let mut connection = self.lock();
-        let current: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        let current = current as usize;
         if current > VERSION {
             let detail = format!("data {current}, application {VERSION}");
             return Err(Error::new(Code::NewerData, detail));

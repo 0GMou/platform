@@ -15,7 +15,9 @@ use crate::activity::Task;
 use crate::catalog::index::{Entry, File};
 use crate::catalog::source::Source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, digest, patiently, remove_folder, unique, write_synced, write_whole};
+use crate::paths::{
+    Paths, digest, is_unique, patiently, remove_folder, unique, write_synced, write_whole,
+};
 
 const STATE: &str = "state.json";
 const DOWNLOADS_AT_ONCE: usize = 6;
@@ -283,11 +285,17 @@ pub fn remove(paths: &Paths, key: &str) -> Result<()> {
 
 /// Deletes what an interrupted operation left behind.
 pub fn sweep(paths: &Paths) -> Result<()> {
+    // What is called in another way has not been made by the application.
     for entry in fs::read_dir(&paths.staging)?.flatten() {
-        let _ = remove_folder(&entry.path());
+        if is_unique(&entry.file_name().to_string_lossy()) {
+            let _ = remove_folder(&entry.path());
+        }
     }
     for entry in fs::read_dir(&paths.certifications)?.flatten() {
-        sweep_versions(paths, &entry.file_name().to_string_lossy());
+        let key = entry.file_name().to_string_lossy().into_owned();
+        if is_unique(&key) {
+            sweep_versions(paths, &key);
+        }
     }
     Ok(())
 }
@@ -308,7 +316,9 @@ fn sweep_versions(paths: &Paths, key: &str) {
     };
     for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if entry.path().is_dir() && !kept.contains(&name) {
+        // Each one is called as its version and something that nothing else has.
+        let is_own = name.rsplit_once('-').is_some_and(|(_, end)| is_unique(end));
+        if is_own && entry.path().is_dir() && !kept.contains(&name) {
             let _ = remove_folder(&entry.path());
         }
     }

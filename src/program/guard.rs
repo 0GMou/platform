@@ -3,8 +3,9 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::ChildStdin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::{fs, thread};
+use std::{fs, io, thread};
 
 use super::folder::{ADDRESS, HANDOVER, lock};
 use super::start_again;
@@ -24,7 +25,7 @@ const PAUSES: (Duration, Duration) = (Duration::from_secs(15), Duration::from_se
 
 /// Nobody is looking, so it writes down how it ended. What it could not do is done in the next start.
 pub fn run(root: &Path) {
-    let end = watch(root).unwrap_or_else(|error| error.to_string());
+    let end = watch(root, io::stdin(), App::open).unwrap_or_else(|error| error.to_string());
     let _ = fs::write(root.join(RECORD), end);
 }
 
@@ -34,15 +35,19 @@ pub fn start(root: &Path) -> Option<ChildStdin> {
     start_again(root, OPTION).ok()?.stdin.take()
 }
 
-/// Returns how it ended.
-fn watch(root: &Path) -> Result<String> {
+/// Waits until `application` says nothing more, and does what it left. Returns how it ended.
+pub fn watch(
+    root: &Path,
+    mut application: impl Read,
+    open: impl Fn(&Path) -> Result<Arc<App>>,
+) -> Result<String> {
     let say = |what: &str| fs::write(root.join(RECORD), what);
     let address_file = root.join(ADDRESS);
     let watched = fs::read_to_string(&address_file).unwrap_or_default();
     let _ = say("waiting for the application to end");
     let mut heard = Vec::new();
     // It ends when the application ends, however that happens.
-    let _ = std::io::stdin().read_to_end(&mut heard);
+    let _ = application.read_to_end(&mut heard);
     if heard == GOODBYE {
         return Ok("the application ended well".into());
     }
@@ -73,7 +78,7 @@ fn watch(root: &Path) -> Result<String> {
         let waited = start.elapsed().as_millis();
         let _ = say(&format!("stopping the labs, {waited} ms after the end"));
         let _ = fs::remove_file(&address_file);
-        let app = App::open(root)?;
+        let app = open(root)?;
         let stopped = app.stop_labs();
         if stopped.is_ok() && !app.is_anything_left() {
             return Ok(format!("done, with the lock {waited} ms after the end"));

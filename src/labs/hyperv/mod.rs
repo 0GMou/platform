@@ -5,17 +5,21 @@ mod pipe;
 pub mod prepare;
 mod socket;
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
+use std::thread;
 use std::time::Duration;
-use std::{env, thread};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use windows_sys::Win32::Foundation::MAX_PATH;
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use super::provider::{Capacity, Channel, Installer, Inventory, NewMachine, Provider, Stream};
 use crate::error::{Code, Error, Result};
@@ -52,9 +56,18 @@ impl Drop for Worker {
 /// The window that Windows has for the machines.
 const SCREENS: &str = "vmconnect.exe";
 
+/// Windows says where they are, because any program of the learner can change the environment, and some
+/// of these run as administrator.
 pub fn system_program(path: &str) -> PathBuf {
-    let system = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    Path::new(&system).join("System32").join(path)
+    let mut folder = [0; MAX_PATH as usize];
+    // SAFETY: it writes at most the size of the buffer, which it is told.
+    let size = unsafe { GetSystemDirectoryW(folder.as_mut_ptr(), MAX_PATH) } as usize;
+    // Without it there would be a path that depends on the current folder.
+    let folder = match folder.get(..size) {
+        Some(folder) if size > 0 => OsString::from_wide(folder),
+        _ => r"C:\Windows\System32".into(),
+    };
+    Path::new(&folder).join(path)
 }
 
 impl Worker {

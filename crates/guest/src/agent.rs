@@ -48,7 +48,8 @@ impl Agent {
             .read_until(b'\n', &mut line)?;
         let request: Value = serde_json::from_slice(&line)?;
         let said = request["secret"].as_str().unwrap_or_default();
-        if !self.secret.is_empty() && !is_same(&self.secret, said) {
+        // Without it, nobody can be told from the application.
+        if self.secret.is_empty() || !is_same(&self.secret, said) {
             return Ok(());
         }
         let size = request["size"].as_u64().unwrap_or(0);
@@ -92,6 +93,8 @@ impl Agent {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{TcpListener, TcpStream};
+
     use super::*;
 
     #[test]
@@ -100,5 +103,43 @@ mod tests {
         for other in ["", "ab", "abd", "abcd"] {
             assert!(!is_same("abc", other) && !is_same(other, "abc"), "{other}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn system() -> System {
+        System::new(std::path::Path::new("/nowhere"))
+    }
+
+    #[cfg(windows)]
+    fn system() -> System {
+        System {
+            boot: String::new(),
+            record: crate::windows::record::Record::new("nowhere".into()),
+            access: None,
+        }
+    }
+
+    #[test]
+    fn without_the_secret_nobody_is_answered() {
+        let answers = |secret: &str, request: Value| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let agent = Agent {
+                secret: secret.into(),
+                lease: Lease::new(None, || {}),
+                system: system(),
+            };
+            near.write_all(format!("{request}\n").as_bytes()).unwrap();
+            agent.attend(listener.accept().unwrap().0).unwrap();
+            let mut said = String::new();
+            near.read_to_string(&mut said).unwrap();
+            !said.is_empty()
+        };
+        let ask = |secret: &str| json!({ "do": "hold", "secret": secret });
+        let without = || json!({ "do": "hold" });
+        assert!(answers("abc", ask("abc")));
+        assert!(!answers("abc", ask("abd")) && !answers("abc", without()));
+        // Its own could be lost.
+        assert!(!answers("", ask("")) && !answers("", without()));
     }
 }

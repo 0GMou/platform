@@ -80,6 +80,11 @@ impl App {
 
     /// Leaves the whole computer without internet, if it is not already.
     pub(super) fn cut_internet(&self) -> Result<()> {
+        // Two pages can ask for it at once, and the learner has to be asked only once.
+        let _turn = self
+            .cutting
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
         if !self.is_cut() {
             self.restore_internet();
             // The learner can take a while to answer, and meanwhile the page asks how it is.

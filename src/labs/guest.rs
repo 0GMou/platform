@@ -1,6 +1,6 @@
 //! Talks with the program that each machine has inside, and runs the steps of the certification.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,7 +34,7 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// Seconds that something has to end, if the certification does not say it.
 pub const STEP_LIMIT: u64 = 60;
 /// Longest answer. The program that answers never says so much, but the machine could change it.
-const ANSWER_LIMIT: u64 = 64 * 1024 * 1024;
+const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
 const ENTER_LIMIT: Duration = Duration::from_secs(60);
 /// What `boot` says of a device, which does not tell one start from another.
@@ -45,6 +45,22 @@ pub struct Guest<'a> {
     lab: &'a Lab,
     machine: &'a Machine,
     folder: &'a Path,
+}
+
+/// Reads until a moment. The connection only limits how long each piece takes, and a machine that says
+/// something now and then would never end.
+struct Until<T> {
+    stream: T,
+    end: Instant,
+}
+
+impl<T: Read> Read for Until<T> {
+    fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        match Instant::now() < self.end {
+            true => self.stream.read(piece),
+            false => Err(io::ErrorKind::TimedOut.into()),
+        }
+    }
 }
 
 impl<'a> Guest<'a> {
@@ -139,6 +155,10 @@ impl<'a> Guest<'a> {
         let sent = stream.write_all(&message).and_then(|()| stream.flush());
         sent.map_err(|error| self.silent(&error))?;
         let mut answer = String::new();
+        let stream = Until {
+            stream,
+            end: Instant::now() + limit,
+        };
         let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
         read.map_err(|error| self.silent(&error))?;
         serde_json::from_str(&answer).map_err(|error| self.silent(&error))
@@ -711,4 +731,24 @@ pub fn is_forgetful(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bo
 
 fn variable(scope: &str, name: &str) -> String {
     format!("{scope}_{name}").to_uppercase().replace('-', "_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_that_never_ends_its_answer_is_left() {
+        struct Drip;
+        impl Read for Drip {
+            fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_millis(5));
+                piece[0] = b'x';
+                Ok(1)
+            }
+        }
+        let end = Instant::now() + Duration::from_millis(50);
+        let read = BufReader::new(Until { stream: Drip, end }).read_line(&mut String::new());
+        assert_eq!(read.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
 }

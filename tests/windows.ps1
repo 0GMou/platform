@@ -1,10 +1,12 @@
 ﻿# Tries in this computer what the machines with Windows have inside. It leaves users and a service in it, so
-# it is only for one that will be thrown away.
+# it is only for one that will be thrown away, and it has to be told so.
+param([switch]$Disposable)
 $ErrorActionPreference = 'Stop'
+if (-not $Disposable) { throw 'It leaves an administrator in this computer. Use -Disposable only in one that will be thrown away.' }
 $guest = Join-Path $PSScriptRoot '..\guest\windows' -Resolve
 $disc = New-Item "$env:TEMP\disc" -ItemType Directory -Force
 $folder = "$env:ProgramData\trial"
-$password = 'Kabcdef23456'
+$password = "K1a-$([guid]::NewGuid().ToString('N'))"
 $failures = 0
 function Expect($what, $condition) {
     if ($condition) { Write-Host "ok      $what" } else { Write-Host "FAILED  $what"; $script:failures++ }
