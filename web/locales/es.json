@@ -402,6 +402,7 @@
   "unsupported.environment": "Este equipo no puede hacer máquinas, y no hay ningún servidor ni cuenta conectados en «Servidores y nube».",
   "unsupported.image": "Usa un sistema que esta versión no puede preparar.",
   "unsupported.link": "Tiene un enlace sin direcciones, y eso solo pueden hacerlo este equipo o un servidor con máquinas virtuales.",
+  "unsupported.ipv6": "Una de sus redes es de IPv6. Para hacerla con contenedores hace falta Podman, o Docker 28 o posterior.",
   "unsupported.processor": "El procesador de este equipo no puede ejecutar su sistema.",
   "unsupported.size": "No cabe en lo que tu cuenta en la nube tiene gratis.",
   "activity.exam-discard": "Descartar «{subject}»",

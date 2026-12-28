@@ -890,6 +890,23 @@ fn a_link_joins_machines_and_gives_them_no_address() {
 }
 
 #[test]
+fn a_network_of_ipv6_is_only_for_an_environment_that_can_make_it() {
+    let changes = [
+        (", address = \"10.30.0.10\"", ""),
+        ("cidr = \"10.30.0.0/24\"", "cidr = \"fd00:30::/64\""),
+    ];
+    let changes = changes.map(|(from, to)| (SERVER, from, to));
+    let bench = bench_with("ipv6", "single-server", &changes);
+    let view = bench.open("create-user");
+    let addresses = json!({ "office": "fd00:30::a" });
+    assert_eq!(view["lab"]["machines"][0]["addresses"], addresses);
+
+    bench.fake.state().without_ipv6 = true;
+    let problems = bench.exercise("create-user")["problems"].clone();
+    assert_eq!(problems, json!(["ipv6"]));
+}
+
+#[test]
 fn a_point_that_was_interrupted_is_forgotten() {
     let bench = bench("pending");
     bench.open("create-user");

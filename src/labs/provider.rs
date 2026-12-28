@@ -198,6 +198,10 @@ pub trait Provider: Send + Sync {
     /// Fails if it cannot give internet to a machine.
     fn check_internet(&self) -> Result<()>;
 
+    /// Whether the addresses of its networks can be of IPv6.
+    fn has_ipv6(&self) -> bool {
+        true
+    }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.

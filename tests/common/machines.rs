@@ -296,6 +296,7 @@ pub struct State {
     pub without_internet: bool,
     pub without_console: bool,
     pub without_network_start: bool,
+    pub without_ipv6: bool,
     /// It goes on saying that a machine that turned itself off is on.
     pub without_own_stop: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
@@ -651,6 +652,10 @@ impl Provider for Fake {
             true => Err(Error::new(Code::NoInternet, "")),
             false => Ok(()),
         }
+    }
+
+    fn has_ipv6(&self) -> bool {
+        !self.state().without_ipv6
     }
 
     fn create_network(&self, name: &str, _: &str) -> Result<()> {

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::computer;
-use super::lab::host;
+use super::lab::{Lab, folder_of, host};
 use super::provider::{Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, write_synced, write_whole};
@@ -38,7 +38,7 @@ pub struct Containers {
 }
 
 /// What is needed to make a container again, which is how it goes back to a point.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 struct Container {
     name: String,
@@ -47,8 +47,7 @@ struct Container {
     image: String,
     memory_mib: u64,
     processors: u64,
-    /// Name of each network and its address in it.
-    cards: Vec<(String, String)>,
+    cards: Vec<Card>,
     /// It is the application who gives it its addresses, in each start.
     is_open: bool,
     has_internet: bool,
@@ -56,6 +55,33 @@ struct Container {
     is_connected: bool,
     /// Points that nothing needs, but whose image cannot be deleted while the container has it.
     stale: Vec<String>,
+}
+
+/// A card of a container. The records of before were a list with the first two.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+struct Card {
+    /// Name of its network.
+    network: String,
+    /// With the size of its network.
+    address: String,
+    /// As twelve hexadecimal digits.
+    #[serde(default)]
+    hardware: String,
+}
+
+impl Card {
+    fn host(&self) -> &str {
+        host(&self.address)
+    }
+
+    fn is_ipv6(&self) -> bool {
+        self.address.contains(':')
+    }
+
+    /// Name of the option that gives it its address, in both engines.
+    fn option(&self) -> &'static str {
+        if self.is_ipv6() { "ip6" } else { "ip" }
+    }
 }
 
 impl Container {
@@ -173,16 +199,10 @@ impl Containers {
         arguments.extend(networks);
         arguments.push(container.image.clone());
         engine.ask(&arguments)?;
-        for (network, address) in engine.later_networks(&container.cards) {
-            let arguments = [
-                "network",
-                "connect",
-                "--ip",
-                host(address),
-                network,
-                &container.name,
-            ];
-            engine.ask(&arguments)?;
+        for card in engine.later_networks(&container.cards) {
+            let address = format!("--{}", card.option());
+            let order = ["network", "connect", &address, card.host()];
+            engine.ask(&[&order[..], &[&card.network, &container.name]].concat())?;
         }
         Ok(())
     }
@@ -319,14 +339,25 @@ impl Provider for Containers {
         self.engine()?.check_internet()
     }
 
+    fn has_ipv6(&self) -> bool {
+        // Without an engine, what is missing is said when it is needed.
+        self.engine().map_or(true, Engine::has_ipv6)
+    }
+
     fn create_network(&self, name: &str, range: &str) -> Result<()> {
-        self.engine()?.create_network(name, range)
+        let lab = Lab::read(&folder_of(&self.labs, name)?)?;
+        let cards = lab.machines.iter().flat_map(|machine| &machine.cards);
+        let used = cards.filter_map(|card| card.host()?.parse().ok());
+        self.engine()?.create_network(name, range, &used.collect())
     }
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
         let engine = self.engine()?;
-        let cards = machine.cards.iter();
-        let cards = cards.map(|card| (card.network.to_string(), card.address.to_string()));
+        let cards = machine.cards.iter().map(|card| Card {
+            network: card.network.to_string(),
+            address: card.address.to_string(),
+            hardware: card.hardware.to_string(),
+        });
         let container = Container {
             name: machine.name.to_string(),
             host: machine.host.to_string(),
@@ -628,5 +659,23 @@ impl Read for Conversation {
             .as_mut()
             .expect("it has just been written")
             .read(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_records_of_before_are_read() {
+        let old = json!({
+            "name": "lab-web", "host": "web", "image": "web", "memory-mib": 64, "processors": 1,
+            "cards": [["front", "10.0.1.5/24"]], "is-open": true, "has-internet": false,
+            "is-connected": false, "stale": [],
+        });
+        let container: Container = serde_json::from_value(old).unwrap();
+        let card = &container.cards[0];
+        assert_eq!((&*card.network, card.host()), ("front", "10.0.1.5"));
+        assert_eq!(card.hardware, "");
     }
 }

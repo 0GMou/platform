@@ -1,7 +1,7 @@
 //! What this version still cannot run, so that the learner knows before starting.
 
 use serde_json::Value;
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use super::device::Shell;
 use super::environments::Environments;
@@ -10,7 +10,7 @@ use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 14] = [
+pub const REASONS: [&str; 15] = [
     "environment",
     "cloud",
     "connection",
@@ -24,6 +24,7 @@ pub const REASONS: [&str; 14] = [
     "console",
     "network-start",
     "link",
+    "ipv6",
     "exam",
 ];
 
@@ -137,7 +138,25 @@ pub fn problems_in(
         "link",
         gives_addresses && networks.any(|network| network["kind"] == "link"),
     );
+    let mut networks = list(&lab["networks"]).iter();
+    let has_ipv6 = networks.any(|network| is_ipv6(&resolved["variables"], lab, network));
+    add("ipv6", has_ipv6 && !provider.has_ipv6());
     problems
+}
+
+/// Whether the addresses of a network are of IPv6, also when its range comes from a variable.
+fn is_ipv6(variables: &Value, lab: &Value, network: &Value) -> bool {
+    let range = network["cidr"].as_str().unwrap_or_default();
+    let groups = strings(&lab["variables"]).filter_map(|group| variables[group].as_object());
+    let mut used = groups
+        .flatten()
+        .filter(|(name, _)| range.contains(&format!("{{{{var.{name}}}}}")));
+    let is_written = |text: &str| text.contains(':');
+    is_written(range)
+        || used.any(|(_, variable)| {
+            let mut ranges = strings(&variable["values"]).chain(variable["pool"].as_str());
+            ranges.any(is_written)
+        })
 }
 
 /// Whether something of an exercise only exists in a whole computer: its services, its disks, or the
@@ -169,4 +188,35 @@ fn has_level(level: Option<&str>) -> bool {
 #[cfg(not(target_arch = "x86_64"))]
 fn has_level(level: Option<&str>) -> bool {
     level.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_network_of_ipv6_is_known_by_its_range_or_by_its_variable() {
+        let variables = json!({
+            "own": {
+                "new": { "kind": "network", "pool": "fd00::/16", "prefix": 64 },
+                "old": { "kind": "network", "pool": "10.0.0.0/8", "prefix": 24 },
+                "any": { "kind": "choice", "values": ["fd00:1::/64", "fd00:2::/64"] },
+            },
+            "other": { "old": { "kind": "network", "pool": "fd00::/16", "prefix": 64 } },
+        });
+        let lab = json!({ "variables": ["own"] });
+        for (range, expected) in [
+            ("fd00:44::/64", true),
+            ("10.0.0.0/24", false),
+            ("{{var.new}}", true),
+            ("{{var.old}}", false),
+            ("{{var.any}}", true),
+        ] {
+            let network = json!({ "cidr": range });
+            assert_eq!(is_ipv6(&variables, &lab, &network), expected, "{range}");
+        }
+        assert!(!is_ipv6(&variables, &lab, &json!({ "kind": "link" })));
+    }
 }
