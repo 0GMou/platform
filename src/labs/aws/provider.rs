@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use super::disks::places;
 use super::network::{close, make_group, make_part};
 use super::requests::{id, nameless, numbered_tags, pairs, seen, tags};
 use super::sizes::Size;
@@ -61,6 +62,10 @@ impl Provider for Amazon {
 
     fn check(&self) -> Result<()> {
         self.cloud()?.identity().map(drop)
+    }
+
+    fn admits(&self, machines: &[Needs]) -> bool {
+        sizes::admits(machines)
     }
 
     fn can_nest(&self) -> bool {
@@ -185,11 +190,7 @@ impl Provider for Amazon {
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .into();
         let mut add = |name: String, value: &str| fields.push((name, value.to_string()));
-        let extra = new.extra_disks_gib.iter().enumerate();
-        let extra = extra.map(|(index, size)| {
-            let letter = (b'f' + index as u8) as char;
-            (format!("/dev/sd{letter}"), *size)
-        });
+        let extra = places().zip(new.extra_disks_gib.iter().copied());
         let first_disk = new.disk_gib.max(base["least"].as_u64().unwrap_or(0));
         let disks = std::iter::once((text("place"), first_disk)).chain(extra);
         for (index, (place, size)) in disks.enumerate() {

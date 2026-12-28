@@ -83,6 +83,7 @@ fn amazon_says_what_it_cannot_do() {
         ("far-harbour", "read-plate", json!([])),
         ("far-harbour", "find-mark", json!(["nested"])),
         ("crossroads", "find-sails", json!(["nested"])),
+        ("far-harbour", "name-winds", json!(["machine-size"])),
     ];
     assert_problems("limits-amazon", aws::NAME, &expected);
 }

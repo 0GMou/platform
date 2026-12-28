@@ -10,7 +10,7 @@ use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 15] = [
+pub const REASONS: [&str; 16] = [
     "environment",
     "cloud",
     "connection",
@@ -19,6 +19,7 @@ pub const REASONS: [&str; 15] = [
     "learner-data",
     "processor",
     "size",
+    "machine-size",
     "checks",
     "container",
     "console",
@@ -107,7 +108,11 @@ pub fn problems_in(
     };
     add("processor", !own.iter().all(|image| can_run(image)));
     let needs = lab::needs(lab, &resolved["images"], provider);
-    add("size", !provider.admits(&needs));
+    let size = match provider.is_paid() {
+        true => "machine-size",
+        false => "size",
+    };
+    add(size, !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
     // Nothing in a device records what the learner does.
     let is_recorded = |check: &Value| {
