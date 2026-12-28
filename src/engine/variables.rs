@@ -133,6 +133,70 @@ fn different(group: &Map<String, Value>) -> BTreeMap<&str, BTreeSet<&str>> {
     different
 }
 
+/// Some of the values that a text can have, among them those with the ends of each variable. `groups` are
+/// the tables that it can use.
+pub fn samples(groups: &[&Value], text: &str) -> Vec<String> {
+    let names = text::placeholders(text).filter_map(|(placeholder, _)| match placeholder {
+        Placeholder::Variable(name) => Some(name),
+        _ => None,
+    });
+    let known: BTreeMap<_, _> = names.map(|name| (name, ends(groups, name))).collect();
+    let turns = known.values().map(Vec::len).max().unwrap_or(0).max(1);
+    let turn = |turn: usize| {
+        text::replace(text, |placeholder| match placeholder {
+            Placeholder::Variable(name) => known[name].iter().cycle().nth(turn).cloned(),
+            _ => None,
+        })
+    };
+    (0..turns).map(turn).collect()
+}
+
+fn ends(groups: &[&Value], name: &str) -> Vec<String> {
+    let find = |name: &str| {
+        let mut found = groups.iter().map(|group| &group[name]);
+        found.find(|variable| variable.is_object())
+    };
+    let Some(variable) = find(name) else {
+        return Vec::new();
+    };
+    match kind(variable) {
+        "choice" => variable["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(plain)
+            .collect(),
+        "lookup" => {
+            let values = variable["values"].as_object().into_iter().flatten();
+            values.map(|(_, value)| plain(value)).collect()
+        }
+        "integer" => [&variable["minimum"], &variable["maximum"]]
+            .map(plain)
+            .into(),
+        "network" => subnets(variable).iter().map(Network::to_string).collect(),
+        "address" => {
+            let network = variable["network"].as_str().and_then(find);
+            let networks = network.map(subnets).unwrap_or_default();
+            let ends = ["minimum", "maximum"].map(|end| variable[end].as_u64().unwrap_or(0));
+            let addresses = networks.iter().flat_map(|network| {
+                ends.map(|position| network.address(position.into()).to_string())
+            });
+            addresses.collect()
+        }
+        "text" => samples(groups, variable["value"].as_str().unwrap_or_default()),
+        _ => Vec::new(),
+    }
+}
+
+/// The first and the last network that a variable can give.
+fn subnets(variable: &Value) -> Vec<Network> {
+    let prefix = variable["prefix"].as_u64().unwrap_or(0) as u32;
+    let pool = variable["pool"].as_str().and_then(Network::parse);
+    let pool = pool.filter(|pool| pool.contains_prefix(prefix));
+    let ends = pool.map(|pool| [0, pool.subnets(prefix) - 1].map(|at| pool.subnet(prefix, at)));
+    ends.into_iter().flatten().collect()
+}
+
 fn plain(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -220,6 +284,22 @@ mod tests {
         let group = json!({ "a": one, "b": two });
         let error = generate(&[&group], &mut Random::new(1)).unwrap_err();
         assert_eq!(error.code, Code::ImpossibleValues);
+    }
+
+    #[test]
+    fn the_ends_of_every_variable_are_among_its_samples() {
+        let group = group();
+        let samples = |text: &str| samples(&[&json!({}), &group], text);
+        assert_eq!(samples("10.1.2.0/24"), ["10.1.2.0/24"]);
+        assert_eq!(samples("{{var.back}}"), ["10.0.0.0/24", "10.0.1.0/24"]);
+        assert_eq!(
+            samples("{{var.address}}"),
+            ["10.0.0.10", "10.0.0.12", "10.0.1.10", "10.0.1.12"]
+        );
+        assert_eq!(samples("{{var.colour}}-{{var.port}}"), ["red--2", "7-2"]);
+        assert_eq!(samples("{{var.pair}}"), ["14", "warm"]);
+        assert_eq!(samples("{{var.other-one}}"), ["{{var.other-one}}"]);
+        assert_eq!(samples("{{var.a-text}}").len(), 4);
     }
 
     #[test]

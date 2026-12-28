@@ -33,6 +33,7 @@ pub mod own;
 pub mod pages;
 pub mod provider;
 pub mod proxmox;
+pub mod ranges;
 mod remote;
 mod room;
 mod seed;

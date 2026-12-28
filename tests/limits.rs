@@ -84,6 +84,11 @@ fn amazon_says_what_it_cannot_do() {
         ("far-harbour", "find-mark", json!(["nested"])),
         ("crossroads", "find-sails", json!(["nested"])),
         ("far-harbour", "name-winds", json!(["machine-size"])),
+        ("far-harbour", "serve-shores", json!(["ranges"])),
+        ("far-harbour", "open-first", json!(["kept-address"])),
+        ("far-harbour", "open-stall", json!([])),
+        ("crossroads", "read-six", json!(["cloud-ipv6"])),
+        ("crossroads", "narrow-lanes", json!(["network-size"])),
     ];
     assert_problems("limits-amazon", aws::NAME, &expected);
 }
@@ -94,6 +99,15 @@ fn oracle_says_what_it_cannot_do() {
         ("far-harbour", "read-plate", json!([])),
         ("far-harbour", "find-mark", json!(["nested"])),
         ("crossroads", "find-sails", json!(["nested"])),
+        ("far-harbour", "serve-shores", json!(["size"])),
+        ("far-harbour", "open-first", json!(["kept-address"])),
+        ("far-harbour", "open-stall", json!([])),
+        ("crossroads", "read-six", json!(["size", "cloud-ipv6"])),
+        (
+            "crossroads",
+            "narrow-lanes",
+            json!(["size", "network-size"]),
+        ),
     ];
     assert_problems("limits-oracle", oci::NAME, &expected);
 }

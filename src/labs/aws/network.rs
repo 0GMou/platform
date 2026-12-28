@@ -11,8 +11,28 @@ use super::requests::{id, pairs, seen, tags};
 use super::{ADDRESSES, Amazon, GROUP, Machine, NETWORK, OUTSIDE, PART, SPACE, sizes};
 use crate::aws::{Aws, gone, is_missing};
 use crate::error::{Code, Error, Result};
-use crate::labs::cloud::{self, entrance_range, insist, prefix, until};
+use crate::labs::cloud::{self, insist, prefix, until};
+use crate::labs::ranges::{PRIVATE, Range, Rules};
 use crate::labs::{ACCESS_PORT, AGENT_PORT};
+
+/// <https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html>
+pub(super) static RULES: Rules = Rules {
+    // An account can add five to each network unless it asks for more, and one is the entrance.
+    amount: 4,
+    bits: 16..=28,
+    // The router, the names and one for later.
+    kept: 3,
+    apart: &[
+        PRIVATE[0],
+        PRIVATE[1],
+        PRIVATE[2],
+        Range::new([198, 19, 0, 0], 16),
+    ],
+    whole: &[
+        Range::new([10, 0, 0, 0], 16),
+        Range::new([172, 31, 0, 0], 16),
+    ],
+};
 
 /// What the machines of a lab share.
 #[derive(Serialize, Deserialize)]
@@ -66,14 +86,14 @@ pub(super) fn close(cloud: &Aws, group: &str) -> Result<()> {
 
 impl Amazon {
     /// The network of a lab, with the part by which its machines are reached. It is made the first time.
-    /// `range` is that of the first network that it will have.
-    pub(super) fn space(&self, cloud: &Aws, name: &str, range: &str) -> Result<Space> {
+    /// `ranges` are those of the networks that it will have.
+    pub(super) fn space(&self, cloud: &Aws, name: &str, ranges: &[&str]) -> Result<Space> {
         // If the cloud does not show it yet, another one would be made.
         let file = self.space_file(name)?;
         if let Ok(kept) = fs::read(&file) {
             return Ok(serde_json::from_slice(&kept)?);
         }
-        let space = self.find_space(cloud, name, range)?;
+        let space = self.find_space(cloud, name, ranges)?;
         crate::paths::write_whole(&file, json!(space).to_string().as_bytes())?;
         Ok(space)
     }
@@ -84,7 +104,7 @@ impl Amazon {
         Ok(self.way.folder_of(name)?.join(file))
     }
 
-    fn find_space(&self, cloud: &Aws, name: &str, range: &str) -> Result<Space> {
+    fn find_space(&self, cloud: &Aws, name: &str, ranges: &[&str]) -> Result<Space> {
         let own = format!("{}{SPACE}", prefix(name));
         let outside = format!("{own}{OUTSIDE}");
         let parts = (
@@ -101,12 +121,13 @@ impl Amazon {
                 outside,
             });
         }
-        self.make_space(cloud, &own, range)
+        self.make_space(cloud, &own, ranges)
     }
 
-    fn make_space(&self, cloud: &Aws, own: &str, range: &str) -> Result<Space> {
-        let entrance_range = entrance_range(range);
-        let mut fields = vec![("CidrBlock", entrance_range)];
+    fn make_space(&self, cloud: &Aws, own: &str, ranges: &[&str]) -> Result<Space> {
+        let beginning = RULES.of(ranges)?;
+        let range = beginning.range.to_string();
+        let mut fields = vec![("CidrBlock", range.as_str())];
         let tags = tags("vpc", own);
         fields.extend(pairs(&tags));
         let network = cloud.machines("CreateVpc", &fields)?;
@@ -144,7 +165,9 @@ impl Amazon {
         cloud.machines("CreateRoute", &fields)?;
 
         let zone = Self::zone(cloud)?;
-        let part = make_part(cloud, own, &network, entrance_range, &zone)?;
+        Self::add_range(cloud, &network, beginning.entrance)?;
+        let entrance_range = beginning.entrance.to_string();
+        let part = make_part(cloud, own, &network, &entrance_range, &zone)?;
         let entrance = make_group(cloud, own, &network)?;
         close(cloud, &entrance)?;
         // Those that go to the internet also have this one, which lets everything out.
@@ -157,6 +180,34 @@ impl Amazon {
         };
         Self::admit(cloud, &space.entrance)?;
         Ok(space)
+    }
+
+    /// Gives some addresses to a network of the account, unless they are already among its own.
+    pub(super) fn add_range(cloud: &Aws, network: &str, range: Range) -> Result<()> {
+        let has_them = || -> Result<bool> {
+            let found = seen(|| cloud.machines("DescribeVpcs", &[("VpcId.1", network)]))?;
+            let found = &found["vpcSet"][0];
+            let is_there = |own: &Value| own["cidrBlockState"]["state"] == "associated";
+            let added = list(&found["cidrBlockAssociationSet"]).iter();
+            let added = added.filter(|own| is_there(own));
+            let mut own = std::iter::once(found).chain(added);
+            Ok(own.any(|own| {
+                let own = own["cidrBlock"].as_str().and_then(Range::parse);
+                own.is_some_and(|own| own.has(range))
+            }))
+        };
+        if has_them()? {
+            return Ok(());
+        }
+        let range = range.to_string();
+        let fields = [("VpcId", network), ("CidrBlock", &range)];
+        cloud.machines("AssociateVpcCidrBlock", &fields)?;
+        until(|| {
+            Ok(match has_them()? {
+                true => Ok(()),
+                false => Err(range.clone()),
+            })
+        })
     }
 
     /// A part of the region that has the machines that are used.

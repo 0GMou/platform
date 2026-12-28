@@ -1,16 +1,17 @@
 //! What this version still cannot run, so that the learner knows before starting.
 
 use serde_json::Value;
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use super::device::Shell;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
+use super::ranges::Asked;
 use super::{given, images, lab, windows};
-use crate::engine::{checks, procedure};
+use crate::engine::{checks, procedure, variables};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 16] = [
+pub const REASONS: [&str; 21] = [
     "environment",
     "cloud",
     "connection",
@@ -26,6 +27,11 @@ pub const REASONS: [&str; 16] = [
     "network-start",
     "nested",
     "link",
+    "cloud-ipv6",
+    "network-count",
+    "network-size",
+    "ranges",
+    "kept-address",
     "exam",
 ];
 
@@ -146,7 +152,32 @@ pub fn problems_in(
         "link",
         gives_addresses && networks.any(|network| network["kind"] == "link"),
     );
+    if let Some(rules) = provider.network_rules() {
+        problems.extend(rules.problems(&networks_of(resolved, lab)));
+    }
     problems
+}
+
+/// What a lab asks of each of its networks with addresses, whatever the values of its variables are.
+fn networks_of(resolved: &Value, lab: &Value) -> Vec<Asked> {
+    let groups = strings(&lab["variables"]).map(|id| &resolved["variables"][id]);
+    let groups: Vec<_> = groups.collect();
+    let machines = list(&lab["machines"]).iter();
+    let cards: Vec<_> = machines
+        .flat_map(|machine| list(&machine["interfaces"]))
+        .collect();
+    let samples = |text: &Value| variables::samples(&groups, text.as_str().unwrap_or_default());
+    let networks = list(&lab["networks"]).iter();
+    let networks = networks.filter(|network| network["kind"] != "link");
+    let networks = networks.map(|network| {
+        let own = cards.iter().filter(|card| card["network"] == network["id"]);
+        Asked {
+            ranges: samples(&network["cidr"]),
+            cards: own.clone().count() as u32,
+            addresses: own.flat_map(|card| samples(&card["address"])).collect(),
+        }
+    });
+    networks.collect()
 }
 
 /// Whether something of an exercise only exists in a whole computer: its services, its disks, or the

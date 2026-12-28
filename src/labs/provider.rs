@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
+use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
 use disk::Format;
 
@@ -198,6 +199,15 @@ pub trait Provider: Send + Sync {
     /// Fails if it cannot give internet to a machine.
     fn check_internet(&self) -> Result<()>;
 
+    /// What it asks of the ranges of the networks of a lab, if it does not admit any of them.
+    fn network_rules(&self) -> Option<&Rules> {
+        None
+    }
+    /// Receives the ranges of all the networks of a lab, before making the first one. `prefix` begins their
+    /// names.
+    fn prepare_networks(&self, _prefix: &str, _ranges: &[&str]) -> Result<()> {
+        Ok(())
+    }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// Creates a machine that is off, and returns its identifier.

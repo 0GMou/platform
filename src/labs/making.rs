@@ -208,6 +208,13 @@ impl App {
         work.stage("create");
         let mut declared = lab.content["lab"]["networks"].clone();
         fill_with(&mut declared, &lab.lookup(&lab.values_for(None)));
+        let ranges = list(&declared).iter();
+        let ranges: Vec<_> = ranges
+            .filter_map(|network| network["cidr"].as_str())
+            .collect();
+        if !ranges.is_empty() {
+            provider.prepare_networks(&lab.prefix(), &ranges)?;
+        }
         for (network, declared) in lab.networks.iter().zip(list(&declared)) {
             work.log(&network.name);
             let range = declared["cidr"].as_str().unwrap_or_default();
