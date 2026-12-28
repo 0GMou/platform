@@ -47,7 +47,7 @@ Algunas certificaciones sortean sus prácticas. Cada una encadena varios ejercic
 
 ## Cuando no cabe todo
 
-Puede haber varios laboratorios encendidos a la vez. Cada máquina recibe hasta lo ideal que declara su certificación, y nunca menos que el mínimo. Si otro laboratorio necesita memoria, las demás ceden la que no usan.
+Puede haber varios laboratorios encendidos a la vez. Cada máquina recibe hasta lo ideal que declara su certificación, y nunca menos que el mínimo. Lo que pasa del mínimo deja siempre libre una cuarta parte de la memoria de tu equipo, para tus otros programas. Si otro laboratorio necesita memoria, las demás ceden la que no usan.
 
 Si aun así no cabe, la aplicación dice cuánta falta y te deja elegir qué laboratorio guardar. En **Ajustes**, **Memoria siempre libre** reserva una parte para tu equipo.
 

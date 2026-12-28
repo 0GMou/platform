@@ -47,7 +47,7 @@ Some certifications draw their practices. Each one links several exercises, and 
 
 ## When not everything fits
 
-Several labs can be on at once. Each machine gets up to the ideal amount its certification declares, and never less than the minimum. If another lab needs memory, the others give up what they are not using.
+Several labs can be on at once. Each machine gets up to the ideal amount its certification declares, and never less than the minimum. What goes above the minimum always leaves a quarter of your computer's memory free, for your other programs. If another lab needs memory, the others give up what they are not using.
 
 If it still does not fit, the application says how much is missing and lets you choose which lab to save. In **Settings**, **Memory to keep free** sets some aside for your computer.
 

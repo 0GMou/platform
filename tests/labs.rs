@@ -849,6 +849,34 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
 }
 
 #[test]
+fn a_huge_ideal_memory_leaves_the_computer_comfortable() {
+    let change = ("ideal = 1024", "ideal = 1048576");
+    let bench = bench_with("huge", "single-server", &[(SERVER, change.0, change.1)]);
+    let opened = |free: u64| {
+        bench.fake.state().memory_mib = Some(free);
+        bench.fake.state().whole_mib = Some(32 * 1024);
+        bench.open("create-user");
+        let (memory, limit) = {
+            let mut state = bench.fake.state();
+            let made = state.machine("");
+            (made.memory_mib, made.limit_mib)
+        };
+        bench.app.delete_lab(&bench.lab()).unwrap();
+        bench.assert_nothing_left();
+        (memory, limit)
+    };
+    // A quarter of its memory is always left for the other programs of the learner.
+    assert_eq!(opened(20 * 1024).0, 12 * 1024);
+    // What the lab cannot go without does not wait for that.
+    assert_eq!(opened(1024 + 600).0, 512);
+
+    // Where a system sees from its start all that it could have, it is never more than what it can keep
+    // account of, nor than what the computer has.
+    bench.fake.state().shows_limit = true;
+    assert_eq!(opened(20 * 1024), (16 * 512, 16 * 512));
+}
+
+#[test]
 fn only_a_network_that_asks_for_it_has_internet() {
     let internet = (
         "cidr = \"10.30.0.0/24\"",

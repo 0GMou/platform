@@ -67,6 +67,10 @@ impl Provider for Kvm {
         computer::capacity(folder)
     }
 
+    fn shows_limit(&self) -> bool {
+        true
+    }
+
     fn promised_memory(&self) -> Result<u64> {
         let machines = self.machines("")?;
         let on = machines.iter().filter_map(|(folder, machine)| {

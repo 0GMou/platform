@@ -239,6 +239,8 @@ pub struct Made {
     pub id: String,
     pub power: Power,
     pub memory_mib: u64,
+    /// The most that it was going to have when it was made.
+    pub limit_mib: u64,
     /// The least that it has had while it was on.
     pub least_mib: u64,
     pub has_internet: bool,
@@ -263,6 +265,7 @@ impl Made {
             id: format!("id of {name}"),
             power: Power::Off,
             memory_mib,
+            limit_mib: memory_mib,
             least_mib: u64::MAX,
             has_internet: false,
             is_empty: false,
@@ -311,6 +314,10 @@ pub struct State {
     pub is_unreachable: bool,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
+    /// All the memory of the computer, also what other programs have.
+    pub whole_mib: Option<u64>,
+    /// The machines see from their start all the memory that they could have later.
+    pub shows_limit: bool,
     /// What each machine uses of its own.
     pub used_mib: u64,
     /// What another program takes from the computer when the next point is made.
@@ -627,6 +634,14 @@ impl Provider for Fake {
         }
     }
 
+    fn whole_memory(&self) -> Result<u64> {
+        Ok(self.state().whole_mib.unwrap_or(4096))
+    }
+
+    fn shows_limit(&self) -> bool {
+        self.state().shows_limit
+    }
+
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         let state = self.state();
         Ok(Capacity {
@@ -680,6 +695,7 @@ impl Provider for Fake {
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
         made.is_empty = machine.by_network;
+        made.limit_mib = machine.memory_limit_mib;
         let base = machine.base.map(fs::read_to_string);
         let base = base.and_then(io::Result::ok).unwrap_or_default();
         if let Some(number) = base.strip_prefix("kept ") {

@@ -611,7 +611,7 @@
   "limit.broken": "You used {program} more than allowed, in: {machines}.",
   "limit.used": "You used {program}, which was not allowed, in: {machines}.",
   "settings.general": "General",
-  "settings.reserve.help": "Labs never use it.",
+  "settings.reserve.help": "Labs never use it. They also only get more than they need if a quarter of this computer’s memory stays free.",
   "about.changes": "Changes",
   "labs.copy": "Copy the access command for {name}",
   "labs.password": "Password for {user}, also for the desktop:",

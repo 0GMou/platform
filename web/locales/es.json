@@ -611,7 +611,7 @@
   "limit.broken": "Has usado {program} más de lo permitido, en: {machines}.",
   "limit.used": "Has usado {program}, que no se podía usar, en: {machines}.",
   "settings.general": "General",
-  "settings.reserve.help": "Los laboratorios nunca la usan.",
+  "settings.reserve.help": "Los laboratorios nunca la usan. Además, solo reciben más de lo que necesitan si queda libre una cuarta parte de la memoria de este equipo.",
   "about.changes": "Cambios",
   "labs.copy": "Copiar el acceso a {name}",
   "labs.password": "Contraseña de {user}, también en el escritorio:",

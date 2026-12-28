@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
+use super::computer;
 use crate::error::{Code, Error, Result};
 use disk::Format;
 
@@ -146,6 +147,15 @@ pub trait Provider: Send + Sync {
 
     /// What is free now. `folder` tells which disk matters.
     fn capacity(&self, folder: &Path) -> Result<Capacity>;
+    /// Memory in MiB of the computer in which its machines are, used or not.
+    fn whole_memory(&self) -> Result<u64> {
+        computer::whole_memory()
+    }
+    /// Whether the system of a machine sees from its start all the memory that it could have later, and
+    /// what it still does not have is only kept from it.
+    fn shows_limit(&self) -> bool {
+        false
+    }
     /// Memory that its machines have been given and still have not taken, so it only seems free.
     fn promised_memory(&self) -> Result<u64> {
         Ok(0)
@@ -477,7 +487,7 @@ pub struct NewMachine<'a> {
     pub seed: Option<&'a Path>,
     pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
-    /// The most that it can have later.
+    /// The most that it can have later, which its computer has to have.
     pub memory_limit_mib: u64,
     pub processors: u64,
     pub disk_gib: u64,

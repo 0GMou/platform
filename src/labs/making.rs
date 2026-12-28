@@ -273,7 +273,7 @@ impl App {
                 seed: files.as_ref().map(|_| &*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
-                memory_limit_mib: room::limits(declared).1,
+                memory_limit_mib: room::limits_in(provider, declared)?.1,
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
