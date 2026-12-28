@@ -490,6 +490,7 @@
   "exam.parts": "Contenido",
   "exam.items.one": "{count} pregunta o tarea",
   "exam.items.other": "{count} preguntas o tareas",
+  "exam.items.between": "De {least} a {most} preguntas o tareas",
   "exam.navigation": "Orden",
   "exam.navigation.free": "Puedes volver atrás y cambiar tus respuestas",
   "exam.navigation.forward-only": "No puedes volver atrás",

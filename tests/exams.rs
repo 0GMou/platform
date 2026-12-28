@@ -1168,3 +1168,16 @@ fn a_part_below_its_minimum_is_said_even_if_only_the_score_is_shown() {
     // And nothing of how each part went.
     assert!(result["sections"].is_null() && !result.to_string().contains("share"));
 }
+
+#[test]
+fn an_exam_says_how_many_questions_a_case_can_bring() {
+    let bench = bench_with("exam-case", "paper-exams", &[]);
+    let part = |exam: &str| {
+        let view = bench.app.exam(&bench.key, exam, "es").unwrap();
+        let part = &view["sections"][0];
+        (part["items"].as_u64().unwrap(), part["most"].as_u64().unwrap())
+    };
+    // Two things, and one of them can be a case of three questions.
+    assert_eq!(part("case"), (2, 4));
+    assert_eq!((part("mixed"), part("scale")), ((5, 5), (9, 9)));
+}

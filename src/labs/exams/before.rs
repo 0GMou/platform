@@ -29,21 +29,11 @@ impl App {
         let sections = sections.map(|(position, section)| {
             // There is no rest after the last one.
             let is_last = position + 1 == declared_sections.len();
-            let sets = strings(&section["questions"]);
-            let questions: usize = sets
-                .map(|set| {
-                    let all = list(&resolved["questions"][set]["questions"]).len();
-                    let quota = section["quotas"][set].as_u64();
-                    quota.map_or(all, |quota| quota as usize)
-                })
-                .sum();
-            let tasks = choice::most_tasks(section);
-            let items = section["count"]
-                .as_u64()
-                .unwrap_or((questions + tasks) as u64);
+            let (fewest, most) = choice::amounts(resolved, section);
             json!({
                 "title": section["title"],
-                "items": items,
+                "items": fewest,
+                "most": most,
                 "minutes": section["duration-minutes"],
                 "minimum": section["minimum"],
                 "break-minutes": if is_last { &Value::Null } else { &section["break-minutes"] },

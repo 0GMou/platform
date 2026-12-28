@@ -60,9 +60,9 @@ function offline({ rules, "can-cut": canCut }) {
 }
 
 // What a part has, and what it asks for.
-function about({ items, minutes, minimum, "break-minutes": rest }) {
+function about({ items, most, minutes, minimum, "break-minutes": rest }) {
   return [
-    t("exam.items", { count: items }),
+    most > items ? t("exam.items.between", { least: items, most }) : t("exam.items", { count: items }),
     minutes && t("minutes", { count: minutes }),
     minimum && t("exam.part.minimum", { minimum: number(minimum, 10) }),
     rest && t("exam.part.break", { time: t("minutes", { count: rest }) }),

@@ -490,6 +490,7 @@
   "exam.parts": "Contents",
   "exam.items.one": "{count} question or task",
   "exam.items.other": "{count} questions or tasks",
+  "exam.items.between": "From {least} to {most} questions or tasks",
   "exam.navigation": "Order",
   "exam.navigation.free": "You can go back and change your answers",
   "exam.navigation.forward-only": "You cannot go back",
