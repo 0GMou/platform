@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -915,6 +916,77 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
 }
 
 #[test]
+fn a_machine_with_others_inside_is_turned_off_where_its_memory_cannot_be_kept() {
+    let lab = "certifications/small-network/labs/network.toml";
+    let nested = "id = \"client\"\nnested-virtualization = true";
+    let changes = [(lab, "id = \"client\"", nested)];
+    let bench = bench_with("nested", "small-network", &changes);
+    let (fake, app) = (&bench.fake, &bench.app);
+    let powers = || -> Vec<Value> {
+        let labs = bench.labs();
+        let machines = labs[0]["machines"].as_array().unwrap().iter();
+        machines.map(|machine| machine["power"].clone()).collect()
+    };
+    // The one that has nothing inside is as it was, and the point does not leave the other one off.
+    fake.state().server = Some(1);
+    bench.place_image();
+    bench.open("copy-notice");
+    assert_eq!(powers(), ["on", "on", "on"]);
+    let id = bench.lab();
+    app.save_point(&id, "Mine").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["on", "on", "on"]);
+    app.change_power(&id, "saved").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["off", "saved", "saved"]);
+    app.change_power(&id, "on").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["on", "on", "on"]);
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    app.restore_point(&id, point.as_str().unwrap()).unwrap();
+    wait(app);
+    assert_eq!(powers(), ["on", "on", "on"]);
+    assert_eq!(bench.labs()[0]["problem"], Value::Null);
+
+    // Hyper-V can keep it.
+    app.delete_lab(&id).unwrap();
+    bench.assert_nothing_left();
+    fake.state().server = None;
+    bench.open("copy-notice");
+    app.change_power(&bench.lab(), "saved").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["saved", "saved", "saved"]);
+}
+
+#[test]
+fn a_huge_ideal_memory_leaves_the_computer_comfortable() {
+    let change = ("ideal = 1024", "ideal = 1048576");
+    let bench = bench_with("huge", "single-server", &[(SERVER, change.0, change.1)]);
+    let opened = |free: u64| {
+        bench.fake.state().memory_mib = Some(free);
+        bench.fake.state().whole_mib = Some(32 * 1024);
+        bench.open("create-user");
+        let (memory, limit) = {
+            let mut state = bench.fake.state();
+            let made = state.machine("");
+            (made.memory_mib, made.limit_mib)
+        };
+        bench.app.delete_lab(&bench.lab()).unwrap();
+        bench.assert_nothing_left();
+        (memory, limit)
+    };
+    // A quarter of its memory is always left for the other programs of the learner.
+    assert_eq!(opened(20 * 1024).0, 12 * 1024);
+    // What the lab cannot go without does not wait for that.
+    assert_eq!(opened(1024 + 600).0, 512);
+
+    // Where a system sees from its start all that it could have, it is never more than what it can keep
+    // account of, nor than what the computer has.
+    bench.fake.state().shows_limit = true;
+    assert_eq!(opened(20 * 1024), (16 * 512, 16 * 512));
+}
+
+#[test]
 fn only_a_network_that_asks_for_it_has_internet() {
     let internet = (
         "cidr = \"10.30.0.0/24\"",
@@ -953,6 +1025,23 @@ fn a_link_joins_machines_and_gives_them_no_address() {
     let problems = bench.exercise("create-user")["problems"].clone();
     let mut problems = problems.as_array().unwrap().iter();
     assert!(problems.any(|problem| problem == "link"));
+}
+
+#[test]
+fn a_network_of_ipv6_is_only_for_an_environment_that_can_make_it() {
+    let changes = [
+        (", address = \"10.30.0.10\"", ""),
+        ("cidr = \"10.30.0.0/24\"", "cidr = \"fd00:30::/64\""),
+    ];
+    let changes = changes.map(|(from, to)| (SERVER, from, to));
+    let bench = bench_with("ipv6", "single-server", &changes);
+    let view = bench.open("create-user");
+    let addresses = json!({ "office": "fd00:30::a" });
+    assert_eq!(view["lab"]["machines"][0]["addresses"], addresses);
+
+    bench.fake.state().without_ipv6 = true;
+    let problems = bench.exercise("create-user")["problems"].clone();
+    assert_eq!(problems, json!(["ipv6"]));
 }
 
 #[test]
@@ -1059,6 +1148,27 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
     fs::remove_file(&path).unwrap();
     assert_eq!(titles(), [named("mine.raw")]);
     app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_disk_of_hyper_v_is_of_use_in_a_server_that_only_admits_those_of_qemu() {
+    let bench = bench("other-format");
+    bench.fake.state().server = Some(1);
+    let mut disk = small_disk(1);
+    let mut end = [0; 512];
+    end[..8].copy_from_slice(b"conectix");
+    end[48..56].copy_from_slice(&(disk.len() as u64).to_be_bytes());
+    end[63] = 2;
+    disk.extend(end);
+    let path = bench.folder.join("mine.vhd");
+    fs::write(&path, disk).unwrap();
+    let path = path.to_str().unwrap();
+    bench.app.choose_image(&bench.key, "debian", path).unwrap();
+    assert_eq!(bench.exercise("create-user")["problems"], json!([]));
+    let view = bench.open("create-user");
+    assert_eq!(view["lab"]["environment"], "proxmox");
+    bench.app.delete_lab(&bench.lab()).unwrap();
     bench.assert_nothing_left();
 }
 
@@ -1546,6 +1656,9 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     bench.ask("copy-notice", None);
     let problem = bench.exercise("copy-notice")["problem"].clone();
     assert_eq!(problem["error"], "step-failed");
+    // What it had outside could not be given back either, and only the learner can do it now.
+    assert_eq!(problem["facts"]["not-released"], true);
+    assert_eq!(problem["detail"].to_string().matches("wrong").count(), 2);
     let log = activity::list(&app.store).unwrap()[0]["log"].to_string();
     for text in [&problem.to_string(), &log] {
         assert!(text.contains("•••") && !text.contains("KEY-1234"), "{text}");
@@ -1561,6 +1674,24 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     let problem = bench.exercise("copy-notice")["problem"].clone();
     assert_eq!(problem["error"], "not-released");
 
+    // Nor is it silent when the lab is made again, although the exercise can be done.
+    bench.open("copy-notice");
+    let record = bench
+        .folder
+        .join("app/labs")
+        .join(bench.lab())
+        .join("lab.json");
+    let written = fs::read_to_string(&record).unwrap();
+    let halfway = written.replacen("\"complete\": true", "\"complete\": false", 1);
+    assert_ne!(halfway, written);
+    fs::write(&record, halfway).unwrap();
+    bench.ask("copy-notice", None);
+    let again = bench.exercise("copy-notice");
+    assert_eq!(again["problem"]["error"], "not-released");
+    assert!(again["attempt"].is_object());
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+
     app.forget_data(key, id).unwrap();
     assert_eq!(
         bench.exercise("copy-notice")["problems"],
@@ -1571,6 +1702,109 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     app.install(key).unwrap();
     wait(app);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+/// Cancels what a machine is doing in a command that does not end, and returns how the exercise is left.
+fn cancel_in(bench: &Bench, command: &str, ask: impl FnOnce()) -> Value {
+    let times = |bench: &Bench| {
+        let given = bench.fake.state().given.clone();
+        given.iter().filter(|(own, _)| own == command).count()
+    };
+    let before = times(bench);
+    bench.fake.state().stuck = Some(command.into());
+    ask();
+    while times(bench) == before {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let look = || {
+        let view = bench.app.exercise(&bench.key, "copy-notice", "es");
+        view.unwrap()
+    };
+    let start = Instant::now();
+    bench.app.cancel(look()["place"].as_str().unwrap());
+    let seen = look();
+    if seen["busy"] == true {
+        assert_eq!(seen["stage"]["cancelled"], true);
+        let name = seen["stage"]["name"].as_str().unwrap();
+        assert!(["cancel", "release", "delete", "restore"].contains(&name));
+    }
+    let view = bench.exercise("copy-notice");
+    assert!(start.elapsed() < Duration::from_secs(45));
+    bench.fake.state().stuck = None;
+    view
+}
+
+#[test]
+fn cancelling_does_not_wait_for_what_a_machine_is_doing() {
+    let bench = bench_with_data("cancel-creation", "");
+    bench
+        .app
+        .give_data(&bench.key, "activation-key", "KEY-1")
+        .unwrap();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = starts.clone();
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        counted.fetch_add(usize::from(what == "start"), Ordering::Relaxed);
+    }));
+    let view = cancel_in(&bench, "registration-tool", || {
+        bench.ask("copy-notice", None);
+    });
+    assert!(view["problem"].is_null(), "{view}");
+    let given = bench.fake.state().given.clone();
+    assert_eq!(given.last().unwrap().0, "registration-tool --remove");
+    // What was halfway does not get in the way of giving back what there was: the three have started again.
+    assert_eq!(starts.load(Ordering::Relaxed), 2 * (3 + 3));
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn an_exercise_that_is_cancelled_halfway_leaves_its_lab_as_it_was() {
+    let exercise = "certifications/small-network/exercises/copy-notice.toml";
+    let steps = r#"
+[[prepare]]
+machine = "web"
+run = "registration-tool --lend"
+
+[[apply]]
+machine = "web"
+run = "registration-tool --apply"
+
+[[solve]]"#;
+    let bench = bench_with(
+        "cancel-exercise",
+        "small-network",
+        &[(exercise, "\n[[solve]]", steps)],
+    );
+    bench.open("copy-notice");
+    let lab = bench.lab();
+    let attempt = |view: &Value| view["attempt"]["id"].as_i64();
+    let is_on = || {
+        let state = bench.fake.state();
+        state.machines.values().all(|made| made.power == Power::On)
+    };
+
+    // While it is corrected, what the learner has made comes back.
+    let command = "mkdir -p /srv/web && echo 'Notice' > /srv/web/notice.txt";
+    bench.fake.learner_in("-web", command);
+    let open = attempt(&bench.exercise("copy-notice")).unwrap();
+    let view = cancel_in(&bench, "registration-tool --apply", || {
+        bench.app.grade(&lab).unwrap();
+    });
+    assert!(view["problem"].is_null() && attempt(&view) == Some(open));
+    let written = |bench: &Bench| {
+        let mut state = bench.fake.state();
+        let files = &state.machine("-web").inside.files;
+        files.contains_key("/srv/web/notice.txt")
+    };
+    assert!(written(&bench) && is_on());
+
+    let view = cancel_in(&bench, "registration-tool --lend", || {
+        bench.ask("copy-notice", None);
+    });
+    assert!(view["problem"].is_null() && view["attempt"].is_null());
+    assert!(bench.lab() == lab && !written(&bench));
+    bench.open("copy-notice");
+    assert!(bench.lab() == lab && is_on());
 }
 
 #[test]
@@ -1929,6 +2163,154 @@ checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
     fake.state().without_network_start = true;
     let problems = bench.exercise("copy-notice")["problems"].clone();
     assert_eq!(problems, json!(["network-start"]));
+}
+
+#[test]
+fn a_linux_that_nobody_prepares_is_entered_by_its_console() {
+    let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
+    let page = "disk-gib = 8\npages = [{ id = \"panel\", title = \"Panel\", port = 80 }]";
+    let changes = [
+        (IMAGE, "initialization = \"cloud-init\"", bare),
+        (SERVER, "disk-gib = 8", page),
+    ];
+    let bench = bench_with("plain", "single-server", &changes);
+    let (fake, app) = (&bench.fake, &bench.app);
+    assert_eq!(bench.exercise("create-user")["problems"], json!([]));
+    let view = bench.open("create-user");
+    let shown = view["lab"]["machines"][0].clone();
+    assert!(shown["access"].as_str().unwrap().contains("--console"));
+    assert_eq!(
+        (&shown["user"], &shown["password"]),
+        (&json!("root"), &json!(""))
+    );
+    // Its page cannot be reached from here, and that is said before trying.
+    assert_eq!(
+        (&shown["by-console"], &shown["pages"][0]["id"]),
+        (&json!(true), &json!("panel"))
+    );
+    let refused = app.open_page(&bench.lab(), "server", "panel").unwrap_err();
+    assert_eq!(refused.code, Code::InvalidRequest);
+    // The application has left the console as it was, for whoever comes next.
+    assert_eq!(fake.state().machine("").user, None);
+    let lab = app.lab(&bench.lab()).unwrap();
+    let access = fs::read_to_string(lab.folder(&app.paths).join("ssh")).unwrap();
+    assert_eq!(access, "");
+
+    // The rest is as in any other.
+    bench.create_user();
+    let passed = bench.grade("create-user");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    app.change_power(&lab.id, "off").unwrap();
+    wait(app);
+    bench.open("create-user");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+
+    fake.state().without_console = true;
+    assert_eq!(bench.exercise("create-user")["problems"], json!(["image"]));
+}
+
+/// A device of which nobody has said how to talk with it.
+const MUTE: &str = r#"title = "Un equipo callado"
+os = "other"
+architecture = "x86-64"
+credentials = { user = "root", password = "" }
+
+[[sources]]
+kind = "disk"
+providers = ["hyper-v", "kvm", "proxmox"]
+url = "https://127.0.0.1:1/mute.raw"
+format = "raw"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+size-mib = 1
+"#;
+
+#[test]
+fn a_device_that_only_the_learner_understands_can_be_in_a_lab() {
+    let folder = "certifications/small-network";
+    let place = |file: &str| format!("{folder}/{file}.toml");
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let machine = r#"
+[[machines]]
+id = "mute"
+image = "mute"
+cpus = { minimum = 1, ideal = 1 }
+memory-mib = { minimum = 256, ideal = 256 }
+disk-gib = 1
+interfaces = [{ network = "back" }]
+"#;
+    let objectives = r#"
+[[objectives]]
+id = "inside"
+title = "Nobody can look at this"
+checks = [{ kind = "command", machine = "mute", run = "show" }]
+
+[[objectives]]"#;
+    let step = "\n[[prepare]]\nmachine = \"mute\"\nrun = \"show\"\n\n[[solve]]";
+    let link = r#"{ kind = "file", machine = "client", path = "/srv/notices/today", type = "link", target = "/srv/notices/{{var.code}}.txt" },"#;
+    let bench = bench_with(
+        "mute-device",
+        "small-network",
+        &[
+            (&place("images/mute"), "", MUTE),
+            (&place("labs/network"), last, &format!("{last}\n{machine}")),
+            (
+                &place("exercises/copy-notice"),
+                "\n[[objectives]]",
+                objectives,
+            ),
+            (&place("exercises/publish-notice"), "\n[[solve]]", step),
+            (
+                &place("exercises/point-today"),
+                link,
+                r#"{ kind = "command", machine = "mute", run = "show" },"#,
+            ),
+        ],
+    );
+    let (fake, app) = (&bench.fake, &bench.app);
+    let problems = |id: &str| bench.exercise(id)["problems"].clone();
+    assert_eq!(problems("copy-notice"), json!([]));
+    assert_eq!(problems("publish-notice"), json!(["image"]));
+    assert_eq!(problems("point-today"), json!(["checks"]));
+
+    bench.place_image_of(&bench.key, "mute");
+    let view = bench.open("copy-notice");
+    let machines = view["lab"]["machines"].as_array().unwrap().iter();
+    let shown = machines.clone().find(|one| one["id"] == "mute").unwrap();
+    let access = shown["access"].as_str().unwrap();
+    assert!(access.contains("--console") && access.contains("mute"));
+
+    // What only it could say is not known, and the rest is graded.
+    let graded = bench.grade("copy-notice");
+    let results = graded["objectives"].as_array().unwrap().iter();
+    let results: Vec<_> = results
+        .map(|one| one["result"]["achieved"].clone())
+        .collect();
+    assert_eq!(results, [Value::Null, json!(false)]);
+
+    // It goes with the others in all that is done with the lab.
+    let id = bench.lab();
+    let power = || fake.state().machine("-mute").power;
+    for (how, expected) in [
+        ("saved", Power::Saved),
+        ("on", Power::On),
+        ("off", Power::Off),
+        ("on", Power::On),
+    ] {
+        app.change_power(&id, how).unwrap();
+        wait(app);
+        assert_eq!(bench.labs()[0]["problem"], Value::Null);
+        assert!(power() == expected, "{how}");
+    }
+    app.save_point(&id, "Antes de tocarlo").unwrap();
+    wait(app);
+    bench.open("copy-notice");
+    assert!(power() == Power::On);
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+
+    fake.state().without_console = true;
+    assert_eq!(problems("copy-notice"), json!(["image"]));
 }
 
 #[test]

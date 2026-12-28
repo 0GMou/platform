@@ -47,7 +47,7 @@ Some certifications draw their practices. Each one links several exercises, and 
 
 ## When not everything fits
 
-Several labs can be on at once. Each machine gets up to the ideal amount its certification declares, and never less than the minimum. If another lab needs memory, the others give up what they are not using.
+Several labs can be on at once. Each machine gets up to the ideal amount its certification declares, and never less than the minimum. What goes above the minimum always leaves a quarter of your computer's memory free, for your other programs. If another lab needs memory, the others give up what they are not using.
 
 If it still does not fit, the application says how much is missing and lets you choose which lab to save. In **Settings**, **Memory to keep free** sets some aside for your computer.
 
@@ -60,6 +60,10 @@ If the certification asks for internet, its machines go out without seeing anyth
 ## Special cases
 
 **You only have the console.** Some exercises leave a machine that does not start or that nobody can get into. Then the page gives you the command for its console: what its screen would show from the moment it is turned on, with the boot menu. If nothing appears, press Enter. To leave, press `Ctrl+]`. There are consoles in Hyper-V, KVM and Proxmox.
+
+**You enter by the console.** Network devices, and Linux systems that nobody prepares, have no other way in. The page gives you the same command and, for a Linux system, the user and the password that it comes with.
+
+**A machine has others inside.** In KVM and Proxmox, what it had running cannot be saved. When you save the lab or create a point, that machine turns off, and then it starts again. What is in its disk is still there.
 
 **The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down the ones you run, with everything you type after their name. That record does not leave the lab and is deleted with it.
 

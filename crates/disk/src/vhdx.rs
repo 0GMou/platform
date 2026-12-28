@@ -1,18 +1,41 @@
-//! The newest disks of Hyper-V. They are only checked, never written.
+//! The newest disks of Hyper-V. They are only read, never written.
 
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 
-use crate::{DEPENDS, KIB, Result, fill, invalid};
+use crate::{DEPENDS, Disk, KIB, MIB, Result, SECTOR, SIZE_LIMIT, fill, invalid, read_at};
+use crate::{TOO_LARGE, read_blocks};
 
 /// Names of the parts of a VHDX disk, as they are written in it.
 const METADATA: [u8; 16] = *b"\x06\xa2\x7c\x8b\x90\x47\x9a\x4b\xb8\xfe\x57\x5f\x05\x0f\x88\x6e";
 const PARAMETERS: [u8; 16] = *b"\x37\x67\xa1\xca\x36\xfa\x43\x4d\xb3\xb6\x33\xf0\xaa\x44\xe7\x6b";
 const SIZE: [u8; 16] = *b"\x24\x42\xa5\x2f\x1b\xcd\x76\x48\xb2\x11\x5d\xbe\xd8\x3b\xf4\xb8";
 const PARENT: [u8; 16] = *b"\x2d\x5f\xd3\xa8\x0b\xb3\x4d\x45\xab\xf7\xd3\xd8\x48\x34\xab\x0c";
+const LOGICAL_SECTOR: [u8; 16] =
+    *b"\x1d\xbf\x41\x81\x6f\xa9\x09\x47\xba\x47\xf2\x33\xa8\xfa\xab\x5f";
+const TABLE: [u8; 16] = *b"\x66\x77\xc2\x2d\x23\xf6\x00\x42\x9d\x64\x11\x5e\x9b\xfd\x4a\x08";
+
+/// Sizes that a block can have.
+const BLOCKS: std::ops::RangeInclusive<u64> = MIB..=256 * MIB;
+/// Sectors that each part of the map of a disk that depends on another tells apart.
+const MAPPED: u64 = 1 << 23;
+
+/// Fails if it depends on another one, or was not closed well. Gives the bytes of the disk.
+pub fn check(file: &mut File) -> Result<u64> {
+    look(file).map(|found| found.size)
+}
+
+/// What a disk says of itself.
+struct Found {
+    size: u64,
+    block: u64,
+    sector: u64,
+    /// Where the table of its blocks is.
+    table: Option<u64>,
+}
 
 /// Every copy of each part has to be right, so it does not matter which one the system uses.
-pub fn check(file: &mut File) -> Result<u64> {
+fn look(file: &mut File) -> Result<Found> {
     let mut read = |at: u64, size: u64| -> Result<Vec<u8>> {
         let mut content = vec![0; size as usize];
         file.seek(SeekFrom::Start(at))?;
@@ -41,10 +64,14 @@ pub fn check(file: &mut File) -> Result<u64> {
         None => return Err(invalid("not a VHDX disk")),
     }
 
-    let (mut is_described, mut size) = (false, None);
+    let (mut size, mut block, mut table_at) = (None, None, None);
+    let mut sector = SECTOR as u64;
     for at in [192 * KIB, 256 * KIB] {
         let regions = read(at, 64 * KIB)?;
         for region in regions[16..].as_chunks::<32>().0 {
+            if region[..16] == TABLE {
+                table_at = Some(large(&region[16..]));
+            }
             if region[..16] != METADATA {
                 continue;
             }
@@ -58,18 +85,94 @@ pub fn check(file: &mut File) -> Result<u64> {
                 if item[..16] == SIZE {
                     size = Some(large(&read(place, 8)?));
                 }
+                if item[..16] == LOGICAL_SECTOR {
+                    sector = small(&read(place, 4)?).into();
+                }
                 if item[..16] != PARAMETERS {
                     continue;
                 }
-                is_described = true;
-                if small(&read(place, 8)?[4..]) & 2 != 0 {
+                let parameters = read(place, 8)?;
+                block = Some(small(&parameters).into());
+                if small(&parameters[4..]) & 2 != 0 {
                     return Err(invalid(DEPENDS));
                 }
             }
         }
     }
-    let size = size.filter(|_| is_described);
-    size.ok_or_else(|| invalid("not a VHDX disk"))
+    let (Some(size), Some(block)) = (size, block) else {
+        return Err(invalid("not a VHDX disk"));
+    };
+    Ok(Found {
+        size,
+        block,
+        sector,
+        table: table_at,
+    })
+}
+
+/// Reader of the newest disks of Hyper-V.
+pub struct Vhdx {
+    file: File,
+    size: u64,
+    /// Bytes of each block.
+    block: u64,
+    /// Where each block is, if it has something.
+    table: Vec<Option<u64>>,
+}
+
+impl Vhdx {
+    pub fn open(mut file: File) -> Result<Self> {
+        let Found {
+            size,
+            block,
+            sector,
+            table,
+        } = look(&mut file)?;
+        let is_right = block.is_power_of_two() && BLOCKS.contains(&block);
+        let table = table.filter(|_| is_right && [512, 4096].contains(&sector));
+        let table = table.ok_or_else(|| invalid("not a VHDX disk"))?;
+        if size > SIZE_LIMIT {
+            return Err(invalid(TOO_LARGE));
+        }
+        // After some blocks goes the map of what the disk has of its own, which is of no use here.
+        let group = MAPPED * sector / block;
+        let blocks = size.div_ceil(block);
+        let place = |index: u64| index + index / group;
+        let mut content = vec![0; place(blocks) as usize * 8];
+        read_at(&mut file, table, &mut content)?;
+        let entries = content.as_chunks::<8>().0;
+        let find = |index| {
+            let entry = u64::from_le_bytes(entries[place(index) as usize]);
+            match entry & 7 {
+                0..=3 => Ok(None),
+                6 => Ok(Some(entry & !(MIB - 1))),
+                state => Err(invalid(format!("a block in an unknown state ({state})"))),
+            }
+        };
+        let table = (0..blocks).map(find).collect::<Result<_>>()?;
+        Ok(Vhdx {
+            file,
+            size,
+            block,
+            table,
+        })
+    }
+}
+
+impl Disk for Vhdx {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read(&mut self, offset: u64, target: &mut [u8]) -> Result<bool> {
+        read_blocks(offset, self.block, target, |index, start, part| match self
+            .table
+            .get(index as usize)
+        {
+            Some(Some(place)) => read_at(&mut self.file, place + start, part).map(|()| true),
+            _ => Ok(false),
+        })
+    }
 }
 
 /// The sum that protects the parts of a VHDX disk: CRC-32C.
@@ -88,7 +191,8 @@ fn checksum(content: &[u8]) -> u32 {
 pub mod tests {
     use super::*;
     use crate::tests::Folder;
-    use crate::{MIB, check_vhd};
+    use crate::tests::nothing;
+    use crate::{BLOCK, Format, check_vhd, convert, open};
 
     /// The least that a VHDX disk needs to be looked at.
     pub fn vhdx(flags: u32, item: [u8; 16], pending: u8) -> Vec<u8> {
@@ -116,6 +220,64 @@ pub mod tests {
         put(MIB + 112, &(64 * KIB as u32 + 8).to_le_bytes());
         put(MIB + 64 * KIB + 8, &(3 * MIB).to_le_bytes());
         disk
+    }
+
+    /// The same with the table of its blocks after it, and their size.
+    fn with_table(size: u64, block: u64, sector: u32, table: &[(u64, u64)]) -> Vec<u8> {
+        let mut disk = vhdx(0, LOGICAL_SECTOR, 0);
+        let mut put = |at: u64, value: &[u8]| {
+            disk[at as usize..at as usize + value.len()].copy_from_slice(value);
+        };
+        put(256 * KIB + 16, &TABLE);
+        put(256 * KIB + 32, &(MIB + 256 * KIB).to_le_bytes());
+        put(MIB + 64 * KIB, &(block as u32).to_le_bytes());
+        put(MIB + 64 * KIB + 8, &size.to_le_bytes());
+        put(MIB + 80, &(128 * KIB as u32).to_le_bytes());
+        put(MIB + 128 * KIB, &sector.to_le_bytes());
+        for (index, entry) in table {
+            put(MIB + 256 * KIB + index * 8, &entry.to_le_bytes());
+        }
+        disk
+    }
+
+    #[test]
+    fn a_vhdx_can_be_made_into_a_disk_of_qemu() {
+        let folder = Folder::new();
+        let [source, target] = ["disk.vhdx", "disk.qcow2"].map(|name| folder.0.join(name));
+        // The last block goes first in the file. The second one says that it is empty.
+        let table = [(0, (3 * MIB) | 6), (1, (2 * MIB) | 2), (2, (2 * MIB) | 6)];
+        let size = 2 * MIB + 512 * KIB;
+        let mut content = with_table(size, MIB, 512, &table);
+        content.extend([vec![8; MIB as usize], vec![5; MIB as usize]].concat());
+        std::fs::write(&source, &content).unwrap();
+        convert(&source, &target, Format::Qcow2, nothing).unwrap();
+        let mut disk = open(&target).unwrap();
+        let mut read = vec![7; disk.size() as usize];
+        assert!(disk.read(0, &mut read).unwrap());
+        let has = |from: u64, to: u64, value: u8| {
+            let part = &read[from as usize..to as usize];
+            part.iter().all(|byte| *byte == value)
+        };
+        assert!(has(0, MIB, 5) && has(MIB, 2 * MIB, 0));
+        // What there is after its end is not of the disk.
+        assert!(has(2 * MIB, size, 8) && has(size, 3 * MIB, 0));
+
+        // One that is cut, and one with a block that is of another disk.
+        std::fs::write(&source, &content[..3 * MIB as usize]).unwrap();
+        assert!(convert(&source, &target, Format::Qcow2, nothing).is_err());
+        std::fs::write(&source, with_table(size, MIB, 512, &[(0, 7)])).unwrap();
+        assert!(convert(&source, &target, Format::Qcow2, nothing).is_err());
+
+        // Between the blocks of a large disk there is something else.
+        let (block, sector) = (256 * MIB, 512);
+        let table = [(16, (9 * MIB) | 6), (17, (2 * MIB) | 6)];
+        let mut content = with_table(17 * block, block, sector, &table);
+        content.extend(vec![4; BLOCK]);
+        std::fs::write(&source, &content).unwrap();
+        let mut disk = open(&source).unwrap();
+        let mut read = vec![7; BLOCK];
+        assert!(!disk.read(15 * block, &mut read).unwrap() && read == vec![0; BLOCK]);
+        assert!(disk.read(16 * block, &mut read).unwrap() && read == vec![4; BLOCK]);
     }
 
     #[test]

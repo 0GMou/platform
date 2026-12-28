@@ -12,6 +12,7 @@ use crate::app::App;
 use crate::engine::order;
 use crate::engine::variables::fill_with;
 use crate::error::{Code, Error, Result};
+use crate::labs::guest::is_by_console;
 use crate::labs::lab::{self, Card, Lab, place, written_hardware};
 use crate::labs::provider::{Found, Inventory, Power, Provider};
 use crate::labs::{console, images, pages, seed, support, windows};
@@ -82,16 +83,15 @@ impl App {
                 || has_console
                 || crate::labs::seed::declared(lab, machine)["learner-access"] == false;
             let own = provider.and_then(|provider| provider.access(&machine.name));
-            let command = match crate::labs::guest::is_device(lab, machine) {
-                // Nobody can enter in it by the network until the learner configures it.
+            // Nobody can enter in it by the network until the learner configures it.
+            let is_by_console = own.is_none() && is_by_console(lab, machine);
+            let command = own.unwrap_or_else(|| match is_by_console {
                 true => {
                     let root = self.paths.root();
                     console::command(&package::program(), root, &lab.environment, &machine.name)
                 }
-                false => own.unwrap_or_else(|| {
-                    format!("ssh -F \"{}\" {}", folder.join("ssh").display(), machine.id)
-                }),
-            };
+                false => format!("ssh -F \"{}\" {}", folder.join("ssh").display(), machine.id),
+            });
             // Some do not say it of what they decide on their own.
             let memory = found.map(|found| found.memory_mib).filter(|size| *size > 0);
             // Nobody has given an address to an empty one yet, and whoever does needs to know its cards.
@@ -115,6 +115,7 @@ impl App {
                 "password": if hidden { &None } else { &machine.password },
                 "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
                 "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
+                "by-console": is_by_console,
                 "console": console,
             })
         });

@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use super::guest::is_by_console;
 use super::lab::{Lab, Machine};
 use super::{keys, seed};
 use crate::app::App;
@@ -40,7 +41,9 @@ impl App {
     pub fn open_page(self: &Arc<Self>, id: &str, machine: &str, page: &str) -> Result<Value> {
         let lab = self.lab(id)?;
         self.way_to(&lab, machine, 0)?;
-        let declared = of(&lab, lab.machine(&json!(machine))?);
+        let place = lab.machine(&json!(machine))?;
+        self.provider_of(&lab)?.refuse_without_ports(&place.name)?;
+        let declared = of(&lab, place);
         let found = list(&declared).iter().find(|one| one["id"] == page);
         let found = found.ok_or_else(|| Error::new(Code::NotFound, page))?;
         // One that comes from a variable is a text.
@@ -121,16 +124,19 @@ impl App {
         if is_closed || found.is_empty || lab.consoles().contains(machine) {
             return Err(Error::new(Code::InvalidRequest, machine));
         }
-        let own = self.provider_of(lab)?.reach_port(&found.name, port);
-        Ok(own.unwrap_or_else(|| {
-            let mut command = Command::new(keys::client());
-            command
-                .arg("-F")
-                .arg(lab.folder(&self.paths).join("ssh"))
-                .args(["-o", "BatchMode=yes", "-W", &format!("127.0.0.1:{port}")])
-                .arg(machine);
-            command
-        }))
+        if let Some(own) = self.provider_of(lab)?.reach_port(&found.name, port) {
+            return Ok(own);
+        }
+        if is_by_console(lab, found) {
+            return Err(Error::new(Code::InvalidRequest, machine));
+        }
+        let mut command = Command::new(keys::client());
+        command
+            .arg("-F")
+            .arg(lab.folder(&self.paths).join("ssh"))
+            .args(["-o", "BatchMode=yes", "-W", &format!("127.0.0.1:{port}")])
+            .arg(machine);
+        Ok(command)
     }
 }
 

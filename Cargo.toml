@@ -17,7 +17,7 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 # Without this feature, a decimal can change a little each time that it is read.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "c6d10cb6cd64fa3323127a966e2572ba0d24d63a" }
+standard = { git = "https://github.com/0GMou/standard", rev = "cd996f2390be70d94ddb5d2ae211515abd4877f8" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [package]

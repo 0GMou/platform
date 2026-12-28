@@ -2,6 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Firmware, Found, Key, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, agent, console, container, windows};
+use super::{AGENT_PORT, Work, agent, console, container, plain, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
@@ -35,16 +36,45 @@ const PAUSE: Duration = Duration::from_millis(500);
 pub const STEP_LIMIT: u64 = 60;
 /// Longest answer. The program that answers never says so much, but the machine could change it.
 const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
+/// Time for a system that nobody has prepared to have what it needs.
+const SETUP_LIMIT: Duration = Duration::from_secs(180);
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
 const ENTER_LIMIT: Duration = Duration::from_secs(60);
 /// What `boot` says of a device, which does not tell one start from another.
 const ON: &str = "on";
 
+#[derive(Clone, Copy)]
 pub struct Guest<'a> {
     provider: &'a dyn Provider,
     lab: &'a Lab,
     machine: &'a Machine,
     folder: &'a Path,
+    /// What it is asked for, if it is of no use anymore once that is cancelled.
+    work: Option<&'a Work<'a>>,
+}
+
+/// The console of a device until the learner cancels what is being done in it.
+struct Attended<'a> {
+    stream: console::Console,
+    guest: Guest<'a>,
+}
+
+impl Read for Attended<'_> {
+    fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        let stopped = |error: Error| io::Error::other(error.to_string());
+        self.guest.check().map_err(stopped)?;
+        self.stream.read(piece)
+    }
+}
+
+impl Write for Attended<'_> {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.stream.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// Reads until a moment. The connection only limits how long each piece takes, and a machine that says
@@ -76,7 +106,21 @@ impl<'a> Guest<'a> {
             lab,
             machine,
             folder,
+            work: None,
         }
+    }
+
+    /// The same, but whatever it is asked is left halfway as soon as the learner cancels a work. It is
+    /// for what is undone then: the machine can go on with it for a while.
+    pub fn during(self, work: &'a Work<'a>) -> Self {
+        Guest {
+            work: Some(work),
+            ..self
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        self.work.map_or(Ok(()), Work::check)
     }
 
     /// Whether no program of the application can be in it, so it is only reached by its console.
@@ -84,12 +128,29 @@ impl<'a> Guest<'a> {
         is_device(self.lab, self.machine)
     }
 
+    fn is_mute(&self) -> bool {
+        is_mute(self.lab, self.machine)
+    }
+
+    /// Whether nothing prepares its first start.
+    pub fn is_plain(&self) -> bool {
+        !self.is_container() && plain::is(self.lab, self.machine)
+    }
+
+    /// Whether the learner only has its console to enter in it.
+    pub fn is_by_console(&self) -> bool {
+        self.is_device() || self.is_plain()
+    }
+
     fn image(&self) -> &Value {
         image(self.lab, self.machine)
     }
 
     fn shell(&self) -> Result<Shell> {
-        Shell::of(self.image(), &self.lab.credentials(&self.machine.id))
+        match self.is_mute() {
+            true => Err(Error::new(Code::NotSupported, &self.machine.id)),
+            false => Shell::of(self.image(), &self.lab.credentials(&self.machine.id)),
+        }
     }
 
     /// Does something in its console, once it admits commands.
@@ -100,7 +161,10 @@ impl<'a> Guest<'a> {
     ) -> Result<T> {
         let name = &self.machine.name;
         let stream = console::take(self.provider, self.folder, name, device::SILENCE)?;
+        let guest = *self;
+        let stream = Attended { stream, guest };
         let done = work(&mut Console::new(Box::new(stream), shell));
+        self.check()?;
         let id = &self.machine.id;
         done.map_err(|error| {
             let named = Error::new(error.code, format!("{id}: {}", error.detail));
@@ -159,18 +223,55 @@ impl<'a> Guest<'a> {
         let message = [line.as_bytes(), b"\n", content].concat();
         let sent = stream.write_all(&message).and_then(|()| stream.flush());
         sent.map_err(|error| self.silent(&error))?;
-        let mut answer = String::new();
         let stream = Until {
             stream,
             end: Instant::now() + limit,
         };
-        let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
-        read.map_err(|error| self.silent(&error))?;
+        // Nothing can cut a reading that waits, so it stays behind if nobody wants its answer anymore.
+        let (sender, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let mut answer = String::new();
+            let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
+            let _ = sender.send(read.map(|_| answer));
+        });
+        let answer = loop {
+            match answer.recv_timeout(PAUSE) {
+                Ok(read) => break read.map_err(|error| self.silent(&error))?,
+                Err(RecvTimeoutError::Timeout) => self.check()?,
+                Err(error) => return Err(self.silent(&error)),
+            }
+        };
         serde_json::from_str(&answer).map_err(|error| self.silent(&error))
+    }
+
+    /// Leaves what it needs in a system that nobody has prepared, as someone in front of it would.
+    pub fn set_up(&self, work: &Work, limit: Duration) -> Result<()> {
+        let shell = plain::shell(self.image())?;
+        let guest = self.during(work);
+        let start = Instant::now();
+        while let Err(error) = guest.with_console(&shell, |console| console.greet(PATIENCE)) {
+            if error.code != Code::NoAnswer || start.elapsed() > limit {
+                return Err(error);
+            }
+            thread::sleep(PAUSE);
+        }
+        let facts = guest.with_console(&shell, |console| {
+            console.enter(ENTER_LIMIT)?;
+            let facts = console.run(&plain::order(), SETUP_LIMIT)?;
+            console.end()?;
+            Ok(facts)
+        })?;
+        self.expect_success(plain::SCRIPT, &facts)
     }
 
     /// Identifier of the current start, which changes every time the machine starts.
     pub fn boot(&self) -> Result<String> {
+        if self.is_mute() {
+            return match self.has_power(Power::On)? {
+                true => Ok(ON.to_string()),
+                false => Err(self.silent(&"it is not on")),
+            };
+        }
         if self.is_device() {
             let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
             return match greeted {
@@ -236,10 +337,11 @@ impl<'a> Guest<'a> {
             false => limit,
         };
         let start = Instant::now();
-        let limit = match self.is_device() {
+        let limit = match self.is_device() && !self.is_mute() {
             true => self.shell()?.start,
             false => limit,
         };
+        let asked = self.during(work);
         let mut looked = start;
         let mut pressed = start;
         let can_be_in_menu = self.is_windows() && self.provider.has_nosy_firmware();
@@ -251,14 +353,13 @@ impl<'a> Guest<'a> {
             }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
-                let name = self.machine.name.as_str();
-                let found = self.provider.list(name)?.machines;
-                let is_off = |found: &Found| found.name == name && found.power == Power::Off;
-                if found.iter().any(is_off) {
+                if self.has_power(Power::Off)? {
+                    let name = self.machine.name.as_str();
                     self.provider.start(&[name], !self.lab.offline)?;
                 }
             }
-            match self.boot() {
+            match asked.boot() {
+                Err(error) if error.code == Code::Cancelled => return Err(error),
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
                 Err(error) if start.elapsed() > limit => return Err(error),
                 Ok(_) if start.elapsed() > limit => {
@@ -268,6 +369,13 @@ impl<'a> Guest<'a> {
                 _ => thread::sleep(PAUSE),
             }
         }
+    }
+
+    fn has_power(&self, power: Power) -> Result<bool> {
+        let name = &self.machine.name;
+        let found = self.provider.list(name)?.machines;
+        let is_so = |found: &Found| found.name == *name && found.power == power;
+        Ok(found.iter().any(is_so))
     }
 
     /// Cuts its power, turns it on and waits until it answers.
@@ -344,7 +452,8 @@ impl<'a> Guest<'a> {
     /// is not up to the learner, and it goes on with what it had.
     fn unplug(&self) -> Result<()> {
         let name = &self.machine.name;
-        if self.provider.keeps_memory() || !self.shell()?.save.is_empty() {
+        let keeps = self.provider.keeps_memory() || self.is_mute();
+        if keeps || !self.shell()?.save.is_empty() {
             return self.provider.cut_power(name);
         }
         self.keep_configuration()?;
@@ -366,7 +475,7 @@ impl<'a> Guest<'a> {
 
     /// Waits until the first configuration has ended, and prevents it from happening again.
     pub fn settle(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return Ok(());
         }
         if self.is_container() {
@@ -485,7 +594,7 @@ impl<'a> Guest<'a> {
 
     /// Ends the sessions of the learner and does not let new ones begin.
     pub fn close_access(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return Ok(console::close(self.folder, &self.machine.name)?);
         }
         self.change_access("closed", super::seed::close_access)
@@ -493,6 +602,9 @@ impl<'a> Guest<'a> {
 
     /// Lets the learner enter again.
     pub fn open_access(&self) -> Result<()> {
+        if self.is_by_console() {
+            return Ok(console::open(self.folder, &self.machine.name)?);
+        }
         self.change_access("open", super::seed::open_access)
     }
 
@@ -505,15 +617,15 @@ impl<'a> Guest<'a> {
 
     /// Does not let the learner enter until it is ready.
     pub fn hold_access(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return self.close_access();
         }
         self.change_access("held", super::seed::hold_access)
     }
 
     pub fn give_access(&self) -> Result<()> {
-        if self.is_device() {
-            return Ok(console::open(self.folder, &self.machine.name)?);
+        if self.is_by_console() {
+            return self.open_access();
         }
         self.change_access("open", super::seed::give_access)
     }
@@ -594,7 +706,7 @@ impl<'a> Guest<'a> {
     pub fn sync(&self) -> Result<()> {
         if self.is_device() {
             // With its memory, it goes on as it was, saved or not.
-            return match self.provider.keeps_memory() {
+            return match self.provider.keeps_memory() || self.is_mute() {
                 true => Ok(()),
                 false => self.keep_configuration(),
             };
@@ -731,14 +843,29 @@ impl<'a> Guest<'a> {
 }
 
 /// The image of a machine, as the certification describes it.
-fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
+pub fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     let declared = super::seed::declared(lab, machine);
     &lab.content["images"][declared["image"].as_str().unwrap_or_default()]
 }
 
 /// Whether a machine is only reached by its console.
 pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
-    Shell::is_in(image(lab, machine))
+    device::is_device(image(lab, machine))
+}
+
+/// Whether it can have other machines inside.
+pub fn is_nested(lab: &Lab, machine: &Machine) -> bool {
+    super::seed::declared(lab, machine)["nested-virtualization"] == true
+}
+
+/// Whether the learner only has the console of a machine to enter in it, if it is not a container.
+pub fn is_by_console(lab: &Lab, machine: &Machine) -> bool {
+    is_device(lab, machine) || plain::is(lab, machine)
+}
+
+/// Whether its image does not say how to talk with it. Only the learner knows how it is inside.
+pub fn is_mute(lab: &Lab, machine: &Machine) -> bool {
+    is_device(lab, machine) && !Shell::is_in(image(lab, machine))
 }
 
 /// How the disk of a machine starts. An empty one admits any system.
@@ -753,7 +880,7 @@ pub fn firmware(lab: &Lab, machine: &Machine) -> Firmware {
 
 /// Whether a machine only keeps what its console says of it.
 pub fn is_forgetful(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
-    !provider.keeps_memory() && is_device(lab, machine)
+    !provider.keeps_memory() && Shell::is_in(image(lab, machine))
 }
 
 fn variable(scope: &str, name: &str) -> String {

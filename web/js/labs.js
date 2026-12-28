@@ -59,7 +59,8 @@ export function working(view, canCancel = true) {
     event.target.disabled = true;
     quietly(() => post("cancel", { place: view.place }));
   };
-  return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && button(t("cancel"), cancel));
+  const stop = () => button(t("cancel"), cancel, "", { disabled: view.stage?.cancelled });
+  return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && stop());
 }
 
 export function lastProblem(view) {
@@ -71,7 +72,7 @@ export function lastProblem(view) {
   const amount = (name) => bytes(facts[name] * MIB);
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
-  const message = [reasonOf(error, facts), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const message = [reasonOf(error, facts), facts?.["not-released"] && t("error.not-released"), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }
@@ -200,6 +201,7 @@ function pressPower(lab, { id }) {
 
 // The buttons that open the pages of a machine.
 function pages(lab, machine) {
+  if (machine["by-console"]) return machine.pages.map(({ title }) => h("span", { class: "small soft" }, t("labs.page.console", { title })));
   const open = (page) => () => visit(() => post(`labs/${lab.id}/machines/${machine.id}/pages/${page.id}`));
   return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small all", { disabled: !isOn(machine) }));
 }
@@ -233,12 +235,16 @@ function inMachines(lab, more) {
 
 // Those of its machines, which are almost always the same one.
 function passwords({ machines }) {
-  const all = [...new Map(machines.filter(({ password }) => password).map((machine) => [machine.user + machine.password, machine])).values()];
+  const all = [...new Map(machines.filter(hasUser).map((machine) => [machine.user + machine.password, machine])).values()];
   return all.length > 0 && h("div", { class: "note stack enter" }, all.map(credentials));
 }
 
-function credentials({ user, password }) {
-  return [h("p", { class: "small soft" }, t("labs.password", { user })), command({ access: password })];
+// Whether it asks who enters. Some systems have a user without a password.
+const hasUser = ({ password }) => password !== null;
+
+function credentials({ user, password, system }) {
+  const text = password ? (system === "windows" ? "labs.password" : "labs.password.console") : "labs.password.none";
+  return [h("p", { class: "small soft" }, t(text, { user })), password && command({ access: password })];
 }
 
 // It is opened by the application, because a page cannot.
@@ -270,7 +276,7 @@ export function whole(machine, lab) {
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
     machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
-    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), hasUser(machine) && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }
 

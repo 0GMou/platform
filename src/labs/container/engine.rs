@@ -1,7 +1,9 @@
 //! The program that runs the containers. Podman and Docker understand almost the same orders.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::IpAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -11,12 +13,14 @@ use std::{io, thread};
 use standard::network::Network;
 
 use super::super::computer::own_addresses;
-use super::super::lab::host;
-use super::Container;
+use super::super::lab::written_hardware;
+use super::{Card, Container};
 use crate::error::{Code, Error, Result};
 
 const PATIENCE: Duration = Duration::from_secs(120);
 const PAUSE: Duration = Duration::from_millis(10);
+/// The first Docker that can make a network with only addresses of IPv6, and with none of this computer.
+const DOCKER_WITH_IPV6: u32 = 28;
 /// The most that is read of what a program says. What runs in a container could never stop.
 const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 /// Where a container with internet cannot go: this computer, its network and the other labs.
@@ -196,36 +200,58 @@ impl Engine {
     }
 
     /// Arguments with which a container is made in its networks. Docker only admits the first one.
-    pub fn networks(self, cards: &[(String, String)], is_open: bool) -> Vec<String> {
-        let Some((first, address)) = cards.first() else {
+    pub fn networks(self, cards: &[Card], is_open: bool) -> Vec<String> {
+        let Some(first) = cards.first() else {
             return vec!["--network".into(), "none".into()];
+        };
+        // One that was made before the application gave them has none.
+        let hardware = |card: &Card| {
+            let own = Some(written_hardware(&card.hardware));
+            own.filter(|own| !own.is_empty())
         };
         match self {
             Engine::Podman => {
-                let each = cards.iter().enumerate();
-                let each = each.map(|(index, (network, address))| match is_open {
-                    true => format!("{network}:interface_name=eth{index}"),
-                    false => format!("{network}:ip={}", host(address)),
+                let each = cards.iter().enumerate().map(|(index, card)| {
+                    let mut options = vec![match is_open {
+                        true => format!("interface_name=eth{index}"),
+                        false => format!("{}={}", card.option(), card.host()),
+                    }];
+                    options.extend(hardware(card).map(|own| format!("mac={own}")));
+                    format!("{}:{}", card.network, options.join(","))
                 });
                 each.flat_map(|network| ["--network".to_string(), network])
                     .collect()
             }
-            Engine::Docker => ["--network", first, "--ip", host(address)]
-                .map(str::to_string)
-                .to_vec(),
+            Engine::Docker => {
+                let address = format!("--{}", first.option());
+                let network = ["--network", &first.network, &address, first.host()];
+                let own = hardware(first).into_iter();
+                let own = own.flat_map(|own| ["--mac-address".to_string(), own]);
+                network.map(str::to_string).into_iter().chain(own).collect()
+            }
         }
     }
 
     /// Those that are connected later.
-    pub fn later_networks(self, cards: &[(String, String)]) -> &[(String, String)] {
+    pub fn later_networks(self, cards: &[Card]) -> &[Card] {
         match self {
             Engine::Podman => &[],
             Engine::Docker => cards.get(1..).unwrap_or_default(),
         }
     }
 
-    /// Makes a network without internet. The engine keeps the last address for itself.
-    pub fn create_network(self, name: &str, range: &str) -> Result<()> {
+    /// Whether it can make a network whose addresses are of IPv6.
+    pub fn has_ipv6(self) -> bool {
+        match self {
+            Engine::Podman => true,
+            Engine::Docker => self
+                .ask(&["version", "--format", "{{.Server.Version}}"])
+                .is_ok_and(|version| is_with_ipv6(&version)),
+        }
+    }
+
+    /// Makes a network without internet. `used` are the addresses of its machines.
+    pub fn create_network(self, name: &str, range: &str, used: &BTreeSet<IpAddr>) -> Result<()> {
         if self.is_open() {
             let order = ["network", "create", "--internal", "--disable-dns"];
             let order = [&order[..], &["--ipam-driver", "none", name]].concat();
@@ -233,29 +259,42 @@ impl Engine {
         }
         let network = Network::parse(range);
         let network = network.ok_or_else(|| Error::new(Code::InvalidCertification, range))?;
-        let own = network.address(network.last_host()).to_string();
-        let mut arguments = vec![
-            "network",
-            "create",
-            "--internal",
-            "--subnet",
-            range,
-            "--gateway",
-            &own,
-        ];
-        arguments.extend(match self {
-            Engine::Podman => vec!["--disable-dns"],
-            // Without an address of this computer in it, it cannot be reached.
-            Engine::Docker => vec!["--opt", "com.docker.network.bridge.inhibit_ipv4=true"],
-        });
-        arguments.push(name);
-        self.ask(&arguments).map(drop).map_err(|error| {
+        let order = self.network_order(name, network, used);
+        self.ask(&order).map(drop).map_err(|error| {
             let used = ["overlap", "already used"];
             match used.iter().any(|sign| error.detail.contains(sign)) {
                 true => Error::new(Code::NetworkInUse, error.detail),
                 false => error,
             }
         })
+    }
+
+    /// The order that makes a network in which this computer has no address, so it cannot be reached.
+    fn network_order(self, name: &str, network: Network, used: &BTreeSet<IpAddr>) -> Vec<String> {
+        let mut order: Vec<String> = ["network", "create", "--internal", "--subnet"]
+            .map(str::to_string)
+            .to_vec();
+        order.push(network.to_string());
+        let is_ipv6 = network.address(0).is_ipv6();
+        match self {
+            Engine::Podman => order.push("--disable-dns".into()),
+            Engine::Docker if is_ipv6 => {
+                let option = "com.docker.network.bridge.gateway_mode_ipv6=isolated";
+                order.extend(["--ipv4=false", "--ipv6", "--opt", option].map(str::to_string));
+            }
+            Engine::Docker => {
+                let option = "com.docker.network.bridge.inhibit_ipv4=true";
+                order.extend(["--opt", option].map(str::to_string));
+                // It keeps one for itself even so, unless it is recent. It could be that of a machine.
+                let hosts = (1..=network.last_host()).rev();
+                let mut free = hosts.map(|position| network.address(position));
+                if let Some(own) = free.find(|address| !used.contains(address)) {
+                    order.extend(["--gateway".into(), own.to_string()]);
+                }
+            }
+        }
+        order.push(name.to_string());
+        order
     }
 
     /// Makes the network with which one container goes to the internet.
@@ -382,8 +421,10 @@ fn run(mut command: Command, input: &[u8], limit: Duration) -> io::Result<Said> 
 fn orders(container: &Container) -> String {
     let mut orders = String::new();
     if container.is_open {
-        for (index, (_, address)) in container.cards.iter().enumerate() {
-            orders += &format!("address add {address} dev eth{index}\n");
+        for (index, card) in container.cards.iter().enumerate() {
+            // Otherwise it cannot be used until it is known that nobody else has it.
+            let now = if card.is_ipv6() { " nodad" } else { "" };
+            orders += &format!("address add {} dev eth{index}{now}\n", card.address);
         }
     }
     if container.has_internet {
@@ -396,6 +437,14 @@ fn orders(container: &Container) -> String {
         }
     }
     orders
+}
+
+/// Whether a version of Docker, such as `28.1.1`, can make networks of IPv6.
+fn is_with_ipv6(version: &str) -> bool {
+    let first = version.trim().split('.').next().unwrap_or_default();
+    first
+        .parse()
+        .is_ok_and(|first: u32| first >= DOCKER_WITH_IPV6)
 }
 
 #[cfg(unix)]
@@ -415,25 +464,106 @@ mod tests {
 
     #[test]
     fn each_engine_connects_the_networks_in_its_own_way() {
-        let card = |network: &str, address: &str| (network.to_string(), address.to_string());
-        let cards = [card("front", "10.0.1.5/24"), card("back", "10.0.2.5/24")];
+        let card = |network: &str, address: &str, hardware: &str| Card {
+            network: network.to_string(),
+            address: address.to_string(),
+            hardware: hardware.to_string(),
+        };
+        // With the hardware address that the texts of the certification say.
+        let cards = [
+            card("front", "10.0.1.5/24", "021F3C005A9E"),
+            card("back", "fd00:2::5/64", "021F3C005A9F"),
+        ];
         let podman = [
             "--network",
-            "front:ip=10.0.1.5",
+            "front:ip=10.0.1.5,mac=02:1f:3c:00:5a:9e",
             "--network",
-            "back:ip=10.0.2.5",
+            "back:ip6=fd00:2::5,mac=02:1f:3c:00:5a:9f",
         ];
         assert_eq!(Engine::Podman.networks(&cards, false), podman);
         let open = Engine::Podman.networks(&cards, true);
-        assert_eq!(open[3], "back:interface_name=eth1");
+        assert_eq!(open[3], "back:interface_name=eth1,mac=02:1f:3c:00:5a:9f");
         assert_eq!(Engine::Podman.later_networks(&cards), []);
-        let docker = ["--network", "front", "--ip", "10.0.1.5"];
+        let docker = "--network front --ip 10.0.1.5 --mac-address 02:1f:3c:00:5a:9e";
+        let docker: Vec<_> = docker.split(' ').collect();
         assert_eq!(Engine::Docker.networks(&cards, false), docker);
+        let back = Engine::Docker.networks(&cards[1..], false);
+        assert_eq!(back[2..4], ["--ip6", "fd00:2::5"]);
         assert_eq!(Engine::Docker.later_networks(&cards), &cards[1..]);
+        // Those made before did not say it.
+        let old = [card("front", "10.0.1.5/24", "")];
+        assert_eq!(Engine::Podman.networks(&old, false)[1], "front:ip=10.0.1.5");
+        assert_eq!(Engine::Docker.networks(&old, false).len(), 4);
         assert_eq!(Engine::Docker.networks(&[], false), ["--network", "none"]);
         assert_eq!(Engine::Docker.later_networks(&[]), []);
         // Podman already makes its networks without names.
         assert_eq!(Engine::Podman.own_files(), ["hosts"]);
         assert_eq!(Engine::Docker.own_files(), ["hosts", "resolv.conf"]);
+    }
+
+    #[test]
+    fn no_engine_takes_the_address_of_a_machine() {
+        let order = |engine: Engine, range: &str, used: &[&str]| {
+            let used = used.iter().map(|address| address.parse().unwrap());
+            let network = Network::parse(range).unwrap();
+            let order = engine.network_order("net", network, &used.collect());
+            order.join(" ")
+        };
+        let start = "network create --internal --subnet";
+        // Podman gives none to this computer in a network without internet or names.
+        for range in ["10.0.1.0/24", "fd00:1::/64"] {
+            let podman = format!("{start} {range} --disable-dns net");
+            assert_eq!(order(Engine::Podman, range, &[]), podman);
+        }
+        let quiet = "--opt com.docker.network.bridge.inhibit_ipv4=true";
+        for (range, used, own) in [
+            ("10.0.1.0/24", &["10.0.1.10"][..], " --gateway 10.0.1.254"),
+            (
+                "10.0.1.0/24",
+                &["10.0.1.254", "10.0.1.253"],
+                " --gateway 10.0.1.252",
+            ),
+            ("10.0.1.0/30", &["10.0.1.2"], " --gateway 10.0.1.1"),
+            ("10.0.1.0/30", &["10.0.1.1", "10.0.1.2"], ""),
+        ] {
+            let docker = format!("{start} {range} {quiet}{own} net");
+            assert_eq!(order(Engine::Docker, range, used), docker);
+        }
+        let docker = format!(
+            "{start} fd00:1::/64 --ipv4=false --ipv6 \
+             --opt com.docker.network.bridge.gateway_mode_ipv6=isolated net"
+        );
+        assert_eq!(order(Engine::Docker, "fd00:1::/64", &[]), docker);
+    }
+
+    #[test]
+    fn only_a_recent_docker_has_networks_of_ipv6() {
+        for (version, has) in [
+            ("28.0.0\n", true),
+            ("29.1.3", true),
+            ("27.5.1", false),
+            ("26.1.5+dfsg1", false),
+            ("", false),
+        ] {
+            assert_eq!(is_with_ipv6(version), has, "{version}");
+        }
+    }
+
+    #[test]
+    fn a_container_gives_itself_its_addresses() {
+        let card = |address: &str| Card {
+            network: "net".into(),
+            address: address.into(),
+            hardware: String::new(),
+        };
+        let container = Container {
+            cards: vec![card("10.0.1.5/24"), card("fd00:1::5/64")],
+            is_open: true,
+            ..Container::default()
+        };
+        let orders = orders(&container);
+        let expected = "address add 10.0.1.5/24 dev eth0\n\
+                        address add fd00:1::5/64 dev eth1 nodad\n";
+        assert_eq!(orders, expected);
     }
 }

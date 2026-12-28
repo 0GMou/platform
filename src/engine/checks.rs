@@ -278,6 +278,14 @@ fn plain(value: &Value) -> String {
     }
 }
 
+/// The machine that is asked in a check, which can be another one that has to reach it.
+pub fn asked(check: &Value) -> &Value {
+    match &check["from"] {
+        Value::Null => &check["machine"],
+        from => from,
+    }
+}
+
 /// Whether this version can check any part of an objective, and all of it.
 pub fn is_supported(objective: &Value) -> bool {
     let checks = list(&objective["checks"]);

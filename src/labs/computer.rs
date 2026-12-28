@@ -14,10 +14,21 @@ const MIB: u64 = 1024 * 1024;
 /// `folder` tells which disk matters.
 pub fn capacity(folder: &Path) -> Result<Capacity> {
     Ok(Capacity {
-        memory_mib: free_memory()?,
+        memory_mib: memory()?.free,
         processors: available_parallelism()?.get() as u64,
         disk_mib: free_disk(folder)?,
     })
+}
+
+/// All the memory of this computer in MiB, whoever has it.
+pub fn whole_memory() -> Result<u64> {
+    Ok(memory()?.whole)
+}
+
+/// In MiB.
+struct Memory {
+    free: u64,
+    whole: u64,
 }
 
 /// Space in MiB that is left for the learner while something of unknown size is written.
@@ -29,13 +40,18 @@ pub fn check_disk(folder: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn free_memory() -> Result<u64> {
+fn memory() -> Result<Memory> {
     let facts = std::fs::read_to_string("/proc/meminfo")?;
-    let mut lines = facts.lines();
-    let free = lines.find_map(|line| line.strip_prefix("MemAvailable:"));
-    let free = free.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok());
-    let free = free.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-    Ok(free / 1024)
+    let find = |name: &str| {
+        let line = facts.lines().find_map(|line| line.strip_prefix(name));
+        let amount = line.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok());
+        let amount = amount.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+        Ok::<_, io::Error>(amount / 1024)
+    };
+    Ok(Memory {
+        free: find("MemAvailable:")?,
+        whole: find("MemTotal:")?,
+    })
 }
 
 #[cfg(unix)]
@@ -77,7 +93,7 @@ fn addresses(routes: &str) -> Vec<Ipv4Addr> {
 }
 
 #[cfg(windows)]
-fn free_memory() -> Result<u64> {
+fn memory() -> Result<Memory> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: the structure says its size, and the call only writes in it.
     unsafe {
@@ -85,7 +101,10 @@ fn free_memory() -> Result<u64> {
         facts.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
         match GlobalMemoryStatusEx(&mut facts) {
             0 => Err(io::Error::last_os_error().into()),
-            _ => Ok(facts.ullAvailPhys / MIB),
+            _ => Ok(Memory {
+                free: facts.ullAvailPhys / MIB,
+                whole: facts.ullTotalPhys / MIB,
+            }),
         }
     }
 }
@@ -105,7 +124,7 @@ fn free_disk(folder: &Path) -> Result<u64> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn free_memory() -> Result<u64> {
+fn memory() -> Result<Memory> {
     Err(io::Error::from(io::ErrorKind::Unsupported).into())
 }
 
@@ -118,6 +137,7 @@ mod tests {
     fn this_computer_has_something_free() {
         let free = capacity(&std::env::temp_dir()).unwrap();
         assert!(free.memory_mib > 0 && free.processors > 0 && free.disk_mib > 0);
+        assert!(whole_memory().unwrap() > free.memory_mib);
     }
 
     #[test]

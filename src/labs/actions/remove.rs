@@ -48,15 +48,11 @@ impl App {
     }
 
     pub(in crate::labs) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
-        let released = self.release(lab, work);
-        let mut lab = lab.clone();
-        lab.holds = false;
-        self.destroy_lab(&lab, work)?;
-        if let Some(current) = lab.current.filter(|_| lab.exam.is_none()) {
-            exercise::leave(&self.store, current.attempt)?;
+        self.destroy_lab(lab, work)?;
+        match lab.current.as_ref().filter(|_| lab.exam.is_none()) {
+            Some(current) => exercise::leave(&self.store, current.attempt),
+            None => Ok(()),
         }
-        // Everything is deleted, but the learner has to know it.
-        released.map_err(|error| Error::new(Code::NotReleased, error))
     }
 
     /// Deletes what a previous run left halfway.

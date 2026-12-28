@@ -3,15 +3,15 @@
 use serde_json::Value;
 use standard::certification::{list, strings};
 
-use super::device::Shell;
+use super::device::{self, Shell};
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
 use super::ranges::Asked;
-use super::{given, images, lab, windows};
+use super::{given, images, lab, plain, windows};
 use crate::engine::{checks, procedure, variables};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 22] = [
+pub const REASONS: [&str; 23] = [
     "environment",
     "permissions",
     "cloud",
@@ -33,6 +33,7 @@ pub const REASONS: [&str; 22] = [
     "network-size",
     "ranges",
     "kept-address",
+    "ipv6",
     "exam",
 ];
 
@@ -114,10 +115,12 @@ fn problems_as_is(
         add("permissions", is_refused);
         add("cloud", !is_refused && !is_in_account(cloud));
     }
-    let prepares = |image: &Value| match windows::is_system(image) {
-        true => windows::can_prepare(image) && provider.runs_windows(),
-        false if Shell::is_in(image) => provider.has_console(),
-        false => images::can_prepare(image) || (is_container && image["os"] == "linux"),
+    let prepares = |image: &Value| match image["os"].as_str() {
+        _ if windows::is_system(image) => windows::can_prepare(image) && provider.runs_windows(),
+        Some("linux") if is_container => true,
+        // They are entered by it.
+        _ if device::is_device(image) || plain::is_system(image) => provider.has_console(),
+        _ => images::can_prepare(image),
     };
     let lacks_own = |image: &Value| {
         images::source_for(image, provider).is_none()
@@ -126,7 +129,20 @@ fn problems_as_is(
     let lacks = |image: &Value| {
         !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
     };
-    add("image", own.iter().any(|image| lacks(image)));
+    let image_of = |id: &Value| {
+        let machine = machines.iter().find(|machine| machine["id"] == *id);
+        let image = machine.and_then(|machine| machine["image"].as_str());
+        image.map_or(&Value::Null, |image| &resolved["images"][image])
+    };
+    // Its image does not say how to talk with it, so only the learner does.
+    let is_mute = |id: &Value| device::is_device(image_of(id)) && !Shell::is_in(image_of(id));
+    let steps = [lab, scenario, exercise].map(|part| list(&part["prepare"]));
+    let mut steps = steps.into_iter().flatten();
+    let is_lacking = own.iter().any(|image| lacks(image));
+    add(
+        "image",
+        is_lacking || steps.any(|step| is_mute(&step["machine"])),
+    );
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));
@@ -144,19 +160,13 @@ fn problems_as_is(
     };
     add(size, !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
-    // Nothing in a device records what the learner does.
-    let is_recorded = |check: &Value| {
-        let image = |machine: &Value| {
-            let id = machine["image"].as_str().unwrap_or_default();
-            &resolved["images"][id]
-        };
-        let mut devices = machines
-            .iter()
-            .filter(|machine| Shell::is_in(image(machine)));
-        check["kind"] != "procedure" || devices.all(|machine| machine["id"] != check["machine"])
+    let can_ask = |check: &Value| {
+        // Nothing in a device records what the learner does.
+        let is_recorded = !device::is_device(image_of(&check["machine"]));
+        (check["kind"] != "procedure" || is_recorded) && !is_mute(checks::asked(check))
     };
     let can_check = |objective: &Value| {
-        checks::is_supported(objective) && list(&objective["checks"]).iter().all(is_recorded)
+        checks::is_supported(objective) && list(&objective["checks"]).iter().all(can_ask)
     };
     add("checks", !objectives.any(can_check));
     add("container", is_container && needs_computer(lab, exercise));
@@ -176,8 +186,12 @@ fn problems_as_is(
         "link",
         gives_addresses && networks.any(|network| network["kind"] == "link"),
     );
+    let networks = networks_of(resolved, lab);
+    let mut ranges = networks.iter().flat_map(|network| &network.ranges);
+    let has_ipv6 = ranges.any(|range| range.contains(':'));
+    add("ipv6", has_ipv6 && !provider.has_ipv6());
     if let Some(rules) = provider.network_rules() {
-        problems.extend(rules.problems(&networks_of(resolved, lab)));
+        problems.extend(rules.problems(&networks));
     }
     problems
 }

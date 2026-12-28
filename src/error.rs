@@ -65,6 +65,7 @@ codes! {
     NoKvmInternet "no-kvm-internet" 409
     NoContainers "no-containers" 409
     NoContainerInternet "no-container-internet" 409
+    NoPages "no-pages" 409
     NetworkInUse "network-in-use" 409
     // Other computers.
     NoConnection "no-connection" 409

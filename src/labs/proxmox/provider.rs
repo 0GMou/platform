@@ -59,6 +59,15 @@ impl Provider for Proxmox {
         })
     }
 
+    fn whole_memory(&self) -> Result<u64> {
+        let facts = self.server()?.get("status")?;
+        Ok(facts["memory"]["total"].as_u64().unwrap_or(0) / MIB)
+    }
+
+    fn shows_limit(&self) -> bool {
+        true
+    }
+
     fn promised_memory(&self) -> Result<u64> {
         let machines = Self::machines(&*self.server()?, &mark())?.into_iter();
         let on = machines.filter(|machine| matches!(machine.power, Power::On | Power::Moving));
@@ -300,6 +309,11 @@ impl Provider for Proxmox {
             Self::run_all(&server, &machines, START, &[])?;
         }
         Self::run_all(&server, &machines, STOP, &[])
+    }
+
+    /// QEMU does not promise that a processor goes on well where it was if it had machines inside.
+    fn keeps_nested(&self) -> bool {
+        false
     }
 
     fn has_network_start(&self) -> bool {

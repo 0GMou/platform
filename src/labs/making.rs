@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -11,11 +12,13 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::{Guest, START_LIMIT, firmware, is_device};
+use super::guest::{Guest, START_LIMIT, firmware, is_device, is_nested};
 use super::kept::Kept;
 use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Kind, NewCard, NewMachine, Provider};
-use super::{Work, agent, cml, consent, given, images, keys, room, seed, unattended, windows};
+use super::{
+    Work, agent, cml, consent, given, images, keys, plain, room, seed, unattended, windows,
+};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -24,7 +27,8 @@ use crate::install;
 use crate::library::Content;
 use crate::paths::{now, random_bytes, write_private, write_synced};
 
-/// First position that the application gives to a machine in a network.
+/// First position that the application gives to a machine in a network. Those before it are the last ones
+/// that it gives, because an environment can keep them for itself.
 const FIRST_ADDRESS: u128 = 10;
 /// How long it goes on deleting, and how long it waits before looking again for what could appear.
 const DELETE_LIMIT: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(3));
@@ -158,7 +162,14 @@ impl App {
                 name: name(id),
             })
             .collect();
-        lab.machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
+        let mut machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
+        if provider.kind() == Kind::Computer {
+            for machine in machines.iter_mut().filter(|one| plain::is(&lab, one)) {
+                let [user, password] = plain::credentials(&lab, machine);
+                (machine.learner, machine.password) = (user, Some(password));
+            }
+        }
+        lab.machines = machines;
         if let Some((id, kept)) = kept {
             for machine in &mut lab.machines {
                 machine.take_after(kept.machine(&machine.id)?);
@@ -247,7 +258,7 @@ impl App {
                 let server = server.map(|server| ("ssh.zip", server));
                 let program = windows::is(lab, machine).then_some(("agent.exe", agent::WINDOWS));
                 let more: Vec<_> = program.into_iter().chain(server).collect();
-                write_private(&disc, &seed::disc(files, &more))?;
+                write_private(&disc, &seed::disc(lab, machine, files, &more))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
             let cards = machine.cards.iter().filter_map(|card| {
@@ -279,14 +290,14 @@ impl App {
                 seed: files.as_ref().map(|_| &*disc),
                 files: files.as_ref().map_or(&[], |files| files),
                 memory_mib: machine.memory_mib,
-                memory_limit_mib: room::limits(declared).1,
+                memory_limit_mib: room::limits_in(provider, declared)?.1,
                 processors: machine.processors,
                 disk_gib: declared["disk-gib"].as_u64().unwrap_or_default(),
                 extra_disks_gib: extra.filter_map(|disk| disk["size-gib"].as_u64()).collect(),
                 extra_bases: disks.get(1..).unwrap_or_default(),
                 cards: cards.collect(),
                 internet: machine.internet.as_deref(),
-                nested: declared["nested-virtualization"] == true,
+                nested: is_nested(lab, machine),
                 firmware: firmware(lab, machine),
                 is_windows: windows::is(lab, machine),
                 by_network: machine.is_empty,
@@ -312,8 +323,12 @@ impl App {
             if machine.is_empty {
                 continue;
             }
-            let guest = Guest::new(provider, lab, machine, &folder);
-            if let Err(error) = guest.wait_for(work, None, limit) {
+            let guest = Guest::new(provider, lab, machine, &folder).during(work);
+            let prepared = match kept.is_none() && guest.is_plain() {
+                true => guest.set_up(work, limit),
+                false => Ok(()),
+            };
+            if let Err(error) = prepared.and_then(|()| guest.wait_for(work, None, limit)) {
                 if error.code == Code::NoAnswer && guest.first_start().is_some() {
                     // Only to know what happened to it.
                     match guest.turn_again(work, limit / 2) {
@@ -353,7 +368,8 @@ impl App {
             lab.save(&self.paths)?;
             self.wake_all(lab, work)?;
             for machine in lab.machines.iter().filter(|own| own.internet.is_some()) {
-                Guest::new(provider, lab, machine, &folder).wait_internet()?;
+                let guest = Guest::new(provider, lab, machine, &folder);
+                guest.during(work).wait_internet()?;
             }
         }
         work.stage("prepare");
@@ -433,7 +449,7 @@ impl App {
                 continue;
             }
             let machine = lab.machine(&step["machine"])?;
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder).during(work);
             let step = self.filled_step(lab, step, &values)?;
             guest.step(&step, &values, &given)?;
             if step["restart"] == true {
@@ -455,9 +471,7 @@ impl App {
             }
         }
         self.wake_simulator(provider, work)?;
-        if let Err(error) = self.release(lab, work) {
-            work.log(&error.to_string());
-        }
+        self.release(lab, work);
         let start = Instant::now();
         let (limit, pause) = match self.is_elsewhere(lab) {
             true => REMOTE_DELETE_LIMIT,
@@ -572,11 +586,18 @@ pub(super) fn complete_values(
 
 /// The address that a certification gives to a machine. The standard already asks for one of its network,
 /// but those installed before could have any text, and it goes in orders that run in this computer.
-fn address_in(network: network::Network, address: &str) -> Result<String> {
-    match network.admits(address) {
-        true => Ok(address.to_string()),
-        false => Err(Error::new(Code::InvalidCertification, address)),
-    }
+fn address_in(network: network::Network, address: &str) -> Result<IpAddr> {
+    let own = address.parse().ok().filter(|_| network.admits(address));
+    own.ok_or_else(|| Error::new(Code::InvalidCertification, address))
+}
+
+/// An address of a network that nobody has.
+fn free_address(network: network::Network, taken: &BTreeSet<IpAddr>) -> Option<IpAddr> {
+    let last = network.last_host();
+    let first = FIRST_ADDRESS.min(last).max(1);
+    let positions = (first..=last).chain((1..first).rev());
+    let mut addresses = positions.map(|position| network.address(position));
+    addresses.find(|address| !taken.contains(address))
 }
 
 fn describe_machines(
@@ -592,10 +613,10 @@ fn describe_machines(
     let fixed = |machine: &Value| {
         list(&machine["interfaces"])
             .iter()
-            .filter_map(|card| card["address"].as_str().map(str::to_string))
+            .filter_map(|card| card["address"].as_str()?.parse().ok())
             .collect::<Vec<_>>()
     };
-    let mut taken: BTreeSet<String> = machines.iter().flat_map(fixed).collect();
+    let mut taken: BTreeSet<IpAddr> = machines.iter().flat_map(fixed).collect();
     let is_connected = |machine: &Value| {
         list(&machine["interfaces"]).iter().any(|card| {
             let mut networks = list(&declared["networks"]).iter();
@@ -627,12 +648,9 @@ fn describe_machines(
             let network = network::Network::parse(range).ok_or_else(wrong)?;
             let address = match card["address"].as_str() {
                 Some(address) => address_in(network, address)?,
-                None => (FIRST_ADDRESS.min(network.last_host())..=network.last_host())
-                    .map(|position| network.address(position).to_string())
-                    .find(|address| !taken.contains(address))
-                    .ok_or_else(wrong)?,
+                None => free_address(network, &taken).ok_or_else(wrong)?,
             };
-            taken.insert(address.clone());
+            taken.insert(address);
             let size = range.split('/').next_back().unwrap_or_default();
             own.address = format!("{address}/{size}");
             cards.push(own);
@@ -695,10 +713,57 @@ pub(super) fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Resul
 mod tests {
     use super::*;
 
+    /// The addresses of some machines in one network. Those without a text receive one.
+    fn addresses(range: &str, declared: &[&str]) -> Result<Vec<String>> {
+        let machines = declared.iter().enumerate().map(|(index, address)| {
+            let mut card = json!({ "network": "net" });
+            if !address.is_empty() {
+                card["address"] = json!(address);
+            }
+            json!({ "id": format!("m{index}"), "interfaces": [card] })
+        });
+        let networks = json!([{ "id": "net", "cidr": range }]);
+        let lab = Lab {
+            content: json!({
+                "lab": { "networks": networks, "machines": machines.collect::<Vec<_>>() },
+            }),
+            ..Lab::default()
+        };
+        let described = describe_machines(&lab, 1, false, str::to_string)?;
+        let address = |machine: Machine| machine.cards[0].address.clone();
+        Ok(described.into_iter().map(address).collect())
+    }
+
+    #[test]
+    fn every_address_of_a_small_network_can_be_given() {
+        let given = addresses("10.0.0.8/29", &["", "10.0.0.13", "", "", "", ""]).unwrap();
+        let hosts: BTreeSet<_> = given.iter().map(|one| lab::host(one)).collect();
+        assert_eq!(hosts.len(), 6, "{given:?}");
+        let network = network::Network::parse("10.0.0.8/29").unwrap();
+        assert!(hosts.iter().all(|host| network.admits(host)), "{given:?}");
+
+        let pair = addresses("10.0.0.0/30", &["", ""]).unwrap();
+        assert_eq!(pair, ["10.0.0.2/30", "10.0.0.1/30"]);
+        let given = addresses("10.0.0.0/24", &["", ""]).unwrap();
+        assert_eq!(given, ["10.0.0.10/24", "10.0.0.11/24"]);
+
+        for (range, count) in [("10.0.0.0/30", 3), ("10.0.0.0/31", 1)] {
+            let error = addresses(range, &vec![""; count]).unwrap_err();
+            assert_eq!(error.code, Code::InvalidCertification, "{range}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_the_same_however_it_is_written() {
+        let given = addresses("fd00:44::/64", &["fd00:0044:0::000a", ""]).unwrap();
+        assert_eq!(given, ["fd00:44::a/64", "fd00:44::b/64"]);
+    }
+
     #[test]
     fn an_address_can_only_be_one_of_its_network() {
         let network = network::Network::parse("10.0.0.0/24").unwrap();
-        assert_eq!(address_in(network, "10.0.0.5").unwrap(), "10.0.0.5");
+        let own = address_in(network, "10.0.0.5").unwrap();
+        assert_eq!(own.to_string(), "10.0.0.5");
         for address in [
             "10.0.0.5; true",
             "10.0.0.5/24",

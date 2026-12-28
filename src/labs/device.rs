@@ -53,10 +53,15 @@ fn expression(written: &Value) -> Result<Regex> {
     Regex::new(written).map_err(|error| Error::new(Code::InvalidCertification, error))
 }
 
+/// Whether nothing of the application can run in the machines of an image, which only have their console.
+pub fn is_device(image: &Value) -> bool {
+    image["os"] == "other"
+}
+
 impl Shell {
-    /// Whether the machines of an image are reached by their console.
+    /// Whether an image says how to talk with its machines. Without it, only the learner does.
     pub fn is_in(image: &Value) -> bool {
-        image["os"] == "other" && image["shell"].is_object()
+        is_device(image) && image["shell"].is_object()
     }
 
     /// `more` are the users and passwords that it could have besides those of its image.
@@ -96,7 +101,7 @@ enum Wait {
 }
 
 pub struct Console<'a> {
-    stream: Box<dyn Stream>,
+    stream: Box<dyn Stream + 'a>,
     shell: &'a Shell,
     screen: Screen,
     /// Those that have already been seen. A new one is only believed after a silence, because it could
@@ -123,7 +128,7 @@ pub struct Console<'a> {
 
 impl<'a> Console<'a> {
     /// The stream must give up each reading after `SILENCE`.
-    pub fn new(stream: Box<dyn Stream>, shell: &'a Shell) -> Self {
+    pub fn new(stream: Box<dyn Stream + 'a>, shell: &'a Shell) -> Self {
         let expression = |written: &str| Regex::new(written).expect("it is written here");
         Console {
             stream,
@@ -210,6 +215,12 @@ impl<'a> Console<'a> {
         }
         let code = i64::from(self.is_wrong(&output));
         Ok(json!({ "code": code, "output": output, "errors": "" }))
+    }
+
+    /// Ends the session, so that whoever comes next begins their own.
+    pub fn end(&mut self) -> Result<()> {
+        self.write(b"exit")?;
+        self.write(ENTER)
     }
 
     /// Leaves it as someone who ends a job would.

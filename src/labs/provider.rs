@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
+use super::computer;
 use super::lab::Card;
 use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
@@ -156,6 +157,15 @@ pub trait Provider: Send + Sync {
 
     /// What is free now. `folder` tells which disk matters.
     fn capacity(&self, folder: &Path) -> Result<Capacity>;
+    /// Memory in MiB of the computer in which its machines are, used or not.
+    fn whole_memory(&self) -> Result<u64> {
+        computer::whole_memory()
+    }
+    /// Whether the system of a machine sees from its start all the memory that it could have later, and
+    /// what it still does not have is only kept from it.
+    fn shows_limit(&self) -> bool {
+        false
+    }
     /// Memory that its machines have been given and still have not taken, so it only seems free.
     fn promised_memory(&self) -> Result<u64> {
         Ok(0)
@@ -216,6 +226,10 @@ pub trait Provider: Send + Sync {
     /// names.
     fn prepare_networks(&self, _prefix: &str, _ranges: &[&str]) -> Result<()> {
         Ok(())
+    }
+    /// Whether the addresses of its networks can be of IPv6.
+    fn has_ipv6(&self) -> bool {
+        true
     }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
@@ -361,6 +375,10 @@ pub trait Provider: Send + Sync {
     fn reach_port(&self, _machine: &str, _port: u64) -> Option<Command> {
         None
     }
+    /// Fails if that command could not work in this machine, because of what its image has.
+    fn refuse_without_ports(&self, _machine: &str) -> Result<()> {
+        Ok(())
+    }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
     fn has_console(&self) -> bool {
         false
@@ -387,6 +405,10 @@ pub trait Provider: Send + Sync {
     /// Whether a machine goes on with what it had in its memory. Without that, what was running in it
     /// is lost when it is saved.
     fn keeps_memory(&self) -> bool {
+        true
+    }
+    /// Whether that is also so for a machine that has others inside. Otherwise it is turned off first.
+    fn keeps_nested(&self) -> bool {
         true
     }
     /// Whether an exam can leave a machine and come back to it. Without its memory, it has to be enough
@@ -501,7 +523,7 @@ pub struct NewMachine<'a> {
     pub seed: Option<&'a Path>,
     pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
-    /// The most that it can have later.
+    /// The most that it can have later, which its computer has to have.
     pub memory_limit_mib: u64,
     pub processors: u64,
     pub disk_gib: u64,

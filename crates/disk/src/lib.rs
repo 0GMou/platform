@@ -14,7 +14,8 @@ use std::path::Path;
 pub use qcow2::check as check_qcow2;
 use qcow2::{NewQcow2, Qcow2};
 pub use unpack::{Whole, unpack};
-use vhd::Vhd;
+use vhd::{NewVhd, Vhd};
+use vhdx::Vhdx;
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -24,6 +25,7 @@ const SIZE_LIMIT: u64 = 2040 * 1024 * MIB;
 const BLOCK: usize = 2 * MIB as usize;
 const SECTOR: usize = 512;
 const DEPENDS: &str = "it depends on another disk";
+const TOO_LARGE: &str = "larger than 2040 GiB";
 
 /// Why a file cannot be used.
 #[derive(Debug)]
@@ -71,8 +73,68 @@ pub enum Format {
 
 /// A disk that is being written, from its beginning to its end.
 trait Growing {
+    /// The blocks that are not written are empty.
     fn write(&mut self, index: u64, block: &[u8]) -> Result<()>;
     fn finish(self: Box<Self>, size: u64) -> Result<()>;
+}
+
+fn create(target: &Path, format: Format) -> Result<Box<dyn Growing>> {
+    Ok(match format {
+        Format::Vhd => Box::new(NewVhd::create(target)?),
+        Format::Qcow2 => Box::new(NewQcow2::create(target)?),
+    })
+}
+
+/// A disk that depends on no other one, and can be read from any place.
+trait Disk {
+    fn size(&self) -> u64;
+    /// Fills the block with what the disk has from an offset. It returns false if there is nothing there.
+    fn read(&mut self, offset: u64, block: &mut [u8]) -> Result<bool>;
+}
+
+fn open(source: &Path) -> Result<Box<dyn Disk>> {
+    let mut file = File::open(source)?;
+    let mut start = [0; SECTOR];
+    fill(&mut file, &mut start)?;
+    // Only one that grows says what it is at its beginning.
+    Ok(if start.starts_with(b"QFI\xfb") {
+        Box::new(Qcow2::open(source)?)
+    } else if start.starts_with(b"vhdxfile") {
+        Box::new(Vhdx::open(file)?)
+    } else {
+        Box::new(Vhd::open(file, &start)?)
+    })
+}
+
+/// Fills what is asked of a disk that keeps its content in blocks of some size. `read` receives which
+/// one it is, where to begin in it and what to fill, and returns false if there is nothing there.
+fn read_blocks(
+    offset: u64,
+    size: u64,
+    target: &mut [u8],
+    mut read: impl FnMut(u64, u64, &mut [u8]) -> Result<bool>,
+) -> Result<bool> {
+    let (mut done, mut has_something) = (0, false);
+    while done < target.len() {
+        let at = offset + done as u64;
+        let left = (size - at % size).min((target.len() - done) as u64) as usize;
+        let part = &mut target[done..done + left];
+        match read(at / size, at % size, part)? {
+            true => has_something = true,
+            false => part.fill(0),
+        }
+        done += left;
+    }
+    Ok(has_something)
+}
+
+/// Fills a part with what a file has in a place.
+fn read_at(file: &mut File, at: u64, part: &mut [u8]) -> Result<()> {
+    file.seek(SeekFrom::Start(at))?;
+    match fill(file, part)? == part.len() {
+        true => Ok(()),
+        false => Err(invalid("it is cut")),
+    }
 }
 
 /// Copies a disk without format, whose size is only known at its end.
@@ -83,10 +145,7 @@ pub fn from_raw<E: From<Error> + From<io::Error>>(
     format: Format,
     mut check: impl FnMut() -> std::result::Result<(), E>,
 ) -> std::result::Result<(), E> {
-    let mut disk: Box<dyn Growing> = match format {
-        Format::Vhd => Box::new(Vhd::create(target)?),
-        Format::Qcow2 => Box::new(NewQcow2::create(target)?),
-    };
+    let mut disk = create(target, format)?;
     let mut block = vec![0; BLOCK];
     let mut size = 0;
     loop {
@@ -101,21 +160,31 @@ pub fn from_raw<E: From<Error> + From<io::Error>>(
     }
 }
 
-/// Copies a disk of QEMU into one of the VHD format. `check` does the same as above.
-pub fn from_qcow2<E: From<Error>>(
+/// Copies a disk of any format, apart from those without one, into another. `check` does the same as
+/// above.
+pub fn convert<E: From<Error>>(
     source: &Path,
     target: &Path,
+    format: Format,
     mut check: impl FnMut() -> std::result::Result<(), E>,
 ) -> std::result::Result<(), E> {
-    let mut source = Qcow2::open(source)?;
-    let mut disk = Vhd::create(target)?;
+    let mut source = open(source)?;
+    let mut disk = create(target, format)?;
     let mut block = vec![0; BLOCK];
-    for index in 0..source.size.div_ceil(BLOCK as u64) {
-        check()?;
-        source.read(index * BLOCK as u64, &mut block)?;
-        disk.write(index, &block)?;
+    let size = source.size();
+    if size > SIZE_LIMIT {
+        return Err(invalid(TOO_LARGE).into());
     }
-    Ok(Box::new(disk).finish(source.size)?)
+    for index in 0..size.div_ceil(BLOCK as u64) {
+        check()?;
+        let offset = index * BLOCK as u64;
+        let left = (size - offset).min(BLOCK as u64) as usize;
+        if source.read(offset, &mut block[..left])? {
+            block[left..].fill(0);
+            disk.write(index, &block)?;
+        }
+    }
+    Ok(disk.finish(size)?)
 }
 
 /// What a file has inside, whatever its name says.
@@ -157,7 +226,7 @@ pub fn recognise(path: &Path) -> Result<Recognised> {
         // It can also be started from a disk, so it has the mark of the disks too.
         ("iso", length)
     } else if start.starts_with(b"QFI\xfb") {
-        ("qcow2", Qcow2::open(path)?.size)
+        ("qcow2", Qcow2::open(path)?.size())
     } else if start.starts_with(b"vhdxfile") {
         ("vhdx", check_vhd(path, true)?)
     } else if start.starts_with(b"conectix") || end == *b"conectix" {

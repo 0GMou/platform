@@ -47,7 +47,7 @@ Algunas certificaciones sortean sus prácticas. Cada una encadena varios ejercic
 
 ## Cuando no cabe todo
 
-Puede haber varios laboratorios encendidos a la vez. Cada máquina recibe hasta lo ideal que declara su certificación, y nunca menos que el mínimo. Si otro laboratorio necesita memoria, las demás ceden la que no usan.
+Puede haber varios laboratorios encendidos a la vez. Cada máquina recibe hasta lo ideal que declara su certificación, y nunca menos que el mínimo. Lo que pasa del mínimo deja siempre libre una cuarta parte de la memoria de tu equipo, para tus otros programas. Si otro laboratorio necesita memoria, las demás ceden la que no usan.
 
 Si aun así no cabe, la aplicación dice cuánta falta y te deja elegir qué laboratorio guardar. En **Ajustes**, **Memoria siempre libre** reserva una parte para tu equipo.
 
@@ -60,6 +60,10 @@ Si la certificación pide internet, sus máquinas salen sin ver nada más, salvo
 ## Casos especiales
 
 **Solo tienes la consola.** Algunos ejercicios dejan una máquina que no arranca o a la que nadie puede entrar. Entonces la página te da la orden de su consola: lo que mostraría su pantalla desde que se enciende, con el menú de arranque. Si no aparece nada, pulsa Intro. Se sale con `Ctrl+]`. Hay consola en Hyper-V, KVM y Proxmox.
+
+**Se entra por la consola.** Los equipos de red y los Linux que nadie prepara no tienen otra entrada. La página te da la misma orden y, si es un Linux, el usuario y la contraseña que trae.
+
+**Una máquina tiene otras dentro.** En KVM y Proxmox no se puede guardar lo que tenía en marcha. Al guardar el laboratorio o crear un punto, esa máquina se apaga, y después arranca de nuevo. Lo que hay en su disco sigue ahí.
 
 **Se comprueba qué programas usas.** Solo en algunos ejercicios, y avisándote antes. Las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él.
 

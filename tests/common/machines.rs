@@ -6,9 +6,10 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
+use disk::Format;
 use platform::app::App;
 use platform::client::behind::{self, Door};
 use platform::error::{Code, Error, Result};
@@ -17,8 +18,8 @@ use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::lab::Card;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
-    Resource, Stream,
+    Account, Capacity, Entry, Firmware, Found, Installer, Inventory, Key, Kind, NewMachine, Power,
+    Provider, Resource, Stream,
 };
 use platform::system::permission::Prepared;
 use platform::system::{Clock, Cut, Desktop};
@@ -246,11 +247,21 @@ pub struct Made {
     pub id: String,
     pub power: Power,
     pub memory_mib: u64,
+    /// The most that it was going to have when it was made.
+    pub limit_mib: u64,
     /// The least that it has had while it was on.
     pub least_mib: u64,
     pub has_internet: bool,
     /// Nothing is installed in it, so nobody has anything to ask it.
     pub is_empty: bool,
+    /// Nothing of the application can be in it.
+    pub is_device: bool,
+    /// Nobody has prepared its system, so nothing answers in it until someone does it by its console.
+    pub is_plain: bool,
+    /// Who is in its console.
+    pub user: Option<String>,
+    /// It can have others inside.
+    pub is_nested: bool,
     /// How many times its button has been pressed.
     pub pressed: u64,
     pub is_offline: bool,
@@ -270,9 +281,14 @@ impl Made {
             id: format!("id of {name}"),
             power: Power::Off,
             memory_mib,
+            limit_mib: memory_mib,
             least_mib: u64::MAX,
             has_internet: false,
             is_empty: false,
+            is_device: false,
+            is_plain: false,
+            user: None,
+            is_nested: false,
             pressed: 0,
             is_offline: false,
             hangs: 0,
@@ -303,6 +319,7 @@ pub struct State {
     pub without_internet: bool,
     pub without_console: bool,
     pub without_network_start: bool,
+    pub without_ipv6: bool,
     /// It goes on saying that a machine that turned itself off is on.
     pub without_own_stop: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
@@ -321,6 +338,10 @@ pub struct State {
     pub cards: Vec<Card>,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
+    /// All the memory of the computer, also what other programs have.
+    pub whole_mib: Option<u64>,
+    /// The machines see from their start all the memory that they could have later.
+    pub shows_limit: bool,
     /// What each machine uses of its own.
     pub used_mib: u64,
     /// What another program takes from the computer when the next point is made.
@@ -345,6 +366,8 @@ pub struct State {
     pub screens: Vec<String>,
     /// The commands with this fail, and repeat what the learner gave to them.
     pub fails: Option<String>,
+    /// This command does not end by itself while its machine is on.
+    pub stuck: Option<String>,
     /// Each command, with what the learner gave to it.
     pub given: Vec<(String, Value)>,
     /// Seconds that the last of them had to end.
@@ -599,6 +622,10 @@ impl Provider for Fake {
         state.account.is_none() && !state.is_forgetful
     }
 
+    fn keeps_nested(&self) -> bool {
+        self.state().server.is_none()
+    }
+
     fn is_paid(&self) -> bool {
         self.state().account.is_some()
     }
@@ -647,6 +674,14 @@ impl Provider for Fake {
         }
     }
 
+    fn whole_memory(&self) -> Result<u64> {
+        Ok(self.state().whole_mib.unwrap_or(4096))
+    }
+
+    fn shows_limit(&self) -> bool {
+        self.state().shows_limit
+    }
+
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         let state = self.state();
         Ok(Capacity {
@@ -663,8 +698,16 @@ impl Provider for Fake {
         _: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("base");
+        assert!(self.format() == Format::Vhd || disk::check_qcow2(disk).is_ok());
         fs::copy(disk, &target)?;
         Ok(target)
+    }
+
+    fn format(&self) -> Format {
+        match self.state().server {
+            Some(_) => Format::Qcow2,
+            None => Format::Vhd,
+        }
     }
 
     fn check_internet(&self) -> Result<()> {
@@ -672,6 +715,10 @@ impl Provider for Fake {
             true => Err(Error::new(Code::NoInternet, "")),
             false => Ok(()),
         }
+    }
+
+    fn has_ipv6(&self) -> bool {
+        !self.state().without_ipv6
     }
 
     fn create_network(&self, name: &str, _: &str) -> Result<()> {
@@ -689,13 +736,20 @@ impl Provider for Fake {
             true => assert!(machine.seed.is_none() && machine.internet.is_none()),
             false => assert!(is_file(machine.base)),
         }
-        assert!(state.is_container || machine.by_network || is_file(machine.seed));
+        let is_device = machine.firmware == Firmware::Any && !machine.by_network;
+        assert!(state.is_container || machine.by_network || is_file(machine.seed) != is_device);
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
         made.is_empty = machine.by_network;
+        made.is_device = is_device;
+        made.is_nested = machine.nested;
+        // The name of the disc says who has to read it.
+        let seed = machine.seed.map(|seed| fs::read(seed).unwrap());
+        made.is_plain = seed.is_some_and(|disc| disc[16 * 2048 + 40..].starts_with(b"setup"));
+        made.limit_mib = machine.memory_limit_mib;
         let base = machine.base.map(fs::read_to_string);
         let base = base.and_then(io::Result::ok).unwrap_or_default();
         if let Some(number) = base.strip_prefix("kept ") {
@@ -767,6 +821,18 @@ impl Provider for Fake {
 
     fn console(&self, machine: &str, _: Duration) -> Result<Box<dyn Stream>> {
         let mut state = self.state();
+        if state
+            .machines
+            .get(machine)
+            .is_some_and(|made| made.is_plain)
+        {
+            return Ok(Box::new(Keyboard {
+                fake: self.clone(),
+                machine: machine.to_string(),
+                line: String::new(),
+                said: Vec::new(),
+            }));
+        }
         let Some(said) = state.said.clone() else {
             return Ok(Box::new(io::empty()));
         };
@@ -842,8 +908,12 @@ impl Provider for Fake {
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
+        let keeps_nested = self.keeps_nested();
         for machine in machines {
-            self.alter("save", machine, |made| made.power = Power::Saved)?;
+            self.alter("save", machine, |made| {
+                assert!(keeps_nested || !made.is_nested);
+                made.power = Power::Saved;
+            })?;
         }
         Ok(())
     }
@@ -879,6 +949,7 @@ impl Provider for Fake {
         let eaten = std::mem::take(&mut state.eaten_mib);
         state.memory_mib = state.memory_mib.map(|memory| memory - eaten);
         drop(state);
+        let keeps_nested = self.keeps_nested();
         for machine in machines {
             let mut state = self.state();
             if let Some(made) = state.machines.get(*machine) {
@@ -889,6 +960,7 @@ impl Provider for Fake {
             drop(state);
             self.alter("add_point", machine, |made| {
                 let is_off = made.power == Power::Off;
+                assert!(keeps_nested || !made.is_nested || is_off);
                 made.points
                     .insert(point.into(), (made.inside.clone(), is_off));
             })?;
@@ -955,15 +1027,17 @@ impl Provider for Fake {
         }
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
-        assert!(found.is_none_or(|(_, made)| !made.is_empty));
+        assert!(found.is_none_or(|(_, made)| !made.is_empty && !made.is_device));
         match found {
             Some((_, made)) if made.inside.is_locked => Err(Error::new(Code::Locked, id)),
-            Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
-                fake: self.clone(),
-                machine: name.clone(),
-                asked: Vec::new(),
-                answer: None,
-            })),
+            Some((name, made)) if !state.silent && !made.is_mute && !made.is_plain => {
+                Ok(Box::new(Line {
+                    fake: self.clone(),
+                    machine: name.clone(),
+                    asked: Vec::new(),
+                    answer: None,
+                }))
+            }
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
     }
@@ -985,12 +1059,84 @@ impl Provider for Fake {
     }
 }
 
+/// The console of a Linux in which `root` enters without a password.
+struct Keyboard {
+    fake: Fake,
+    machine: String,
+    line: String,
+    said: Vec<u8>,
+}
+
+impl Write for Keyboard {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        for byte in content {
+            match byte {
+                b'\r' => {
+                    let line = std::mem::take(&mut self.line);
+                    let obeyed = self.fake.change(&self.machine, |made| {
+                        match made.user.is_some() {
+                            true if line == "exit" => made.user = None,
+                            true if line.contains("sh $d/setup.sh") => made.is_plain = false,
+                            false if line == "root" => made.user = Some(line),
+                            _ => {}
+                        }
+                        made.user.is_some()
+                    });
+                    let prompt = match obeyed.is_ok_and(|is_in| is_in) {
+                        true => "root@localhost:~# ",
+                        false => "localhost login: ",
+                    };
+                    self.said.extend(format!("\r\n{prompt}").bytes());
+                }
+                0x03 => self.line.clear(),
+                _ => {
+                    self.line.push((*byte).into());
+                    self.said.push(*byte);
+                }
+            }
+        }
+        Ok(content.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Keyboard {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        if self.said.is_empty() {
+            thread::sleep(Duration::from_millis(20));
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let size = target.len().min(self.said.len());
+        target[..size].copy_from_slice(&self.said[..size]);
+        self.said.drain(..size);
+        Ok(size)
+    }
+}
+
 /// A connection with the agent of a machine.
 pub struct Line {
     pub fake: Fake,
     pub machine: String,
     pub asked: Vec<u8>,
     pub answer: Option<Cursor<Vec<u8>>>,
+}
+
+impl Line {
+    fn get_stuck(&self) {
+        let starts = || {
+            let state = self.fake.state();
+            let made = state.machines.get(&self.machine);
+            made.filter(|made| made.power == Power::On)
+                .map(|made| made.starts)
+        };
+        let (before, begun) = (starts(), Instant::now());
+        while starts() == before && begun.elapsed() < Duration::from_secs(90) {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 impl Write for Line {
@@ -1026,6 +1172,11 @@ impl Read for Line {
                 let mut state = self.fake.state();
                 state.given.push((command.to_string(), own.clone()));
                 state.last_limit = request["timeout"].as_u64().unwrap_or_default();
+                if state.stuck.as_deref() == Some(command) {
+                    drop(state);
+                    self.get_stuck();
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
                 if state
                     .fails
                     .as_ref()

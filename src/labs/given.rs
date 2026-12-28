@@ -166,18 +166,25 @@ impl App {
     }
 
     /// Runs what the certification asks for before deleting the machines, if they have been prepared. It
-    /// is only tried once. The internet that an exam took away comes back.
-    pub(super) fn release(&self, lab: &Lab, work: &Work) -> Result<()> {
-        if !lab.holds {
-            return Ok(());
+    /// is only tried once, and the lab is deleted in any case.
+    pub(super) fn release(&self, lab: &Lab, work: &Work) {
+        if lab.holds
+            && let Err(error) = self.give_back(lab, work)
+        {
+            work.log(&error.to_string());
+            *work.unreleased.lock().unwrap() = Some(error);
         }
+    }
+
+    /// The internet that an exam took away comes back.
+    fn give_back(&self, lab: &Lab, work: &Work) -> Result<()> {
         let mut lab = lab.clone();
         lab.holds = false;
         lab.save(&self.paths)?;
         work.stage("release");
-        // The learner can have cancelled the creation, and this has to be done in any case.
-        let apart = Work { place: "", ..*work };
-        let work = &apart;
+        // What a machine was doing when the learner cancelled it goes on in it, and gets in the way.
+        let is_halfway = !lab.complete && work.check().is_err();
+        let work = &work.undoing();
         let start = Instant::now();
         let left = || {
             let left = RELEASE_LIMIT.saturating_sub(start.elapsed());
@@ -191,6 +198,9 @@ impl App {
             lab.offline = false;
         }
         self.start_machines(&lab, work)?;
+        if is_halfway {
+            self.restart_machines(&lab, work)?;
+        }
         let provider = self.provider_of(&lab)?;
         let folder = lab.folder(&self.paths);
         let steps = &lab.content["lab"]["release"];

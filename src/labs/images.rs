@@ -13,11 +13,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 use standard::certification::{list, strings};
 
-use super::device::Shell;
+use super::device;
 use super::kept::{self, Kept};
 use super::lab::Lab;
 use super::provider::Provider;
-use super::{Work, computer, own, proxmox, unattended, windows};
+use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique};
@@ -51,35 +51,30 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
 pub fn can_prepare(image: &Value) -> bool {
     windows::can_prepare(image)
         || (image["os"] == "linux" && image["initialization"] == "cloud-init")
-        || Shell::is_in(image)
+        || device::is_device(image)
+        || plain::is_system(image)
 }
 
 /// Whether the learner has to give the disk of an image for an environment.
 pub fn is_for_learner(image: &Value, provider: &str) -> bool {
     list(&image["sources"]).iter().any(|source| {
         source["kind"] == "learner"
-            && is_usable(source, provider)
+            && is_usable(source)
             && strings(&source["providers"]).any(|name| name == provider)
     })
 }
 
-/// Whether an environment can have the disk of a source. The disks are converted here, and only from the
-/// formats that can be read. An installer needs someone who says what to answer.
-fn is_usable(source: &Value, provider: &str) -> bool {
-    let format = &source["format"];
-    match provider {
-        _ if format == "iso" => source["installation"].is_object(),
-        proxmox::NAME => format == "raw" || format == "qcow2",
-        _ => true,
-    }
+/// Whether the application can use the file of a source. A disk of any format is converted here, but an
+/// installer needs someone who says what to answer.
+fn is_usable(source: &Value) -> bool {
+    source["format"] != "iso" || source["installation"].is_object()
 }
 
 fn sources<'a>(image: &'a Value, provider: &str) -> impl Iterator<Item = &'a Value> {
     let sources = list(&image["sources"]).iter();
     sources.filter(move |source| match source["kind"].as_str() {
         Some("disk" | "own") => {
-            is_usable(source, provider)
-                && strings(&source["providers"]).any(|name| name == provider)
+            is_usable(source) && strings(&source["providers"]).any(|name| name == provider)
         }
         Some("container") => provider == "container",
         Some("cloud") => {
@@ -265,30 +260,31 @@ fn bring(
     };
     let format = text("format");
     let wanted = provider.format();
-    let disk = staging.join("disk").with_extension(match (format, wanted) {
-        ("vhdx", _) => "vhdx",
-        (_, Format::Vhd) => "vhd",
-        (_, Format::Qcow2) => "qcow2",
+    let disk = staging.join("disk").with_extension(match (wanted, format) {
+        (Format::Qcow2, _) => "qcow2",
+        (Format::Vhd, "vhdx") => "vhdx",
+        (Format::Vhd, _) => "vhd",
     });
     match format {
         "raw" => disk::unpack(&packed, packaging, |read| {
             disk::from_raw(read, &disk, wanted, check)
         })?,
-        "vhd" | "vhdx" => {
-            copy_unpacked(&packed, packaging, &disk, check)?;
-            // It could depend on another file, of this computer or of another one.
-            disk::check_vhd(&disk, format == "vhdx")?;
-        }
-        "qcow2" if wanted == Format::Qcow2 => {
-            copy_unpacked(&packed, packaging, &disk, check)?;
-            // It could depend on another file of the server.
-            disk::check_qcow2(&disk)?;
-        }
-        "qcow2" => {
-            let unpacked = staging.join("disk.qcow2");
+        "vhd" | "vhdx" | "qcow2" => {
+            let is_wanted = (format == "qcow2") == (wanted == Format::Qcow2);
+            let unpacked = match is_wanted {
+                true => disk.clone(),
+                false => staging.join("unpacked"),
+            };
             copy_unpacked(&packed, packaging, &unpacked, check)?;
-            disk::from_qcow2(&unpacked, &disk, check)?;
-            fs::remove_file(unpacked)?;
+            // It could depend on another file, of this computer or of another one.
+            match format {
+                "qcow2" => disk::check_qcow2(&unpacked)?,
+                _ => drop(disk::check_vhd(&unpacked, format == "vhdx")?),
+            }
+            if !is_wanted {
+                disk::convert(&unpacked, &disk, wanted, check)?;
+                fs::remove_file(unpacked)?;
+            }
         }
         other => return Err(Error::new(Code::InvalidImage, other)),
     }
@@ -502,6 +498,7 @@ mod tests {
                     app: &app,
                     task,
                     place,
+                    unreleased: &Default::default(),
                 };
                 work.stage("download");
                 let url = url.clone();
