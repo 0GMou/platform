@@ -58,12 +58,15 @@ function asSeen(item, address) {
   return isAgain ? { ...item, attempt, lab: item.lab ?? lab, next, practice: item.practice ?? drawn } : item;
 }
 
-// Without a lab there are no values yet, so the statement cannot be shown.
+// What it asks can be read before there is a lab, and also when it cannot be made. During an exam it is
+// not said.
 async function before(item, key, start, certification, cost) {
+  const { asks, language, needs, plan, lab } = item;
+  const more = asks && !asks.whole && h("p", { class: "small soft" }, t("exercise.unknown"));
+  const place = (side, rest) => (asks ? { content: statement({ ...asks, language }, { more }), side, rest } : { content: [side, rest] });
   if (item.problems.length) {
-    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), missing(item.problems)) };
+    return place(h("div", { class: `card message notice stack tight ${asks ? "" : "long"}` }, h("strong", {}, t("unsupported")), missing(item.problems)));
   }
-  const { needs, plan, lab } = item;
   const costs = [
     item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
     item.account && item.account !== item.environment && [t("account"), h("a", { href: "/connections" }, nameOf(item.account))],
@@ -79,8 +82,8 @@ async function before(item, key, start, certification, cost) {
   const ask = () => confirm(t("exercise.start"), lab?.space ? deleted(lab, warnings.join(" ")) : warnings.join(" "), t("exercise.start"), start);
   const attempts = (await attemptsOf(certification.key)).filter(({ exercise }) => exercise === item.id);
   const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
-  return {
-    content: [
+  return place(
+    [
       cost || card(
         { title: t("lab.title"), image: "labs" },
         !plan?.again && h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
@@ -90,11 +93,13 @@ async function before(item, key, start, certification, cost) {
       ),
       trial(certification, item),
       course(item, key),
-      card({ title: said(block.title, item.language), image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
+    ],
+    [
+      card({ title: said(block.title, language), image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
     ],
-  };
+  );
 }
 
 function doing(item, key, start, certification) {

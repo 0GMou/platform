@@ -288,6 +288,7 @@
   "exercise.state.new": "To do",
   "exercise.state.passed": "Passed",
   "exercise.state.unsupported": "Not available yet",
+  "exercise.unknown": "Where it says “…” there will be a detail that is known when you start.",
   "exercise.up-to": "Up to {amount}",
   "exercise.first-disk": "The first time it needs {amount} free, to prepare the system",
   "exercise.processors": "At least {count}",

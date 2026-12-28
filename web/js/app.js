@@ -58,8 +58,9 @@ export function go(path) {
 }
 
 // Draws the current screen. A view gives its title, with its language if a certification has written it,
-// and what goes around it, what has gone wrong in it, its content, what goes at its side, the part of the
-// menu to which it belongs and what makes it change.
+// and what goes around it, what has gone wrong in it, its content, what goes at its side, the rest, which
+// goes under both if they do not fit together, the part of the menu to which it belongs and what makes it
+// change.
 export function draw({ moved = false } = {}) {
   isMoving ||= moved;
   latest = paint(++drawing);
@@ -93,12 +94,13 @@ async function paint(turn) {
   if (moved) openMenu(false);
   shown = result;
   document.title = `${result.title} · ${state.brand.name}`;
-  const { notice, side } = result;
-  const content = h("div", { class: "board" }, result.content);
+  const { notice, side, rest } = result;
+  const board = (cards) => h("div", { class: "board" }, cards);
+  const content = board(result.content);
   const read = side ? main.querySelector(".side")?.scrollTop : 0;
   // What is written in a screen is not for another one.
   if (moved) main.replaceChildren();
-  redraw(main, state.warnings.map(warning), header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side)) : content);
+  redraw(main, state.warnings.map(warning), header(result), notice, side ? h("div", { class: "thirds" }, content, h("aside", { class: "side board" }, side), rest && board(rest)) : content);
   layOut({ moved });
   moveTo({ section: result.section ?? path, certification: result.certification, heading: heading(result) });
   if (!moved) {

@@ -1,14 +1,16 @@
 //! Attempts of the exercises: what was asked, with its values, and how it was graded.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use markdown::render;
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
+use standard::text::Placeholder;
 
 use crate::attempts::{self, New};
-use crate::engine::{checks, procedure};
+use crate::engine::{checks, procedure, texts};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
 use crate::labs::lab::Lab;
@@ -36,6 +38,33 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
         result: None,
     };
     attempts::start(store, &new)
+}
+
+/// What is seen where a value is not known yet.
+const UNKNOWN: &str = "…";
+
+/// What an exercise asks, before it begins. `known` are the values that it will have when it does.
+pub fn asks(
+    declared: &Value,
+    introduction: &Value,
+    known: &impl Fn(Placeholder) -> Option<String>,
+    certification: &str,
+) -> Value {
+    let mut content = json!({ "introduction": introduction, "statement": declared["statement"] });
+    let is_whole = Cell::new(true);
+    texts::fill(&mut content, &texts::OF_EXERCISE, &|placeholder| {
+        known(placeholder).or_else(|| {
+            is_whole.set(false);
+            Some(UNKNOWN.to_string())
+        })
+    });
+    let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
+    json!({
+        "introduction": html(&content["introduction"]),
+        "statement": html(&content["statement"]),
+        "tool-limits": declared["tool-limits"],
+        "whole": is_whole.get(),
+    })
 }
 
 struct Attempt {

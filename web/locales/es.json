@@ -288,6 +288,7 @@
   "exercise.state.new": "Pendiente",
   "exercise.state.passed": "Superado",
   "exercise.state.unsupported": "Aún no disponible",
+  "exercise.unknown": "Donde pone «…» irá un dato que se sabrá al empezar.",
   "exercise.up-to": "Hasta {amount}",
   "exercise.first-disk": "La primera vez hacen falta {amount} libres, para preparar el sistema",
   "exercise.processors": "{count} como mínimo",

@@ -34,8 +34,15 @@ fn an_exercise_is_made_solved_graded_and_deleted() {
     assert_eq!(before["needs"]["memory-mib"], 512);
     assert_eq!(before["needs"]["download-mib"], 0);
     assert!(before["attempt"].is_null() && before["lab"].is_null());
+    // What it asks can already be read, without what nobody knows yet.
+    let asks = |view: &Value| view["asks"]["statement"].as_str().unwrap().to_string();
+    assert!(asks(&before).contains("…") && !asks(&before).contains("{{"));
+    assert_eq!(before["asks"]["whole"], false);
 
     let view = bench.open("create-user");
+    assert!(view["asks"].is_null());
+    let other = bench.exercise("create-group");
+    assert!(asks(&other).contains(&bench.value("team")) && other["asks"]["whole"] == true);
     let statement = view["attempt"]["statement"].as_str().unwrap();
     assert!(statement.contains(&bench.value("user")) && !statement.contains("{{"));
     assert_eq!(view["lab"]["machines"][0]["power"], "on");
@@ -243,8 +250,10 @@ fn what_fails_leaves_nothing() {
     let bench = bench("failures");
     let fails = |expected: Code| {
         bench.ask("create-user", None);
-        let problem = bench.exercise("create-user")["problem"].clone();
+        let view = bench.exercise("create-user");
+        let problem = &view["problem"];
         assert_eq!(problem["error"], expected.name(), "{problem}");
+        assert!(view["asks"]["statement"].is_string());
         bench.assert_nothing_left();
     };
     // Less than the declared minimum and what the computer needs.

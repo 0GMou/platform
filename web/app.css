@@ -176,7 +176,10 @@ main { --columns: 3; }
 
 /* Two columns for what is being done, and the third one for what goes with it. */
 .thirds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
-.thirds > :first-child { --columns: 2; grid-column: span 2; }
+.thirds > :not(.side) { --columns: 2; grid-column: span 2; }
+/* What goes under the content begins where it ends, however high the side is. */
+.thirds:has(> .side + *) { grid-template-rows: auto 1fr; }
+.thirds > .side:not(:last-child) { grid-row: 1 / 3; grid-column: 3; }
 .side { --columns: 1; position: sticky; top: calc(var(--top) + 24px); max-height: calc(var(--sight) + 24px); margin-bottom: -24px; border-radius: var(--corner); }
 
 /* Cards */
@@ -654,14 +657,13 @@ dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: v
 
 @media (max-width: 1100px) {
   main { --columns: 2; }
-  .thirds { grid-template-columns: minmax(0, 1fr); }
-  .thirds > :first-child { grid-column: 1; }
+  .thirds { display: flex; flex-direction: column; align-items: stretch; }
   .side { --columns: 2; position: static; top: auto; max-height: none; margin-bottom: 0; overflow: visible; }
 }
 
 @media (max-width: 720px) {
   main { --columns: 1; }
-  .thirds > :first-child, .side { --columns: 1; }
+  .thirds > :not(.side), .side { --columns: 1; }
 }
 
 @media (max-width: 900px) {

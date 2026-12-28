@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use standard::certification::list;
+use standard::text::Placeholder;
 
 use super::lab_title;
 use super::open::next_exercise;
@@ -255,6 +256,14 @@ impl App {
             .filter(|current| exam::refuse_practice(&self.store, current.attempt).is_ok());
         let attempt =
             own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
+        // As what is practised, it could say what an exam that is open asks.
+        let is_seen = attempt.is_none() && exam::refuse_open(&self.store, Some(key)).is_ok();
+        let asks = is_seen.then(|| {
+            let kept = lab.as_ref().filter(|lab| lab.complete);
+            let values = kept.map(|lab| lab.values_for(Some(id))).unwrap_or_default();
+            let known = |placeholder: Placeholder| kept?.lookup(&values)(placeholder);
+            exercise::asks(declared, &scenarios["introduction"], &known, key)
+        });
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
         let inventory = match shows_machines || has_problem {
@@ -307,6 +316,7 @@ impl App {
                 self.practice_view(lab.as_ref().filter(|_| is_drawn))?,
             ),
             ("attempt", json!(attempt)),
+            ("asks", json!(asks)),
             ("trial", self.trial(&content, id, None)),
         ] {
             view[name] = value;
