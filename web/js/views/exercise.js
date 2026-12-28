@@ -173,7 +173,7 @@ function helpOf({ space, machines }) {
 }
 
 function notes(attempt, lab) {
-  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt, lab?.["keeps-work"]))].filter(Boolean);
+  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt, lab ?? {}))].filter(Boolean);
   return parts.length > 0 && h("div", { class: "note stack last" }, parts);
 }
 

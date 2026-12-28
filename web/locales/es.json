@@ -967,6 +967,7 @@
   "exercise.apply": "Al corregir se aplica lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
   "exercise.clean-only.one": "Al corregir, {names} vuelve a como estaba al empezar y se aplica lo que has hecho. Después recupera sus archivos como los dejaste, pero se para lo que tenía en marcha y se cierran tus sesiones en ella. Las demás máquinas no se tocan: en ellas se queda lo que se aplique.",
   "exercise.clean-only.other": "Al corregir, {names} vuelven a como estaban al empezar y se aplica lo que has hecho. Después recuperan sus archivos como los dejaste, pero se para lo que tenían en marcha y se cierran tus sesiones en ellas. Las demás máquinas no se tocan: en ellas se queda lo que se aplique.",
+  "exercise.clean-slow": "En la nube, cambiar así el disco de una máquina lleva varios minutos.",
   "exercise.apply-only": "Al corregir se aplica lo que has hecho, y se queda aplicado.",
   "labs.page": "Abrir «{title}»",
   "labs.page.through": "La página de {name} se abre a través de {machine}, y solo mientras {name} tenga la dirección {address}.",

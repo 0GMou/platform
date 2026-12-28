@@ -43,12 +43,12 @@ export function breaches(list) {
 }
 
 // What happens with the machines when it is checked. Where going back stops what is running, only those
-// that have to be clean do it.
-export function treated({ reboot, clean = [], applies }, keepsWork = true) {
+// that have to be clean do it. In a cloud their disks are changed for others, twice.
+export function treated({ reboot, clean = [], applies }, { "keeps-work": keepsWork = true, remote } = {}) {
   const names = { names: clean.join(", "), count: clean.length };
   const cleaned = () => (keepsWork ? t("exercise.clean", names) : t("exercise.clean-only", names));
   const applied = () => (keepsWork ? t("exercise.apply") : t("exercise.apply-only"));
-  const texts = [clean.length ? cleaned() : applies && applied(), reboot && t("exercise.reboots")];
+  const texts = [clean.length ? cleaned() : applies && applied(), clean.length > 0 && !keepsWork && remote && t("exercise.clean-slow"), reboot && t("exercise.reboots")];
   return texts.filter(Boolean).map((text) => h("p", { class: "small soft" }, text));
 }
 

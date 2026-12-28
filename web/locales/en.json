@@ -967,6 +967,7 @@
   "exercise.apply": "When you check it, your work is applied. Then everything is restored as you left it, but your sessions are closed.",
   "exercise.clean-only.one": "When you check it, {names} goes back to its starting point and your work is applied. Then its files are restored as you left them, but what was running in it stops and your sessions in it are closed. The other machines are not touched: what is applied in them stays.",
   "exercise.clean-only.other": "When you check it, {names} go back to their starting point and your work is applied. Then their files are restored as you left them, but what was running in them stops and your sessions in them are closed. The other machines are not touched: what is applied in them stays.",
+  "exercise.clean-slow": "In the cloud, changing the disk of a machine like this takes several minutes.",
   "exercise.apply-only": "When you check it, your work is applied, and it stays applied.",
   "labs.page": "Open “{title}”",
   "labs.page.through": "The page of {name} opens through {machine}, and only while {name} has the address {address}.",
