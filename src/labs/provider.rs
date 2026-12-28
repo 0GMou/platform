@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
+use super::lab::Card;
+use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
 use disk::Format;
 
@@ -68,6 +70,14 @@ pub struct Entry {
 /// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
 /// everything that the application makes for a lab.
 pub trait Account {
+    /// Whether a key never manages a kind of things, whatever there is in the account.
+    fn refuses(&self, _kind: &str) -> bool {
+        false
+    }
+    /// Fails if a key could not manage some kinds of things, before making it.
+    fn check_kinds(&self, _kinds: &[String]) -> Result<()> {
+        Ok(())
+    }
     /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted, or
     /// if one of `others`, which are not of the lab, would lend its permissions to whoever has the key.
     fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()>;
@@ -198,8 +208,22 @@ pub trait Provider: Send + Sync {
     /// Fails if it cannot give internet to a machine.
     fn check_internet(&self) -> Result<()>;
 
+    /// What it asks of the ranges of the networks of a lab, if it does not admit any of them.
+    fn network_rules(&self) -> Option<&Rules> {
+        None
+    }
+    /// Receives the ranges of all the networks of a lab, before making the first one. `prefix` begins their
+    /// names.
+    fn prepare_networks(&self, _prefix: &str, _ranges: &[&str]) -> Result<()> {
+        Ok(())
+    }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
+    /// The cards that a machine has, if they are not as they were asked for: one by which it is reached, or
+    /// other hardware addresses.
+    fn cards(&self, _machine: &str) -> Result<Vec<Card>> {
+        Ok(Vec::new())
+    }
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
     /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk,
@@ -242,6 +266,10 @@ pub trait Provider: Send + Sync {
     /// Opens a window with the screen of a machine, in the desktop of the learner.
     fn show_screen(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Whether the processor of its machines lets them have others inside.
+    fn can_nest(&self) -> bool {
+        true
     }
     /// Whether it can keep the disks of a machine for others.
     fn can_keep(&self) -> bool {

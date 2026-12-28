@@ -47,7 +47,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 
 - Un laboratorio apagado sigue contando hasta que lo borras.
 - Las horas gratuitas son para 2 procesadores encendidos todo el tiempo. La aplicación no sabe lo que la cuenta gastó antes en el mes.
-- Los laboratorios que necesitan más, o una máquina en dos redes, no se pueden hacer aquí, y la aplicación dice por qué.
+- Los laboratorios que necesitan más, una máquina en dos redes, máquinas dentro de otras o IPv6 no se pueden hacer aquí, y la aplicación dice por qué.
 
 ## AWS
 
@@ -59,6 +59,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 - **Tope al mes:** al principio son 5 dólares, y lo cambias en **Servidores y nube**. La aplicación cuenta lo que cuestan las máquinas encendidas y los discos, avisa al 80 % y, al llegar, apaga las máquinas y no enciende ni crea más. Los discos siguen costando hasta que borras el laboratorio.
 - **Lo que el tope no cuenta:** los puntos de recuperación, el tráfico, lo que creas tú en la cuenta y las máquinas cuyo precio no se supo. Para eso, crea además en la consola de Amazon un presupuesto con aviso por correo, que es gratis.
 - **Una sola región:** los permisos que copias solo dejan cambiar cosas en la región que eliges al conectar.
+- **Lo que no se puede hacer aquí:** laboratorios con máquinas dentro de otras, con IPv6 o con direcciones que Amazon no deja juntar. La aplicación dice por qué antes de empezar.
 
 ### Ejercicios en tu propia cuenta
 

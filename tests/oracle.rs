@@ -16,6 +16,7 @@ use platform::app::App;
 use platform::connections::Connections;
 use platform::error::Code;
 use platform::labs::environments::Environments;
+use platform::labs::lab::Card;
 use platform::labs::oci::{NAME, Oracle, texts, try_settings_in};
 use platform::labs::provider::{Firmware, NewCard, NewMachine, Power, Provider};
 use platform::oci::{CORE, Oci};
@@ -252,6 +253,10 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
         .unwrap();
     let names = [bench.name("web"), bench.name("store")];
     let names = names.each_ref().map(String::as_str);
+    let cards = oracle.cards(names[0]).unwrap();
+    let mut addresses = cards.iter().filter_map(Card::host);
+    assert!(addresses.any(|address| address == "10.30.0.10"));
+    assert!(cards.iter().all(|card| card.hardware.len() == 12));
     let web = &bench.all("/instances")[0];
     assert_eq!(web["shapeConfig"], json!({ "ocpus": 1, "memoryInGBs": 6 }));
     assert_eq!(bench.power("web"), Power::Moving);

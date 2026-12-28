@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::free::Amount;
+use super::network::RULES;
 use super::own::size_of;
 use super::{
     CARDS, COPY, ENDING, FIRST_COPY, FIRST_DISK_LINK, GROUP, KINDS, MACHINE, NAME, NETWORK, Oracle,
@@ -18,10 +19,11 @@ use super::{
 };
 use crate::error::{Code, Error, Result};
 use crate::labs::cloud::{self, insist, until};
-use crate::labs::lab::host;
+use crate::labs::lab::{Card, host};
 use crate::labs::provider::{
     Capacity, Channel, Found, Inventory, Needs, NewMachine, Outside, Power, Provider, Stream,
 };
+use crate::labs::ranges::Rules;
 use crate::oci::{CORE, is_missing, is_occupied, nothing};
 use crate::paths::write_synced;
 
@@ -71,6 +73,11 @@ impl Provider for Oracle {
         access::check(&*self.cloud()?)
     }
 
+    fn can_nest(&self) -> bool {
+        // Those with processors of Arm do not.
+        false
+    }
+
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         // Each machine has its own computer, and what is free is looked at apart.
         Ok(Capacity {
@@ -112,9 +119,17 @@ impl Provider for Oracle {
         Ok(())
     }
 
+    fn network_rules(&self) -> Option<&Rules> {
+        Some(&RULES)
+    }
+
+    fn prepare_networks(&self, prefix: &str, ranges: &[&str]) -> Result<()> {
+        self.cloud()?.space(prefix, ranges).map(drop)
+    }
+
     fn create_network(&self, name: &str, range: &str) -> Result<()> {
         let cloud = self.cloud()?;
-        let space = cloud.space(name, range)?;
+        let space = cloud.space(name, &[range])?;
         let path = format!("{NETWORK}/{}", space.network);
         cloud.post(
             &format!("{path}/actions/addCidr"),
@@ -148,8 +163,7 @@ impl Provider for Oracle {
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
         let cloud = self.cloud()?;
-        let range = new.cards.first().map_or("", |card| card.address);
-        let space = cloud.space(new.name, range)?;
+        let space = cloud.space(new.name, &[])?;
         let base: Value = serde_json::from_slice(&fs::read(new.base.ok_or(Code::NotSupported)?)?)?;
         let needs = Needs {
             image: text(&base, "image"),
@@ -202,6 +216,13 @@ impl Provider for Oracle {
             cloud.add_card(text(&machine, "id"), card.network, &address)?;
         }
         Ok(new.name.to_string())
+    }
+
+    fn cards(&self, machine: &str) -> Result<Vec<Card>> {
+        let cloud = self.cloud()?;
+        let cards = cloud.cards(&cloud.find(machine)?)?;
+        let given = |card| Card::given(text(card, "macAddress"), text(card, "privateIp"));
+        Ok(cards.iter().map(given).collect())
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

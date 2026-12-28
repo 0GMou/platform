@@ -97,14 +97,18 @@ struct Needs {
     roles: BTreeMap<String, Roles>,
 }
 
+/// With one of these, the key of a lab could do more than what it is for, or could not make it.
+fn is_refused(kind: &str) -> bool {
+    manages_keys(kind) || roles::runs_in_others(kind) || roles::has_always_one(kind)
+}
+
 fn needs(cloud: &Aws, kinds: &[String]) -> Result<Needs> {
     let mut needs = Needs {
         permissions: BTreeSet::new(),
         roles: BTreeMap::new(),
     };
-    let is_refused = |kind: &&String| manages_keys(kind) || roles::runs_in_others(kind);
-    if let Some(kind) = kinds.iter().find(is_refused) {
-        return Err(Error::new(Code::NotSupported, kind));
+    if let Some(kind) = kinds.iter().find(|kind| is_refused(kind)) {
+        return Err(Error::new(Code::RefusedKind, kind));
     }
     for kind in kinds {
         let fields = [("Type", "RESOURCE"), ("TypeName", kind.as_str())];
@@ -112,12 +116,11 @@ fn needs(cloud: &Aws, kinds: &[String]) -> Result<Needs> {
         let schema = inside(&found["DescribeTypeResult"]["Schema"]);
         let handlers = &schema["handlers"];
         let needs_parent = !handlers["list"]["handlerSchema"]["required"].is_null();
-        // Nobody could delete it, or make it.
-        if handlers["list"].is_null()
-            || handlers["delete"].is_null()
-            || needs_parent
-            || roles::is_required(&schema)
-        {
+        if roles::is_required(&schema) {
+            return Err(Error::new(Code::RefusedKind, kind));
+        }
+        // Nobody could delete it.
+        if handlers["list"].is_null() || handlers["delete"].is_null() || needs_parent {
             return Err(Error::new(Code::NotSupported, kind));
         }
         for (_, handler) in handlers.as_object().into_iter().flatten() {
@@ -301,6 +304,14 @@ impl Amazon {
 }
 
 impl Account for Amazon {
+    fn refuses(&self, kind: &str) -> bool {
+        is_refused(kind)
+    }
+
+    fn check_kinds(&self, kinds: &[String]) -> Result<()> {
+        needs(&*self.cloud()?, kinds).map(drop)
+    }
+
     fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()> {
         let cloud = self.cloud()?;
         let needs = needs(&cloud, kinds)?;

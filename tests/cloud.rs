@@ -18,6 +18,7 @@ use platform::connections::Connections;
 use platform::error::Code;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
+use platform::labs::lab::Card;
 use platform::labs::provider::{Firmware, NewCard, NewMachine, Power, Provider};
 use platform::paths::Paths;
 use platform::system::Own;
@@ -190,6 +191,10 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     bench.make("store", &[("back", "10.40.0.11/24")], false);
     let names = [bench.name("web"), bench.name("store")];
     let names = names.each_ref().map(String::as_str);
+    let cards = amazon.cards(names[0]).unwrap();
+    let addresses: Vec<_> = cards.iter().filter_map(Card::host).collect();
+    assert_eq!(addresses[1..], ["10.30.0.10", "10.40.0.10"]);
+    assert!(cards.iter().all(|card| card.hardware.len() == 12));
     assert_eq!(
         bench.groups("web"),
         [
@@ -430,7 +435,9 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
         "AWS::Lambda::Function",
         "AWS::SSM::Association",
     ] {
-        assert_eq!(open(kind, &[]).unwrap_err().code, Code::NotSupported);
+        assert_eq!(open(kind, &[]).unwrap_err().code, Code::RefusedKind);
+        let refused = account.check_kinds(&[kind.into()]).unwrap_err();
+        assert_eq!(refused.code, Code::RefusedKind);
     }
     // What already had one would lend it to whoever changed what it runs.
     let refused = open(instance, &["i-plain", "i-role", "i-gone"]).unwrap_err();

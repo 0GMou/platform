@@ -92,6 +92,8 @@ codes! {
     UnclearResources "unclear-resources" 409
     MissingResource "missing-resource" 409
     RolesInAccount "roles-in-account" 409
+    // The certification asks for something that manages permissions, or that cannot be without them.
+    RefusedKind "refused-kind" 409
     NoCloudAccess "no-cloud-access" 409
     NoCloudPermission "no-cloud-permission" 409
     NoCloudPlace "no-cloud-place" 409

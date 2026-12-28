@@ -69,6 +69,7 @@ impl App {
             }
             let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
             provider.check_room(&needed)?;
+            self.check_space(&lab)?;
             lab.save(&self.paths)?;
             let Err(error) = self.make_lab(content, &mut lab, provider, limit, work) else {
                 return Ok(lab);
@@ -208,6 +209,13 @@ impl App {
         work.stage("create");
         let mut declared = lab.content["lab"]["networks"].clone();
         fill_with(&mut declared, &lab.lookup(&lab.values_for(None)));
+        let ranges = list(&declared).iter();
+        let ranges: Vec<_> = ranges
+            .filter_map(|network| network["cidr"].as_str())
+            .collect();
+        if !ranges.is_empty() {
+            provider.prepare_networks(&lab.prefix(), &ranges)?;
+        }
         for (network, declared) in lab.networks.iter().zip(list(&declared)) {
             work.log(&network.name);
             let range = declared["cidr"].as_str().unwrap_or_default();
@@ -291,6 +299,10 @@ impl App {
 
         work.stage("start");
         self.start_machines(lab, work)?;
+        for machine in &mut lab.machines {
+            machine.take_cards(provider.cards(&machine.name)?);
+        }
+        lab.save(&self.paths)?;
         let secrets = lab
             .systems()
             .map(|machine| (machine.id.clone(), seed::secret()));
@@ -652,6 +664,7 @@ fn describe_machines(
             internet: (!is_empty && is_connected(machine)).then(hardware),
             is_empty,
             cards,
+            entrance: None,
         });
     }
     Ok(described)

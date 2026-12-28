@@ -1,17 +1,19 @@
 //! What this version still cannot run, so that the learner knows before starting.
 
 use serde_json::Value;
-use standard::certification::list;
+use standard::certification::{list, strings};
 
 use super::device::Shell;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
+use super::ranges::Asked;
 use super::{given, images, lab, windows};
-use crate::engine::{checks, procedure};
+use crate::engine::{checks, procedure, variables};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 14] = [
+pub const REASONS: [&str; 22] = [
     "environment",
+    "permissions",
     "cloud",
     "connection",
     "image",
@@ -19,11 +21,18 @@ pub const REASONS: [&str; 14] = [
     "learner-data",
     "processor",
     "size",
+    "machine-size",
     "checks",
     "container",
     "console",
     "network-start",
+    "nested",
     "link",
+    "cloud-ipv6",
+    "network-count",
+    "network-size",
+    "ranges",
+    "kept-address",
     "exam",
 ];
 
@@ -41,8 +50,33 @@ pub fn problems(
     least.unwrap_or_else(|| vec!["environment"])
 }
 
+/// What the learner can still give to an environment.
+const FROM_LEARNER: [&str; 3] = ["cloud", "own-image", "learner-data"];
+
 /// The same in one of the environments.
 pub fn problems_in(
+    resolved: &Value,
+    exercise: &Value,
+    provider: &dyn Provider,
+    environments: &Environments,
+) -> Vec<&'static str> {
+    let problems_in = |provider| problems_as_is(resolved, exercise, provider, environments);
+    let mut problems = problems_in(provider);
+    if let Some(image) = problems.iter_mut().find(|reason| **reason == "image") {
+        let can_do_it = |provider| {
+            let problems = problems_in(provider);
+            problems.iter().all(|reason| FROM_LEARNER.contains(reason))
+        };
+        let mut others = environments.shared().map(|other| &**other);
+        if others.any(|other| other.is_remote() && !other.is_set_up() && can_do_it(other)) {
+            *image = "connection";
+        }
+    }
+    problems
+}
+
+/// The same, without looking at what the learner could connect.
+fn problems_as_is(
     resolved: &Value,
     exercise: &Value,
     provider: &dyn Provider,
@@ -68,10 +102,18 @@ pub fn problems_in(
             |account: &dyn Provider| !machines.is_empty() || account.name() == provider.name();
         environments.account_of(lab).is_some_and(is_there) && !list(&cloud["resources"]).is_empty()
     };
-    add(
-        "cloud",
-        lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
-    );
+    // Connecting the account would change nothing.
+    let is_refused = |cloud: &Value| {
+        let provider = lab::cloud(lab).and_then(|name| environments.get(&name).ok());
+        let account = provider.and_then(Provider::account);
+        account
+            .is_some_and(|account| strings(&cloud["resources"]).any(|kind| account.refuses(kind)))
+    };
+    if let Some(cloud) = lab.get("cloud") {
+        let is_refused = is_refused(cloud);
+        add("permissions", is_refused);
+        add("cloud", !is_refused && !is_in_account(cloud));
+    }
     let prepares = |image: &Value| match windows::is_system(image) {
         true => windows::can_prepare(image) && provider.runs_windows(),
         false if Shell::is_in(image) => provider.has_console(),
@@ -84,17 +126,7 @@ pub fn problems_in(
     let lacks = |image: &Value| {
         !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
     };
-    // Some other computer has it, and the learner has not connected it yet.
-    let is_to_connect = |image: &Value| {
-        let mut others = environments
-            .shared()
-            .filter(|one| one.is_remote() && !one.is_set_up());
-        images::can_prepare(image) && others.any(|one| images::source_for(image, &**one).is_some())
-    };
-    let mut lacking = own.iter().filter(|image| lacks(image)).peekable();
-    let is_known = lacking.peek().is_some() && lacking.clone().all(|image| is_to_connect(image));
-    add("connection", is_known);
-    add("image", !is_known && lacking.next().is_some());
+    add("image", own.iter().any(|image| lacks(image)));
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));
@@ -106,7 +138,11 @@ pub fn problems_in(
     };
     add("processor", !own.iter().all(|image| can_run(image)));
     let needs = lab::needs(lab, &resolved["images"], provider);
-    add("size", !provider.admits(&needs));
+    let size = match provider.is_paid() {
+        true => "machine-size",
+        false => "size",
+    };
+    add(size, !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
     // Nothing in a device records what the learner does.
     let is_recorded = |check: &Value| {
@@ -128,7 +164,10 @@ pub fn problems_in(
         "console",
         !list(&exercise["console"]).is_empty() && !provider.has_console(),
     );
-    let has_empty = machines.iter().any(|machine| machine["empty"] == true);
+    let has = |what: &str| machines.iter().any(|machine| machine[what] == true);
+    let nests = has("nested-virtualization");
+    add("nested", nests && !provider.can_nest());
+    let has_empty = has("empty");
     add("network-start", has_empty && !provider.has_network_start());
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;
@@ -137,7 +176,32 @@ pub fn problems_in(
         "link",
         gives_addresses && networks.any(|network| network["kind"] == "link"),
     );
+    if let Some(rules) = provider.network_rules() {
+        problems.extend(rules.problems(&networks_of(resolved, lab)));
+    }
     problems
+}
+
+/// What a lab asks of each of its networks with addresses, whatever the values of its variables are.
+fn networks_of(resolved: &Value, lab: &Value) -> Vec<Asked> {
+    let groups = strings(&lab["variables"]).map(|id| &resolved["variables"][id]);
+    let groups: Vec<_> = groups.collect();
+    let machines = list(&lab["machines"]).iter();
+    let cards: Vec<_> = machines
+        .flat_map(|machine| list(&machine["interfaces"]))
+        .collect();
+    let samples = |text: &Value| variables::samples(&groups, text.as_str().unwrap_or_default());
+    let networks = list(&lab["networks"]).iter();
+    let networks = networks.filter(|network| network["kind"] != "link");
+    let networks = networks.map(|network| {
+        let own = cards.iter().filter(|card| card["network"] == network["id"]);
+        Asked {
+            ranges: samples(&network["cidr"]),
+            cards: own.clone().count() as u32,
+            addresses: own.flat_map(|card| samples(&card["address"])).collect(),
+        }
+    });
+    networks.collect()
 }
 
 /// Whether something of an exercise only exists in a whole computer: its services, its disks, or the

@@ -113,6 +113,12 @@ fn declared(lab: &Lab) -> Option<&Value> {
         .filter(|cloud| !cloud.is_null())
 }
 
+/// Those that can be made in it.
+fn kinds(cloud: &Value) -> Vec<String> {
+    let kinds = strings(&cloud["resources"]);
+    kinds.map(str::to_string).collect()
+}
+
 impl App {
     fn space_file(&self, lab: &Lab) -> PathBuf {
         lab.folder(&self.paths).join(RECORD)
@@ -147,13 +153,21 @@ impl App {
         Ok(found)
     }
 
+    /// Fails if what a lab declares about the account cannot be, before there is anything of it.
+    pub(super) fn check_space(&self, lab: &Lab) -> Result<()> {
+        match declared(lab) {
+            Some(cloud) => self.account(lab)?.check_kinds(&kinds(cloud)),
+            None => Ok(()),
+        }
+    }
+
     /// Prepares the account for a lab, if it happens in it.
     pub(super) fn make_space(&self, lab: &Lab) -> Result<()> {
         let Some(cloud) = declared(lab) else {
             return Ok(());
         };
         let account = self.account(lab)?;
-        let kinds: Vec<_> = strings(&cloud["resources"]).map(str::to_string).collect();
+        let kinds = kinds(cloud);
         // Before anything can be made, what there was.
         let space = Space {
             others: account.list(&kinds)?.iter().map(name).collect(),

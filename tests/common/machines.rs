@@ -15,6 +15,7 @@ use platform::error::{Code, Error, Result};
 use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
+use platform::labs::lab::Card;
 use platform::labs::provider::{
     Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
     Resource, Stream,
@@ -316,6 +317,8 @@ pub struct State {
     pub is_absent: bool,
     /// It cannot be reached to delete anything.
     pub is_unreachable: bool,
+    /// The cards that it says that each machine has.
+    pub cards: Vec<Card>,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
     /// What each machine uses of its own.
@@ -367,6 +370,8 @@ pub struct Space {
     made: u64,
     /// Whether the key of the lab can make anything.
     pub is_open: bool,
+    /// The key of a lab cannot manage anything of the certification.
+    pub is_refused: bool,
 }
 
 impl Space {
@@ -513,6 +518,13 @@ impl Fake {
 }
 
 impl Account for Fake {
+    fn check_kinds(&self, kinds: &[String]) -> Result<()> {
+        match self.space(|space| space.is_refused)? {
+            true => Err(Error::new(Code::RefusedKind, kinds.join(", "))),
+            false => Ok(()),
+        }
+    }
+
     fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
         self.space(|space| space.is_open = true)
     }
@@ -729,6 +741,10 @@ impl Provider for Fake {
         state.kept.push(inside);
         fs::write(target, format!("kept {}", state.kept.len() - 1)).unwrap();
         Ok(vec![target.to_path_buf()])
+    }
+
+    fn cards(&self, _: &str) -> Result<Vec<Card>> {
+        Ok(self.state().cards.clone())
     }
 
     fn runs_windows(&self) -> bool {

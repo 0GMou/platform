@@ -47,7 +47,7 @@ It only uses what your account has for free: 2 processors, 12 GB of memory, 200 
 
 - A lab that is off still counts until you delete it.
 - The free hours are for 2 processors on all the time. The application does not know what the account used earlier in the month.
-- Labs that need more, or a machine on two networks, cannot run here, and the application says why.
+- Labs that need more, a machine on two networks, machines inside others or IPv6 cannot run here, and the application says why.
 
 ## AWS
 
@@ -59,6 +59,7 @@ It only uses what your account has for free: 2 processors, 12 GB of memory, 200 
 - **Limit per month:** it is 5 dollars at first, and you change it in **Servers and cloud**. The application counts what the machines that are on and the disks cost, tells you at 80% and, when it is reached, shuts the machines down and does not turn on or create any more. Disks keep costing money until you delete the lab.
 - **What the limit does not count:** recovery points, traffic, what you create in the account yourself and machines whose price was not known. For that, also create a budget with a notice by email in the Amazon console, which is free.
 - **Only one region:** the permissions you copy only allow changes in the region you choose when you connect.
+- **What does not run here:** labs with machines inside others, with IPv6, or with addresses that Amazon does not let be together. The application says why before you start.
 
 ### Exercises in your own account
 

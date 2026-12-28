@@ -59,16 +59,6 @@ pub fn prefix(name: &str) -> String {
     format!("{}{}-", mark(), id.split('-').next().unwrap_or_default())
 }
 
-/// A range that no certification needs, of the same kind as the one of a lab: some clouds do not mix
-/// them in a network.
-pub fn entrance_range(range: &str) -> &'static str {
-    match range.split('.').next() {
-        Some("172") => "172.31.255.240/28",
-        Some("192") => "192.168.255.240/28",
-        _ => "10.255.255.240/28",
-    }
-}
-
 fn wait(pause: &mut Duration) {
     thread::sleep(*pause);
     *pause = (*pause * 2).min(PAUSE);

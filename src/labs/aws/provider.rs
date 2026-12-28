@@ -9,19 +9,21 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::network::{close, make_group, make_part};
+use super::disks::places;
+use super::network::{RULES, close, make_group, make_part};
 use super::requests::{id, nameless, numbered_tags, pairs, seen, tags};
 use super::sizes::Size;
 use super::space;
 use super::{Amazon, CARDS, GROUP, KINDS, Kind, NAME, NETWORK, PART, RECORD, SPACE, sizes};
 use crate::aws::{gone, is_missing};
 use crate::error::{Code, Error, Result};
-use crate::labs::cloud::{self, insist_for, prefix, until};
-use crate::labs::lab::host;
+use crate::labs::cloud::{self, insist_for, prefix};
+use crate::labs::lab::{Card, host};
 use crate::labs::provider::{
     Account, Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Provider,
     Stream,
 };
+use crate::labs::ranges::{Range, Rules};
 use crate::paths::{key, write_synced};
 
 impl Provider for Amazon {
@@ -61,6 +63,15 @@ impl Provider for Amazon {
 
     fn check(&self) -> Result<()> {
         self.cloud()?.identity().map(drop)
+    }
+
+    fn admits(&self, machines: &[Needs]) -> bool {
+        sizes::admits(machines)
+    }
+
+    fn can_nest(&self) -> bool {
+        // Those of the family that is used never do, and those that can cost several times more.
+        false
     }
 
     fn capacity(&self, _: &Path) -> Result<Capacity> {
@@ -116,25 +127,21 @@ impl Provider for Amazon {
         Ok(())
     }
 
+    fn network_rules(&self) -> Option<&Rules> {
+        Some(&RULES)
+    }
+
+    fn prepare_networks(&self, prefix: &str, ranges: &[&str]) -> Result<()> {
+        self.space(&*self.cloud()?, prefix, ranges).map(drop)
+    }
+
     fn create_network(&self, name: &str, range: &str) -> Result<()> {
         let cloud = self.cloud()?;
-        let space = self.space(&cloud, name, range)?;
-        let fields = [("VpcId", space.network.as_str()), ("CidrBlock", range)];
-        cloud.machines("AssociateVpcCidrBlock", &fields)?;
+        let space = self.space(&cloud, name, &[range])?;
+        Self::add_range(&cloud, &space.network, Range::read(range)?)?;
         let zone = seen(|| {
             let found = cloud.machines("DescribeSubnets", &[("SubnetId.1", &space.part)])?;
             id(&found["subnetSet"][0]["availabilityZone"])
-        })?;
-        until(|| {
-            let found = seen(|| cloud.machines("DescribeVpcs", &[("VpcId.1", &space.network)]))?;
-            let ranges = list(&found["vpcSet"][0]["cidrBlockAssociationSet"]);
-            let mut ready = ranges.iter().filter(|own| own["cidrBlock"] == range);
-            Ok(
-                match ready.any(|own| own["cidrBlockState"]["state"] == "associated") {
-                    true => Ok(()),
-                    false => Err(range.to_string()),
-                },
-            )
         })?;
         make_part(&cloud, name, &space.network, range, &zone)?;
         // The machines of a network only talk with each other.
@@ -156,8 +163,7 @@ impl Provider for Amazon {
 
     fn create_machine(&self, new: &NewMachine) -> Result<String> {
         let cloud = self.cloud()?;
-        let range = new.cards.first().map_or("", |card| card.address);
-        let space = self.space(&cloud, new.name, range)?;
+        let space = self.space(&cloud, new.name, &[])?;
         let size = Size::that_fits(new.memory_mib, new.processors, new.cards.len() as u64 + 1)?;
         let base: Value = serde_json::from_slice(&fs::read(new.base.ok_or(Code::NotSupported)?)?)?;
         let text = |name: &str| base[name].as_str().unwrap_or_default().to_string();
@@ -180,11 +186,7 @@ impl Provider for Amazon {
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .into();
         let mut add = |name: String, value: &str| fields.push((name, value.to_string()));
-        let extra = new.extra_disks_gib.iter().enumerate();
-        let extra = extra.map(|(index, size)| {
-            let letter = (b'f' + index as u8) as char;
-            (format!("/dev/sd{letter}"), *size)
-        });
+        let extra = places().zip(new.extra_disks_gib.iter().copied());
         let first_disk = new.disk_gib.max(base["least"].as_u64().unwrap_or(0));
         let disks = std::iter::once((text("place"), first_disk)).chain(extra);
         for (index, (place, size)) in disks.enumerate() {
@@ -227,6 +229,16 @@ impl Provider for Amazon {
         // Until the cloud shows it, it could not be deleted.
         Self::find(&cloud, new.name)?;
         Ok(new.name.to_string())
+    }
+
+    fn cards(&self, machine: &str) -> Result<Vec<Card>> {
+        let machine = Self::find(&*self.cloud()?, machine)?;
+        let cards = list(&machine.facts["networkInterfaceSet"]).iter();
+        let cards = cards.filter_map(|card| {
+            let text = |name: &str| card[name].as_str();
+            Some(Card::given(text("macAddress")?, text("privateIpAddress")?))
+        });
+        Ok(cards.collect())
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
