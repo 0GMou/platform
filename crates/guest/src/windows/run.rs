@@ -102,9 +102,24 @@ fn inherited(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// The end of a line is the same one everywhere, as in the files: `$` would not find it otherwise.
 fn read(mut file: File) -> io::Result<String> {
     file.seek(SeekFrom::Start(0))?;
     let mut content = Vec::new();
     file.take(OUTPUT_LIMIT).read_to_end(&mut content)?;
-    Ok(String::from_utf8_lossy(&content).into_owned())
+    Ok(String::from_utf8_lossy(&content).replace("\r\n", "\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_ends_in_the_same_way_as_in_any_other_system() {
+        let path = std::env::temp_dir().join(random().unwrap());
+        fs::write(&path, "one\r\ntwo\r\n").unwrap();
+        let said = read(File::open(&path).unwrap()).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(said, "one\ntwo\n");
+    }
 }
