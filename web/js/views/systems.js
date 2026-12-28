@@ -40,7 +40,7 @@ function source(image) {
     { class: "stack tight small" },
     instructions && rich(instructions),
     url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
-    h("p", { class: "soft" }, os === "windows" ? t("own.windows") : [t("own.kinds"), " ", t(installs ? "own.iso" : "own.no-iso")]),
+    h("p", { class: "soft" }, os === "windows" && installs ? t("own.windows") : [t(os === "windows" ? "own.windows-disk" : "own.kinds"), " ", t(installs ? "own.iso" : "own.no-iso")]),
     admitted.length > 0 && h("p", { class: "soft" }, t("own.admitted", { names: admitted.join(", ") })),
   );
   const choose = () => chooseDisk(t("own.choose"), help, (path) => put(address, { path }));

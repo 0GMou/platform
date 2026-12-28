@@ -829,6 +829,7 @@
   "own.official": "Official page",
   "own.kinds": "Linux with cloud-init, already installed: .qcow2, .vhdx, .vhd or .raw. Proxmox only accepts .qcow2 and .raw.",
   "own.windows": "The installation ISO of Windows that the certification asks for. The system is installed by itself the first time that it is used.",
+  "own.windows-disk": "A disk with Windows already installed, the one that the certification asks for: .vhdx, .vhd, .qcow2 or .raw. Proxmox only admits .qcow2 and .raw.",
   "own.iso": "The full installation ISO (DVD) also works with Hyper-V and KVM: the system installs itself the first time it is used.",
   "own.no-iso": "Installation ISOs are not accepted.",
   "own.admitted": "Accepted files: {names}.",

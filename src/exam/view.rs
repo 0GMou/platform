@@ -277,7 +277,8 @@ impl Attempt {
         view
     }
 
-    /// Written works that the learner reviews once the time has ended.
+    /// Written works that the learner reviews once the time has ended. Theirs begins when they can see
+    /// what is asked, and not while the machines are graded.
     fn works(&self) -> Value {
         let exercises = self
             .items()
@@ -287,7 +288,7 @@ impl Attempt {
         let works = works.filter(|work| !work.is_null()).enumerate();
         let works = works.map(|(position, work)| {
             let checked = &self.state.review[position];
-            work_view(work, self.state.handed, checked, &self.certification)
+            work_view(work, self.finished, checked, &self.certification)
         });
         works.collect()
     }

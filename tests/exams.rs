@@ -594,6 +594,29 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
 }
 
 #[test]
+fn the_time_of_a_written_work_begins_when_it_can_be_seen() {
+    let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
+    let sitting = sit("exam-work", "small-network", "network", &[tasks]);
+    sitting.begin();
+    let bench = &sitting.bench;
+    sitting.app().stop_labs().unwrap();
+    wait_until(|| !sitting.app().has_exam_running());
+    // It was handed in twenty minutes ago, and the application was closed while it was graded.
+    exam::change(&sitting.app().store, sitting.id, |attempt| {
+        assert!(attempt.hand_in());
+        attempt.state.handed = Some(platform::paths::now() - 20 * 60);
+        Ok(())
+    })
+    .unwrap();
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    wait_until(|| exam::clock(&app.store, sitting.id).unwrap().is_none());
+    let result = app.exam_attempt(sitting.id).unwrap()["result"].clone();
+    let left = result["works"][0]["until"].as_i64().unwrap() - platform::paths::now();
+    assert!((14 * 60..=15 * 60).contains(&left), "{left}");
+}
+
+#[test]
 fn a_machine_that_does_not_start_again_is_a_result() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
     let sitting = sit("exam-broken", "small-network", "network", &[tasks]);
