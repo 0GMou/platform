@@ -234,6 +234,28 @@ pub fn card_texts(card: &Value, language: &str) -> Value {
     json!({ "title": text("title"), "description": text("description") })
 }
 
+/// Puts in a card what its labs and its images ask for as one of its translations says it.
+pub fn translate_needs(card: &mut Value, language: &str) {
+    const TEXTS: [(&str, &str, &str); 4] = [
+        ("labs", "title", "/title"),
+        ("labs", "permissions", "/cloud/permissions"),
+        ("images", "title", "/title"),
+        ("images", "notice", "/license/notice"),
+    ];
+    let translated = card["translations"][language].clone();
+    for (kind, name, place) in TEXTS {
+        for one in card[kind].as_array_mut().into_iter().flatten() {
+            let said = &translated[kind][one["id"].as_str().unwrap_or_default()][name];
+            let is_list = !list(said).is_empty() && list(said).iter().all(Value::is_string);
+            if let Some(own) = one.pointer_mut(place)
+                && (own.is_string() && said.is_string() || own.is_array() && is_list)
+            {
+                *own = said.clone();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

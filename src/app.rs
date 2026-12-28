@@ -14,7 +14,7 @@ use standard::certification::strings;
 use standard::diagnostic::Diagnostic;
 
 use crate::activity::{self, Events, Task};
-use crate::catalog::index::{card_texts, compatibility, is_newer};
+use crate::catalog::index::{card_texts, compatibility, is_newer, translate_needs};
 use crate::catalog::{self, index::Entry, source};
 use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
@@ -353,6 +353,7 @@ impl App {
         let texts = card_texts(&card, language);
         card["title"] = texts["title"].clone();
         card["description"] = texts["description"].clone();
+        translate_needs(&mut card, language);
         card["key"] = json!(entry.key);
         for image in card["images"].as_array_mut().into_iter().flatten() {
             let notice = &image["license"]["notice"];

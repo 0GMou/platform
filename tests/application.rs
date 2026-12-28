@@ -22,6 +22,7 @@ use platform::system::permission;
 use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
+use standard::certification::list;
 
 const THEORY: &str = "reading-room";
 const LABS: &str = "small-network";
@@ -183,6 +184,44 @@ fn a_catalog_cannot_hide_what_a_certification_asks_for() {
     }
     assert!(is_empty(&app.paths.staging));
     fs::write(catalog.folder.join(INDEX), &original).unwrap();
+    refresh(&app);
+    bring(&app, &key);
+}
+
+#[test]
+fn what_a_lab_asks_for_is_read_in_the_language_of_the_learner() {
+    const CLOUD: &str = "bridge";
+    let (app, catalog, _) = start("permissions");
+    let key = catalog.key(CLOUD);
+    let lab = |language: &str| {
+        let catalogs = app.catalogs(language).unwrap();
+        let mut cards = list(&catalogs[0]["certifications"]).iter();
+        let card = cards.find(|card| card["id"] == CLOUD).unwrap();
+        card["labs"][0].clone()
+    };
+    let (original, translated) = (lab("es"), lab("en"));
+    assert_eq!(original["title"], "La oficina y la cuenta");
+    assert_eq!(translated["title"], "The office and the account");
+    let first = |lab: &Value| lab["cloud"]["permissions"][0].clone();
+    assert_eq!(first(&original), "Crear y borrar redes en una sola región");
+    assert_eq!(
+        first(&translated),
+        "Create and delete networks in a single region"
+    );
+
+    // What was accepted is what it asks for, in every language.
+    let right = fs::read(catalog.folder.join(INDEX)).unwrap();
+    change_index(&catalog, |index| {
+        let entries = index["certifications"].as_array_mut().unwrap();
+        let entry = entries.iter_mut().find(|entry| entry["id"] == CLOUD);
+        let labs = &mut entry.unwrap()["translations"]["en"]["labs"];
+        labs["office"]["permissions"] = json!(["Nothing"]);
+    });
+    refresh(&app);
+    app.install(&key).unwrap();
+    assert_eq!(installed(&app, &key), None);
+    assert_eq!(last(&app)["problem"], "changed-content", "{}", last(&app));
+    fs::write(catalog.folder.join(INDEX), right).unwrap();
     refresh(&app);
     bring(&app, &key);
 }

@@ -1564,6 +1564,11 @@ fn machines_and_the_account_go_together() {
                 "internet = \"allowed\"",
             ),
             (
+                &format!("{folder}/exams/server.toml"),
+                "internet = \"lab-offline\"",
+                "internet = \"allowed\"",
+            ),
+            (
                 SERVER,
                 "[[machines]]",
                 r#"[cloud]
