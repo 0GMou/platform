@@ -17,8 +17,8 @@ use platform::labs::SIMULATOR_PORT;
 use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Found, Installer, Inventory, Key, Kind, NewMachine, Power, Provider,
-    Resource, Stream,
+    Account, Capacity, Entry, Firmware, Found, Installer, Inventory, Key, Kind, NewMachine, Power,
+    Provider, Resource, Stream,
 };
 use platform::system::permission::Prepared;
 use platform::system::{Clock, Cut, Desktop};
@@ -247,6 +247,8 @@ pub struct Made {
     pub has_internet: bool,
     /// Nothing is installed in it, so nobody has anything to ask it.
     pub is_empty: bool,
+    /// Nothing of the application can be in it.
+    pub is_device: bool,
     /// How many times its button has been pressed.
     pub pressed: u64,
     pub is_offline: bool,
@@ -270,6 +272,7 @@ impl Made {
             least_mib: u64::MAX,
             has_internet: false,
             is_empty: false,
+            is_device: false,
             pressed: 0,
             is_offline: false,
             hangs: 0,
@@ -699,13 +702,15 @@ impl Provider for Fake {
             true => assert!(machine.seed.is_none() && machine.internet.is_none()),
             false => assert!(is_file(machine.base)),
         }
-        assert!(state.is_container || machine.by_network || is_file(machine.seed));
+        let is_device = machine.firmware == Firmware::Any && !machine.by_network;
+        assert!(state.is_container || machine.by_network || is_file(machine.seed) != is_device);
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
         made.is_empty = machine.by_network;
+        made.is_device = is_device;
         made.limit_mib = machine.memory_limit_mib;
         let base = machine.base.map(fs::read_to_string);
         let base = base.and_then(io::Result::ok).unwrap_or_default();
@@ -962,7 +967,7 @@ impl Provider for Fake {
         }
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
-        assert!(found.is_none_or(|(_, made)| !made.is_empty));
+        assert!(found.is_none_or(|(_, made)| !made.is_empty && !made.is_device));
         match found {
             Some((_, made)) if made.inside.is_locked => Err(Error::new(Code::Locked, id)),
             Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {

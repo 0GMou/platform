@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256, Sha512};
 use standard::certification::{list, strings};
 
-use super::device::Shell;
+use super::device;
 use super::kept::{self, Kept};
 use super::lab::Lab;
 use super::provider::Provider;
@@ -51,7 +51,7 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
 pub fn can_prepare(image: &Value) -> bool {
     windows::can_prepare(image)
         || (image["os"] == "linux" && image["initialization"] == "cloud-init")
-        || Shell::is_in(image)
+        || device::is_device(image)
 }
 
 /// Whether the learner has to give the disk of an image for an environment.

@@ -3,7 +3,7 @@
 use serde_json::Value;
 use standard::certification::{list, strings};
 
-use super::device::Shell;
+use super::device::{self, Shell};
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
 use super::{given, images, lab, windows};
@@ -75,7 +75,7 @@ pub fn problems_in(
     );
     let prepares = |image: &Value| match windows::is_system(image) {
         true => windows::can_prepare(image) && provider.runs_windows(),
-        false if Shell::is_in(image) => provider.has_console(),
+        false if device::is_device(image) => provider.has_console(),
         false => images::can_prepare(image) || (is_container && image["os"] == "linux"),
     };
     let lacks_own = |image: &Value| {
@@ -92,10 +92,22 @@ pub fn problems_in(
             .filter(|one| one.is_remote() && !one.is_set_up());
         images::can_prepare(image) && others.any(|one| images::source_for(image, &**one).is_some())
     };
+    let image_of = |id: &Value| {
+        let machine = machines.iter().find(|machine| machine["id"] == *id);
+        let image = machine.and_then(|machine| machine["image"].as_str());
+        image.map_or(&Value::Null, |image| &resolved["images"][image])
+    };
+    // Its image does not say how to talk with it, so only the learner does.
+    let is_mute = |id: &Value| device::is_device(image_of(id)) && !Shell::is_in(image_of(id));
+    let steps = [lab, scenario, exercise].map(|part| list(&part["prepare"]));
+    let mut steps = steps.into_iter().flatten();
     let mut lacking = own.iter().filter(|image| lacks(image)).peekable();
     let is_known = lacking.peek().is_some() && lacking.clone().all(|image| is_to_connect(image));
     add("connection", is_known);
-    add("image", !is_known && lacking.next().is_some());
+    add(
+        "image",
+        (!is_known && lacking.next().is_some()) || steps.any(|step| is_mute(&step["machine"])),
+    );
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));
@@ -109,19 +121,13 @@ pub fn problems_in(
     let needs = lab::needs(lab, &resolved["images"], provider);
     add("size", !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
-    // Nothing in a device records what the learner does.
-    let is_recorded = |check: &Value| {
-        let image = |machine: &Value| {
-            let id = machine["image"].as_str().unwrap_or_default();
-            &resolved["images"][id]
-        };
-        let mut devices = machines
-            .iter()
-            .filter(|machine| Shell::is_in(image(machine)));
-        check["kind"] != "procedure" || devices.all(|machine| machine["id"] != check["machine"])
+    let can_ask = |check: &Value| {
+        // Nothing in a device records what the learner does.
+        let is_recorded = !device::is_device(image_of(&check["machine"]));
+        (check["kind"] != "procedure" || is_recorded) && !is_mute(checks::asked(check))
     };
     let can_check = |objective: &Value| {
-        checks::is_supported(objective) && list(&objective["checks"]).iter().all(is_recorded)
+        checks::is_supported(objective) && list(&objective["checks"]).iter().all(can_ask)
     };
     add("checks", !objectives.any(can_check));
     add("container", is_container && needs_computer(lab, exercise));

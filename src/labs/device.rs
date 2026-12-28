@@ -53,10 +53,15 @@ fn expression(written: &Value) -> Result<Regex> {
     Regex::new(written).map_err(|error| Error::new(Code::InvalidCertification, error))
 }
 
+/// Whether nothing of the application can run in the machines of an image, which only have their console.
+pub fn is_device(image: &Value) -> bool {
+    image["os"] == "other"
+}
+
 impl Shell {
-    /// Whether the machines of an image are reached by their console.
+    /// Whether an image says how to talk with its machines. Without it, only the learner does.
     pub fn is_in(image: &Value) -> bool {
-        image["os"] == "other" && image["shell"].is_object()
+        is_device(image) && image["shell"].is_object()
     }
 
     /// `more` are the users and passwords that it could have besides those of its image.

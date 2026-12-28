@@ -126,12 +126,19 @@ impl<'a> Guest<'a> {
         is_device(self.lab, self.machine)
     }
 
+    fn is_mute(&self) -> bool {
+        is_mute(self.lab, self.machine)
+    }
+
     fn image(&self) -> &Value {
         image(self.lab, self.machine)
     }
 
     fn shell(&self) -> Result<Shell> {
-        Shell::of(self.image(), &self.lab.credentials(&self.machine.id))
+        match self.is_mute() {
+            true => Err(Error::new(Code::NotSupported, &self.machine.id)),
+            false => Shell::of(self.image(), &self.lab.credentials(&self.machine.id)),
+        }
     }
 
     /// Does something in its console, once it admits commands.
@@ -227,6 +234,12 @@ impl<'a> Guest<'a> {
 
     /// Identifier of the current start, which changes every time the machine starts.
     pub fn boot(&self) -> Result<String> {
+        if self.is_mute() {
+            return match self.has_power(Power::On)? {
+                true => Ok(ON.to_string()),
+                false => Err(self.silent(&"it is not on")),
+            };
+        }
         if self.is_device() {
             let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
             return match greeted {
@@ -292,7 +305,7 @@ impl<'a> Guest<'a> {
             false => limit,
         };
         let start = Instant::now();
-        let limit = match self.is_device() {
+        let limit = match self.is_device() && !self.is_mute() {
             true => self.shell()?.start,
             false => limit,
         };
@@ -308,10 +321,8 @@ impl<'a> Guest<'a> {
             }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
-                let name = self.machine.name.as_str();
-                let found = self.provider.list(name)?.machines;
-                let is_off = |found: &Found| found.name == name && found.power == Power::Off;
-                if found.iter().any(is_off) {
+                if self.has_power(Power::Off)? {
+                    let name = self.machine.name.as_str();
                     self.provider.start(&[name], !self.lab.offline)?;
                 }
             }
@@ -326,6 +337,13 @@ impl<'a> Guest<'a> {
                 _ => thread::sleep(PAUSE),
             }
         }
+    }
+
+    fn has_power(&self, power: Power) -> Result<bool> {
+        let name = &self.machine.name;
+        let found = self.provider.list(name)?.machines;
+        let is_so = |found: &Found| found.name == *name && found.power == power;
+        Ok(found.iter().any(is_so))
     }
 
     /// Cuts its power, turns it on and waits until it answers.
@@ -402,7 +420,8 @@ impl<'a> Guest<'a> {
     /// is not up to the learner, and it goes on with what it had.
     fn unplug(&self) -> Result<()> {
         let name = &self.machine.name;
-        if self.provider.keeps_memory() || !self.shell()?.save.is_empty() {
+        let keeps = self.provider.keeps_memory() || self.is_mute();
+        if keeps || !self.shell()?.save.is_empty() {
             return self.provider.cut_power(name);
         }
         self.keep_configuration()?;
@@ -652,7 +671,7 @@ impl<'a> Guest<'a> {
     pub fn sync(&self) -> Result<()> {
         if self.is_device() {
             // With its memory, it goes on as it was, saved or not.
-            return match self.provider.keeps_memory() {
+            return match self.provider.keeps_memory() || self.is_mute() {
                 true => Ok(()),
                 false => self.keep_configuration(),
             };
@@ -788,7 +807,12 @@ fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
 
 /// Whether a machine is only reached by its console.
 pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
-    Shell::is_in(image(lab, machine))
+    device::is_device(image(lab, machine))
+}
+
+/// Whether its image does not say how to talk with it. Only the learner knows how it is inside.
+pub fn is_mute(lab: &Lab, machine: &Machine) -> bool {
+    is_device(lab, machine) && !Shell::is_in(image(lab, machine))
 }
 
 /// How the disk of a machine starts. An empty one admits any system.
@@ -803,7 +827,7 @@ pub fn firmware(lab: &Lab, machine: &Machine) -> Firmware {
 
 /// Whether a machine only keeps what its console says of it.
 pub fn is_forgetful(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
-    !provider.keeps_memory() && is_device(lab, machine)
+    !provider.keeps_memory() && Shell::is_in(image(lab, machine))
 }
 
 fn variable(scope: &str, name: &str) -> String {

@@ -2037,6 +2037,109 @@ checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
     assert_eq!(problems, json!(["network-start"]));
 }
 
+/// A device of which nobody has said how to talk with it.
+const MUTE: &str = r#"title = "Un equipo callado"
+os = "other"
+architecture = "x86-64"
+credentials = { user = "root", password = "" }
+
+[[sources]]
+kind = "disk"
+providers = ["hyper-v", "kvm", "proxmox"]
+url = "https://127.0.0.1:1/mute.raw"
+format = "raw"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+size-mib = 1
+"#;
+
+#[test]
+fn a_device_that_only_the_learner_understands_can_be_in_a_lab() {
+    let folder = "certifications/small-network";
+    let place = |file: &str| format!("{folder}/{file}.toml");
+    let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
+    let machine = r#"
+[[machines]]
+id = "mute"
+image = "mute"
+cpus = { minimum = 1, ideal = 1 }
+memory-mib = { minimum = 256, ideal = 256 }
+disk-gib = 1
+interfaces = [{ network = "back" }]
+"#;
+    let objectives = r#"
+[[objectives]]
+id = "inside"
+title = "Nobody can look at this"
+checks = [{ kind = "command", machine = "mute", run = "show" }]
+
+[[objectives]]"#;
+    let step = "\n[[prepare]]\nmachine = \"mute\"\nrun = \"show\"\n\n[[solve]]";
+    let link = r#"{ kind = "file", machine = "client", path = "/srv/notices/today", type = "link", target = "/srv/notices/{{var.code}}.txt" },"#;
+    let bench = bench_with(
+        "mute-device",
+        "small-network",
+        &[
+            (&place("images/mute"), "", MUTE),
+            (&place("labs/network"), last, &format!("{last}\n{machine}")),
+            (
+                &place("exercises/copy-notice"),
+                "\n[[objectives]]",
+                objectives,
+            ),
+            (&place("exercises/publish-notice"), "\n[[solve]]", step),
+            (
+                &place("exercises/point-today"),
+                link,
+                r#"{ kind = "command", machine = "mute", run = "show" },"#,
+            ),
+        ],
+    );
+    let (fake, app) = (&bench.fake, &bench.app);
+    let problems = |id: &str| bench.exercise(id)["problems"].clone();
+    assert_eq!(problems("copy-notice"), json!([]));
+    assert_eq!(problems("publish-notice"), json!(["image"]));
+    assert_eq!(problems("point-today"), json!(["checks"]));
+
+    bench.place_image_of(&bench.key, "mute");
+    let view = bench.open("copy-notice");
+    let machines = view["lab"]["machines"].as_array().unwrap().iter();
+    let shown = machines.clone().find(|one| one["id"] == "mute").unwrap();
+    let access = shown["access"].as_str().unwrap();
+    assert!(access.contains("--console") && access.contains("mute"));
+
+    // What only it could say is not known, and the rest is graded.
+    let graded = bench.grade("copy-notice");
+    let results = graded["objectives"].as_array().unwrap().iter();
+    let results: Vec<_> = results
+        .map(|one| one["result"]["achieved"].clone())
+        .collect();
+    assert_eq!(results, [Value::Null, json!(false)]);
+
+    // It goes with the others in all that is done with the lab.
+    let id = bench.lab();
+    let power = || fake.state().machine("-mute").power;
+    for (how, expected) in [
+        ("saved", Power::Saved),
+        ("on", Power::On),
+        ("off", Power::Off),
+        ("on", Power::On),
+    ] {
+        app.change_power(&id, how).unwrap();
+        wait(app);
+        assert_eq!(bench.labs()[0]["problem"], Value::Null);
+        assert!(power() == expected, "{how}");
+    }
+    app.save_point(&id, "Antes de tocarlo").unwrap();
+    wait(app);
+    bench.open("copy-notice");
+    assert!(power() == Power::On);
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+
+    fake.state().without_console = true;
+    assert_eq!(problems("copy-notice"), json!(["image"]));
+}
+
 #[test]
 fn a_lab_of_another_version_can_only_be_deleted() {
     let bench = bench("foreign");
