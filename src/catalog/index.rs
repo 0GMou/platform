@@ -146,10 +146,6 @@ impl Entry {
         })
     }
 
-    pub fn title(&self) -> &str {
-        self.card["title"].as_str().unwrap_or(&self.id)
-    }
-
     /// Bytes to download, without the system images.
     pub fn size(&self) -> u64 {
         self.files

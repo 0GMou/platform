@@ -157,8 +157,9 @@ function ask(item, catalog) {
     { class: "stack" },
     h("p", written(tongue), item.description),
     facts(about),
-    item.labs.map((lab) => h("div", { class: "stack tight" }, h("h3", {}, said(lab.title, tongue)), facts(requirements(lab)))),
-    item.images.map((image) => h("div", { class: "stack tight" }, h("h3", {}, said(image.title, tongue)), facts(system(image, tongue)))),
+    // An index only has the translations of the title and the description.
+    item.labs.map((lab) => h("div", { class: "stack tight" }, h("h3", {}, said(lab.title, item.language)), facts(requirements(lab)))),
+    item.images.map((image) => h("div", { class: "stack tight" }, h("h3", {}, said(image.title, item.language)), facts(system(image, item.language)))),
   );
   const title = item.installed ? t("update.to", { version: item.version }) : said(item.title, tongue);
   dialog(title, content, (close) => [

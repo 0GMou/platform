@@ -8,7 +8,7 @@ use std::sync::Arc;
 use common::{Catalog, open, start, wait, workspace};
 use platform::app::App;
 use platform::embedded::FILES;
-use platform::{install, practice};
+use platform::{activity, install, library, practice};
 use serde_json::{Value, json};
 
 fn bring(app: &Arc<App>, key: &str) {
@@ -60,6 +60,28 @@ fn a_broken_certification_does_not_hide_the_others_of_its_folder() {
     catalog.change(own, &format!("title = {title}"), "title = \"Otro\"");
     app.follow(&catalogs[0], &catalog.folder).unwrap();
     assert_eq!(app.certification(&key, "es").unwrap()["title"], "Otro");
+}
+
+#[test]
+fn the_record_names_a_certification_as_the_learner_reads_it() {
+    let (app, catalog, _) = start("named");
+    let key = catalog.key("many-tongues");
+    let last = || {
+        let last = activity::list(&app.store).unwrap().remove(0);
+        (last["kind"].clone(), last["subject"].clone())
+    };
+    app.speak("es");
+    bring(&app, &key);
+    assert_eq!(last(), (json!("install"), json!("El barco del correo")));
+    app.set_content_language(&key, &json!("fr")).unwrap();
+    bring(&app, &key);
+    let title = app.certification(&key, "es").unwrap()["title"].clone();
+    assert_ne!(title, "El barco del correo");
+    assert_eq!(last(), (json!("update"), title.clone()));
+    app.remove(&key).unwrap();
+    assert_eq!(last(), (json!("remove"), title.clone()));
+    // What was done in it is seen with the same name.
+    assert_eq!(library::record(&app.store, &key).unwrap().title, title);
 }
 
 /// The code of the page, by file.

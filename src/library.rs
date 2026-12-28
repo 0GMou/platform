@@ -57,10 +57,10 @@ pub fn add(store: &Store, key: &str, installed: &Installed) -> Result<()> {
     Ok(())
 }
 
-/// Takes it out of the library. Its progress stays.
-pub fn take_out(store: &Store, key: &str) -> Result<()> {
-    let sql = "UPDATE certifications SET in_library = 0 WHERE key = ?";
-    store.lock().execute(sql, [key])?;
+/// Takes it out of the library. Its progress stays, with the title that it had for the learner.
+pub fn take_out(store: &Store, key: &str, title: &str) -> Result<()> {
+    let sql = "UPDATE certifications SET in_library = 0, title = ? WHERE key = ?";
+    store.lock().execute(sql, (title, key))?;
     Ok(())
 }
 

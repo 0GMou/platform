@@ -240,7 +240,7 @@ impl App {
     /// its checksum after that.
     pub fn choose_image(self: &Arc<Self>, key: &str, id: &str, path: &str) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
-        let content = self.declared_content(key, "en")?;
+        let content = self.declared_content(key, &self.language())?;
         let image = content.resolved["images"][id].clone();
         if !images::can_prepare(&image) {
             return Err(Error::new(Code::NotFound, id));

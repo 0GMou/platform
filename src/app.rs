@@ -68,6 +68,8 @@ pub struct App {
     /// What the standard says of the catalogs that are folders, by address.
     pub(crate) drafts: Mutex<BTreeMap<String, Vec<Diagnostic>>>,
     pub(crate) desktop: Box<dyn Desktop>,
+    /// That of the last page, for what is written down without any.
+    language: Mutex<String>,
     /// Only one exam is open at a time.
     pub(crate) exams: Mutex<()>,
     /// What keeps the computer without internet.
@@ -152,6 +154,7 @@ impl App {
             trials: Mutex::default(),
             drafts: Mutex::default(),
             desktop,
+            language: Mutex::default(),
             exams: Mutex::default(),
             cut: Mutex::default(),
             cutting: Mutex::default(),
@@ -303,6 +306,28 @@ impl App {
                 value.is_null() || names.any(|name| value == name)
             }
             _ => false,
+        }
+    }
+
+    /// Remembers in which language a page is seen.
+    pub fn speak(&self, language: &str) {
+        let mut known = self.language.lock().unwrap();
+        if *known != language {
+            *known = language.to_string();
+        }
+    }
+
+    /// The language of the interface. Without any page yet, it is the one that the learner has chosen.
+    pub(crate) fn language(&self) -> String {
+        let known = self.language.lock().unwrap().clone();
+        let chosen = || {
+            self.settings().ok()?["language"]
+                .as_str()
+                .map(str::to_string)
+        };
+        match known.is_empty() {
+            true => chosen().unwrap_or_default(),
+            false => known,
         }
     }
 
@@ -474,7 +499,11 @@ impl App {
     ) -> Result<()> {
         let old = install::read(&self.paths, &entry.key);
         let kind = if old.is_some() { "update" } else { "install" };
-        self.record(kind, entry.title(), |task| {
+        let chosen = library::record(&self.store, &entry.key).ok();
+        let language = chosen.and_then(|record| record.language);
+        let texts = card_texts(&entry.card, &language.unwrap_or_else(|| self.language()));
+        let title = texts["title"].as_str().unwrap_or(&entry.id);
+        self.record(kind, title, |task| {
             let (_, source) = source::parse(address)?;
             // Its author installs the same version again and again.
             if old.is_some_and(|old| old.current.version != entry.version) {
@@ -499,6 +528,16 @@ impl App {
     /// The same as it was published.
     pub(crate) fn declared_content(&self, key: &str, language: &str) -> Result<Content> {
         self.library.open(&self.store, &self.paths, key, language)
+    }
+
+    /// The title that the learner sees. Without its material, only the original one is known.
+    fn title_of(&self, record: &Record) -> String {
+        let content = self.declared_content(&record.key, &self.language());
+        let title = content.ok().and_then(|content| {
+            let title = content.resolved["certification"]["title"].as_str();
+            title.map(str::to_string)
+        });
+        title.unwrap_or_else(|| record.title.clone())
     }
 
     /// Certifications of the learner, with their progress.
@@ -585,7 +624,7 @@ impl App {
         exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve(key)?;
         let record = library::record(&self.store, key)?;
-        self.record("roll-back", &record.title, |_| {
+        self.record("roll-back", &self.title_of(&record), |_| {
             backup::save(&self.store, &self.paths)?;
             let installed = install::roll_back(&self.paths, key)?;
             library::add(&self.store, key, &installed)
@@ -600,10 +639,11 @@ impl App {
             return Err(Error::new(Code::LabsExist, key));
         }
         let record = library::record(&self.store, key)?;
-        self.record("remove", &record.title, |_| {
+        let title = self.title_of(&record);
+        self.record("remove", &title, |_| {
             install::remove(&self.paths, key)?;
             self.forget_all_data(key)?;
-            library::take_out(&self.store, key)
+            library::take_out(&self.store, key, &title)
         })
     }
 
