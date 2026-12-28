@@ -10,7 +10,7 @@ use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 14] = [
+pub const REASONS: [&str; 15] = [
     "environment",
     "cloud",
     "connection",
@@ -24,6 +24,7 @@ pub const REASONS: [&str; 14] = [
     "console",
     "network-start",
     "link",
+    "cable",
     "exam",
 ];
 
@@ -36,8 +37,8 @@ pub fn problems(
     let problems = environments
         .iter()
         .map(|provider| problems_in(resolved, exercise, provider, environments));
-    // Of the environment in which less is missing.
-    let least = problems.min_by_key(Vec::len);
+    // Of the environment in which less is missing. One that has the images says more of the exercise.
+    let least = problems.min_by_key(|problems| (problems.len(), problems.contains(&"image")));
     least.unwrap_or_else(|| vec!["environment"])
 }
 
@@ -123,10 +124,18 @@ pub fn problems_in(
     add("network-start", has_empty && !provider.has_network_start());
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;
-    let mut networks = list(&lab["networks"]).iter();
+    let networks = list(&lab["networks"]).iter();
+    let mut links = networks.filter(|network| network["kind"] == "link");
+    add("link", gives_addresses && links.clone().next().is_some());
+    let ends = |link: &Value| {
+        let cards = machines
+            .iter()
+            .flat_map(|machine| list(&machine["interfaces"]));
+        cards.filter(|card| card["network"] == link["id"]).count()
+    };
     add(
-        "link",
-        gives_addresses && networks.any(|network| network["kind"] == "link"),
+        "cable",
+        provider.has_cables() && links.any(|link| ends(link) > 2),
     );
     problems
 }

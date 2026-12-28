@@ -395,6 +395,7 @@
   "systems.used": "In use",
   "unsupported": "This exercise cannot be done here yet",
   "unsupported.checks": "This version cannot check any of its objectives.",
+  "unsupported.cable": "It joins more than two devices with the same cable, and in Cisco Modeling Labs a cable only has two ends. Its author needs to fix it.",
   "unsupported.cloud": "It takes place in your cloud account. Connect it in “Servers and cloud”.",
   "unsupported.connection": "Its machines are created on a server or an account that you have not connected yet in “Servers and cloud”.",
   "unsupported.container": "It needs a full machine: a container has no services, no disks of its own and no record of what you do.",

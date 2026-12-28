@@ -395,6 +395,7 @@
   "systems.used": "En uso",
   "unsupported": "Este ejercicio todavía no se puede hacer aquí",
   "unsupported.checks": "Esta versión no puede corregir ninguno de sus objetivos.",
+  "unsupported.cable": "Une más de dos equipos con el mismo cable, y en Cisco Modeling Labs un cable solo tiene dos extremos. Debe corregirlo su autor.",
   "unsupported.cloud": "Se hace en tu cuenta en la nube. Conéctala en «Servidores y nube».",
   "unsupported.connection": "Sus máquinas se hacen en un servidor o una cuenta que todavía no has conectado en «Servidores y nube».",
   "unsupported.container": "Necesita una máquina completa: un contenedor no tiene servicios, discos propios ni registro de lo que haces.",
