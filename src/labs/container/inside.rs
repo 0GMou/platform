@@ -68,8 +68,8 @@ elif command -v nc > /dev/null; then
 else echo 'the image has neither bash nor nc' >&2; exit 1; fi";
 
 /// Whether what it reads is the password of an account, or `unknown` if the image has nothing that knows
-/// how to compare it: neither what every Linux with PAM has, nor Perl, nor BusyBox. Nothing of this goes
-/// in the arguments of a program, which whoever is inside can see.
+/// how to compare it: neither what every Linux with PAM has, nor Perl, nor BusyBox. The password is never
+/// an argument of a program, which whoever is inside can see.
 const PASSWORD: &str = "\
 account=$1; shift
 password=$(cat)
