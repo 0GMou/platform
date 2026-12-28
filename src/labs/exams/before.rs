@@ -12,7 +12,7 @@ use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase, choice};
 use crate::labs::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
 use crate::labs::making::Groups;
-use crate::labs::provider::{Inventory, Provider};
+use crate::labs::provider::{Inventory, Kind, Provider};
 use crate::labs::{Work, support};
 use crate::library::Content;
 
@@ -98,10 +98,11 @@ impl App {
         let mut problems = Vec::new();
         for (_, exercise) in choice::possible_exercises(resolved, declared) {
             let mut found = support::problems(resolved, exercise, &computers);
-            if !found.is_empty()
-                && support::problems(resolved, exercise, &self.environments).is_empty()
-            {
-                found = vec!["exam"];
+            if !found.is_empty() {
+                let unsuited = self.unsuited(resolved, exercise, &found);
+                if !unsuited.is_empty() {
+                    found = unsuited;
+                }
             }
             for problem in found {
                 if !problems.contains(&problem) {
@@ -110,6 +111,31 @@ impl App {
             }
         }
         problems
+    }
+
+    /// Why an exercise that can be practised cannot be in an exam, if it is because of where it happens.
+    fn unsuited(
+        &self,
+        resolved: &Value,
+        exercise: &Value,
+        found: &[&'static str],
+    ) -> Vec<&'static str> {
+        // Connecting the account would not be enough.
+        if found.contains(&"cloud") {
+            return vec!["exam-account"];
+        }
+        let mut reasons = Vec::new();
+        for provider in self.environments.iter() {
+            let reason = match provider.kind() {
+                Kind::Container => "exam",
+                Kind::Computer => "exam-account",
+            };
+            let missing = support::problems_in(resolved, exercise, provider, &self.environments);
+            if missing.is_empty() && !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        reasons
     }
 
     /// The most that it could need. Only one of its labs is on at the same time, but all of them
