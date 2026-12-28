@@ -3,6 +3,7 @@
 import { get } from "./api.js";
 import { layOut } from "./board.js";
 import { bar, h, icon, redraw, said } from "./dom.js";
+import { listen } from "./events.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { drawShell, main, moveTo, openMenu, shell, tell } from "./shell.js";
@@ -194,15 +195,20 @@ addEventListener("popstate", () => {
 // Seconds between two looks at what can change without the application knowing.
 const LOOK = 10;
 
-setInterval(async () => {
-  const { watch } = shown;
-  if (!watch || document.hidden) return;
-  // If it fails, the events say why.
-  const value = await watch.read().catch(() => watch.value);
-  if (value === watch.value || shown.watch !== watch) return;
-  draw();
-  look("labs");
-}, LOOK * 1000);
+// Each look waits for the one before, because a server can take longer than that to answer.
+async function watch() {
+  const { watch: seen } = shown;
+  if (seen && !document.hidden) {
+    // If it fails, the events say why.
+    const value = await seen.read().catch(() => seen.value);
+    if (value !== seen.value && shown.watch === seen) {
+      draw();
+      look("labs");
+    }
+  }
+  setTimeout(watch, LOOK * 1000);
+}
+setTimeout(watch, LOOK * 1000);
 
 // What the menu and the bar tell of each thing that changes.
 const LOOKS = {
@@ -262,9 +268,6 @@ function changed(what) {
   }, 80);
 }
 
-// Milliseconds that a page takes to go away, at most.
-const LEAVING = 500;
-
 const announced = new Map();
 // What had already ended when the page was opened is not told.
 let hasAnnounced = false;
@@ -303,43 +306,20 @@ function announce(tasks) {
   }
 }
 
-function listen() {
-  const events = new EventSource("/api/events");
-  events.onmessage = ({ data }) => {
-    const event = JSON.parse(data);
-    if (event.type === "changed") changed(event.what);
-    if (event.type === "progress") {
-      const element = announced.get(event.id)?.element;
-      element?.lastChild.replaceWith(bar(event.done, event.total, t("activity.state.running")));
-    }
-    if (event.type === "stage") updateStage(event);
-    if (event.type === "closed") closed();
-  };
-  let failures = 0;
-  let ending;
-  events.onopen = () => {
-    clearTimeout(ending);
-    // Something may have changed without connection, also between the first reading and this one.
-    Object.keys(LOOKS).forEach(changed);
-    failures = 0;
-  };
-  events.onerror = () => {
-    failures += 1;
-    // Leaving the page also ends its connection, and then there is nothing to say.
-    clearTimeout(ending);
-    if (failures > 2 || events.readyState === EventSource.CLOSED) ending = setTimeout(closed, LEAVING);
-  };
-  const closed = () => {
-    events.close();
+// Stops listening to the application.
+let leave;
+
+// What is done with each thing that the application tells.
+const HEARD = {
+  opened: () => Object.keys(LOOKS).forEach(changed),
+  changed: ({ what }) => changed(what),
+  progress: ({ id, done, total }) => announced.get(id)?.element?.lastChild.replaceWith(bar(done, total, t("activity.state.running"))),
+  stage: updateStage,
+  closed: () => {
+    leave();
     showAlone(t("closed.title"), t("closed.text", { name: state.brand.name }));
-  };
-  addEventListener("pagehide", () => {
-    clearTimeout(ending);
-    events.close();
-  });
-  // The browser can bring back a page as it was, without its connection.
-  addEventListener("pageshow", (event) => event.persisted && location.reload());
-}
+  },
+};
 
 async function start() {
   await readState();
@@ -354,7 +334,7 @@ async function start() {
 document.body.append(shell);
 try {
   await start();
-  listen();
+  leave = listen((event) => HEARD[event.type]?.(event));
 } catch (failure) {
   await useLanguage(null, await (await fetch("/locales")).json());
   showAlone(t("no-session.title"), t(failure.code === "no-session" ? "no-session.text" : "error.unknown"));
