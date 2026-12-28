@@ -85,6 +85,7 @@ export function toast(content, seconds = 5) {
 export function warn(...content) {
   const close = tool("cross", t("notice.close"), () => element.remove());
   const element = toast(h("div", { class: "row" }, h("div", { class: "grow" }, content), close), 0);
+  return element;
 }
 
 // Whether it ended because the learner asked for it, which is not a failure.

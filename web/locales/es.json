@@ -978,6 +978,7 @@
   "labs.page.through": "La página de {name} se abre a través de {machine}, y solo mientras {name} tenga la dirección {address}.",
   "labs.page.unreachable": "La página de {name} no se puede abrir en tu navegador. Se llega a ella a través de otra máquina de su red en la que se entre por SSH, y ahora no hay ninguna. Su consola sí funciona.",
   "ui.blocked": "El navegador no ha dejado abrir la página. Permite las ventanas emergentes de esta aplicación.",
+  "ui.unsaved": "La aplicación no responde, así que tu último cambio aún no se ha guardado. No cierres esta página.",
   "stage.keep": "Guardando el laboratorio ya preparado, para que los siguientes tarden mucho menos",
   "systems.lab": "Laboratorio ya preparado",
   "systems.lab.question": "Se borrará «{name}», ya preparado. La próxima vez que haga falta, se preparará otra vez.",

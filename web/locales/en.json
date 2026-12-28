@@ -978,6 +978,7 @@
   "labs.page.through": "The page of {name} opens through {machine}, and only while {name} has the address {address}.",
   "labs.page.unreachable": "The page of {name} cannot be opened in your browser. It is reached through another machine on its network that you enter by SSH, and there is none now. Its console still works.",
   "ui.blocked": "The browser blocked the page. Allow pop-ups for this application.",
+  "ui.unsaved": "The application is not responding, so your last change is not saved yet. Do not close this page.",
   "stage.keep": "Saving the prepared lab, so the next ones are much faster",
   "systems.lab": "Prepared lab",
   "systems.lab.question": "The prepared lab “{name}” will be deleted. The next time it is needed, it will be prepared again.",
