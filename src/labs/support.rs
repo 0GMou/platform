@@ -49,8 +49,33 @@ pub fn problems(
     least.unwrap_or_else(|| vec!["environment"])
 }
 
+/// What the learner can still give to an environment.
+const FROM_LEARNER: [&str; 3] = ["cloud", "own-image", "learner-data"];
+
 /// The same in one of the environments.
 pub fn problems_in(
+    resolved: &Value,
+    exercise: &Value,
+    provider: &dyn Provider,
+    environments: &Environments,
+) -> Vec<&'static str> {
+    let problems_in = |provider| problems_as_is(resolved, exercise, provider, environments);
+    let mut problems = problems_in(provider);
+    if let Some(image) = problems.iter_mut().find(|reason| **reason == "image") {
+        let can_do_it = |provider| {
+            let problems = problems_in(provider);
+            problems.iter().all(|reason| FROM_LEARNER.contains(reason))
+        };
+        let mut others = environments.shared().map(|other| &**other);
+        if others.any(|other| other.is_remote() && !other.is_set_up() && can_do_it(other)) {
+            *image = "connection";
+        }
+    }
+    problems
+}
+
+/// The same, without looking at what the learner could connect.
+fn problems_as_is(
     resolved: &Value,
     exercise: &Value,
     provider: &dyn Provider,
@@ -92,17 +117,7 @@ pub fn problems_in(
     let lacks = |image: &Value| {
         !prepares(image) || (images::source_for(image, provider).is_none() && !lacks_own(image))
     };
-    // Some other computer has it, and the learner has not connected it yet.
-    let is_to_connect = |image: &Value| {
-        let mut others = environments
-            .shared()
-            .filter(|one| one.is_remote() && !one.is_set_up());
-        images::can_prepare(image) && others.any(|one| images::source_for(image, &**one).is_some())
-    };
-    let mut lacking = own.iter().filter(|image| lacks(image)).peekable();
-    let is_known = lacking.peek().is_some() && lacking.clone().all(|image| is_to_connect(image));
-    add("connection", is_known);
-    add("image", !is_known && lacking.next().is_some());
+    add("image", own.iter().any(|image| lacks(image)));
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));

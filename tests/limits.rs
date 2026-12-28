@@ -14,6 +14,7 @@ use platform::paths::Paths;
 use platform::system::keys::Secret;
 use serde_json::{Value, json};
 
+use common::machines::Fake;
 use common::{Catalog, Pocket, wait, workspace};
 
 struct Bench {
@@ -22,8 +23,8 @@ struct Bench {
 }
 
 impl Bench {
-    /// With both clouds, of which only some are connected.
-    fn new(name: &str, connected: &[&str]) -> Self {
+    /// With a computer if it is asked for, and with both clouds, of which only some are connected.
+    fn new(name: &str, computer: Option<Fake>, connected: &[&str]) -> Self {
         let folder = workspace(name);
         let catalog = Catalog::serve(&folder);
         let folder = folder.join("app");
@@ -37,10 +38,13 @@ impl Bench {
                 .unwrap();
         }
         let connections = Arc::new(connections);
-        let environments: Vec<Arc<dyn Provider>> = vec![
+        let mut environments: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Oracle::new(&paths, connections.clone())),
             Arc::new(Amazon::new(&paths, connections)),
         ];
+        if let Some(computer) = computer {
+            environments.insert(0, Arc::new(computer));
+        }
         let app = common::open_with(&folder, Environments::new(environments));
         app.link(&catalog.address).unwrap();
         Bench { app, catalog }
@@ -60,7 +64,7 @@ impl Bench {
 
 /// What some exercises say with only one of the clouds.
 fn assert_problems(name: &str, cloud: &str, expected: &[(&str, &str, Value)]) {
-    let bench = Bench::new(name, &[cloud]);
+    let bench = Bench::new(name, None, &[cloud]);
     for certification in ["far-harbour", "crossroads"] {
         bench.install(certification);
     }
@@ -110,4 +114,20 @@ fn oracle_says_what_it_cannot_do() {
         ),
     ];
     assert_problems("limits-oracle", oci::NAME, &expected);
+}
+
+#[test]
+fn a_cloud_is_only_asked_for_if_it_can_do_the_exercise() {
+    let bench = Bench::new("limits-connection", Some(Fake::default()), &[]);
+    bench.install("far-harbour");
+    bench.install("mixed-office");
+    assert_eq!(
+        bench.problems("far-harbour", "write-home"),
+        json!(["connection"])
+    );
+    // Its system is in one of them, which does not prepare it.
+    assert_eq!(
+        bench.problems("mixed-office", "ask-cloud"),
+        json!(["image"])
+    );
 }
