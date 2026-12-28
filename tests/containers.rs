@@ -333,12 +333,31 @@ title = "The folder is right"
 checks = [{ kind = "file", machine = "server", path = "/srv/shared", type = "directory", owner = "ana", group = "crew", mode = "750" }]
 "#;
 
+const APPLYING: &str = r#"
+block = "container"
+title = "Apply it in a new one"
+scenario = "pair"
+statement = "It is checked in a `server` as you found it."
+solution = "There is nothing to do."
+clean = ["server"]
+
+[[apply]]
+machine = "server"
+run = "test ! -e /srv/word && echo applied > /srv/word"
+
+[[objectives]]
+id = "word"
+title = "The word is written"
+checks = [{ kind = "file", machine = "server", path = "/srv/word", contains = "applied" }]
+"#;
+
 fn pair(name: &str, internet: &str) -> Bench {
     let lab = LAB.replace("INTERNET", internet);
     let files = [
         ("labs/pair.toml", lab.as_str()),
         ("scenarios/pair.toml", SCENARIO),
         ("exercises/look.toml", EXERCISE),
+        ("exercises/apply.toml", APPLYING),
         ("files/listen.pl", PROGRAM),
     ];
     bench(name, &files)
@@ -384,6 +403,25 @@ fn containers_see_each_other_and_nothing_else() {
     ]) {
         assert_eq!(reach(address, port), "no", "{address}");
     }
+    bench.delete(&lab);
+}
+
+#[test]
+#[ignore = "needs Podman or Docker"]
+fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
+    let bench = pair("container-clean", "");
+    let view = bench.open("apply");
+    let lab = view["lab"]["id"].as_str().unwrap().to_string();
+    bench.learner(&view, 0, "nohup sleep 987 > /dev/null 2>&1 &");
+    bench.learner(&view, 1, "echo mine > ~/note");
+    for _ in 0..2 {
+        let graded = bench.grade("apply");
+        assert_eq!(graded["points"], graded["maximum"], "{graded}");
+    }
+    let sleeping = "cat /proc/[0-9]*/comm | grep -c '^sleep$'";
+    assert_eq!(bench.learner(&view, 0, sleeping), "1");
+    let kept = "cat ~/note; ls /srv/word 2> /dev/null";
+    assert_eq!(bench.learner(&view, 1, kept), "mine");
     bench.delete(&lab);
 }
 
