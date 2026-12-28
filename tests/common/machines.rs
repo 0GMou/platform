@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
+use disk::Format;
 use platform::app::App;
 use platform::client::behind::{self, Door};
 use platform::error::{Code, Error, Result};
@@ -660,8 +661,16 @@ impl Provider for Fake {
         _: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("base");
+        assert!(self.format() == Format::Vhd || disk::check_qcow2(disk).is_ok());
         fs::copy(disk, &target)?;
         Ok(target)
+    }
+
+    fn format(&self) -> Format {
+        match self.state().server {
+            Some(_) => Format::Qcow2,
+            None => Format::Vhd,
+        }
     }
 
     fn check_internet(&self) -> Result<()> {

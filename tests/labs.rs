@@ -1043,6 +1043,27 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
 }
 
 #[test]
+fn a_disk_of_hyper_v_is_of_use_in_a_server_that_only_admits_those_of_qemu() {
+    let bench = bench("other-format");
+    bench.fake.state().server = Some(1);
+    let mut disk = small_disk(1);
+    let mut end = [0; 512];
+    end[..8].copy_from_slice(b"conectix");
+    end[48..56].copy_from_slice(&(disk.len() as u64).to_be_bytes());
+    end[63] = 2;
+    disk.extend(end);
+    let path = bench.folder.join("mine.vhd");
+    fs::write(&path, disk).unwrap();
+    let path = path.to_str().unwrap();
+    bench.app.choose_image(&bench.key, "debian", path).unwrap();
+    assert_eq!(bench.exercise("create-user")["problems"], json!([]));
+    let view = bench.open("create-user");
+    assert_eq!(view["lab"]["environment"], "proxmox");
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
 fn only_the_files_that_the_certification_admits_are_used() {
     let admitted = codes::hexadecimal(&Sha256::digest(small_disk(1)));
     let source = format!(

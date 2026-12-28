@@ -1,12 +1,13 @@
 //! The disks of QEMU.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use flate2::read::DeflateDecoder;
 
-use crate::{BLOCK, DEPENDS, Growing, MIB, Result, SECTOR, SIZE_LIMIT, fill, invalid};
+use crate::{BLOCK, DEPENDS, Disk, Growing, MIB, Result, SECTOR, SIZE_LIMIT, TOO_LARGE};
+use crate::{fill, invalid, read_blocks};
 
 const CLUSTER_BITS: u32 = 16;
 const CLUSTER: usize = 1 << CLUSTER_BITS;
@@ -55,7 +56,7 @@ impl NewQcow2 {
 impl Growing for NewQcow2 {
     fn write(&mut self, index: u64, block: &[u8]) -> Result<()> {
         if (index + 1) * BLOCK as u64 > SIZE_LIMIT {
-            return Err(invalid("larger than 2040 GiB"));
+            return Err(invalid(TOO_LARGE));
         }
         self.table.resize(index as usize * (BLOCK / CLUSTER), 0);
         for cluster in block.chunks(CLUSTER) {
@@ -123,7 +124,7 @@ impl Growing for NewQcow2 {
 /// Reader of the disks of QEMU, versions 2 and 3.
 pub struct Qcow2 {
     file: File,
-    pub size: u64,
+    size: u64,
     cluster_bits: u32,
     /// Where each part of the second table is.
     first: Vec<u64>,
@@ -176,43 +177,52 @@ impl Qcow2 {
         })
     }
 
-    /// Fills the block with what the disk has from an offset, and with zeros after its end.
-    pub fn read(&mut self, offset: u64, block: &mut [u8]) -> Result<()> {
-        let cluster = 1usize << self.cluster_bits;
-        for (index, part) in block.chunks_mut(cluster).enumerate() {
-            self.read_cluster(offset + (index * cluster) as u64, part)?;
-        }
-        Ok(())
-    }
-
-    fn read_cluster(&mut self, offset: u64, part: &mut [u8]) -> Result<()> {
+    /// `start` is where to begin in the cluster.
+    fn read_cluster(&mut self, cluster: u64, start: u64, part: &mut [u8]) -> Result<bool> {
         part.fill(0);
         let bits = self.cluster_bits;
         let entries = bits - 3;
-        let Some(first) = self.first.get((offset >> (bits + entries)) as usize) else {
-            return Ok(());
+        let Some(first) = self.first.get((cluster >> entries) as usize) else {
+            return Ok(false);
         };
         let second_at = first & OFFSET;
         if second_at == 0 {
-            return Ok(());
+            return Ok(false);
         }
         if second_at != self.second_at {
             self.second = read_table(&mut self.file, second_at, 1 << entries)?;
             self.second_at = second_at;
         }
-        let entry = self.second[(offset >> bits) as usize & ((1 << entries) - 1)];
+        let entry = self.second[cluster as usize & ((1 << entries) - 1)];
         if entry & COMPRESSED != 0 {
             let split = 62 - (bits - 8);
             let at = entry & ((1 << split) - 1);
             let sectors = ((entry & !(3 << 62)) >> split) + 1;
             self.file.seek(SeekFrom::Start(at))?;
             let packed = (&self.file).take(sectors * SECTOR as u64 - at % SECTOR as u64);
-            fill(&mut DeflateDecoder::new(BufReader::new(packed)), part)?;
+            let mut whole = DeflateDecoder::new(BufReader::new(packed));
+            io::copy(&mut (&mut whole).take(start), &mut io::sink())?;
+            fill(&mut whole, part)?;
         } else if entry & OFFSET != 0 && entry & ZERO == 0 {
-            self.file.seek(SeekFrom::Start(entry & OFFSET))?;
+            self.file.seek(SeekFrom::Start((entry & OFFSET) + start))?;
             fill(&mut self.file, part)?;
+        } else {
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
+    }
+}
+
+impl Disk for Qcow2 {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read(&mut self, offset: u64, block: &mut [u8]) -> Result<bool> {
+        let size = 1 << self.cluster_bits;
+        read_blocks(offset, size, block, |cluster, start, part| {
+            self.read_cluster(cluster, start, part)
+        })
     }
 }
 
@@ -234,7 +244,7 @@ mod tests {
     use super::*;
     use crate::tests::{Folder, nothing};
     use crate::vhd::tests::read_vhd;
-    use crate::{Error, Format, from_qcow2, from_raw};
+    use crate::{Error, Format, convert, from_raw};
 
     #[test]
     fn a_raw_disk_is_the_same_as_one_of_qemu() {
@@ -306,7 +316,7 @@ mod tests {
         let folder = Folder::new();
         let (source, target) = (folder.0.join("disk.qcow2"), folder.0.join("disk.vhd"));
         std::fs::write(&source, &content).unwrap();
-        from_qcow2(&source, &target, nothing).unwrap();
+        convert(&source, &target, Format::Vhd, nothing).unwrap();
         let disk = read_vhd(&target);
         for (index, expected) in [5, 0, 9, 0].into_iter().enumerate() {
             let part = &disk[index * cluster..(index + 1) * cluster];
@@ -315,7 +325,7 @@ mod tests {
 
         content[8..16].copy_from_slice(&200u64.to_be_bytes());
         std::fs::write(&source, &content).unwrap();
-        let refused = from_qcow2(&source, &target, nothing).unwrap_err();
+        let refused = convert(&source, &target, Format::Vhd, nothing).unwrap_err();
         assert!(matches!(refused, Error::Invalid(_)));
     }
 }
