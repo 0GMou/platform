@@ -84,7 +84,14 @@ impl Catalog {
 
     /// Changes a text of a file and publishes the catalog again.
     pub fn publish(&self, file: &str, from: &str, to: &str) {
-        self.change(file, from, to);
+        self.publish_all(&[(file, from, to)]);
+    }
+
+    /// The same with several, which are only read once: reading all the certifications takes a while.
+    pub fn publish_all(&self, changes: &[(&str, &str, &str)]) {
+        for (file, from, to) in changes {
+            self.change(file, from, to);
+        }
         let report = standard::catalog::read(&self.folder);
         fs::write(
             self.folder.join(INDEX),

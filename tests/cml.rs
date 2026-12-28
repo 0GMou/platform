@@ -495,9 +495,10 @@ impl Drop for Clean {
     }
 }
 
-/// The files of `CML_FILES` are those of Cisco, or those that `../mocks/servers/cml/files.sh <folder>` makes. It
-/// needs Hyper-V or KVM, 8 GB of free memory and the internet. With a folder in `CML_DATA`, what is
-/// installed stays in it for the next time, turned off.
+/// The files of `CML_FILES` are those of Cisco, or those that `../mocks/servers/cml/files.sh <folder>` makes,
+/// and then `CML_IMITATED` says so: the devices would be those of the other tests, so only what is different in
+/// a machine is done. It needs Hyper-V or KVM, 8 GB of free memory and the internet. With a folder in
+/// `CML_DATA`, what is installed stays in it for the next time, turned off.
 #[test]
 #[ignore = "it needs the files of Cisco and a real machine"]
 fn a_real_machine_is_installed_and_used() {
@@ -558,10 +559,12 @@ fn a_real_machine_is_installed_and_used() {
     use_after_rest(&bench);
     bench.delete();
     say("what is kept");
-    use_switch(&bench);
-    say("the switch");
-    use_routers(&bench);
-    say("the routers");
+    if env::var_os("CML_IMITATED").is_none() {
+        use_switch(&bench);
+        say("the switch");
+        use_routers(&bench);
+        say("the routers");
+    }
     let home = bench.view(true)["id"].as_str().unwrap().to_string();
     app.change_power(&home, "off").unwrap();
     bench.wait();

@@ -622,6 +622,12 @@ const ONE_PROCESSOR: (&str, &str, &str) = (
     "ideal = 2 }",
     "ideal = 1 }",
 );
+/// Nobody does what is asked in it, so there is nothing to wait for when it is graded.
+const IMPATIENT: (&str, &str, &str) = (
+    "small-network/checks/published.toml",
+    "retry-seconds = 30",
+    "retry-seconds = 1",
+);
 
 /// A certification and one of its exercises.
 /// The learner has seen what it costs.
@@ -635,7 +641,7 @@ fn target(folder: &Path, several: bool) -> (Bench, String) {
                 Some(_) => &[ONE_PROCESSOR][..],
                 None => &SEVERAL,
             };
-            let catalog = changed_catalog(folder, changes);
+            let catalog = changed_catalog(folder, &[changes, &[IMPATIENT]].concat());
             (
                 Bench::open_with(folder, &catalog, "small-network"),
                 "publish-notice",
@@ -847,12 +853,28 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     program.close();
 }
 
-/// Closed by force while something happens to a lab that is complete, it can be used afterwards.
+/// Closed by force while something happens to a lab that is complete, it can be used afterwards. They are
+/// several tests because each one takes long.
 #[test]
 #[ignore = "needs real machines"]
-fn a_complete_lab_survives_a_forced_close() {
+fn a_forced_close_while_it_is_opened_again_or_kept_leaves_it_whole() {
+    close_a_complete_lab(&["again", "point"]);
+}
+
+#[test]
+#[ignore = "needs real machines"]
+fn a_forced_close_while_it_stops_or_is_deleted_leaves_it_whole_or_gone() {
+    close_a_complete_lab(&["stop", "delete"]);
+}
+
+#[test]
+#[ignore = "needs real machines"]
+fn a_forced_close_while_it_goes_back_leaves_it_whole() {
+    close_a_complete_lab(&["restore"]);
+}
+
+fn close_a_complete_lab(operations: &[&str]) {
     let _turn = with_others();
-    let operations = ["again", "point", "stop", "delete", "restore"];
     // Each one has several machines, and all of them start at the same time.
     let together = match own_disk() {
         Some(_) => 1,
@@ -1657,12 +1679,10 @@ fn what_an_author_writes_is_tried_and_seen() {
     bench.delete_labs();
     // Whoever has a paid environment has already accepted what the lab costs.
     bench.open_exercise("automate-beacon");
-    for certification in ["lighthouse", "broken-start"] {
-        let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
-            bench.say(line);
-        });
-        assert!(is_right.unwrap(), "{certification}");
-    }
+    let is_right = bench.app.try_all(&mocks(), Some("lighthouse"), |line| {
+        bench.say(line);
+    });
+    assert!(is_right.unwrap());
 
     let view = bench.open_exercise("automate-beacon");
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
@@ -1709,6 +1729,20 @@ fn what_an_author_writes_is_tried_and_seen() {
         assert!(said.contains(&value("signature")));
     }
     bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
+/// One that is only solved from the console is tried too, although its machine does not end its start before
+/// it. Waiting for it is most of what this takes.
+#[test]
+#[ignore = "needs real machines"]
+fn one_about_the_start_is_tried_too() {
+    let _turn = with_others();
+    let bench = Bench::open_with(&other_folder("trial"), &mocks(), "broken-start");
+    bench.delete_labs();
+    let wanted = Some("broken-start/repair-mounts");
+    let is_right = bench.app.try_all(&mocks(), wanted, |line| bench.say(line));
+    assert!(is_right.unwrap());
     assert_nothing_left(&bench.folder);
 }
 

@@ -1425,12 +1425,8 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    for image in IMAGES {
-        catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
-    }
-    for (file, from, to) in changes {
-        catalog.publish(file, from, to);
-    }
+    let images = IMAGES.map(|image| (image, "https://cloud.debian.org", "https://127.0.0.1:1"));
+    catalog.publish_all(&[&images, changes].concat());
 
     let (fake, desk) = (Fake::default(), Desk::default());
     let app = reopen(&folder, &fake, &desk);
