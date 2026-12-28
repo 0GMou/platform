@@ -52,8 +52,10 @@ export function syllabus({ key, language, blocks: all, syllabus: points }) {
     .map((block) => [block, points.filter((point) => point.block === block.id)])
     .filter(([, own]) => own.length)
     .map(([block, own]) => {
-      const complete = own.filter(({ done, total }) => total && done === total).length;
-      const count = t("progress.of", { done: complete, total: own.length });
+      // What nothing works on cannot be done.
+      const covered = own.filter(({ total }) => total);
+      const complete = covered.filter(({ done, total }) => done === total);
+      const count = covered.length ? t("progress.of", { done: complete.length, total: covered.length }) : t("syllabus.nothing");
       return fold(`syllabus ${key} ${block.id}`, { open: points.length <= FEW }, [h("strong", {}, said(block.title, language)), ` · ${count}`], h("div", { class: "stack" }, own.map(one)));
     });
   return card({ title: t("syllabus"), image: "points", size: "whole" }, h("p", { class: "small soft" }, t("syllabus.help")), parts);
