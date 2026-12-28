@@ -7,6 +7,7 @@ use std::sync::{Mutex, mpsc};
 use std::{fs, thread};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use standard::certification::{self, Certification};
 use standard::diagnostic::Language;
 use standard::{catalog, resolution};
@@ -199,6 +200,19 @@ fn promised(certification: &Certification, entry: &Entry) -> Result<()> {
         for (own, said) in own.iter().zip(said) {
             if let Some(name) = NEEDS.iter().find(|name| own.get(name) != said.get(name)) {
                 return different(&format!("{kind}, {}: {name}", own["id"]));
+            }
+        }
+    }
+    let translations = catalog::translations(certification);
+    let all = |value: &Value| value.as_object().cloned().unwrap_or_default();
+    for (language, card) in all(&entry.card["translations"]) {
+        for (lab, said) in all(&card["labs"]) {
+            let own = &translations[&language]["labs"][&lab];
+            // The one that is not there was shown in the original language.
+            if let Some(said) = said.get("permissions")
+                && own.get("permissions") != Some(said)
+            {
+                return different(&format!("labs, {lab}: permissions, {language}"));
             }
         }
     }
