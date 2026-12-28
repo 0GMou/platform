@@ -65,37 +65,26 @@ fn reveal(event: Event) -> Event {
 
 /// `certification` is the key used in the addresses of its lessons and files.
 pub fn render(text: &str, certification: &str) -> String {
-    let mut events = Vec::new();
-    let mut parser = Parser::new_ext(text, OPTIONS).map(reveal);
-    while let Some(event) = parser.next() {
-        events.push(match event {
+    let mut events: Vec<_> = Parser::new_ext(text, OPTIONS).map(reveal).collect();
+    // By what is written in them, as the standard does, and not by what is going to be seen.
+    name_headings(&mut events);
+    let mut events = events.into_iter();
+    let mut seen = Vec::new();
+    while let Some(event) = events.next() {
+        seen.push(match event {
             Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
             Event::Start(Tag::Link { dest_url, .. }) => link(&dest_url, certification),
             Event::Start(Tag::Image {
                 dest_url, title, ..
-            }) if matches!(folder::asset(&dest_url), Asset::Video | Asset::Sound) => {
-                let inside = parser.by_ref();
-                let inside = inside.take_while(|event| *event != Event::End(TagEnd::Image));
-                let name = plain(&inside.collect::<Vec<_>>());
-                Event::InlineHtml(player(&dest_url, &title, &name, certification).into())
+            }) => {
+                let name = description(&mut events);
+                Event::InlineHtml(shown(&dest_url, &title, &name, certification).into())
             }
-            Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                title,
-                id,
-            }) => Event::Start(Tag::Image {
-                link_type,
-                dest_url: asset(&dest_url, certification).into(),
-                title,
-                id,
-            }),
             other => other,
         });
     }
-    name_headings(&mut events);
     let mut output = String::new();
-    html::push_html(&mut output, events.into_iter());
+    html::push_html(&mut output, seen.into_iter());
     // The page does not admit styles inside the HTML. In a text, `<` would be escaped.
     for side in ["left", "center", "right"] {
         for cell in ["<th", "<td"] {
@@ -120,14 +109,42 @@ pub fn downloads(text: &str) -> Vec<String> {
     paths.filter(|path| is_download(path)).collect()
 }
 
-/// What plays a video or a sound. It never starts by itself.
-fn player(path: &str, subtitles: &str, name: &str, certification: &str) -> String {
+/// What is written in an image that has just begun, up to its end, which can have links and other images.
+fn description<'a>(events: &mut impl Iterator<Item = Event<'a>>) -> String {
+    let mut text = String::new();
+    let mut open = 1;
+    for event in events {
+        match event {
+            Event::Start(Tag::Image { .. }) => open += 1,
+            Event::End(TagEnd::Image) => open -= 1,
+            Event::Text(own) | Event::Code(own) | Event::InlineHtml(own) => text.push_str(&own),
+            Event::SoftBreak | Event::HardBreak => text.push(' '),
+            _ => {}
+        }
+        if open == 0 {
+            break;
+        }
+    }
+    text
+}
+
+/// An image, or what plays a video or a sound, which never starts by itself. The title of these is the
+/// file with their subtitles.
+fn shown(path: &str, title: &str, name: &str, certification: &str) -> String {
+    let address = |path| escape(&asset(path, certification));
     let tag = match folder::asset(path) {
         Asset::Video => "video",
-        _ => "audio",
+        Asset::Sound => "audio",
+        _ => {
+            let title = match title {
+                "" => String::new(),
+                title => format!(" title=\"{}\"", escape(title)),
+            };
+            let [address, name] = [address(path), escape(name)];
+            return format!("<img src=\"{address}\" alt=\"{name}\"{title} />");
+        }
     };
-    let address = |path| escape(&asset(path, certification));
-    let track = match subtitles {
+    let track = match title {
         "" => String::new(),
         path => format!("<track kind=\"subtitles\" src=\"{}\">", address(path)),
     };
@@ -138,7 +155,7 @@ fn player(path: &str, subtitles: &str, name: &str, certification: &str) -> Strin
     )
 }
 
-/// Text of some events, without its format.
+/// Text of a heading, without its format.
 fn plain(events: &[Event]) -> String {
     let texts = events.iter().filter_map(|event| match event {
         Event::Text(text) | Event::Code(text) => Some(text.as_ref()),
@@ -305,6 +322,28 @@ mod tests {
         assert!(link("https://a.example/b_c_").contains("href=\"https://a.example/b_c_\""));
         assert!(!link("javascript:alert(1)").contains("href"));
         assert!(render(&format!("# {}", literal("One 2")), "k").contains("id=\"one-2\""));
+        for file in ["a.svg", "a.mp4"] {
+            let output = render(&format!("# One ![two](assets/{file}) [three](#one)"), "k");
+            assert!(output.starts_with("<h1 id=\"one-two-three\">"), "{output}");
+        }
+    }
+
+    #[test]
+    fn whatever_describes_an_image_is_only_a_text() {
+        let own =
+            |file: &str, inside: &str| render(&format!("![{inside}](assets/{file}) end"), "k");
+        for (inside, expected) in [
+            ("See [RFC](https://example.org) diagram", "See RFC diagram"),
+            ("one\ntwo `three`", "one two three"),
+            ("See ![x](assets/b.svg) y", "See x y"),
+            ("a < b", "a &lt; b"),
+        ] {
+            let image = format!("<img src=\"/content/k/assets/a.svg\" alt=\"{expected}\" />");
+            assert_eq!(own("a.svg", inside), format!("<p>{image} end</p>\n"));
+            let video = own("a.mp4", inside);
+            let name = format!("aria-label=\"{expected}\"></video> end</p>");
+            assert!(video.contains(&name), "{video}");
+        }
     }
 
     #[test]
