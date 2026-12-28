@@ -1,6 +1,6 @@
 import { post } from "../api.js";
 import { go } from "../app.js";
-import { bar, button, h, line, lines, tag } from "../dom.js";
+import { bar, button, h, line, lines, said, tag } from "../dom.js";
 import { t } from "../i18n.js";
 import { attempt } from "../ui.js";
 import { blocks, sum } from "./blocks.js";
@@ -29,7 +29,7 @@ export function show(certification) {
     const count = set.questions.filter((question) => question === "changed").length;
     const text = t("test.passed", { done, total });
     return line({
-      title: set.title,
+      title: said(set.title, certification.language),
       text: [set.count ? `${text} · ${t("test.drawn", { count: set.count })}` : text, bar(done, total, text)],
       side: [
         count > 0 && tag(t("test.changed", { count }), "notice"),

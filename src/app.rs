@@ -68,6 +68,8 @@ pub struct App {
     /// What the standard says of the catalogs that are folders, by address.
     pub(crate) drafts: Mutex<BTreeMap<String, Vec<Diagnostic>>>,
     pub(crate) desktop: Box<dyn Desktop>,
+    /// That of the last page, for what is written down without any.
+    language: Mutex<String>,
     /// Only one exam is open at a time.
     pub(crate) exams: Mutex<()>,
     /// What keeps the computer without internet.
@@ -155,6 +157,7 @@ impl App {
             trials: Mutex::default(),
             drafts: Mutex::default(),
             desktop,
+            language: Mutex::default(),
             exams: Mutex::default(),
             cut: Mutex::default(),
             cutting: Mutex::default(),
@@ -324,6 +327,28 @@ impl App {
         }
     }
 
+    /// Remembers in which language a page is seen.
+    pub fn speak(&self, language: &str) {
+        let mut known = self.language.lock().unwrap();
+        if *known != language {
+            *known = language.to_string();
+        }
+    }
+
+    /// The language of the interface. Without any page yet, it is the one that the learner has chosen.
+    pub(crate) fn language(&self) -> String {
+        let known = self.language.lock().unwrap().clone();
+        let chosen = || {
+            self.settings().ok()?["language"]
+                .as_str()
+                .map(str::to_string)
+        };
+        match known.is_empty() {
+            true => chosen().unwrap_or_default(),
+            false => known,
+        }
+    }
+
     pub fn change_settings(&self, changes: &Value) -> Result<()> {
         for (name, value) in changes.as_object().into_iter().flatten() {
             if !self.is_setting(name, value) {
@@ -341,25 +366,34 @@ impl App {
     /// Catalogs with the state of each certification.
     pub fn catalogs(&self, language: &str) -> Result<Value> {
         let mut result = Vec::new();
+        let records = library::records(&self.store)?;
+        let chosen = |key: &str| {
+            let record = records.iter().find(|record| record.key == key);
+            record.and_then(|record| record.language.as_deref())
+        };
         for catalog in catalog::list(&self.store)? {
             let index = catalog::saved(&self.paths, &catalog);
             let entries = index.iter().flat_map(|index| &index.entries);
-            let cards: Vec<_> = entries
-                .map(|entry| self.card(&catalog.key, entry, language))
-                .collect();
-            let is_partial = index
-                .as_ref()
-                .is_some_and(|index| !index.unreadable.is_empty());
-            let partial = is_partial.then(|| Code::UnreadableEntries.name().to_string());
+            let cards = entries.map(|entry| {
+                let language = chosen(&entry.key).unwrap_or(language);
+                self.card(&catalog.key, entry, language)
+            });
+            let cards: Vec<_> = cards.collect();
+            let unreadable = index.iter().flat_map(|index| &index.unreadable);
+            let unreadable: Vec<_> = unreadable.map(|one| one.view(language)).collect();
+            let partial = || Code::UnreadableEntries.name().to_string();
+            let partial = (!unreadable.is_empty()).then(partial);
             let problem = catalog.problem.or(partial);
             result.push(json!({
                 "key": catalog.key,
                 "address": catalog.address,
                 "refreshed": catalog.refreshed,
                 "problem": problem,
+                "language": index.as_ref().map(|index| &index.language),
                 "title": index.as_ref().map(|index| &index.title),
                 "description": index.as_ref().map(|index| &index.description),
                 "certifications": cards,
+                "unreadable": unreadable,
             }));
         }
         Ok(Value::Array(result))
@@ -371,7 +405,10 @@ impl App {
         let texts = card_texts(&card, language);
         card["title"] = texts["title"].clone();
         card["description"] = texts["description"].clone();
-        translate_needs(&mut card, language);
+        // `language` is the one in which it was written.
+        let shown = texts["language"].as_str().unwrap_or_default();
+        translate_needs(&mut card, shown);
+        card["shown-in"] = json!(shown);
         card["key"] = json!(entry.key);
         for image in card["images"].as_array_mut().into_iter().flatten() {
             let notice = &image["license"]["notice"];
@@ -482,7 +519,11 @@ impl App {
     ) -> Result<()> {
         let old = install::read(&self.paths, &entry.key);
         let kind = if old.is_some() { "update" } else { "install" };
-        self.record(kind, entry.title(), |task| {
+        let chosen = library::record(&self.store, &entry.key).ok();
+        let language = chosen.and_then(|record| record.language);
+        let texts = card_texts(&entry.card, &language.unwrap_or_else(|| self.language()));
+        let title = texts["title"].as_str().unwrap_or(&entry.id);
+        self.record(kind, title, |task| {
             let (_, source) = source::parse(address)?;
             // Its author installs the same version again and again.
             if old.is_some_and(|old| old.current.version != entry.version) {
@@ -507,6 +548,16 @@ impl App {
     /// The same as it was published.
     pub(crate) fn declared_content(&self, key: &str, language: &str) -> Result<Content> {
         self.library.open(&self.store, &self.paths, key, language)
+    }
+
+    /// The title that the learner sees. Without its material, only the original one is known.
+    fn title_of(&self, record: &Record) -> String {
+        let content = self.declared_content(&record.key, &self.language());
+        let title = content.ok().and_then(|content| {
+            let title = content.resolved["certification"]["title"].as_str();
+            title.map(str::to_string)
+        });
+        title.unwrap_or_else(|| record.title.clone())
     }
 
     /// Certifications of the learner, with their progress.
@@ -542,6 +593,7 @@ impl App {
         for name in [
             "key",
             "catalog",
+            "language",
             "title",
             "description",
             "image",
@@ -592,7 +644,7 @@ impl App {
         exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve(key)?;
         let record = library::record(&self.store, key)?;
-        self.record("roll-back", &record.title, |_| {
+        self.record("roll-back", &self.title_of(&record), |_| {
             backup::save(&self.store, &self.paths)?;
             let installed = install::roll_back(&self.paths, key)?;
             library::add(&self.store, key, &installed)
@@ -607,10 +659,11 @@ impl App {
             return Err(Error::new(Code::LabsExist, key));
         }
         let record = library::record(&self.store, key)?;
-        self.record("remove", &record.title, |_| {
+        let title = self.title_of(&record);
+        self.record("remove", &title, |_| {
             install::remove(&self.paths, key)?;
             self.forget_all_data(key)?;
-            library::take_out(&self.store, key)
+            library::take_out(&self.store, key, &title)
         })
     }
 

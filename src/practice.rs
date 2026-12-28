@@ -315,6 +315,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "certification": attempt.certification,
         "set": attempt.source,
         "version": attempt.version,
+        "language": attempts::language(store, id)?,
         "title": attempt.content["title"],
         "introduction": html(&attempt.content["introduction"]),
         "generated": values.is_some_and(|values| !values.is_empty()),

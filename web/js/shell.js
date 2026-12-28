@@ -4,8 +4,8 @@ import { patch, post } from "./api.js";
 import { go, state } from "./app.js";
 import { clock } from "./clock.js";
 import { isPaid, rate } from "./costs.js";
-import { h, icon, redraw, tool } from "./dom.js";
-import { t } from "./i18n.js";
+import { h, icon, redraw, said, tool } from "./dom.js";
+import { apart, t, written } from "./i18n.js";
 import { modulesOf } from "./modules/index.js";
 import { confirm, quietly } from "./ui.js";
 
@@ -100,9 +100,9 @@ function opened() {
 // To go from one certification to another.
 function chooser(current) {
   const items = known.certifications.filter((item) => !item.problem);
-  if (items.length < 2) return h("p", { class: "name" }, current.title);
+  if (items.length < 2) return h("p", { class: "name" }, said(current.title, current.language));
   const onchange = (event) => go(`/certifications/${event.target.value}`);
-  const options = items.map((item) => h("option", { value: item.key, selected: item === current }, item.title));
+  const options = items.map((item) => h("option", { value: item.key, selected: item === current, ...written(item.language) }, item.title));
   return h("select", { id: "certification", "aria-label": t("menu.library"), onchange }, options);
 }
 
@@ -128,13 +128,13 @@ function happening() {
   const { exam } = known;
   const inUse = (labs, name) => {
     if (!labs.length) return null;
-    const [href, text] = labs.length === 1 ? [`/labs/${labs[0].id}`, labs[0].title ?? t("lost.lab")] : ["/labs", t(name, { count: labs.length })];
+    const [href, text] = labs.length === 1 ? [`/labs/${labs[0].id}`, apart(labs[0].title ?? t("lost.lab"))] : ["/labs", t(name, { count: labs.length })];
     return chip(href, "labs", priced(text, rate(labs)));
   };
   const isOwn = location.pathname === `/attempts/${exam?.id}`;
   return [
     // Its own screen shows the time at its side, if it has room for it.
-    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : exam.title, isOwn && "own"),
+    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : said(exam.title, exam.language), isOwn && "own"),
     count > 0 && chip("/activity", "running", t("menu.running", { count })),
     inUse(paid, "menu.labs-paid"),
     inUse(free, "menu.labs-on"),

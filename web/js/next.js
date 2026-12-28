@@ -1,6 +1,6 @@
 // What the learner can go on with in a certification: first what is started, and then what is new.
 
-import { bar, button, h, icon, line, lines, picture, tag } from "./dom.js";
+import { bar, button, h, icon, line, lines, picture, said, tag } from "./dom.js";
 import { percent, t } from "./i18n.js";
 import { isOpen, isPending, start } from "./modules/practice.js";
 import * as tests from "./modules/tests.js";
@@ -16,7 +16,8 @@ export function stepsOf(certification, labs) {
   // One that is drawn is done with others, and not alone.
   const practice = exercise && certification.practices.find(({ exercises }) => exercises.includes(exercise.id));
   const open = certification.practices.filter((one) => isOpen(one) && one.open.exercise !== lab?.current.exercise);
-  const step = (module, href, title, text, started = false) => ({ module, href, title, text, started });
+  const { language } = certification;
+  const step = (module, href, title, text, started = false) => ({ module, href, title, language, text, started });
   const exam = certification.exams.find((exam) => exam.open);
   // Until it ends, nothing else can be practised.
   if (exam) return [step("exam", `/attempts/${exam.open}`, exam.title, t("next.exam"), true)];
@@ -34,17 +35,17 @@ export function stepsOf(certification, labs) {
 // Steps that are told after the first one.
 const MORE = 3;
 
-function stepLine({ module, href, title, text, started }) {
-  return line({ href, image: icon(module), title, text, side: started && tag(t("progress.open"), "notice") });
+function stepLine({ module, href, title, language, text, started }) {
+  return line({ href, image: icon(module), title: said(title, language), text, side: started && tag(t("progress.open"), "notice") });
 }
 
 // One step, with the button to do it. `begin` does it when there is nothing to open yet, with the `name` of its button.
-export function lead({ module, href, title, text, started, begin, name = started ? "test.continue" : "test.start" }) {
+export function lead({ module, href, title, language, text, started, begin, name = started ? "test.continue" : "test.start" }) {
   return h(
     "div",
     { class: "row lead" },
     h("span", { class: "sign" }, icon(module)),
-    h("div", { class: "grow" }, h("p", { class: "small soft" }, text), h("p", { class: "name" }, title)),
+    h("div", { class: "grow" }, h("p", { class: "small soft" }, text), h("p", { class: "name" }, said(title, language))),
     begin ? button(t(name), begin, "main") : h("a", { class: "button main", href }, t(name)),
   );
 }

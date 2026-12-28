@@ -1,7 +1,7 @@
 // How each kind of question is answered, and how its correction is seen.
 
 import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
-import { against, exact, percent, t } from "./i18n.js";
+import { against, apart, exact, language, percent, t, written } from "./i18n.js";
 
 export function resultOf(item) {
   const { fraction } = item.result;
@@ -19,7 +19,7 @@ export function toneOf(item) {
 export function statement(item) {
   const warning = item.penalty && !item.result && h("p", { class: "small soft" }, penalty(item));
   if (item.gaps) return warning;
-  const element = rich(item.text);
+  const element = rich(item.text, item.language);
   element.classList.add("statement");
   return [element, warning];
 }
@@ -30,14 +30,14 @@ export function feedback(item) {
   const { right, explanation } = item.result;
   const { points, maximum } = item.result;
   const worth = maximum ? t("question.points", { points: against(points, maximum), maximum }) : t("question.no-points");
-  const answers = { text: () => right.join(", "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
+  const answers = { text: () => right.map(apart).join(" · "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
   const accepted = answers && resultOf(item) !== "passed";
   return h(
     "div",
     { class: `message stack tight ${toneOf(item)}`, role: "status" },
     h("div", { class: "row spread" }, h("strong", {}, tag(t(`question.${resultOf(item)}`), toneOf(item))), h("span", { class: "small" }, worth)),
     accepted && h("p", {}, t("question.accepted", { answers: answers() })),
-    explanation && rich(explanation),
+    explanation && rich(explanation, item.language),
   );
 }
 
@@ -72,10 +72,10 @@ function options(item, result, type) {
     const tone = result && (isRight ? "good" : chosen ? "bad" : "");
     return h(
       "label",
-      { class: `choice ${tone || ""}` },
+      { class: `choice ${tone || ""}`, ...written(item.language) },
       h("input", properties),
-      result?.explanations[option.id] ? h("div", { class: "grow stack tight" }, rich(option.text), explained(result.explanations[option.id])) : rich(option.text),
-      chosen && h("span", { class: "small" }, t("question.text")),
+      result?.explanations[option.id] ? h("div", { class: "grow stack tight" }, rich(option.text, item.language), explained(result.explanations[option.id], item)) : rich(option.text, item.language),
+      chosen && h("span", { class: "small", ...written(language) }, t("question.text")),
       tone && lamp(tone),
     );
   });
@@ -89,8 +89,8 @@ function options(item, result, type) {
   return { element, value: () => (type === "radio" ? (marked()[0] ?? null) : marked()) };
 }
 
-function explained(html) {
-  const element = rich(html);
+function explained(html, item) {
+  const element = rich(html, item.language);
   element.classList.add("small", "soft");
   return element;
 }
@@ -106,10 +106,10 @@ function order(item, result) {
       const isRight = place === index;
       return h(
         "li",
-        { class: `choice ${isRight ? "good" : "bad"}` },
+        { class: `choice ${isRight ? "good" : "bad"}`, ...written(item.language) },
         h("span", { class: "place" }, `${index + 1}`),
-        rich(texts.get(id)),
-        !isRight && result.answer && h("span", { class: "small" }, t("question.your-place", { place: place + 1 })),
+        rich(texts.get(id), item.language),
+        !isRight && result.answer && h("span", { class: "small", ...written(language) }, t("question.your-place", { place: place + 1 })),
         lamp(isRight ? "good" : "bad"),
       );
     });
@@ -140,9 +140,9 @@ function order(item, result) {
       ...ids.map((id, index) =>
         h(
           "li",
-          { class: "choice" },
+          { class: "choice", ...written(item.language) },
           h("span", { class: "place" }, `${index + 1}`),
-          rich(texts.get(id)),
+          rich(texts.get(id), item.language),
           arrow(index, -1, 0, "up"),
           arrow(index, 1, 1, "down"),
         ),
@@ -165,8 +165,8 @@ function match(item, result) {
       const wrong = !isRight && given !== undefined && h("del", {}, choices[given]);
       return h(
         "div",
-        { class: `choice pair ${isRight ? "good" : "bad"}` },
-        rich(pair.text),
+        { class: `choice pair ${isRight ? "good" : "bad"}`, ...written(item.language) },
+        rich(pair.text, item.language),
         h("span", { class: "row grow" }, wrong, h("strong", {}, choices[right])),
         lamp(isRight ? "good" : "bad"),
       );
@@ -176,8 +176,8 @@ function match(item, result) {
     const properties = { name: pair.id, "aria-label": nameOf(pair.text, index) };
     return h(
       "div",
-      { class: "choice pair" },
-      rich(pair.text),
+      { class: "choice pair", ...written(item.language) },
+      rich(pair.text, item.language),
       h("select", properties, h("option", { value: "" }, t("question.choose")), list),
     );
   });
@@ -196,13 +196,13 @@ function text(item, result) {
 }
 
 function field(properties, name, result) {
-  return h("input", { type: "text", autocomplete: "off", spellcheck: "false", "aria-label": name, disabled: Boolean(result), ...properties });
+  return h("input", { type: "text", dir: "auto", autocomplete: "off", spellcheck: "false", "aria-label": name, disabled: Boolean(result), ...properties });
 }
 
 function number(item, result) {
   const input = field({ class: "input", inputmode: "decimal" }, t("question.number"), result);
   input.value = (result ? result.answer : item.given) ?? "";
-  const element = h("label", { class: "row number" }, input, item.unit && h("span", {}, item.unit));
+  const element = h("label", { class: "row number", ...written(item.language) }, input, item.unit && h("span", {}, item.unit));
   return { element, value: () => input.value };
 }
 
@@ -210,7 +210,7 @@ const GAP = /\{\{gap\.([^{}]*)\}\}/;
 
 // The gaps go inside the text, wherever they are: in a sentence, in a command or in a file.
 function gaps(item, result) {
-  const element = rich(item.text);
+  const element = rich(item.text, item.language);
   element.classList.add("statement", "gaps");
   const known = new Map(item.gaps.map((gap) => [gap.id, gap]));
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -247,7 +247,7 @@ function gap({ id, choices }, position, item, result) {
 // Over the image there is only room for how each area was.
 function chosenOf({ areas }, given) {
   const names = areas.filter(({ id }) => given.includes(id)).map(({ title }) => title);
-  return names.length > 0 && h("p", { class: "small" }, `${t("question.text")}: ${names.join(", ")}`);
+  return names.length > 0 && h("p", { class: "small" }, `${t("question.text")}: ${apart(names.join(", "))}`);
 }
 
 // Its areas are always marked, so that they can also be chosen without seeing the image.

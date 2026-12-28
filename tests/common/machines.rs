@@ -24,6 +24,7 @@ use platform::labs::provider::{
 use platform::system::permission::Prepared;
 use platform::system::{Clock, Cut, Desktop};
 use serde_json::{Value, json};
+use standard::certification::list;
 
 /// What a machine has inside, as far as the exercises of the tests need.
 #[derive(Clone, Default)]
@@ -1472,7 +1473,10 @@ impl Bench {
     pub fn place_image_of(&self, certification: &str, image: &str) {
         super::wait(&self.app);
         let content = self.app.content(certification, "es").unwrap();
-        let source = &content.resolved["images"][image]["sources"][0];
+        // The first one can be for another processor.
+        let mut sources = list(&content.resolved["images"][image]["sources"]).iter();
+        let source = sources.find(|source| source["architecture"] != "arm64");
+        let source = source.unwrap_or(&Value::Null);
         let provider = match self.fake.is_remote() {
             true => "proxmox",
             false => "hyper-v",

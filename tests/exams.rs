@@ -158,6 +158,7 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
     ] {
         assert_eq!(refused.unwrap_err().code, Code::ExamOpen);
     }
+    assert!(app.exercise(&bench.key, "create-user", "es").unwrap()["asks"].is_null());
 
     let view = sitting.begin();
     let left = view["deadline"].as_i64().unwrap() - platform::paths::now();

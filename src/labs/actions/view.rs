@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use standard::certification::list;
+use standard::text::Placeholder;
 
 use super::lab_title;
 use super::open::next_exercise;
@@ -22,6 +23,14 @@ use crate::{exam, exercise};
 
 /// How old what another computer said of its disks can be, to show it. It takes a while to know it.
 const SIZES_AGE: Duration = Duration::from_secs(60);
+
+/// MiB that the images of some labs ask for only the first time.
+#[derive(Default)]
+pub(in crate::labs) struct Missing {
+    pub download_mib: u64,
+    /// While they are prepared, besides what the labs take.
+    pub disk_mib: u64,
+}
 
 impl App {
     /// Everything about the labs of this computer.
@@ -131,12 +140,15 @@ impl App {
         for (name, value) in [
             ("id", json!(lab.id)),
             ("certification", json!(lab.certification)),
+            ("language", json!(lab.language)),
             ("certification-title", json!(lab.title)),
             ("title", lab.content["scenario"]["title"].clone()),
             ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
             ("version", json!(lab.version)),
             ("created", json!(lab.created)),
-            ("expires", json!(expiry(lab))),
+            ("expires", json!(expiry(lab).map(|(date, _)| date))),
+            // One with Windows turns itself off. Another one can go on, although nobody promises it.
+            ("turns-off", json!(expiry(lab).is_some_and(|(_, is_windows)| is_windows))),
             ("complete", json!(lab.complete)),
             ("machines", machines.collect()),
             ("networks", json!(networks)),
@@ -249,6 +261,14 @@ impl App {
             .filter(|current| exam::refuse_practice(&self.store, current.attempt).is_ok());
         let attempt =
             own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
+        // As what is practised, it could say what an exam that is open asks.
+        let is_seen = attempt.is_none() && exam::refuse_open(&self.store, Some(key)).is_ok();
+        let asks = is_seen.then(|| {
+            let kept = lab.as_ref().filter(|lab| lab.complete);
+            let values = kept.map(|lab| lab.values_for(Some(id))).unwrap_or_default();
+            let known = |placeholder: Placeholder| kept?.lookup(&values)(placeholder);
+            exercise::asks(declared, &scenarios["introduction"], &known, key)
+        });
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
         let inventory = match shows_machines || has_problem {
@@ -261,7 +281,7 @@ impl App {
         let place_of_lab = place_of_lab.first().copied();
         let needs = lab::minimum(declared_lab);
         let record = support::record(declared, declared_lab, &resolved["images"], false);
-        let download = self.missing_download(resolved, [(declared_lab, place_of_lab)].into_iter());
+        let missing = self.missing_images(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());
         let of_learner = |amount: u64| if is_rented { 0 } else { amount };
         let place_of_lab = place_of_lab.filter(|first| first.is_remote());
@@ -269,6 +289,7 @@ impl App {
         for (name, value) in [
             ("busy", json!(is_busy)),
             ("id", json!(id)),
+            ("language", json!(content.language)),
             ("title", declared["title"].clone()),
             ("minutes", declared["minutes"].clone()),
             ("certification", resolved["certification"]["title"].clone()),
@@ -280,9 +301,10 @@ impl App {
                 "needs",
                 json!({
                     "memory-mib": of_learner(needs.memory_mib),
-                    "processors": needs.processors,
+                    "processors": of_learner(needs.processors),
                     "disk-mib": of_learner(needs.disk_mib),
-                    "download-mib": download,
+                    "first-disk-mib": of_learner(needs.disk_mib + missing.disk_mib),
+                    "download-mib": missing.download_mib,
                 }),
             ),
             (
@@ -302,6 +324,7 @@ impl App {
                 self.practice_view(lab.as_ref().filter(|_| is_drawn))?,
             ),
             ("attempt", json!(attempt)),
+            ("asks", json!(asks)),
             ("trial", self.trial(&content, id, None)),
         ] {
             view[name] = value;
@@ -376,12 +399,12 @@ impl App {
         Ok(practices.collect())
     }
 
-    /// MiB of the images of some labs that are not in this computer yet, with where each one would be made.
-    pub(in crate::labs) fn missing_download<'a>(
+    /// What the images of some labs that are not ready yet take, with where each one would be made.
+    pub(in crate::labs) fn missing_images<'a>(
         &self,
         resolved: &Value,
         labs: impl Iterator<Item = (&'a Value, Option<&'a dyn Provider>)>,
-    ) -> u64 {
+    ) -> Missing {
         let sources = labs.flat_map(|(lab, provider)| {
             let machines = list(&lab["machines"]).iter();
             let images: Vec<_> = machines
@@ -398,13 +421,18 @@ impl App {
             (id, (source, provider))
         });
         let sources: BTreeMap<_, _> = sources.collect();
-        sources
+        let missing = sources
             .into_values()
+            .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none());
+        missing.fold(Missing::default(), |total, (source, provider)| Missing {
             // One of the learner is already here.
-            .filter(|(source, _)| source["kind"] != "own")
-            .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none())
-            .filter_map(|(source, _)| source["size-mib"].as_u64())
-            .sum()
+            download_mib: total.download_mib
+                + source["size-mib"]
+                    .as_u64()
+                    .filter(|_| source["kind"] != "own")
+                    .unwrap_or(0),
+            disk_mib: total.disk_mib + images::needed_disk(&self.paths, source, provider),
+        })
     }
 
     /// What is happening in a place, and what failed the last time.
@@ -441,14 +469,15 @@ impl App {
     }
 }
 
-/// When the first system that has an end stops working. Those with Windows say it themselves.
-pub(super) fn expiry(lab: &Lab) -> Option<i64> {
+/// When the first system that has an end stops working, and whether it is one with Windows, which say it
+/// themselves.
+pub(super) fn expiry(lab: &Lab) -> Option<(i64, bool)> {
     const DAY: i64 = 24 * 60 * 60;
     let images = lab.content["images"].as_object()?.values();
     let declared = images
         .filter(|image| !windows::is_system(image))
         .filter_map(|image| image["license"]["expires-days"].as_i64())
-        .map(|days| lab.created + days * DAY);
+        .map(|days| (lab.created + days * DAY, false));
     let said = lab.machines.iter().filter_map(|machine| machine.expires);
-    declared.chain(said).min()
+    declared.chain(said.map(|date| (date, true))).min()
 }

@@ -2,8 +2,9 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, picture, rich, section, tag } from "../dom.js";
-import { bytes, date, language, languageName, t } from "../i18n.js";
+import { problemsOf } from "../author.js";
+import { button, card, each, facts, h, picture, rich, said, section, tag } from "../dom.js";
+import { bytes, date, language, languageName, t, written } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm, dialog, empty } from "../ui.js";
 
@@ -42,15 +43,16 @@ function one(catalog) {
   const cards = catalog.certifications.map((item) => h("section", { class: "card pictured" }, offer(item, catalog)));
   const about = [catalog.title && catalog.address, catalog.refreshed && t("catalog.refreshed", { date: date(catalog.refreshed) })];
   return section(
-    catalog.title ?? catalog.address,
+    catalog.title ? said(catalog.title, catalog.language) : catalog.address,
     button(t("catalog.unlink"), unlink, "small"),
     h(
       "div",
       { class: "stack tight" },
-      catalog.description && h("p", {}, catalog.description),
+      catalog.description && h("p", written(catalog.language), catalog.description),
       h("p", { class: "small soft address" }, about.filter(Boolean).join(" · ")),
     ),
     catalog.problem && h("p", { class: "message notice" }, t(`error.${catalog.problem}`)),
+    catalog.unreadable.map(({ id, problems }) => card({ title: id, image: "notice", flush: true, size: "wide" }, problemsOf(problems))),
     cards.length ? h("div", { class: "board" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
   );
 }
@@ -65,10 +67,10 @@ function offer(item, catalog) {
       h(
         "div",
         { class: "stack tight" },
-        h("h3", {}, item.title),
+        h("h3", {}, said(item.title, item["shown-in"])),
         h("p", { class: "small soft" }, [t("version", { version: item.version }), ...names].join(" · ")),
       ),
-      h("p", { class: "small" }, item.description),
+      h("p", { class: "small", ...written(item["shown-in"]) }, item.description),
       h("div", { class: "row last" }, actions(item, catalog)),
     ),
   ];
@@ -141,6 +143,7 @@ function ask(item, catalog) {
     close();
     attempt(() => post(`certifications/${item.key}/install`));
   };
+  const tongue = item["shown-in"];
   const languages = [item.language, ...Object.keys(item.translations ?? {})];
   const about = [
     [t("install.origin"), catalog.address],
@@ -152,12 +155,13 @@ function ask(item, catalog) {
   const content = h(
     "div",
     { class: "stack" },
-    h("p", {}, item.description),
+    h("p", written(tongue), item.description),
     facts(about),
-    item.labs.map((lab) => h("div", { class: "stack tight" }, h("h3", {}, lab.title), facts(requirements(lab)))),
-    item.images.map((image) => h("div", { class: "stack tight" }, h("h3", {}, image.title), facts(system(image)))),
+    // An index only has the translations of the title and the description.
+    item.labs.map((lab) => h("div", { class: "stack tight" }, h("h3", {}, said(lab.title, item.language)), facts(requirements(lab)))),
+    item.images.map((image) => h("div", { class: "stack tight" }, h("h3", {}, said(image.title, item.language)), facts(system(image, item.language)))),
   );
-  const title = item.installed ? t("update.to", { version: item.version }) : item.title;
+  const title = item.installed ? t("update.to", { version: item.version }) : said(item.title, tongue);
   dialog(title, content, (close) => [
     button(t("cancel"), close),
     button(item.installed ? t("update") : t("install"), install(close), "main"),
@@ -171,15 +175,16 @@ function requirements(lab) {
     list.push(
       [t("lab.machines"), `${lab.machines}`],
       [t("lab.memory"), t("lab.amount", { minimum: mebibytes(memory.minimum), ideal: mebibytes(memory.ideal) })],
+      lab.cpus > 1 && [t("lab.processors"), t("exercise.processors", { count: lab.cpus })],
       [t("lab.disk"), mebibytes(lab["disk-gib"] * 1024)],
     );
   }
   list.push([t("lab.internet"), t(lab.internet || lab.cloud ? "yes" : "no")]);
-  if (lab.cloud) list.push([t("lab.permissions"), lab.cloud.permissions.join(", ")]);
+  if (lab.cloud) list.push([t("lab.permissions"), each(lab.cloud.permissions)]);
   return list;
 }
 
-function system(image) {
+function system(image, tongue) {
   const sources = image.sources.map((source) => {
     const size = source["size-mib"] ? ` (${mebibytes(source["size-mib"])})` : "";
     return t(`source.${source.kind}`) + size;
@@ -187,7 +192,7 @@ function system(image) {
   const list = [[t("image.source"), [...new Set(sources)].join(", ")]];
   if (image.license) {
     list.push([t("install.license"), image.license.name]);
-    if (image.license.notice) list.push([t("image.notice"), rich(image.license.notice)]);
+    if (image.license.notice) list.push([t("image.notice"), rich(image.license.notice, tongue)]);
   }
   return list;
 }
@@ -197,7 +202,7 @@ const mebibytes = (value) => bytes(value * 1024 * 1024);
 // Names of the environments, which are the same in every language.
 const PROVIDERS = { "hyper-v": "Hyper-V", kvm: "KVM", proxmox: "Proxmox", "simulator:cml": "Cisco Modeling Labs" };
 
-function provider(name) {
+export function provider(name) {
   if (name.startsWith("cloud:")) return t("lab.cloud", { service: name.slice(6) });
   return PROVIDERS[name] ?? t(`lab.${name}`);
 }

@@ -3,7 +3,7 @@
 import { get } from "../api.js";
 import { t } from "../i18n.js";
 import { aboutOf, askDelete, controls, lastProblem, leftovers, machines, memoryIn, signature, stateOf, titleOf, usage, working } from "../labs.js";
-import { button, card, h } from "../dom.js";
+import { button, card, h, said } from "../dom.js";
 import { empty } from "../ui.js";
 import { latelyInLabs } from "./activity.js";
 
@@ -23,7 +23,7 @@ export async function show() {
 
 function unit(lab) {
   return card(
-    { title: h("a", { class: "whole", href: `/labs/${lab.id}` }, titleOf(lab)), image: "labs", side: stateOf(lab), flush: true },
+    { title: h("a", { class: "whole", href: `/labs/${lab.id}` }, said(titleOf(lab), lab.language)), image: "labs", side: stateOf(lab), flush: true },
     h("p", { class: "note thin small soft" }, aboutOf(lab)),
     !lab.busy && lab.problem && h("div", { class: "note" }, lastProblem(lab)),
     lab.complete && lab.machines.length > 0 && machines(lab, memoryIn),

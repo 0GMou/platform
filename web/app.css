@@ -176,7 +176,10 @@ main { --columns: 3; }
 
 /* Two columns for what is being done, and the third one for what goes with it. */
 .thirds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
-.thirds > :first-child { --columns: 2; grid-column: span 2; }
+.thirds > :not(.side) { --columns: 2; grid-column: span 2; }
+/* What goes under the content begins where it ends, however high the side is. */
+.thirds:has(> .side + *) { grid-template-rows: auto 1fr; }
+.thirds > .side:not(:last-child) { grid-row: 1 / 3; grid-column: 3; }
 .side { --columns: 1; position: sticky; top: calc(var(--top) + 24px); max-height: calc(var(--sight) + 24px); margin-bottom: -24px; border-radius: var(--corner); }
 
 /* Cards */
@@ -313,6 +316,7 @@ select {
   text-overflow: ellipsis;
   cursor: pointer;
 }
+select:dir(rtl) { background-position: left 13px center, left 18px center; }
 option { background: var(--plate); }
 
 /* On or off. */
@@ -494,6 +498,8 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .text li::marker { color: var(--soft); }
 .text table { display: block; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: var(--small-corner); }
 .text th { background: var(--raised); }
+/* What is typed goes from left to right in any language. */
+.text :is(pre, code) { direction: ltr; unicode-bidi: isolate; }
 .text pre { padding: 12px 16px; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); }
 /* Without its bar, nothing would say that a wide one goes on. */
 .text :is(pre, table) { overflow: auto hidden; scrollbar-width: thin; }
@@ -505,6 +511,7 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .text img[src$=".svg"] { width: min(100%, 560px); }
 .text video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 12px; }
 .text audio { display: block; width: 100%; }
+.text audio + .spoken { display: block; min-height: 1lh; margin-top: 8px; text-align: center; white-space: pre-line; }
 .text blockquote.message { display: grid; gap: 4px; }
 .text blockquote:is(.warning, .caution) { background: var(--accent-soft); border-color: var(--bad); }
 .copyable { position: relative; }
@@ -617,6 +624,7 @@ span.gap { min-width: 0; }
 
 /* Choosing a file */
 
+.way + .way { border-top: 1px solid var(--line); padding-top: 12px; }
 .files { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; }
 button.line { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 
@@ -650,14 +658,13 @@ dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: v
 
 @media (max-width: 1100px) {
   main { --columns: 2; }
-  .thirds { grid-template-columns: minmax(0, 1fr); }
-  .thirds > :first-child { grid-column: 1; }
+  .thirds { display: flex; flex-direction: column; align-items: stretch; }
   .side { --columns: 2; position: static; top: auto; max-height: none; margin-bottom: 0; overflow: visible; }
 }
 
 @media (max-width: 720px) {
   main { --columns: 1; }
-  .thirds > :first-child, .side { --columns: 1; }
+  .thirds > :not(.side), .side { --columns: 1; }
 }
 
 @media (max-width: 900px) {

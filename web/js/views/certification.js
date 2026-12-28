@@ -3,8 +3,8 @@
 import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { folder, stopped } from "../author.js";
-import { bar, button, card, facts, h, icon, line, lines, table, tag } from "../dom.js";
-import { languageName, t } from "../i18n.js";
+import { bar, button, card, each, facts, h, icon, line, lines, said, table, tag } from "../dom.js";
+import { language, languageName, t, written } from "../i18n.js";
 import { byBlock, overview, progress, sum, syllabus } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
 import { hero, stepsOf } from "../next.js";
@@ -18,13 +18,13 @@ export async function show({ key, module: chosen }) {
   const modules = modulesOf(item.modules);
   const labs = modules.some(({ name }) => name === "practice") ? (await get("labs")).labs : [];
   const steps = stepsOf(item, labs);
-  if (!chosen) return { ...place, title: item.title, ...(await summary(item, modules, steps)) };
+  if (!chosen) return { ...place, title: item.title, language: item.language, ...(await summary(item, modules, steps)) };
   const module = modules.find(({ name }) => name === chosen);
   // There is nothing to choose.
   if (chosen === "exam" && item.exams.length === 1) return exam.show({ key, exam: item.exams[0].id });
   return {
     ...place,
-    trail: [[item.title, `/certifications/${key}`]],
+    trail: [[said(item.title, item.language), `/certifications/${key}`]],
     title: t(`module.${module ? module.name : "about"}`),
     notice: stopped(item),
     ...(module ? { content: module.show(item), side: module.tally && (await beside(item, module, steps)) } : about(item, modules)),
@@ -48,7 +48,7 @@ async function summary(item, modules, steps) {
     marks: item.busy && tag(t("activity.state.running"), "", "running"),
     actions: item.update && !item.busy && button(t("update.to", { version: item.update }), update, "main"),
     content: [
-      hero(item, steps, h("p", {}, item.description)),
+      hero(item, steps, h("p", written(item.language), item.description)),
       blocks.length > 0 && card({ title: t("menu.progress"), image: "progress" }, wholeOf(item)),
       // With only one, it would say the same as all of it.
       counted.length > 1 && card({ title: t("module.content"), image: "summary", flush: true, size: "grows" }, lines(counted.map((module) => part(item, module)), "parts")),
@@ -84,13 +84,13 @@ function about(item, modules) {
     [t("install.version"), version],
     [t("install.origin"), item.catalog],
     [t("install.license"), item.license],
-    item.authors.length && [t("about.authors"), item.authors.join(", ")],
+    item.authors.length && [t("about.authors"), each(item.authors)],
     item.sources.length && [t("about.sources"), item.sources.map(source)],
     item.report && [t("about.report"), h("a", { href: item.report, target: "_blank", rel: "noopener noreferrer" }, item.report)],
   ];
   return {
     content: [
-      card({ title: t("module.about"), image: "about", size: "wide" }, item.description && h("p", {}, item.description), facts(list)),
+      card({ title: t("module.about"), image: "about", size: "wide" }, item.description && h("p", written(item.language), item.description), facts(list)),
       card(
         { title: t("about.changes"), image: "settings" },
         item.languages.length > 1 && languages(item),
@@ -105,7 +105,7 @@ function about(item, modules) {
 // How much there is of each thing, by block.
 function contents(item, modules) {
   if (!modules.length) return null;
-  const rows = item.blocks.map((block) => [h("span", { class: "name" }, block.title), ...modules.map(({ tally }) => `${tally(block)[1] || "–"}`)]);
+  const rows = item.blocks.map((block) => [h("span", { class: "name" }, said(block.title, item.language)), ...modules.map(({ tally }) => `${tally(block)[1] || "–"}`)]);
   return card({ title: t("module.content"), image: "summary", flush: true, size: "whole" }, table([t("about.block"), ...modules.map(({ name }) => t(`about.${name}`))], rows));
 }
 

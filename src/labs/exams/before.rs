@@ -64,6 +64,7 @@ impl App {
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),
+            ("language", json!(content.language)),
             ("certification", resolved["certification"]["title"].clone()),
             ("rules", exam::rules(declared, key, has_machines)),
             ("sections", sections.collect()),
@@ -195,14 +196,17 @@ impl App {
             let needs = minimum(lab);
             needs.disk_mib + 2 * exercises * needs.memory_mib
         });
+        let disk: u64 = disk.sum();
         let images = labs.iter().map(|(lab, _, place)| (*lab, *place));
+        let missing = self.missing_images(resolved, images);
         Ok(json!({
             // Nothing if it is this computer.
             "environments": remote,
             "memory-mib": memory,
             "processors": processors,
-            "disk-mib": disk.sum::<u64>(),
-            "download-mib": self.missing_download(resolved, images),
+            "disk-mib": disk,
+            "first-disk-mib": disk + missing.disk_mib,
+            "download-mib": missing.download_mib,
         }))
     }
 

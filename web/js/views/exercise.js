@@ -4,10 +4,10 @@ import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
-import { button, card, facts, h, line, lines, tag } from "../dom.js";
-import { bytes, t } from "../i18n.js";
+import { button, card, facts, h, line, lines, said, tag } from "../dom.js";
+import { t } from "../i18n.js";
 import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, unrecorded, works } from "../exercise.js";
-import { lastProblem, signature, toUse, working } from "../labs.js";
+import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
 import { attempt as run, confirm, missing } from "../ui.js";
@@ -25,9 +25,10 @@ export async function show({ key, exercise: id }) {
   return {
     certification: key,
     section,
-    trail: [[item.certification, `/certifications/${key}`], [t("module.practice"), section]],
+    trail: [[said(item.certification, item.language), `/certifications/${key}`], [t("module.practice"), section]],
     title: item.title,
-    text: item.scenario,
+    language: item.language,
+    text: said(item.scenario, item.language),
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     actions: item.busy && working(item),
     notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
@@ -57,19 +58,19 @@ function asSeen(item, address) {
   return isAgain ? { ...item, attempt, lab: item.lab ?? lab, next, practice: item.practice ?? drawn } : item;
 }
 
-// Without a lab there are no values yet, so the statement cannot be shown.
+// What it asks can be read before there is a lab, and also when it cannot be made. During an exam it is
+// not said.
 async function before(item, key, start, certification, cost) {
+  const { asks, language, needs, plan, lab } = item;
+  const more = asks && !asks.whole && h("p", { class: "small soft" }, t("exercise.unknown"));
+  const place = (side, rest) => (asks ? { content: statement({ ...asks, language }, { more }), side, rest } : { content: [side, rest] });
   if (item.problems.length) {
-    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), missing(item.problems)) };
+    return place(h("div", { class: `card message notice stack tight ${asks ? "" : "long"}` }, h("strong", {}, t("unsupported")), missing(item.problems)));
   }
-  const { needs, plan, lab } = item;
-  const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
     item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
     item.account && item.account !== item.environment && [t("account"), h("a", { href: "/connections" }, nameOf(item.account))],
-    needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-    needs["disk-mib"] > 0 && [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
-    needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
+    ...room(needs),
   ];
   const warnings = [
     plan?.apply.length > 0 && t("exercise.applies", { names: plan.apply.join(", ") }),
@@ -81,8 +82,8 @@ async function before(item, key, start, certification, cost) {
   const ask = () => confirm(t("exercise.start"), lab?.space ? deleted(lab, warnings.join(" ")) : warnings.join(" "), t("exercise.start"), start);
   const attempts = (await attemptsOf(certification.key)).filter(({ exercise }) => exercise === item.id);
   const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
-  return {
-    content: [
+  return place(
+    [
       cost || card(
         { title: t("lab.title"), image: "labs" },
         !plan?.again && h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
@@ -93,11 +94,13 @@ async function before(item, key, start, certification, cost) {
       ),
       trial(certification, item),
       course(item, key),
-      card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
+    ],
+    [
+      card({ title: said(block.title, language), image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
     ],
-  };
+  );
 }
 
 function doing(item, key, start, certification) {
@@ -112,13 +115,13 @@ function doing(item, key, start, certification) {
 const COURSE = { passed: ["exercise.state.passed", "good"], solved: ["practice.state.solved", ""], current: ["activity.state.running", "notice"], new: ["exercise.state.new", ""] };
 
 // The practice of which it is part, with another one and this one again.
-function course({ id, practice: drawn, attempt, busy }, key) {
+function course({ id, language, practice: drawn, attempt, busy }, key) {
   if (!drawn) return null;
   const { scenario, exercises } = drawn;
   const isOver = exercises.every(({ state }) => state === "passed" || state === "solved");
   const one = (exercise, index) => {
     const [text, tone] = COURSE[exercise.state];
-    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: exercise.title, side: tag(t(text), tone) });
+    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: said(exercise.title, language), side: tag(t(text), tone) });
     if (exercise.id === id) element.setAttribute("aria-current", "page");
     return element;
   };

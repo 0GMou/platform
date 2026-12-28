@@ -140,6 +140,7 @@ impl Server {
     fn api(&self, request: &Request, path: &[&str]) -> Result<Response> {
         let app = &self.app;
         let language = request.query("language").unwrap_or("en");
+        app.speak(language);
         let body = || -> Result<Value> {
             let content = request.content.read(CONTENT_LIMIT)?;
             Ok(serde_json::from_slice(&content)?)

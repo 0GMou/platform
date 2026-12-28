@@ -3,8 +3,8 @@
 import { get, put } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped } from "../author.js";
-import { button, card, h, rich, tag } from "../dom.js";
-import { t } from "../i18n.js";
+import { button, card, h, rich, said, tag } from "../dom.js";
+import { t, written } from "../i18n.js";
 import { overview } from "../modules/blocks.js";
 import * as theory from "../modules/theory.js";
 import { attempt } from "../ui.js";
@@ -26,11 +26,11 @@ export async function show({ key, lesson: id }) {
       await draw();
     });
   const other = (name, neighbour) =>
-    h("div", {}, neighbour && [h("span", { class: "small soft" }, t(name)), h("a", { href: address(neighbour) }, neighbour.title)]);
+    h("div", {}, neighbour && [h("span", { class: "small soft" }, t(name)), h("a", { href: address(neighbour) }, said(neighbour.title, lesson.language))]);
   return {
     certification: key,
     section,
-    trail: [[lesson.certification, `/certifications/${key}`], [t("module.theory"), section]],
+    trail: [[said(lesson.certification, lesson.language), `/certifications/${key}`], [t("module.theory"), section]],
     title: lesson.title,
     titled: true,
     notice: stopped(certification),
@@ -39,14 +39,14 @@ export async function show({ key, lesson: id }) {
     content: h(
       "div",
       { class: "card reading long" },
-      h("article", { lang: lesson.language }, !lesson["has-title"] && h("h1", {}, lesson.title), rich(lesson.html)),
+      h("article", written(lesson.language), !lesson["has-title"] && h("h1", {}, lesson.title), rich(lesson.html, lesson.language)),
       h("nav", { class: "pager", "aria-label": t("module.theory") }, [
         other("previous", lesson.previous),
         h("div", {}, button(t(finishText(lesson)), finish, "main"), lesson.read && button(t("lesson.forget"), forget, "quiet")),
         other("next", lesson.next),
       ]),
     ),
-    side: [card({ title: block.title, image: "theory", flush: true }, theory.lessonsOf(certification, block, id)), overview(certification, theory, [])],
+    side: [card({ title: said(block.title, lesson.language), image: "theory", flush: true }, theory.lessonsOf(certification, block, id)), overview(certification, theory, [])],
   };
 }
 

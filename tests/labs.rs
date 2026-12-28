@@ -36,8 +36,15 @@ fn an_exercise_is_made_solved_graded_and_deleted() {
     assert_eq!(before["needs"]["memory-mib"], 512);
     assert_eq!(before["needs"]["download-mib"], 0);
     assert!(before["attempt"].is_null() && before["lab"].is_null());
+    // What it asks can already be read, without what nobody knows yet.
+    let asks = |view: &Value| view["asks"]["statement"].as_str().unwrap().to_string();
+    assert!(asks(&before).contains("…") && !asks(&before).contains("{{"));
+    assert_eq!(before["asks"]["whole"], false);
 
     let view = bench.open("create-user");
+    assert!(view["asks"].is_null());
+    let other = bench.exercise("create-group");
+    assert!(asks(&other).contains(&bench.value("team")) && other["asks"]["whole"] == true);
     let statement = view["attempt"]["statement"].as_str().unwrap();
     assert!(statement.contains(&bench.value("user")) && !statement.contains("{{"));
     assert_eq!(view["lab"]["machines"][0]["power"], "on");
@@ -245,8 +252,10 @@ fn what_fails_leaves_nothing() {
     let bench = bench("failures");
     let fails = |expected: Code| {
         bench.ask("create-user", None);
-        let problem = bench.exercise("create-user")["problem"].clone();
+        let view = bench.exercise("create-user");
+        let problem = &view["problem"];
         assert_eq!(problem["error"], expected.name(), "{problem}");
+        assert!(view["asks"]["statement"].is_string());
         bench.assert_nothing_left();
     };
     // Less than the declared minimum and what the computer needs.
@@ -325,6 +334,30 @@ fn a_new_machine_that_does_not_answer_is_made_again() {
     bench.fake.state().silent = false;
     wait(&bench.app);
     assert_eq!(bench.app.labs().unwrap()["labs"][0]["id"], id);
+}
+
+#[test]
+fn a_value_is_read_as_it_is_wherever_a_statement_has_it() {
+    let bench = bench_with("signs", "rigging", &[]);
+    let view = bench.open("copy-signs");
+    let statement = view["attempt"]["statement"].as_str().unwrap();
+    let shown = [
+        "a*b*c",
+        "_d_ __e__",
+        "x|y",
+        "&lt;b&gt;z&lt;/b&gt;",
+        "p&amp;q &amp;amp;",
+        "f`g",
+    ];
+    for value in shown {
+        assert!(statement.contains(&format!("<td>{value}</td>")), "{value}");
+        let code = format!("<code>{value}</code>");
+        assert!(statement.contains(&code), "{value}");
+        // In the sentence and in the block too.
+        assert_eq!(statement.matches(value).count(), 4, "{value}");
+    }
+    let block = format!("{}\n</code></pre>", shown.join("\n"));
+    assert!(statement.contains(&block), "{statement}");
 }
 
 #[test]
@@ -1468,6 +1501,7 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
     assert_eq!(machines[0]["screen"], true);
     let lab = bench.labs()[0].clone();
     assert_eq!(lab["expires"], 2_000_000_000);
+    assert_eq!(lab["turns-off"], true);
 
     let id = bench.lab();
     bench.app.show_screen(&id, "desk").unwrap();

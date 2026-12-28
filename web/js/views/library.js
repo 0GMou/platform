@@ -1,7 +1,7 @@
 // Certifications of the learner.
 
 import { get, post } from "../api.js";
-import { bar, button, card, h, line, lines, picture, tag } from "../dom.js";
+import { bar, button, card, h, line, lines, picture, said, tag } from "../dom.js";
 import { percent, t } from "../i18n.js";
 import { progress } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
@@ -29,7 +29,7 @@ function others(catalogs) {
   const found = catalogs.flatMap((catalog) => catalog.certifications.filter((item) => !item.installed));
   return found.length > 0 && card(
     { title: t("library.more"), image: "catalog", side: h("a", { href: "/catalog" }, t("menu.catalog")), flush: true, size: "grows" },
-    lines(found.map((item) => line({ title: item.title, text: item.description }))),
+    lines(found.map((item) => line({ title: said(item.title, item["shown-in"]), text: said(item.description, item["shown-in"]) }))),
   );
 }
 
@@ -48,7 +48,7 @@ function unit(item, items) {
       h(
         "div",
         { class: "stack tight" },
-        h("h3", {}, h("a", { class: "whole", href: address }, item.title)),
+        h("h3", {}, h("a", { class: "whole", href: address }, said(item.title, item.language))),
         origin(item, items),
         h("p", { class: "small soft" }, names.join(" · ")),
       ),
@@ -68,7 +68,7 @@ function unit(item, items) {
 function damaged(item) {
   const install = () => attempt(() => post(`certifications/${item.key}/install`));
   return [
-    h("h3", {}, item.title),
+    h("h3", {}, said(item.title, item.language)),
     h("p", {}, t(`error.${item.problem}`)),
     !item.available && h("p", { class: "small soft address" }, t("library.not-in-catalogs", { address: item.catalog })),
     h(

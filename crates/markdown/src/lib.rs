@@ -1,13 +1,72 @@
 //! Turns the texts of a certification into HTML that is safe to insert in the page.
 
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Parser, Tag, TagEnd, html};
 use standard::folder::{self, Asset};
 use standard::text::{Headings, OPTIONS};
+
+/// Where the characters of a literal text begin, in a part of Unicode without any meaning. Each one is as
+/// far from there as its own from the beginning.
+const LITERAL: u32 = 0xF_0000;
+
+/// A text to put inside another one with Markdown. It is always read as it is, wherever it is.
+pub fn literal(text: &str) -> String {
+    let hide = |c: char| match c.is_ascii() {
+        true => char::from_u32(LITERAL + c as u32).unwrap_or(c),
+        false => c,
+    };
+    text.chars().map(hide).collect()
+}
+
+/// What a text with others inside says.
+pub fn revealed(text: &str) -> String {
+    let show = |c: char| {
+        let own = (c as u32).checked_sub(LITERAL).and_then(char::from_u32);
+        own.filter(char::is_ascii).unwrap_or(c)
+    };
+    text.chars().map(show).collect()
+}
+
+/// Once its Markdown is known, what is inside a text can be read as it is.
+fn reveal(event: Event) -> Event {
+    let text = |text: CowStr| CowStr::from(revealed(&text));
+    match event {
+        Event::Text(own) => Event::Text(text(own)),
+        Event::Code(own) => Event::Code(text(own)),
+        Event::Html(own) => Event::Html(text(own)),
+        Event::InlineHtml(own) => Event::InlineHtml(text(own)),
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(own))) => {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(text(own))))
+        }
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Event::Start(Tag::Link {
+            link_type,
+            dest_url: text(dest_url),
+            title: text(title),
+            id,
+        }),
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Event::Start(Tag::Image {
+            link_type,
+            dest_url: text(dest_url),
+            title: text(title),
+            id,
+        }),
+        other => other,
+    }
+}
 
 /// `certification` is the key used in the addresses of its lessons and files.
 pub fn render(text: &str, certification: &str) -> String {
     let mut events = Vec::new();
-    let mut parser = Parser::new_ext(text, OPTIONS);
+    let mut parser = Parser::new_ext(text, OPTIONS).map(reveal);
     while let Some(event) = parser.next() {
         events.push(match event {
             Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
@@ -199,6 +258,53 @@ mod tests {
         );
         assert!(!output.contains("<script") && !output.contains("<img"));
         assert!(output.contains("&lt;script&gt;") && output.contains("&lt;img"));
+    }
+
+    #[test]
+    fn a_literal_text_is_read_as_it_is_wherever_it_is() {
+        let values = [
+            "a*b*c",
+            "_x_",
+            "x|y",
+            "<b>x</b>",
+            "a&amp;b",
+            "`",
+            "# a",
+            "- a",
+            "  a",
+            "a\\*b",
+            "[a](b)",
+            "~~a~~",
+            "{{gap.a}}",
+            "ñ*1*",
+        ];
+        for value in values {
+            let own = literal(value);
+            assert_eq!(revealed(&own), value);
+            let shown = escape(value);
+            let text = |text: String| render(&text, "k");
+            assert_eq!(text(own.clone()), format!("<p>{shown}</p>\n"));
+            assert_eq!(
+                text(format!("**{own}** b")),
+                format!("<p><strong>{shown}</strong> b</p>\n")
+            );
+            assert_eq!(
+                text(format!("`{own}`")),
+                format!("<p><code>{shown}</code></p>\n")
+            );
+            let block = format!("<pre><code class=\"language-sh\">{shown}\n</code></pre>\n");
+            assert_eq!(text(format!("```sh\n{own}\n```")), block);
+            let table = text(format!("| a | b |\n| --- | --- |\n| {own} | c |"));
+            assert!(
+                table.contains(&format!("<td>{shown}</td><td>c</td>")),
+                "{table}"
+            );
+        }
+        // What it leads to is looked at as any other address.
+        let link = |to: &str| render(&format!("[a]({})", literal(to)), "k");
+        assert!(link("https://a.example/b_c_").contains("href=\"https://a.example/b_c_\""));
+        assert!(!link("javascript:alert(1)").contains("href"));
+        assert!(render(&format!("# {}", literal("One 2")), "k").contains("id=\"one-2\""));
     }
 
     #[test]

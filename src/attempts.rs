@@ -51,6 +51,14 @@ pub fn is_of(store: &Store, kind: &str, id: i64) -> Result<bool> {
     Ok(found.optional()?.unwrap_or(false))
 }
 
+/// The language in which an attempt was begun, which is that of its texts.
+pub fn language(store: &Store, id: i64) -> Result<Option<String>> {
+    let connection = store.lock();
+    let sql = "SELECT language FROM attempts WHERE id = ?";
+    let found = connection.query_row(sql, [id], |row| row.get(0));
+    Ok(found.optional()?)
+}
+
 /// Attempts of a kind, from newest to oldest. `more` are the columns that only this kind has, and `which`
 /// the ones that count as done.
 pub fn history(
@@ -62,7 +70,7 @@ pub fn history(
 ) -> Result<Vec<Value>> {
     let connection = store.lock();
     let mut query = connection.prepare_cached(&format!(
-        "SELECT id, version, started_at AS started, finished_at AS finished,
+        "SELECT id, version, language, started_at AS started, finished_at AS finished,
                 json_extract(content, '$.title') AS title, {more}
          FROM attempts WHERE certification = :certification AND kind = :kind AND {which}
          ORDER BY id DESC"

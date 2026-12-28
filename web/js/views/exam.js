@@ -5,10 +5,10 @@ import { get, post, remove } from "../api.js";
 import { draw, go, state } from "../app.js";
 import { clock, time } from "../clock.js";
 import { nameOf } from "../costs.js";
-import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
+import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, said, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, unrecorded, works } from "../exercise.js";
-import { against, bytes, date, number, percent, percentage, t } from "../i18n.js";
-import { lastProblem, signature, toUse, working } from "../labs.js";
+import { against, apart, date, number, percent, percentage, t } from "../i18n.js";
+import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, penalty, statement } from "../questions.js";
@@ -24,12 +24,13 @@ const address = ({ certification, exam }) => `certifications/${certification}/ex
 export async function show({ key, exam: id }) {
   const item = await get(`certifications/${key}/exams/${id}`);
   const section = `/certifications/${key}/exam`;
-  const { rules } = item;
+  const { rules, language } = item;
   return {
     certification: key,
     section,
-    trail: [[item.certification, `/certifications/${key}`], [t("module.exam"), section]],
+    trail: [[said(item.certification, language), `/certifications/${key}`], [t("module.exam"), section]],
     title: rules.title,
+    language,
     text: summary(rules),
     actions: item.busy && preparing(item),
     live: LIVE,
@@ -37,11 +38,11 @@ export async function show({ key, exam: id }) {
     content: [
       card(
         { title: t(rules.instructions ? "exam.instructions" : "exam.parts"), image: "exam", size: "grows" },
-        rules.instructions && rich(rules.instructions),
-        facts(item.sections.map((part) => [part.title, about(part)])),
+        rules.instructions && rich(rules.instructions, language),
+        facts(item.sections.map((part) => [said(part.title, language), about(part)])),
         item.records && recorded(),
       ),
-      material(rules),
+      material(rules, language),
       card(
         { title: t("exam.rules"), image: "about", size: "wide" },
         facts(conditions({ ...rules, internet: offline(item) }), "twice"),
@@ -108,7 +109,6 @@ function begin(item, key) {
     return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open}` }, t("exam.go-on")));
   }
   if (open) return card({ ...box, side: busy ? tag(t("activity.state.running"), "", "running") : tag(t("exam.ready"), "good") }, ready(item));
-  const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const wanted = state.settings.environment;
   const isElsewhere = needs && wanted && !needs.environments.includes(wanted);
   const prepare = () =>
@@ -122,9 +122,7 @@ function begin(item, key) {
     needs &&
       facts([
         [t("connections.where"), needs.environments.map((name) => (name ? nameOf(name) : t("connections.here"))).join(", ")],
-        [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-        [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
-        needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
+        ...room(needs),
       ]),
     isElsewhere && h("p", { class: "message" }, t("exam.elsewhere", { name: nameOf(wanted) })),
     button(t("exam.prepare"), prepare, "main big", { disabled: busy }),
@@ -174,13 +172,13 @@ function past({ attempts }) {
   return card({ title: t("exam.past"), image: "progress", flush: true }, lines(attempts.map(one)));
 }
 
-function material(rules) {
+function material(rules, language) {
   const list = rules["allowed-material"];
   if (!list.length) return null;
   const one = ({ kind, title, url, html }) => {
     const link = url && h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url);
-    if (html) return fold(`material ${title}`, {}, title, rich(html));
-    return h("div", { class: "stack tight" }, h("span", { class: "name" }, title), link ?? h("span", { class: "small soft" }, t(`exam.material.${kind}`)));
+    if (html) return fold(`material ${title}`, {}, said(title, language), rich(html, language));
+    return h("div", { class: "stack tight" }, h("span", { class: "name" }, said(title, language)), link ?? h("span", { class: "small soft" }, t(`exam.material.${kind}`)));
   };
   return card({ title: t("exam.material"), image: "theory", size: "grows" }, list.map(one));
 }
@@ -194,11 +192,14 @@ export function of(attempt) {
   const views = { running, paused, resting, grading, done };
   // Only with them there is something that takes time, and it is told at the same height as this text.
   const hasLabs = attempt.items?.some(({ kind }) => kind === "exercise");
+  const { language, item, result } = attempt;
+  for (const own of [item, ...(result?.items ?? [])]) if (own) own.language = language;
   return {
     certification,
     section,
     trail: [[t("module.exam"), section]],
     title: attempt.title,
+    language,
     text: attempt.finished ? `${date(attempt.handed)} · ${t("version", { version: attempt.version })}` : hasLabs && summary(attempt.rules),
     actions: attempt.busy && working(attempt, false),
     live: LIVE,
@@ -285,7 +286,7 @@ function running(attempt) {
         button(t("exam.finish"), finish, isLast ? "main" : ""),
       ),
       isOpen && toUse(lab),
-      material(rules),
+      material(rules, attempt.language),
       (limits(rules) || !(isOpen || material(rules))) && card({ title: t("exam.rules"), image: "about" }, facts(conditions(rules)), limits(rules)),
     ],
   };
@@ -348,8 +349,8 @@ function inQuestion(attempt, steps) {
     "form",
     { class: "long", onsubmit: (event) => event.preventDefault(), oninput },
     card(
-      { title: t("question.position", { position: position + 1, total }), image: "tests", side: item.section },
-      item.introduction && h("div", { class: "message" }, rich(item.introduction)),
+      { title: t("question.position", { position: position + 1, total }), image: "tests", side: said(item.section, item.language) },
+      item.introduction && h("div", { class: "message" }, rich(item.introduction, item.language)),
       statement(item),
       answer.element,
       steps,
@@ -359,7 +360,7 @@ function inQuestion(attempt, steps) {
 
 // The clock is stopped, so there is nothing to read yet.
 function waiting({ item }, steps) {
-  return card({ title: item.title, image: "theory", side: item.section, size: "wide" }, h("p", { class: "soft" }, t("exam.waiting")), steps);
+  return card({ title: said(item.title, item.language), image: "theory", side: said(item.section, item.language), size: "wide" }, h("p", { class: "soft" }, t("exam.waiting")), steps);
 }
 
 function inExercise(attempt, steps) {
@@ -370,7 +371,7 @@ function inExercise(attempt, steps) {
   };
   const end = [...treated(item), steps].filter(Boolean);
   return paper(
-    task(item, { title: item.title, side: `${item.section} · ${t("progress.of", { done: position + 1, total })}` }),
+    task(item, { title: said(item.title, item.language), side: `${apart(item.section)} · ${t("progress.of", { done: position + 1, total })}` }),
     objectives({ ...item, id: `${attempt.id}-${position}` }, { more: end.length > 0 && h("div", { class: "note stack last" }, end), write: oninput }),
   );
 }
@@ -453,7 +454,7 @@ function grading(attempt) {
 // After.
 
 function done(attempt) {
-  const { rules, result } = attempt;
+  const { rules, result, language } = attempt;
   const again = () =>
     run(async () => {
       await post(address(attempt), { attempt: attempt.id });
@@ -461,10 +462,10 @@ function done(attempt) {
     });
   const { items = [], blocks = [], sections = [], syllabus = [] } = result;
   const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
-  const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1, minimum), minimum: percentage(minimum) }), share, 1);
+  const parts = ({ title, share, minimum }) => meter(said(title, language), t("exam.section.score", { share: percent(share, 1, minimum), minimum: percentage(minimum) }), share, 1);
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
-  const corrections = [...works({ id: attempt.id, works: result.works }), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
-  const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
+  const corrections = [...works({ id: attempt.id, language, works: result.works }), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
+  const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(said(title, language), percent(share, 1), share, 1)));
   const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
   return {
@@ -504,7 +505,7 @@ function score(pass, value, passed) {
 function corrected(item, index, total, attempt) {
   if (item.kind !== "exercise") {
     return card(
-      { title: t("question.position", { position: index + 1, total }), image: "tests", side: item.section, size: "wide" },
+      { title: t("question.position", { position: index + 1, total }), image: "tests", side: said(item.section, item.language), size: "wide" },
       statement(item),
       control(item).element,
       feedback(item),
@@ -515,7 +516,7 @@ function corrected(item, index, total, attempt) {
   return fold(
     `corrected ${attempt.id} ${index}`,
     { class: "card flush wide", open: points < maximum },
-    [icon("practice"), h("h2", {}, item.title), h("div", { class: "row end" }, tag(worth, item.ungraded ? "notice" : points >= maximum ? "good" : "bad"))],
+    [icon("practice"), h("h2", {}, said(item.title, item.language)), h("div", { class: "row end" }, tag(worth, item.ungraded ? "notice" : points >= maximum ? "good" : "bad"))],
     h(
       "div",
       { class: "inside stack" },
@@ -523,7 +524,7 @@ function corrected(item, index, total, attempt) {
       item.breaches?.length > 0 && breaches(item.breaches),
       task(item),
       objectives({ ...item, id: `${attempt.id} ${index}` }),
-      item.solution && fold(`solution ${attempt.id} ${index}`, {}, t("exercise.solution"), rich(item.solution)),
+      item.solution && fold(`solution ${attempt.id} ${index}`, {}, t("exercise.solution"), rich(item.solution, item.language)),
     ),
   );
 }

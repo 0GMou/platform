@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::{Attempt, KIND, Phase, exercises, read, score};
+use crate::attempts;
 use crate::engine::checks;
 use crate::error::Result;
 use crate::exercise::{objectives_view, work as work_view};
@@ -104,6 +105,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "certification": attempt.certification,
         "exam": attempt.exam,
         "version": attempt.version,
+        "language": attempts::language(store, id)?,
         "title": attempt.content["title"],
         "started": attempt.started,
         "finished": attempt.finished,

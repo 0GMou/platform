@@ -79,6 +79,7 @@ impl App {
                 let instructions = datum["instructions"].as_str().unwrap_or_default();
                 views.push(json!({
                     "certification": record.key,
+                    "language": content.language,
                     "certification-title": about["title"],
                     "id": datum["id"],
                     "title": datum["title"],

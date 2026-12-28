@@ -10,6 +10,7 @@ use standard::resolution;
 
 use crate::error::{Code, Error, Result};
 use crate::install::{self, Installed};
+use crate::language::closest;
 use crate::paths::Paths;
 use crate::store::Store;
 
@@ -56,10 +57,10 @@ pub fn add(store: &Store, key: &str, installed: &Installed) -> Result<()> {
     Ok(())
 }
 
-/// Takes it out of the library. Its progress stays.
-pub fn take_out(store: &Store, key: &str) -> Result<()> {
-    let sql = "UPDATE certifications SET in_library = 0 WHERE key = ?";
-    store.lock().execute(sql, [key])?;
+/// Takes it out of the library. Its progress stays, with the title that it had for the learner.
+pub fn take_out(store: &Store, key: &str, title: &str) -> Result<()> {
+    let sql = "UPDATE certifications SET in_library = 0, title = ? WHERE key = ?";
+    store.lock().execute(sql, (title, key))?;
     Ok(())
 }
 
@@ -116,7 +117,7 @@ impl Library {
             .map(str::to_string)
             .collect();
         let wanted = record.language.as_deref().unwrap_or(language);
-        let language = closest(wanted, &languages);
+        let language = closest(wanted, languages.iter().map(String::as_str)).to_string();
         Ok(Content {
             key: key.to_string(),
             resolved: resolution::resolve(&certification, Some(&language)),
@@ -198,19 +199,6 @@ fn has_link(place: &Value, path: &str, in_exam: bool) -> bool {
     }
 }
 
-/// The same language, another variant of it, or the original one, which is the first.
-fn closest(wanted: &str, languages: &[String]) -> String {
-    let base = |language: &str| language.split('-').next().unwrap_or_default().to_string();
-    let same = languages.iter().find(|language| *language == wanted);
-    let similar = || {
-        languages
-            .iter()
-            .find(|language| base(language) == base(wanted))
-    };
-    let found = same.or_else(similar).or(languages.first());
-    found.cloned().unwrap_or_default()
-}
-
 /// The items of one kind that belong to a block, in order: their id and their content.
 pub fn in_block<'a>(resolved: &'a Value, kind: &str, block: &str) -> Vec<(&'a str, &'a Value)> {
     sorted(resolved, kind, |item| item["block"] == block)
@@ -283,13 +271,5 @@ mod tests {
             assert!(gives(name, false) && gives(name, true), "{name}");
         }
         assert!(!gives("answer", false));
-    }
-
-    #[test]
-    fn the_closest_language_is_chosen() {
-        let languages = ["en", "pt-BR", "es"].map(str::to_string);
-        for (wanted, chosen) in [("es", "es"), ("pt", "pt-BR"), ("es-MX", "es"), ("fr", "en")] {
-            assert_eq!(closest(wanted, &languages), chosen);
-        }
     }
 }

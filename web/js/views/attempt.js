@@ -19,6 +19,7 @@ const closing = new Set();
 export async function show({ id }) {
   const attempt = await get(`attempts/${id}`);
   if (attempt.kind === "exam") return exam.of(attempt);
+  for (const item of attempt.questions ?? []) item.language = attempt.language;
   const isExercise = attempt.kind === "exercise";
   const name = isExercise ? "practice" : "tests";
   const section = `/certifications/${attempt.certification}/${name}`;
@@ -29,6 +30,7 @@ export async function show({ id }) {
     section,
     trail: [[t(`module.${name}`), section]],
     title: attempt.title,
+    language: attempt.language,
     text: about.filter(Boolean).join(" · "),
     ...(isExercise ? review(attempt) : asks ? question(attempt) : result(attempt)),
   };
@@ -97,7 +99,7 @@ function question(attempt) {
       { class: "long", onsubmit: send },
       card(
         { title: t("question.position", { position: place + 1, total: questions.length }), image: "tests" },
-        attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
+        attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction, attempt.language)),
         statement(item),
         answer.element,
         item.result && feedback(item),

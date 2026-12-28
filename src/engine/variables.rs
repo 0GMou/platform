@@ -206,10 +206,14 @@ fn plain(value: &Value) -> String {
 
 /// Puts the values in every text, only once: a value is never read as a template.
 pub fn fill(content: &mut Value, values: &Values) {
-    fill_with(content, &|placeholder| match placeholder {
+    fill_with(content, &lookup(values));
+}
+
+pub fn lookup(values: &Values) -> impl Fn(Placeholder) -> Option<String> {
+    |placeholder| match placeholder {
         Placeholder::Variable(name) => values.get(name).cloned(),
         _ => None,
-    });
+    }
 }
 
 /// The same with any source of values.
