@@ -200,11 +200,35 @@ const LOOKS = {
   labs: async () => ({ labs: (await get("labs")).labs }),
   exam: async () => ({ exam: await get("exam") }),
   settings: async () => ({}),
+  activity: async () => ({ tasks: await get("activity") }),
 };
+
+// How many times each thing has been asked for, and which of those answers was the last one used. Some take
+// longer than others, so an old one can arrive after a newer one.
+const asked = {};
+const used = {};
+
+// Reads something. It gives nothing if something newer has already been used.
+async function newest(what, read) {
+  const turn = (asked[what] = (asked[what] ?? 0) + 1);
+  const answer = await read();
+  if (turn < used[what]) return undefined;
+  used[what] = turn;
+  return answer;
+}
+
+async function readState() {
+  state = (await newest("state", () => get("state"))) ?? state;
+}
 
 // The screen says it if something fails, so here it only stays as it was.
 function look(what) {
-  LOOKS[what]?.().then(tell, () => {});
+  const show = (news) => {
+    if (!news) return;
+    tell(news);
+    if (news.tasks) announce(news.tasks);
+  };
+  if (what in LOOKS) newest(what, LOOKS[what]).then(show, () => {});
 }
 
 const pending = new Set();
@@ -214,19 +238,17 @@ function changed(what) {
   pending.add(what);
   clearTimeout(waiting);
   waiting = setTimeout(async () => {
-    const changes = [...pending];
-    pending.clear();
     // A screen that is still loading can show what there was before the change. If it fails, it says so.
     await latest.catch(() => {});
+    const changes = [...pending];
+    pending.clear();
     const { language } = state.settings;
     const warnings = state.warnings.join();
-    if (changes.includes("settings")) state = await get("state");
+    if (changes.includes("settings")) await readState();
     // Another language changes everything.
     if (state.settings.language !== language) return start();
-    if (state.warnings.join() !== warnings) draw();
-    if (shown.live?.some((name) => changes.includes(name))) draw();
+    if (state.warnings.join() !== warnings || shown.live?.some((name) => changes.includes(name))) draw();
     changes.forEach(look);
-    if (changes.includes("activity")) announce();
   }, 80);
 }
 
@@ -248,11 +270,9 @@ function isTold({ kind, state: result }) {
 }
 
 // Tells how each operation goes, on any screen.
-async function announce() {
-  const tasks = await get("activity");
+function announce(tasks) {
   const isFirst = !hasAnnounced;
   hasAnnounced = true;
-  tell({ tasks });
   for (const task of tasks) {
     const known = announced.get(task.id);
     if (known?.state === task.state) continue;
@@ -312,7 +332,7 @@ function listen() {
 }
 
 async function start() {
-  state = await get("state");
+  await readState();
   await useLanguage(state.settings.language, state.languages);
   drawShell();
   await draw();
