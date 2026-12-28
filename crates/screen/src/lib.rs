@@ -79,9 +79,12 @@ impl Screen {
         self.lines.len() + self.line.len()
     }
 
-    /// The last line, which is the only one that has not ended.
+    /// The last line, which is the only one that has not ended. The spaces that are left after the place in
+    /// which it writes only erase what there was.
     pub fn line(&self) -> String {
-        String::from_utf8_lossy(&self.line).into_owned()
+        let last = self.line.iter().rposition(|byte| *byte != b' ');
+        let end = last.map_or(0, |last| last + 1).max(self.place);
+        String::from_utf8_lossy(&self.line[..end]).into_owned()
     }
 
     pub fn text(&self) -> String {
@@ -108,5 +111,15 @@ mod tests {
         assert_eq!((screen.line(), screen.size()), (String::new(), 11));
         screen.clear();
         assert_eq!(screen.text(), "");
+    }
+
+    #[test]
+    fn spaces_after_the_cursor_are_not_there() {
+        let mut screen = Screen::default();
+        // As those that do not know which terminal they have write the line again.
+        screen.add(b"[admin@R1] > bye\r[admin@R1] >         \r[admin@R1] > ");
+        assert_eq!(screen.line(), "[admin@R1] > ");
+        screen.add(b"x\r");
+        assert_eq!(screen.line(), "[admin@R1] > x");
     }
 }
