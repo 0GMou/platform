@@ -18,6 +18,7 @@ use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::paths::unique;
 use platform::routes::{HEARTBEAT, Server};
+use platform::store::{Store, VERSION};
 use platform::system::permission;
 use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
@@ -446,6 +447,35 @@ fn an_interrupted_run_is_repaired() {
     let app = open(&folder.join("app"));
     assert_eq!(last(&app)["kind"], "recover");
     assert_eq!(app.certification(&key, "es").unwrap()["done"], 5);
+}
+
+#[test]
+fn data_that_is_gone_comes_back_from_the_last_copy() {
+    let (app, catalog, folder) = start("gone");
+    assert!(app.warnings().is_empty());
+    let key = catalog.key(THEORY);
+    bring(&app, &key);
+    pass(&app, &key, "geography");
+    backup::save(&app.store, &app.paths).unwrap();
+    let file = app.paths.data.join("data.sqlite");
+    drop(app);
+
+    let open = || open(&folder.join("app"));
+    for case in ["missing", "empty", "new"] {
+        fs::remove_file(&file).unwrap();
+        match case {
+            "empty" => fs::write(&file, "").unwrap(),
+            // The computer went off while the copy was taking its place.
+            "new" => Store::open(&file).unwrap().migrate(VERSION).unwrap(),
+            _ => {}
+        }
+        let app = open();
+        assert_eq!(app.warnings(), ["recovered"], "{case}");
+        assert_eq!(last(&app)["kind"], "recover", "{case}");
+        assert_eq!(app.certification(&key, "es").unwrap()["done"], 5, "{case}");
+        drop(app);
+        assert!(open().warnings().is_empty(), "{case}");
+    }
 }
 
 #[test]

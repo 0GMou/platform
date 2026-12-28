@@ -271,6 +271,16 @@ pub fn read(paths: &Paths, date: i64) -> Result<Value> {
     serde_json::from_slice(&content).map_err(|error| Error::new(Code::InvalidBackup, error))
 }
 
+/// Puts in their place the data of the newest copy that is sound. It says which one, if there is any.
+pub fn import_last(store: &Store, paths: &Paths) -> Result<Option<PathBuf>> {
+    let is_sound = |date: &i64| {
+        let copy = read(paths, *date);
+        copy.and_then(|copy| import(store, &copy)).is_ok()
+    };
+    let last = list(paths)?.into_iter().find(is_sound);
+    Ok(last.map(|date| path(paths, date)))
+}
+
 fn path(paths: &Paths, date: i64) -> PathBuf {
     paths.backups.join(format!("{date}.json"))
 }

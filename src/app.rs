@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{fs, thread};
@@ -92,7 +92,10 @@ const EVERYTHING: &str = "";
 /// The most memory that can be left free, in MiB. No computer that this is for has more.
 const RESERVE_LIMIT: u64 = 1024 * 1024;
 
-/// The data was damaged, and that of the last copy has taken its place.
+/// When the data was used for the first time. It is not something that the learner chooses.
+const STARTED: &str = "started";
+
+/// The data was damaged or missing, and that of the last copy has taken its place.
 const RECOVERED: &str = "recovered";
 /// The record of the servers and accounts was damaged.
 const NO_CONNECTIONS: &str = "no-connections";
@@ -182,11 +185,11 @@ impl App {
         }
         install::sweep(&app.paths)?;
         library::recover(&app.store, &app.paths)?;
-        if app.store.setting("started")?.is_null() {
+        if app.store.setting(STARTED)?.is_null() {
             for address in strings(&BRAND["catalogs"]) {
                 catalog::remember(&app.store, address, None)?;
             }
-            app.store.set_setting("started", &json!(now()))?;
+            app.store.set_setting(STARTED, &json!(now()))?;
         }
         // With the disk full it is not possible, and the learner has to open it to make room.
         app.save_copy();
@@ -784,8 +787,8 @@ impl App {
     }
 }
 
-/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place. It says
-/// whether it was.
+/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place, as it does
+/// if there is no file. It says whether something of that happened.
 fn open_store(paths: &Paths) -> Result<(Store, bool)> {
     let file = paths.data.join(DATA);
     let open = || -> Result<Store> {
@@ -797,15 +800,32 @@ fn open_store(paths: &Paths) -> Result<(Store, bool)> {
         store.migrate(VERSION)?;
         Ok(store)
     };
-    let error = match open() {
-        Ok(store) => return Ok((store, false)),
-        Err(error) => error,
+    let (store, damage) = match open() {
+        Ok(store) => (store, None),
+        Err(error) if is_damaged(&file) => {
+            let aside = set_aside(paths, &file)?;
+            (open()?, Some(format!("{error}\n{}", aside.display())))
+        }
+        Err(error) => return Err(error),
     };
-    if !is_damaged(&file) {
-        return Err(error);
+    // Data that has not started but has copies is that of a file that was lost. A recovery that did not
+    // end also leaves it like that.
+    let copy = match store.setting(STARTED)?.is_null() {
+        true => backup::import_last(&store, paths)?,
+        false => None,
+    };
+    let copy = copy.map(|copy| copy.display().to_string());
+    let detail: Vec<_> = [damage, copy].into_iter().flatten().collect();
+    if !detail.is_empty() {
+        activity::note(&store, "recover", &detail.join("\n"))?;
     }
+    Ok((store, !detail.is_empty()))
+}
+
+/// Takes the file of the data away without losing it. It says where it is now.
+fn set_aside(paths: &Paths, file: &Path) -> Result<PathBuf> {
     let aside = paths.data.join(format!("damaged-{}.sqlite", now()));
-    fs::rename(&file, &aside)?;
+    fs::rename(file, &aside)?;
     for extra in ["-wal", "-shm"] {
         // The first one can have the last things that were done. In its place it would damage the new one.
         let old = paths.data.join(format!("{DATA}{extra}"));
@@ -815,16 +835,7 @@ fn open_store(paths: &Paths) -> Result<(Store, bool)> {
             let _ = fs::remove_file(old);
         }
     }
-    let store = open()?;
-    for date in backup::list(paths)? {
-        let copy = backup::read(paths, date);
-        if copy.and_then(|copy| backup::import(&store, &copy)).is_ok() {
-            break;
-        }
-    }
-    let detail = format_args!("{error}\n{}", aside.display()).to_string();
-    activity::note(&store, "recover", &detail)?;
-    Ok((store, true))
+    Ok(aside)
 }
 
 /// Whether the file itself is wrong, and not something passing such as a full disk.
