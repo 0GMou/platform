@@ -430,7 +430,9 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
         "AWS::Lambda::Function",
         "AWS::SSM::Association",
     ] {
-        assert_eq!(open(kind, &[]).unwrap_err().code, Code::NotSupported);
+        assert_eq!(open(kind, &[]).unwrap_err().code, Code::RefusedKind);
+        let refused = account.check_kinds(&[kind.into()]).unwrap_err();
+        assert_eq!(refused.code, Code::RefusedKind);
     }
     // What already had one would lend it to whoever changed what it runs.
     let refused = open(instance, &["i-plain", "i-role", "i-gone"]).unwrap_err();

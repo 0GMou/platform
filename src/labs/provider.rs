@@ -69,6 +69,14 @@ pub struct Entry {
 /// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
 /// everything that the application makes for a lab.
 pub trait Account {
+    /// Whether a key never manages a kind of things, whatever there is in the account.
+    fn refuses(&self, _kind: &str) -> bool {
+        false
+    }
+    /// Fails if a key could not manage some kinds of things, before making it.
+    fn check_kinds(&self, _kinds: &[String]) -> Result<()> {
+        Ok(())
+    }
     /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted, or
     /// if one of `others`, which are not of the lab, would lend its permissions to whoever has the key.
     fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()>;

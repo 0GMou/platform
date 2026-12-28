@@ -1637,6 +1637,20 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(made, ["far", "near"]);
     assert_eq!(fake.names(), Vec::<String>::new());
 
+    // Without a key for what it asks, the machine is not made either.
+    let refuse = |is_refused: bool| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().is_refused = is_refused;
+    };
+    refuse(true);
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    let refused = bench.exercise(id);
+    assert_eq!(refused["problem"]["error"], "refused-kind");
+    assert_eq!(refused["lab"], Value::Null);
+    assert_eq!(fake.names(), Vec::<String>::new());
+    refuse(false);
+
     let begin = |id: &str| {
         let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
         opened.unwrap();

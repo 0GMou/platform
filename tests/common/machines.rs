@@ -359,6 +359,8 @@ pub struct Space {
     made: u64,
     /// Whether the key of the lab can make anything.
     pub is_open: bool,
+    /// The key of a lab cannot manage anything of the certification.
+    pub is_refused: bool,
 }
 
 impl Space {
@@ -505,6 +507,13 @@ impl Fake {
 }
 
 impl Account for Fake {
+    fn check_kinds(&self, kinds: &[String]) -> Result<()> {
+        match self.space(|space| space.is_refused)? {
+            true => Err(Error::new(Code::RefusedKind, kinds.join(", "))),
+            false => Ok(()),
+        }
+    }
+
     fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
         self.space(|space| space.is_open = true)
     }

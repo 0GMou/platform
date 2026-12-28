@@ -69,6 +69,7 @@ impl App {
             }
             let needed = needs(&lab.content["lab"], &lab.content["images"], provider);
             provider.check_room(&needed)?;
+            self.check_space(&lab)?;
             lab.save(&self.paths)?;
             let Err(error) = self.make_lab(content, &mut lab, provider, limit, work) else {
                 return Ok(lab);

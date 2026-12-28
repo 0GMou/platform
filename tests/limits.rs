@@ -131,3 +131,18 @@ fn a_cloud_is_only_asked_for_if_it_can_do_the_exercise() {
         json!(["image"])
     );
 }
+
+#[test]
+fn what_manages_permissions_is_refused_without_asking_for_an_account() {
+    for (name, connected) in [
+        ("limits-permissions", &[][..]),
+        ("limits-permissions-connected", &[aws::NAME]),
+    ] {
+        let bench = Bench::new(name, Some(Fake::default()), connected);
+        bench.install("other-environments");
+        for exercise in ["make-role", "make-function"] {
+            let problems = bench.problems("other-environments", exercise);
+            assert_eq!(problems, json!(["permissions"]), "{exercise}");
+        }
+    }
+}

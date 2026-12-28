@@ -6,6 +6,21 @@ use standard::certification::strings;
 
 /// They run something in machines that are already there, each one with its role.
 const RUNNERS: [&str; 2] = ["AWS::SSM::Association", "AWS::SSM::MaintenanceWindowTask"];
+/// They cannot exist without a role, so it is known before asking the cloud. It says the same of any other one
+/// when a lab is going to be made.
+const WITH_ROLE: [&str; 11] = [
+    "AWS::CodeBuild::Project",
+    "AWS::CodeDeploy::DeploymentGroup",
+    "AWS::CodePipeline::Pipeline",
+    "AWS::EKS::Cluster",
+    "AWS::EKS::Nodegroup",
+    "AWS::Glue::Crawler",
+    "AWS::Glue::Job",
+    "AWS::Lambda::Function",
+    "AWS::Pipes::Pipe",
+    "AWS::SageMaker::NotebookInstance",
+    "AWS::StepFunctions::StateMachine",
+];
 /// The permissions to do the same, which other kinds also ask for.
 const ORDERS: [&str; 10] = [
     "ssm:CreateAssociation",
@@ -24,6 +39,10 @@ const GIVE: &str = "iam:PassRole";
 
 pub fn runs_in_others(kind: &str) -> bool {
     RUNNERS.contains(&kind)
+}
+
+pub fn has_always_one(kind: &str) -> bool {
+    WITH_ROLE.contains(&kind)
 }
 
 pub fn is_order(permission: &str) -> bool {

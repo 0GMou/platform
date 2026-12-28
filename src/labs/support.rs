@@ -11,8 +11,9 @@ use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure, variables};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 21] = [
+pub const REASONS: [&str; 22] = [
     "environment",
+    "permissions",
     "cloud",
     "connection",
     "image",
@@ -101,10 +102,18 @@ fn problems_as_is(
             |account: &dyn Provider| !machines.is_empty() || account.name() == provider.name();
         environments.account_of(lab).is_some_and(is_there) && !list(&cloud["resources"]).is_empty()
     };
-    add(
-        "cloud",
-        lab.get("cloud").is_some_and(|cloud| !is_in_account(cloud)),
-    );
+    // Connecting the account would change nothing.
+    let is_refused = |cloud: &Value| {
+        let provider = lab::cloud(lab).and_then(|name| environments.get(&name).ok());
+        let account = provider.and_then(Provider::account);
+        account
+            .is_some_and(|account| strings(&cloud["resources"]).any(|kind| account.refuses(kind)))
+    };
+    if let Some(cloud) = lab.get("cloud") {
+        let is_refused = is_refused(cloud);
+        add("permissions", is_refused);
+        add("cloud", !is_refused && !is_in_account(cloud));
+    }
     let prepares = |image: &Value| match windows::is_system(image) {
         true => windows::can_prepare(image) && provider.runs_windows(),
         false if Shell::is_in(image) => provider.has_console(),
