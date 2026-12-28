@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{Bench, bench, bench_with};
+use common::machines::{Bench, bench, bench_with, reopen};
 use common::wait;
 use platform::app::App;
 use platform::error::Code;
@@ -128,6 +128,19 @@ fn an_exam_ends_when_the_disk_has_room_again() {
         .unwrap();
     until(|| exam::clock(&app.store, id).unwrap().is_none());
     wait(app);
+}
+
+/// Whoever has no room left has to open the application to make some.
+#[test]
+fn an_exam_does_not_keep_the_application_closed_if_the_disk_is_full() {
+    let (bench, id) = sit("trick-full-closed", &[]);
+    bench.app.stop_labs().unwrap();
+    until(|| !bench.app.has_exam_running());
+    let full = "CREATE TRIGGER full BEFORE UPDATE ON attempts
+                BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+    bench.app.store.lock().execute_batch(full).unwrap();
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    assert!(exam::clock(&app.store, id).unwrap().is_some());
 }
 
 struct Page(Server);

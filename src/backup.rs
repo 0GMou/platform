@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use rusqlite::types::{Value as Cell, ValueRef};
 use rusqlite::{Connection, params_from_iter};
@@ -11,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::exam;
-use crate::paths::{Paths, key, now, write_whole};
+use crate::paths::{PARTIAL, Paths, key, now, write_whole};
 use crate::store::{Store, VERSION};
 
 /// In an order in which nothing refers to something that comes later. The record of the activity is
@@ -29,6 +30,8 @@ const TABLES: [&str; 6] = [
 /// with many changes does not take away those of the days before.
 const KEPT: usize = 10;
 const DAYS_KEPT: usize = 10;
+/// That of a copy, whose name is its date.
+const EXTENSION: &str = "json";
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 
@@ -197,6 +200,12 @@ pub fn save(store: &Store, paths: &Paths) -> Result<()> {
 }
 
 fn keep(copy: &Value, paths: &Paths) -> Result<()> {
+    // What another one is writing is not something left halfway.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+    for cut in dates(paths, PARTIAL)? {
+        let _ = fs::remove_file(path(paths, cut).with_extension(PARTIAL));
+    }
     let last = list(paths)?.first().copied().unwrap_or(0);
     // Two copies in the same second would have the same name.
     let time = now().max(last + 1);
@@ -255,15 +264,19 @@ pub fn save_changes(store: &Store, paths: &Paths) -> Result<()> {
 
 /// Dates of the automatic copies, from newest to oldest. The date is also their name.
 pub fn list(paths: &Paths) -> Result<Vec<i64>> {
-    let entries = fs::read_dir(&paths.backups)?.flatten();
-    let mut dates: Vec<i64> = entries
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.strip_suffix(".json")?.parse().ok()
-        })
-        .collect();
+    let mut dates = dates(paths, EXTENSION)?;
     dates.sort_by(|a, b| b.cmp(a));
     Ok(dates)
+}
+
+fn dates(paths: &Paths, extension: &str) -> Result<Vec<i64>> {
+    let entries = fs::read_dir(&paths.backups)?.flatten();
+    let dates = entries.filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let (date, end) = name.split_once('.')?;
+        (end == extension).then(|| date.parse().ok())?
+    });
+    Ok(dates.collect())
 }
 
 pub fn read(paths: &Paths, date: i64) -> Result<Value> {
@@ -282,12 +295,29 @@ pub fn import_last(store: &Store, paths: &Paths) -> Result<Option<PathBuf>> {
 }
 
 fn path(paths: &Paths, date: i64) -> PathBuf {
-    paths.backups.join(format!("{date}.json"))
+    paths.backups.join(format!("{date}.{EXTENSION}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_takes_away_what_another_one_left_halfway() {
+        let root = std::env::temp_dir().join(format!("backup-{}", crate::paths::unique()));
+        let paths = Paths::create(&root).unwrap();
+        let store = Store::in_memory(VERSION).unwrap();
+        let halfway = path(&paths, 1).with_extension(PARTIAL);
+        // Of someone else, who has it there for some reason.
+        let other = paths.backups.join("mine.partial");
+        for file in [&halfway, &other] {
+            fs::write(file, "{").unwrap();
+        }
+        save(&store, &paths).unwrap();
+        assert!(!halfway.exists() && other.exists());
+        assert_eq!(list(&paths).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn many_copies_of_one_day_do_not_take_away_the_others() {

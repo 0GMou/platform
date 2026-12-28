@@ -30,11 +30,14 @@ impl App {
                 _ => !has_exercises || !labs.is_empty(),
             };
             if is_usable {
-                // It was killed while it got the machines ready.
-                exam::change(&self.store, open.id, |attempt| {
-                    attempt.let_go();
-                    Ok(())
-                })?;
+                // It was killed while it got the machines ready. Otherwise nothing is written: with the
+                // disk full, the learner has to be able to open the application to make room.
+                if attempt.state.held.is_some() {
+                    exam::change(&self.store, open.id, |attempt| {
+                        attempt.let_go();
+                        Ok(())
+                    })?;
+                }
                 break;
             }
             exam::forget(&self.store, open.id)?;
