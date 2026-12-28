@@ -18,7 +18,7 @@ export async function show() {
   };
 }
 
-const addressOf = ({ name }) => `/connections/${name}`;
+export const addressOf = ({ name }) => `/connections/${name}`;
 
 function missing(one) {
   return card(

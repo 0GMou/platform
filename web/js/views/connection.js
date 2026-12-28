@@ -7,8 +7,8 @@ import { nameOf } from "../costs.js";
 import { t } from "../i18n.js";
 import { chooseFolder } from "../files.js";
 import { lastProblem, working } from "../labs.js";
-import { dialog, empty, failed } from "../ui.js";
-import { copying, inside } from "./connections.js";
+import { dialog, empty, failed, toast, warn } from "../ui.js";
+import { addressOf, copying, inside } from "./connections.js";
 
 const AMAZON = "cloud:aws";
 const CISCO = "simulator:cml";
@@ -111,7 +111,9 @@ function form({ name, settings }) {
     return h("div", { class: "field" }, h("label", { for: input.id }, t(`connection.${name}.${id}`)), input);
   };
   const problem = h("p", { class: "message bad", role: "alert", hidden: true });
+  // The learner can have gone to another screen, or this one can have been drawn again.
   const say = (text) => {
+    if (!problem.isConnected) return warn(h("strong", {}, nameOf(name)), h("div", {}, text));
     problem.textContent = text;
     problem.hidden = false;
   };
@@ -125,7 +127,8 @@ function form({ name, settings }) {
     wait.hidden = name !== ORACLE;
     try {
       await put(`connections/${name}`, written);
-      await go("/connections");
+      if (location.pathname === addressOf({ name })) await go("/connections");
+      else toast([h("strong", {}, nameOf(name)), h("div", {}, t("connection.works"))]);
     } catch (failure) {
       if (failure.code === "unknown-certificate") return compare(name, failure.facts.fingerprint, (fingerprint) => connect({ ...written, fingerprint }));
       // It says which one is wrong.
