@@ -5,7 +5,7 @@ import { layOut } from "./board.js";
 import { bar, h, icon, redraw, said } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
-import { main, moveTo, openMenu, shell, tell } from "./shell.js";
+import { drawShell, main, moveTo, openMenu, shell, tell } from "./shell.js";
 import { empty, failed, isCancelled, problem, toast, warn } from "./ui.js";
 import * as activity from "./views/activity.js";
 import * as attempt from "./views/attempt.js";
@@ -67,6 +67,15 @@ export function draw({ moved = false } = {}) {
   return latest;
 }
 
+// Milliseconds that a screen can take without saying that it is on its way.
+const QUIET = 400;
+
+// The simulator of the learner, or a server, can take seconds to answer.
+function wait() {
+  main.ariaBusy = "true";
+  if (!main.hasChildNodes()) redraw(main, h("p", { class: "soft" }, t("loading")));
+}
+
 // Runs something that changes what is on the screen, and ends when the screen shows it.
 export async function drawAfter(work) {
   const turn = drawing;
@@ -80,15 +89,19 @@ async function paint(turn) {
   drawn = path;
   const [view, parameters] = find(path);
   let result;
+  const waiting = setTimeout(wait, QUIET);
   try {
     result = await view.show(parameters);
   } catch (failure) {
     if (failure.code === "closed") return;
     if (!failure.code) failed(failure);
     result = { title: t("error.title"), content: problem(failure) };
+  } finally {
+    clearTimeout(waiting);
   }
   // Another screen has been asked for while this one was loading.
   if (turn !== drawing) return latest;
+  main.ariaBusy = null;
   const moved = isMoving;
   isMoving = false;
   if (moved) openMenu(false);
@@ -301,6 +314,7 @@ function listen() {
 async function start() {
   state = await get("state");
   await useLanguage(state.settings.language, state.languages);
+  drawShell();
   await draw();
   look("library");
   look("labs");

@@ -7,7 +7,7 @@ import { clock, time } from "../clock.js";
 import { nameOf } from "../costs.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, said, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, unrecorded, works } from "../exercise.js";
-import { against, apart, date, number, percent, percentage, t } from "../i18n.js";
+import { against, apart, date, lasting, number, percent, percentage, t } from "../i18n.js";
 import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
@@ -67,15 +67,15 @@ function offline({ rules, "can-cut": canCut }) {
 function about({ items, most, minutes, minimum, "break-minutes": rest }) {
   return [
     most > items ? t("exam.items.between", { least: items, most }) : t("exam.items", { count: items }),
-    minutes && t("minutes", { count: minutes }),
+    minutes && lasting(minutes),
     minimum && t("exam.part.minimum", { minimum: number(minimum, 10) }),
-    rest && t("exam.part.break", { time: t("minutes", { count: rest }) }),
+    rest && t("exam.part.break", { time: lasting(rest) }),
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-const summary = (rules) => `${t("minutes", { count: rules["duration-minutes"] })} · ${passMark(rules.pass)}`;
+const summary = (rules) => `${lasting(rules["duration-minutes"])} · ${passMark(rules.pass)}`;
 
 // Once it begins to open its first exercise, there is nothing to cancel.
 function preparing(item) {
@@ -150,7 +150,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
       await draw();
     }, "danger");
   return [
-    h("p", {}, t("exam.ready.help", { count: rules["duration-minutes"] })),
+    h("p", {}, t("exam.ready.help", { time: lasting(rules["duration-minutes"]) })),
     asks &&
       (canCut
         ? h("div", { class: "lines" }, whole)
@@ -464,7 +464,7 @@ function done(attempt) {
   const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
   const parts = ({ title, share, minimum }) => meter(said(title, language), t("exam.section.score", { share: percent(share, 1, minimum), minimum: percentage(minimum) }), share, 1);
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
-  const corrections = [...works({ id: attempt.id, language, works: result.works }), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
+  const corrections = [...works({ id: attempt.id, language, works: result.works }), ...items.map((item, index) => corrected(item, index, items, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(said(title, language), percent(share, 1), share, 1)));
   const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
@@ -502,10 +502,14 @@ function score(pass, value, passed) {
   );
 }
 
-function corrected(item, index, total, attempt) {
+function corrected(item, index, items, attempt) {
+  const total = items.length;
+  // Several questions in a row can share it.
+  const isFirst = item.introduction && item.introduction !== items[index - 1]?.introduction;
   if (item.kind !== "exercise") {
     return card(
       { title: t("question.position", { position: index + 1, total }), image: "tests", side: said(item.section, item.language), size: "wide" },
+      isFirst && h("div", { class: "message" }, rich(item.introduction, item.language)),
       statement(item),
       control(item).element,
       feedback(item),

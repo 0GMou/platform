@@ -1,5 +1,5 @@
 import { card, line, lines, said, tag } from "../dom.js";
-import { number, t } from "../i18n.js";
+import { lasting, number, t } from "../i18n.js";
 
 export const name = "exam";
 
@@ -12,7 +12,7 @@ export function show(certification) {
     line({
       href: `/certifications/${certification.key}/exams/${id}`,
       title: said(title, certification.language),
-      text: `${t("minutes", { count: minutes })} · ${passMark(pass)}`,
+      text: `${lasting(minutes)} · ${passMark(pass)}`,
       side: [
         open && tag(t("progress.open"), "notice"),
         passed ? tag(t("exam.passed"), "good") : attempts > 0 && tag(t("exam.attempts", { count: attempts })),

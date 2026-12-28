@@ -148,6 +148,16 @@ p.bad { color: var(--bad); }
   border-bottom: 1px solid var(--line);
 }
 .top > button:first-child { display: none; }
+/* A screen that takes its time. */
+.work:has(> [aria-busy="true"]) > .top::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) 50% 0 / 40% 100% no-repeat;
+  animation: pass 1.2s linear infinite;
+}
+@keyframes pass { from { background-position: -70% 0; } to { background-position: 170% 0; } }
 #place { font-size: 20px; font-weight: 600; line-height: 1.25; }
 #place > a { text-decoration: none; }
 

@@ -7,8 +7,8 @@ import { bar, button, card, facts, h, rich } from "../dom.js";
 import { date, t } from "../i18n.js";
 import * as exercise from "../exercise.js";
 import * as practice from "../modules/practice.js";
-import { control, feedback, resultOf, statement, toneOf } from "../questions.js";
-import { attempt as run, confirm } from "../ui.js";
+import { control, feedback, lacking, resultOf, statement, toneOf } from "../questions.js";
+import { attempt as run, confirm, toast } from "../ui.js";
 import * as exam from "./exam.js";
 
 // Question being shown, by attempt, so that going back to it does not lose the place.
@@ -69,9 +69,12 @@ function question(attempt) {
   const answer = control(item);
   const send = (event) => {
     event.preventDefault();
+    const given = answer.value();
+    const lacks = lacking(item, given);
+    if (lacks) return toast(t(`question.lacks.${lacks}`));
     run(async () => {
       places.set(attempt.id, place);
-      const after = await post(`attempts/${attempt.id}/answers`, { position: place, answer: answer.value() });
+      const after = await post(`attempts/${attempt.id}/answers`, { position: place, answer: given });
       // The last answer closes the attempt, but its correction is seen first.
       if (after.finished) closing.add(attempt.id);
       await draw();
@@ -159,6 +162,7 @@ function result(attempt) {
     content: h(
       "div",
       { class: "stack long" },
+      attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction, attempt.language)),
       questions.map((item, index) =>
         card(
           { title: t("question.position", { position: index + 1, total: questions.length }), image: "tests" },

@@ -204,11 +204,10 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
             }
             if let Some(expected) = declared("mode") {
                 let mode = |mode: &Value| plain(mode).trim_start_matches('0').to_string();
-                expect(
-                    "mode",
-                    mode(expected) == mode(&facts["mode"]),
-                    &facts["mode"],
-                );
+                // Both are told with the same digits.
+                let (found, digits) = (plain(&facts["mode"]), plain(expected).len());
+                let found = json!(format!("{found:0>digits$}"));
+                expect("mode", mode(expected) == mode(&facts["mode"]), &found);
             }
             if declared("password").is_some() {
                 // The machine can have nothing with which to know it.

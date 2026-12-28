@@ -98,6 +98,21 @@ export function duration(seconds) {
   return new Intl.NumberFormat(language, { style: "unit", unit }).format(value);
 }
 
+// Minutes in which few think about hours yet.
+const SHORT = 4 * 60;
+
+// The time that something lasts. One of days would say nothing in minutes.
+export function lasting(count) {
+  if (count < SHORT) return t("minutes", { count });
+  const parts = [
+    [Math.floor(count / 1440), "day"],
+    [Math.floor(count / 60) % 24, "hour"],
+    [count % 60, "minute"],
+  ];
+  const one = ([value, unit]) => new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "long" }).format(value);
+  return new Intl.ListFormat(language).format(parts.filter(([value]) => value > 0).map(one));
+}
+
 export function bytes(value) {
   const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
   let unit = 0;

@@ -1,7 +1,7 @@
 import { post } from "../api.js";
 import { draw, go } from "../app.js";
 import { button, card, h, icon, line, lines, said, segments, tag } from "../dom.js";
-import { t } from "../i18n.js";
+import { lasting, t } from "../i18n.js";
 import { attempt, confirm } from "../ui.js";
 import { expectAnother } from "../views/exercise.js";
 import { blocks } from "./blocks.js";
@@ -98,7 +98,7 @@ function one(certification, { id, title, minutes, state, problems }) {
     href: `/certifications/${certification.key}/exercises/${id}`,
     image: icon(name),
     title: said(title, certification.language),
-    text: minutes && t("minutes", { count: minutes }),
+    text: minutes && lasting(minutes),
     side: missing ? tag(t("exercise.state.unsupported"), "notice") : tag(t(`exercise.state.${state}`), STATES[state]),
   });
 }

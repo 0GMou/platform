@@ -41,6 +41,20 @@ export function feedback(item) {
   );
 }
 
+// Without the marks of the thousands, which are not the same in every language.
+const NUMBER = /^\s*[-+]?(\d+([.,]\d*)?|[.,]\d+)(e[-+]?\d+)?\s*$/i;
+
+function isBlank(answer) {
+  if (answer === null || typeof answer === "number") return answer === null;
+  return typeof answer === "string" ? !answer.trim() : Object.values(answer).every(isBlank);
+}
+
+// What an answer still needs to be corrected, because it cannot be changed afterwards.
+export function lacking({ kind }, answer) {
+  if (isBlank(answer)) return "answer";
+  return kind === "number" && !NUMBER.test(answer) ? "number" : null;
+}
+
 let names = 0;
 
 // Gives the element and how to read the answer, which can already have one in `given`. With a result,
@@ -156,7 +170,7 @@ function match(item, result) {
   // A list only has room for text, so its images are seen before, each one with its number.
   const hasPictures = item.choices.some(isPicture);
   const choices = item.choices.map((choice, index) => (hasPictures ? `${index + 1}. ` : "") + nameOf(choice, index));
-  const seen = item.choices.map((choice, index) => h("li", { class: "choice" }, h("span", { class: "place" }, `${index + 1}`), rich(choice)));
+  const seen = item.choices.map((choice, index) => h("li", { class: "choice" }, h("span", { class: "place" }, `${index + 1}`), rich(choice, item.language)));
   const rows = item.pairs.map((pair, index) => {
     if (result) {
       const given = result.answer?.[pair.id];

@@ -5,7 +5,7 @@ import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, line, lines, said, tag } from "../dom.js";
-import { t } from "../i18n.js";
+import { lasting, t } from "../i18n.js";
 import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, unrecorded, works } from "../exercise.js";
 import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
@@ -29,7 +29,7 @@ export async function show({ key, exercise: id }) {
     title: item.title,
     language: item.language,
     text: said(item.scenario, item.language),
-    marks: item.minutes && tag(t("minutes", { count: item.minutes })),
+    marks: item.minutes && tag(lasting(item.minutes)),
     actions: item.busy && working(item),
     notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
     live: certification.draft ? ["labs", "library"] : ["labs"],

@@ -4,7 +4,7 @@ import { get, put } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped } from "../author.js";
 import { button, card, h, rich, said, tag } from "../dom.js";
-import { t, written } from "../i18n.js";
+import { lasting, t, written } from "../i18n.js";
 import { overview } from "../modules/blocks.js";
 import * as theory from "../modules/theory.js";
 import { attempt } from "../ui.js";
@@ -35,7 +35,7 @@ export async function show({ key, lesson: id }) {
     titled: true,
     notice: stopped(certification),
     live: certification.draft && ["library"],
-    marks: [lesson.minutes && tag(t("minutes", { count: lesson.minutes })), lesson.read && tag(t("lesson.read"), "good")],
+    marks: [lesson.minutes && tag(lasting(lesson.minutes)), lesson.read && tag(t("lesson.read"), "good")],
     content: h(
       "div",
       { class: "card reading long" },
