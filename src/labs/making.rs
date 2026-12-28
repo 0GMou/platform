@@ -299,6 +299,10 @@ impl App {
 
         work.stage("start");
         self.start_machines(lab, work)?;
+        for machine in &mut lab.machines {
+            machine.take_cards(provider.cards(&machine.name)?);
+        }
+        lab.save(&self.paths)?;
         let secrets = lab
             .systems()
             .map(|machine| (machine.id.clone(), seed::secret()));
@@ -660,6 +664,7 @@ fn describe_machines(
             internet: (!is_empty && is_connected(machine)).then(hardware),
             is_empty,
             cards,
+            entrance: None,
         });
     }
     Ok(described)

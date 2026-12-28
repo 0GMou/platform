@@ -177,18 +177,22 @@ impl Cloud {
         Err(busy)
     }
 
+    pub(super) fn cards(&self, machine: &Value) -> Result<Vec<Value>> {
+        let links = self.links(CARD_LINK, machine)?;
+        let cards = links.iter().map(|link| {
+            let path = format!("/vnics/{}", text(link, "vnicId"));
+            self.oci.get(CORE, &path, &[])
+        });
+        cards.collect()
+    }
+
     /// The address by which the learner reaches a machine.
     pub(super) fn address(&self, machine: &Value) -> Result<String> {
-        for link in self.links(CARD_LINK, machine)? {
-            let path = format!("/vnics/{}", text(&link, "vnicId"));
-            let card = self.oci.get(CORE, &path, &[])?;
-            if card["isPrimary"] == true
-                && let Some(address) = card["publicIp"].as_str()
-            {
-                return Ok(address.to_string());
-            }
-        }
-        Err(Error::new(Code::NoAnswer, name_of(machine)))
+        let cards = self.cards(machine)?;
+        let entrance = cards.iter().find(|card| card["isPrimary"] == true);
+        let address = entrance.and_then(|card| card["publicIp"].as_str());
+        let address = address.ok_or_else(|| Error::new(Code::NoAnswer, name_of(machine)))?;
+        Ok(address.to_string())
     }
 
     /// Waits until some machines are in one of these states.

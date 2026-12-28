@@ -163,6 +163,9 @@ pub struct Machine {
     pub memory_mib: u64,
     pub processors: u64,
     pub cards: Vec<Card>,
+    /// The one by which its environment reaches it, which is in no network of the lab.
+    #[serde(default)]
+    pub entrance: Option<Card>,
     /// Hardware address of the card that goes to the internet, if any of its networks does.
     #[serde(default)]
     pub internet: Option<String>,
@@ -172,7 +175,7 @@ pub struct Machine {
     pub is_empty: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Card {
     pub network: String,
     pub hardware: String,
@@ -180,7 +183,20 @@ pub struct Card {
     pub address: String,
 }
 
+/// What a machine has when nobody has given it any card.
+const OWN_ADDRESS: &str = "127.0.0.1";
+const OWN_HARDWARE: &str = "000000000000";
+
 impl Card {
+    /// One that an environment says that it has given, with its hardware address as anyone writes it.
+    pub fn given(hardware: &str, address: &str) -> Self {
+        Card {
+            network: String::new(),
+            hardware: hardware.replace(':', "").to_uppercase(),
+            address: address.to_string(),
+        }
+    }
+
     /// The one of a link has no address that the application knows.
     pub fn host(&self) -> Option<&str> {
         Some(host(&self.address)).filter(|address| !address.is_empty())
@@ -225,6 +241,29 @@ impl Machine {
     /// The first of its addresses.
     pub fn address(&self) -> Option<&str> {
         self.cards.iter().find_map(Card::host)
+    }
+
+    /// The one that the certification can name, which it has even if it is in no network of the lab.
+    fn shown_address(&self) -> &str {
+        let entrance = || self.entrance.as_ref()?.host();
+        self.address().or_else(entrance).unwrap_or(OWN_ADDRESS)
+    }
+
+    /// The same with the hardware address of its first card.
+    fn shown_hardware(&self) -> String {
+        let first = self.cards.first().or(self.entrance.as_ref());
+        written_hardware(first.map_or(OWN_HARDWARE, |card| &card.hardware))
+    }
+
+    /// Writes down the cards that its environment says that it has.
+    pub fn take_cards(&mut self, given: Vec<Card>) {
+        for card in given {
+            let mut own = self.cards.iter_mut();
+            match own.find(|own| own.host() == card.host()) {
+                Some(own) => own.hardware = card.hardware,
+                None => self.entrance = Some(card),
+            }
+        }
     }
 }
 
@@ -468,13 +507,11 @@ impl Lab {
 
     /// Finds the value of what is written between braces.
     pub fn lookup(&self, values: &Values) -> impl Fn(Placeholder) -> Option<String> {
+        let known = |id: &str| self.machines.iter().find(|known| known.id == id);
         move |placeholder| match placeholder {
             Placeholder::Variable(name) => values.get(name).cloned(),
-            Placeholder::MachineAddress(id) => self.address(id),
-            Placeholder::MachineHardware(id) => {
-                let machine = self.machines.iter().find(|known| known.id == id)?;
-                Some(written_hardware(&machine.cards.first()?.hardware))
-            }
+            Placeholder::MachineAddress(id) => Some(known(id)?.shown_address().to_string()),
+            Placeholder::MachineHardware(id) => Some(known(id)?.shown_hardware()),
             _ => None,
         }
     }

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
+use super::lab::Card;
 use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
 use disk::Format;
@@ -218,6 +219,11 @@ pub trait Provider: Send + Sync {
     }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
+    /// The cards that a machine has, if they are not as they were asked for: one by which it is reached, or
+    /// other hardware addresses.
+    fn cards(&self, _machine: &str) -> Result<Vec<Card>> {
+        Ok(Vec::new())
+    }
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
     /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk,

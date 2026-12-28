@@ -20,6 +20,7 @@ use platform::error::Code;
 use platform::exercise;
 use platform::labs::cml::Cml;
 use platform::labs::environments::Environments;
+use platform::labs::lab::Card;
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
@@ -2152,4 +2153,46 @@ fn what_needs_a_server_that_is_not_connected_says_so() {
     assert_eq!(view["problems"], json!(["connection"]));
     let view = app.exam(&key, "faro", "es").unwrap();
     assert_eq!(view["problems"], json!(["connection"]));
+}
+
+/// A cloud chooses the cards of its machines, and one that is in no network of the lab also has an address.
+#[test]
+fn a_machine_is_named_by_the_cards_that_it_has() {
+    let crew = "certifications/single-server/scenarios/crew.toml";
+    let words = "echo '{{machine.server.address}} {{machine.server.mac}}' > /card";
+    let step = format!("variables = [\"crew\"]\n\n[[prepare]]\nrun = \"{words}\"");
+    let step = (crew, "variables = [\"crew\"]", &*step);
+    let alone = (
+        SERVER,
+        r#"interfaces = [{ network = "office", address = "10.30.0.10" }]"#,
+        "",
+    );
+    let entrance = Card::given("02:00:00:00:00:0a", "192.168.255.244");
+    let own = Card::given("02:00:00:00:00:0b", "10.30.0.10");
+    for (name, changes, cards, expected) in [
+        (
+            "cards-own",
+            &[step][..],
+            vec![entrance.clone(), own],
+            "10.30.0.10 02:00:00:00:00:0b",
+        ),
+        (
+            "cards-entrance",
+            &[step, alone],
+            vec![entrance],
+            "192.168.255.244 02:00:00:00:00:0a",
+        ),
+        (
+            "cards-none",
+            &[step, alone],
+            Vec::new(),
+            "127.0.0.1 00:00:00:00:00:00",
+        ),
+    ] {
+        let bench = bench_with(name, "single-server", changes);
+        bench.fake.state().cards = cards;
+        bench.open("create-group");
+        let mut state = bench.fake.state();
+        assert_eq!(state.machine("-server").inside.files["/card"], expected);
+    }
 }

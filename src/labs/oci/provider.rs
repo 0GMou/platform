@@ -19,7 +19,7 @@ use super::{
 };
 use crate::error::{Code, Error, Result};
 use crate::labs::cloud::{self, insist, until};
-use crate::labs::lab::host;
+use crate::labs::lab::{Card, host};
 use crate::labs::provider::{
     Capacity, Channel, Found, Inventory, Needs, NewMachine, Outside, Power, Provider, Stream,
 };
@@ -216,6 +216,13 @@ impl Provider for Oracle {
             cloud.add_card(text(&machine, "id"), card.network, &address)?;
         }
         Ok(new.name.to_string())
+    }
+
+    fn cards(&self, machine: &str) -> Result<Vec<Card>> {
+        let cloud = self.cloud()?;
+        let cards = cloud.cards(&cloud.find(machine)?)?;
+        let given = |card| Card::given(text(card, "macAddress"), text(card, "privateIp"));
+        Ok(cards.iter().map(given).collect())
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {

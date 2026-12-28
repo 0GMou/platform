@@ -18,7 +18,7 @@ use super::{Amazon, CARDS, GROUP, KINDS, Kind, NAME, NETWORK, PART, RECORD, SPAC
 use crate::aws::{gone, is_missing};
 use crate::error::{Code, Error, Result};
 use crate::labs::cloud::{self, insist_for, prefix};
-use crate::labs::lab::host;
+use crate::labs::lab::{Card, host};
 use crate::labs::provider::{
     Account, Capacity, Channel, Cost, Found, Inventory, Needs, NewMachine, Outside, Provider,
     Stream,
@@ -229,6 +229,16 @@ impl Provider for Amazon {
         // Until the cloud shows it, it could not be deleted.
         Self::find(&cloud, new.name)?;
         Ok(new.name.to_string())
+    }
+
+    fn cards(&self, machine: &str) -> Result<Vec<Card>> {
+        let machine = Self::find(&*self.cloud()?, machine)?;
+        let cards = list(&machine.facts["networkInterfaceSet"]).iter();
+        let cards = cards.filter_map(|card| {
+            let text = |name: &str| card[name].as_str();
+            Some(Card::given(text("macAddress")?, text("privateIpAddress")?))
+        });
+        Ok(cards.collect())
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
