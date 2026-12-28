@@ -415,6 +415,8 @@
   "error.no-cut": "No se ha cortado internet en todo el equipo: el sistema no ha recibido el permiso.",
   "reason.used": "Programa usado",
   "reason.not-used": "Programa no permitido",
+  "reason.forbidden": "No se podía usar:",
+  "reason.used-this": "Has usado:",
   "reason.in-order": "Orden de los programas",
   "menu.home": "Inicio",
   "menu.learning": "Aprendizaje",

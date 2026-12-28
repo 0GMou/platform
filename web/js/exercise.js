@@ -123,15 +123,18 @@ const UNKNOWN = { password: "reason.other-password", "in-order": "reason.other-o
 // Why an objective is not achieved. It can give the solution away, so it is closed at first.
 function reasons(list, key) {
   const text = (value) => (value === "true" ? t("yes") : value === "false" ? t("no") : value);
-  const rows = list.map(({ property, expected, found, subject, machine, from }) =>
-    h(
+  const rows = list.map(({ property, expected, found, subject, machine, from }) => {
+    // What is said of it is what could not be there.
+    const isForbidden = property === "not-used";
+    const foundIs = isForbidden ? "reason.used-this" : found.endsWith("…") ? "reason.found-start" : "reason.found";
+    return h(
       "div",
       { class: "stack tight reason" },
       h("p", {}, h("strong", {}, t(`reason.${property}`)), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
-      expected && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
-      !ALONE.has(property) && h("p", { class: "small" }, t(found.endsWith("…") ? "reason.found-start" : "reason.found"), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
-    ),
-  );
+      expected && h("p", { class: "small" }, t(isForbidden ? "reason.forbidden" : "reason.expected"), " ", h("code", {}, text(expected))),
+      !ALONE.has(property) && h("p", { class: "small" }, t(foundIs), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
+    );
+  });
   return fold(key, {}, t("exercise.why"), rows);
 }
 

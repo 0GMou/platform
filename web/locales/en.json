@@ -415,6 +415,8 @@
   "error.no-cut": "Internet access has not been cut off for the whole computer: the system was not given permission.",
   "reason.used": "Program used",
   "reason.not-used": "Program not allowed",
+  "reason.forbidden": "You could not use:",
+  "reason.used-this": "You used:",
   "reason.in-order": "Order of programs",
   "menu.home": "Home",
   "menu.learning": "Learning",
