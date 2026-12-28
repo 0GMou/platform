@@ -62,8 +62,7 @@ pub fn question(check: &Value) -> Option<Value> {
         // Without a connection, no answer does not say whether it is open.
         "port" if !check["from"].is_null() && check["protocol"] == "udp" => return None,
         "port" => {
-            let port = check["port"].as_u64();
-            let port = port.or_else(|| check["port"].as_str()?.parse().ok());
+            let port = number(&check["port"]);
             match check["from"].is_null() {
                 true => json!({ "do": "port", "port": port, "protocol": check["protocol"] }),
                 // The address depends on the lab.
@@ -197,12 +196,16 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                 return reasons;
             }
             // With these names, the fact is called as the property.
-            let same = [
-                "type", "owner", "group", "target", "uid", "gid", "home", "shell",
-            ];
-            for name in same {
+            for name in ["type", "owner", "group", "target", "home", "shell"] {
                 if let Some(expected) = declared(name) {
                     expect(name, plain(expected) == plain(&facts[name]), &facts[name]);
+                }
+            }
+            for name in ["uid", "gid"] {
+                if let Some(expected) = declared(name) {
+                    let is_same =
+                        number(expected).is_some_and(|id| number(&facts[name]) == Some(id));
+                    expect(name, is_same, &facts[name]);
                 }
             }
             if let Some(expected) = declared("mode") {
@@ -275,6 +278,11 @@ fn shorten(text: &str) -> String {
         short.push('…');
     }
     short
+}
+
+/// One that can come from a variable, and be written with zeros in front.
+fn number(value: &Value) -> Option<u64> {
+    plain(value).parse().ok()
 }
 
 fn plain(value: &Value) -> String {
@@ -526,6 +534,20 @@ mod tests {
         assert_eq!(checks[0]["parameters"]["arguments"], "/srv/my-team");
         assert_eq!(checks[1]["properties"]["arguments"], "/srv/my-team");
         assert_eq!(checks[2]["used"][0]["arguments"], r"/srv/my\-team");
+    }
+
+    #[test]
+    fn a_number_is_the_same_with_zeros_in_front() {
+        let facts = json!({ "exists": true, "uid": 123, "gid": "50" });
+        let check = |uid: &str, gid: &str| {
+            let check = json!({ "kind": "user", "exists": true, "uid": uid, "gid": gid });
+            wrong(check, facts.clone())
+        };
+        assert!(check("0123", "00050").is_empty());
+        assert_eq!(check("1230", "5"), ["uid", "gid"]);
+        let unknown = json!({ "exists": true });
+        let root = json!({ "kind": "user", "exists": true, "uid": "0" });
+        assert_eq!(wrong(root, unknown), ["uid"]);
     }
 
     #[test]
