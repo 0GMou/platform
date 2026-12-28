@@ -193,6 +193,7 @@ impl App {
                 let mut view = self.operation(&place(&record.key, id), &Inventory::default());
                 for (name, value) in [
                     ("certification", json!(record.key)),
+                    ("language", json!(content.language)),
                     (
                         "certification-title",
                         content.resolved["certification"]["title"].clone(),

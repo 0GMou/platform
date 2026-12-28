@@ -130,6 +130,7 @@ impl App {
         for (name, value) in [
             ("id", json!(lab.id)),
             ("certification", json!(lab.certification)),
+            ("language", json!(lab.language)),
             ("certification-title", json!(lab.title)),
             ("title", lab.content["scenario"]["title"].clone()),
             ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
@@ -263,6 +264,7 @@ impl App {
         for (name, value) in [
             ("busy", json!(is_busy)),
             ("id", json!(id)),
+            ("language", json!(content.language)),
             ("title", declared["title"].clone()),
             ("minutes", declared["minutes"].clone()),
             ("certification", resolved["certification"]["title"].clone()),

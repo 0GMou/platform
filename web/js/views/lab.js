@@ -2,8 +2,8 @@
 
 import { get } from "../api.js";
 import { costs, nameOf } from "../costs.js";
-import { button, card, facts, h } from "../dom.js";
-import { bytes, date, t } from "../i18n.js";
+import { button, card, facts, h, said } from "../dom.js";
+import { apart, bytes, date, t } from "../i18n.js";
 import { address, askDelete, current, inAccount, lastProblem, leftovers, memoryOf, points, powers, signature, stateOf, titleOf, whole, working } from "../labs.js";
 import { empty } from "../ui.js";
 
@@ -20,7 +20,8 @@ export async function show({ id }) {
   return {
     ...place,
     title: titleOf(lab),
-    text: lab.version && `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
+    language: lab.title && lab.language,
+    text: lab.version && `${apart(lab["certification-title"])} · ${t("version", { version: lab.version })}`,
     marks: isWhole && stateOf(lab),
     actions: lab.busy ? working(lab) : lab.complete ? powers(lab) : leftovers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
@@ -46,7 +47,7 @@ function about(lab) {
       lab.size != null && [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],
       lab.expires && [t("labs.expires"), lab.expires * 1000 > Date.now() ? date(lab.expires) : t("labs.expired")],
-      lab.current && [t("next.exercise"), lab.current.title],
+      lab.current && [t("next.exercise"), said(lab.current.title, lab.language)],
     ]),
     costs(lab),
     current(lab),

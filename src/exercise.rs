@@ -312,6 +312,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "exercise": attempt.exercise,
         "drawn": drawn(content),
         "version": attempt.version,
+        "language": attempts::language(store, id)?,
         "title": content["title"],
         "introduction": html(&content["introduction"]),
         "statement": html(&content["statement"]),

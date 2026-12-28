@@ -17,13 +17,31 @@ export async function useLanguage(chosen, available) {
   document.documentElement.lang = language;
 }
 
+// Writing systems that begin at the right, and some of their letters.
+const FROM_RIGHT = new Set(["Adlm", "Arab", "Hebr", "Nkoo", "Rohg", "Syrc", "Thaa"]);
+const LETTERS = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
+// In which language the text of an element is, and at which side it begins. One that a certification has
+// been given in is not always known.
+export function written(tag) {
+  try {
+    const { script } = new Intl.Locale(tag).maximize();
+    return { lang: tag, dir: FROM_RIGHT.has(script) ? "rtl" : "ltr" };
+  } catch {
+    return { dir: "auto" };
+  }
+}
+
+// Inside a sentence of the interface, one that begins at the right would move what goes around it.
+export const apart = (text) => (LETTERS.test(text) ? `\u2068${text}\u2069` : text);
+
 // With `count`, the text can have a form for each plural: `name.one`, `name.other`.
 export function t(name, values = {}) {
   const plural = "count" in values ? texts[`${name}.${plurals.select(values.count)}`] : undefined;
   const text = plural ?? texts[name] ?? texts[`${name}.other`] ?? name;
   return text.replace(/\{(\w+)\}/g, (whole, key) => {
     const value = values[key];
-    return typeof value === "number" ? number(value) : (value ?? whole);
+    return typeof value === "number" ? number(value) : value == null ? whole : apart(value);
   });
 }
 

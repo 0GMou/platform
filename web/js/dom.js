@@ -1,6 +1,6 @@
 // Creates the elements of the page. Texts are always inserted as text, never as HTML.
 
-import { language, t } from "./i18n.js";
+import { language, t, written } from "./i18n.js";
 
 export function h(tag, properties, ...children) {
   const element = document.createElement(tag);
@@ -20,17 +20,22 @@ function append(element, children) {
   }
 }
 
+// A short text of a certification, such as a title, among those of the interface.
+export function said(text, tongue) {
+  return text && h("bdi", written(tongue), text);
+}
+
 // The only place that inserts HTML. It always comes from the application, which has already made the
-// Markdown of the certification safe.
-export function rich(html, tag = "div") {
-  const element = h(tag, { class: "text" });
+// Markdown of the certification safe. `tongue` is the language of its text.
+export function rich(html, tongue) {
+  const element = h("div", { class: "text", ...written(tongue) });
   element.innerHTML = html ?? "";
   for (const block of element.querySelectorAll("pre")) copyable(block);
   for (const player of element.querySelectorAll("video, audio")) playable(player);
   for (const quote of element.querySelectorAll("blockquote[class]")) {
     const kind = quote.className.replace("markdown-alert-", "");
     quote.className = `message ${kind}`;
-    quote.prepend(h("strong", {}, t(`notice.${kind}`)));
+    quote.prepend(h("strong", written(language), t(`notice.${kind}`)));
   }
   return element;
 }
@@ -56,7 +61,7 @@ function copyable(block) {
 function playable(player) {
   for (const track of player.querySelectorAll("track")) {
     track.label = t("player.subtitles");
-    track.srclang = language;
+    track.srclang = player.closest("[lang]")?.lang || language;
   }
   player.addEventListener("error", () => {
     const name = player.getAttribute("aria-label");
@@ -192,13 +197,16 @@ export function lines(list, kind = "") {
   return h("ul", { class: `lines ${kind}` }, list.map((item) => h("li", {}, item)));
 }
 
+// What a title says, whether it is a text or an element that has it.
+const wordsOf = (title) => (typeof title === "string" ? title : title?.textContent);
+
 // One thing of a list. With an address, all of it is a link.
 export function line({ href, image, title, text, side }) {
   return h(
     href ? "a" : "div",
     { class: "line", href },
     image,
-    h("span", { class: "grow" }, h("span", { class: "name", title: typeof title === "string" ? title : null }, title), text && h("span", { class: "small soft" }, text)),
+    h("span", { class: "grow" }, h("span", { class: "name", title: wordsOf(title) }, title), text && h("span", { class: "small soft" }, text)),
     side,
     href && icon("go"),
   );
@@ -236,7 +244,7 @@ export function bar(done, total, label) {
 }
 
 export function meter(name, value, done, total) {
-  return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, name), h("span", { class: "small soft" }, value));
+  return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, wordsOf(name)), h("span", { class: "small soft" }, value));
 }
 
 // `failed` is only for what is not enough. What is not finished yet is not wrong.

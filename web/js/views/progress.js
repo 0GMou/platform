@@ -1,7 +1,7 @@
 // Results of every certification, also of those that are no longer installed.
 
 import { get } from "../api.js";
-import { card, h, line, lines, table, tag } from "../dom.js";
+import { card, h, line, lines, said, table, tag } from "../dom.js";
 import { date, number, t } from "../i18n.js";
 import { empty, origin } from "../ui.js";
 import { wholeOf } from "./certification.js";
@@ -18,7 +18,8 @@ export async function show() {
 
 function one(item, items) {
   const { total } = item;
-  const title = item.removed ? item.title : h("a", { href: `/certifications/${item.key}` }, item.title);
+  const name = said(item.title, item.language);
+  const title = item.removed ? name : h("a", { href: `/certifications/${item.key}` }, name);
   const side = item.removed && tag(t("progress.removed"), "notice");
   return card(
     { title, image: "library", side },
@@ -29,7 +30,7 @@ function one(item, items) {
 
 // Every attempt, the last ones first.
 function all(items) {
-  const attempts = items.flatMap((item) => item.attempts.map((attempt) => ({ ...attempt, certification: item.title }))).sort((one, other) => other.started - one.started);
+  const attempts = items.flatMap((item) => item.attempts.map((attempt) => ({ ...attempt, certification: said(item.title, item.language) }))).sort((one, other) => other.started - one.started);
   const names = [t("progress.attempt"), t("progress.certification"), t("progress.result"), t("activity.started")];
   return card(
     { title: t("progress.attempts"), image: "activity", flush: true, size: "grows" },
@@ -45,8 +46,8 @@ function scoreOf({ finished, points, maximum, passed = points >= maximum }) {
 }
 
 function row(attempt) {
-  const { id, title, started, certification } = attempt;
-  return [h("a", { class: "whole", href: `/attempts/${id}` }, title), certification, scoreOf(attempt), date(started)];
+  const { id, title, language, started, certification } = attempt;
+  return [h("a", { class: "whole", href: `/attempts/${id}` }, said(title, language)), certification, scoreOf(attempt), date(started)];
 }
 
 export async function attemptsOf(key) {
@@ -56,7 +57,7 @@ export async function attemptsOf(key) {
 // The last attempts, in one piece of another screen.
 export function lastAttempts(attempts, size, most = 8) {
   if (!attempts.length) return null;
-  const rows = attempts.slice(0, most).map((attempt) => line({ href: `/attempts/${attempt.id}`, title: attempt.title, text: date(attempt.started), side: scoreOf(attempt) }));
+  const rows = attempts.slice(0, most).map((attempt) => line({ href: `/attempts/${attempt.id}`, title: said(attempt.title, attempt.language), text: date(attempt.started), side: scoreOf(attempt) }));
   return card(
     { title: t("exam.past"), image: "activity", side: h("a", { href: "/progress" }, t("see-all")), flush: true, size },
     lines(rows, "brief some"),

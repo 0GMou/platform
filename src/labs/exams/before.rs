@@ -60,6 +60,7 @@ impl App {
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),
+            ("language", json!(content.language)),
             ("certification", resolved["certification"]["title"].clone()),
             ("rules", exam::rules(declared, key)),
             ("sections", sections.collect()),

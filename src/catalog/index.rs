@@ -15,6 +15,8 @@ use crate::paths::key;
 pub const SIZE_LIMIT: u64 = 1024 * 1024 * 1024;
 
 pub struct Index {
+    /// That of the title and the description.
+    pub language: String,
     pub title: String,
     pub description: String,
     pub standard: String,
@@ -64,6 +66,7 @@ impl Index {
             }
         }
         Ok(Index {
+            language: text("language"),
             title: text("title"),
             description: text("description"),
             standard: text("standard"),
@@ -228,14 +231,15 @@ fn parts(version: &str) -> Vec<u64> {
     numbers.unwrap_or_default()
 }
 
-/// Texts of a card in the language in which its certification would be read.
+/// Texts of a card in the language in which its certification would be read, and which one that is.
 pub fn card_texts(card: &Value, wanted: &str) -> Value {
     let original = card["language"].as_str();
     let translations = card["translations"].as_object().into_iter().flatten();
     let languages = original.into_iter().chain(translations.map(|(name, _)| name.as_str()));
-    let translated = &card["translations"][closest(wanted, languages)];
+    let language = closest(wanted, languages);
+    let translated = &card["translations"][language];
     let text = |name: &str| translated.get(name).unwrap_or(&card[name]).clone();
-    json!({ "title": text("title"), "description": text("description") })
+    json!({ "title": text("title"), "description": text("description"), "language": language })
 }
 
 #[cfg(test)]

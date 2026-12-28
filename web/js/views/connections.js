@@ -2,7 +2,7 @@
 
 import { get, patch, put, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, icon, line, lines, rich, tag } from "../dom.js";
+import { button, card, facts, h, icon, line, lines, rich, said, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
 import { date, money, t } from "../i18n.js";
 import { confirm, dialog, fold, quietly, toast } from "../ui.js";
@@ -106,13 +106,13 @@ export function copying(text, content, look = "") {
 
 // What a certification asks for, because only the learner has it.
 function datum(one) {
-  const { title, instructions, url, given, certification } = one;
+  const { title, instructions, url, given, certification, language } = one;
   const address = `learner-data/${certification}/${one.id}`;
   const forget = () => confirm(t("data.forget"), t("data.forget.question", { name: title }), t("data.forget"), () => remove(address), "danger");
   return card(
-    { title, image: "connections", side: given ? tag(t("data.given"), "good") : tag(t("data.none"), "notice") },
-    facts([[t("own.for"), one["certification-title"]]]),
-    rich(instructions),
+    { title: said(title, language), image: "connections", side: given ? tag(t("data.given"), "good") : tag(t("data.none"), "notice") },
+    facts([[t("own.for"), said(one["certification-title"], language)]]),
+    rich(instructions, language),
     url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
     h("div", { class: "buttons last" }, button(t(given ? "data.change" : "data.write"), () => write(one, address), given ? "" : "main"), given && button(t("data.forget"), forget, "danger")),
   );

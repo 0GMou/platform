@@ -30,7 +30,7 @@ export function folder({ draft }) {
 }
 
 // Tries what solves an exercise, and says what it gave the last time.
-export function trial({ draft, key }, { id, trial: last, problems, busy, attempt: current }) {
+export function trial({ draft, key }, { id, language, trial: last, problems, busy, attempt: current }) {
   if (!draft || problems.length) return null;
   const start = () => post(`certifications/${key}/exercises/${id}/test`);
   const ask = () => confirm(t("author.try"), t("author.try.question"), t("author.try"), start);
@@ -43,6 +43,6 @@ export function trial({ draft, key }, { id, trial: last, problems, busy, attempt
       state === "unsolved" && h("p", { class: "message" }, t("author.unsolved.help")),
       button(t("author.try"), current && !current.finished ? ask : () => attempt(start), "", { disabled: busy }),
     ),
-    last && objectives({ id: "trial", objectives: last.objectives }, { title: t("author.objectives") }),
+    last && objectives({ id: "trial", language, objectives: last.objectives }, { title: t("author.objectives") }),
   ];
 }

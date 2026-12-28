@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::attempts;
 use crate::error::Result;
 use crate::exam::{self, Phase};
 use crate::labs::lab::{Current, exam_place};
@@ -71,6 +72,7 @@ impl App {
         let attempt = exam::read(&self.store, open.id)?;
         Ok(json!({
             "id": open.id,
+            "language": attempts::language(&self.store, open.id)?,
             "title": attempt.content["title"],
             "phase": attempt.state.phase,
             "pausable": attempt.content["pausable"],

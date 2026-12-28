@@ -346,6 +346,7 @@ impl App {
                 "address": catalog.address,
                 "refreshed": catalog.refreshed,
                 "problem": problem,
+                "language": index.as_ref().map(|index| &index.language),
                 "title": index.as_ref().map(|index| &index.title),
                 "description": index.as_ref().map(|index| &index.description),
                 "certifications": cards,
@@ -360,6 +361,8 @@ impl App {
         let texts = card_texts(&card, language);
         card["title"] = texts["title"].clone();
         card["description"] = texts["description"].clone();
+        // `language` is the one in which it was written.
+        card["shown-in"] = texts["language"].clone();
         card["key"] = json!(entry.key);
         for image in card["images"].as_array_mut().into_iter().flatten() {
             let notice = &image["license"]["notice"];
@@ -530,6 +533,7 @@ impl App {
         for name in [
             "key",
             "catalog",
+            "language",
             "title",
             "description",
             "image",

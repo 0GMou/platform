@@ -1,7 +1,7 @@
 // List of items by block, common to several modules.
 
-import { card, h, meter, rich, ring, tag } from "../dom.js";
-import { percent, t } from "../i18n.js";
+import { card, h, meter, rich, ring, said, tag } from "../dom.js";
+import { apart, percent, t } from "../i18n.js";
 import { lead } from "../next.js";
 import { fold } from "../ui.js";
 
@@ -16,10 +16,10 @@ export function blocks(certification, name, tally, items, above) {
         `${name} ${certification.key} ${block.id}`,
         { class: "card flush", open: true },
         [
-          h("h2", {}, block.title),
+          h("h2", {}, said(block.title, certification.language)),
           h("div", { class: "row end" }, tag(t("progress.of", { done, total }), done === total ? "good" : "")),
         ],
-        block.description && h("div", { class: "note soft" }, rich(block.description)),
+        block.description && h("div", { class: "note soft" }, rich(block.description, certification.language)),
         shown,
       ),
     );
@@ -39,12 +39,12 @@ export function overview(certification, { name, tally }, steps) {
 
 // The same, block by block.
 export function byBlock(certification, { tally }) {
-  const rows = certification.blocks.map((block) => [block.title, tally(block)]).filter(([, [, total]]) => total);
+  const rows = certification.blocks.map((block) => [said(block.title, certification.language), tally(block)]).filter(([, [, total]]) => total);
   return card({ title: t("progress.blocks"), image: "summary" }, rows.map(([title, [done, total]]) => meter(title, t("progress.of", { done, total }), done, total)));
 }
 
 // How each point of the syllabus goes, by block. A block shows its points when there are few of them.
-export function syllabus({ key, blocks: all, syllabus: points }) {
+export function syllabus({ key, language, blocks: all, syllabus: points }) {
   if (!points.length) return null;
   const one = ({ title, number, done, total }) =>
     total ? meter(pointName({ title, number }), t("progress.of", { done, total }), done, total) : h("p", { class: "row spread small" }, h("span", {}, pointName({ title, number })), h("span", { class: "soft" }, t("syllabus.nothing")));
@@ -54,12 +54,12 @@ export function syllabus({ key, blocks: all, syllabus: points }) {
     .map(([block, own]) => {
       const complete = own.filter(({ done, total }) => total && done === total).length;
       const count = t("progress.of", { done: complete, total: own.length });
-      return fold(`syllabus ${key} ${block.id}`, { open: points.length <= FEW }, [h("strong", {}, block.title), ` · ${count}`], h("div", { class: "stack" }, own.map(one)));
+      return fold(`syllabus ${key} ${block.id}`, { open: points.length <= FEW }, [h("strong", {}, said(block.title, language)), ` · ${count}`], h("div", { class: "stack" }, own.map(one)));
     });
   return card({ title: t("syllabus"), image: "points", size: "whole" }, h("p", { class: "small soft" }, t("syllabus.help")), parts);
 }
 
-export const pointName = ({ title, number }) => (number ? `${number} · ${title}` : title);
+export const pointName = ({ title, number }) => (number ? `${number} · ${apart(title)}` : apart(title));
 
 const FEW = 12;
 
@@ -74,7 +74,7 @@ export function progress(done, total, text, parts = []) {
     ring(done, total, percent(done, total)),
     h("div", { class: "grow" }, h("p", { class: "name" }, t("progress.of", { done, total })), h("p", { class: "small soft" }, text)),
   );
-  return [parts.length <= PARTS && all, parts.map((part) => meter(part.title, t("progress.of", part), part.done, part.total))];
+  return [parts.length <= PARTS && all, parts.map((part) => meter(apart(part.title), t("progress.of", part), part.done, part.total))];
 }
 
 // Adds what several tallies say.

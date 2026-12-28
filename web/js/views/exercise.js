@@ -4,7 +4,7 @@ import { get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
-import { button, card, facts, h, line, lines, tag } from "../dom.js";
+import { button, card, facts, h, line, lines, said, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
 import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, works } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
@@ -25,9 +25,10 @@ export async function show({ key, exercise: id }) {
   return {
     certification: key,
     section,
-    trail: [[item.certification, `/certifications/${key}`], [t("module.practice"), section]],
+    trail: [[said(item.certification, item.language), `/certifications/${key}`], [t("module.practice"), section]],
     title: item.title,
-    text: item.scenario,
+    language: item.language,
+    text: said(item.scenario, item.language),
     marks: item.minutes && tag(t("minutes", { count: item.minutes })),
     actions: item.busy && working(item),
     notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
@@ -92,7 +93,7 @@ async function before(item, key, start, certification, cost) {
       ),
       trial(certification, item),
       course(item, key),
-      card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
+      card({ title: said(block.title, item.language), image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
     ],
@@ -111,13 +112,13 @@ function doing(item, key, start, certification) {
 const COURSE = { passed: ["exercise.state.passed", "good"], solved: ["practice.state.solved", ""], current: ["activity.state.running", "notice"], new: ["exercise.state.new", ""] };
 
 // The practice of which it is part, with another one and this one again.
-function course({ id, practice: drawn, attempt, busy }, key) {
+function course({ id, language, practice: drawn, attempt, busy }, key) {
   if (!drawn) return null;
   const { scenario, exercises } = drawn;
   const isOver = exercises.every(({ state }) => state === "passed" || state === "solved");
   const one = (exercise, index) => {
     const [text, tone] = COURSE[exercise.state];
-    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: exercise.title, side: tag(t(text), tone) });
+    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: said(exercise.title, language), side: tag(t(text), tone) });
     if (exercise.id === id) element.setAttribute("aria-current", "page");
     return element;
   };

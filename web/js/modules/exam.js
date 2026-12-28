@@ -1,4 +1,4 @@
-import { card, line, lines, tag } from "../dom.js";
+import { card, line, lines, said, tag } from "../dom.js";
 import { t } from "../i18n.js";
 
 export const name = "exam";
@@ -11,7 +11,7 @@ export function show(certification) {
   const one = ({ id, title, minutes, pass, open, passed, attempts }) =>
     line({
       href: `/certifications/${certification.key}/exams/${id}`,
-      title,
+      title: said(title, certification.language),
       text: `${t("minutes", { count: minutes })} · ${passMark(pass)}`,
       side: [
         open && tag(t("progress.open"), "notice"),

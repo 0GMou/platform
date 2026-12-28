@@ -3,8 +3,8 @@
 import { post, reasonOf, remove } from "./api.js";
 import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
-import { bar, button, card, facts, h, icon, lamp, line, lines, tag, tool } from "./dom.js";
-import { bytes, date, t } from "./i18n.js";
+import { bar, button, card, facts, h, icon, lamp, line, lines, said, tag, tool } from "./dom.js";
+import { apart, bytes, date, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, quietly, toast, visit } from "./ui.js";
 
 const POWERS = { on: "good", off: "", saved: "notice", moving: "moving", missing: "bad", silent: "bad" };
@@ -127,7 +127,7 @@ export function stateOf(lab) {
 
 export function aboutOf(lab) {
   const memory = lab.machines.length > 0 && t("labs.memory", { amount: bytes(memoryOf(lab)) });
-  return [lab["certification-title"], lab.remote && nameOf(lab.environment), memory, rate([lab])].filter(Boolean).join(" · ");
+  return [apart(lab["certification-title"]), lab.remote && nameOf(lab.environment), memory, rate([lab])].filter(Boolean).join(" · ");
 }
 
 // Of one that this computer did not know, there is only its name.
@@ -136,7 +136,7 @@ export const titleOf = (lab, unknown = "lost.lab") => lab.title ?? t(unknown);
 // A lab in one line.
 export function summary(lab) {
   const [text, tone] = conditionOf(lab);
-  return { image: lab.busy ? icon("running") : lamp(tone, text), title: titleOf(lab), text: [lab["certification-title"], rate([lab])].filter(Boolean).join(" · ") };
+  return { image: lab.busy ? icon("running") : lamp(tone, text), title: said(titleOf(lab), lab.language), text: [apart(lab["certification-title"]), rate([lab])].filter(Boolean).join(" · ") };
 }
 
 export function current(lab) {

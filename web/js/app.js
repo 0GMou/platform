@@ -2,7 +2,7 @@
 
 import { get } from "./api.js";
 import { layOut } from "./board.js";
-import { bar, h, icon, redraw } from "./dom.js";
+import { bar, h, icon, redraw, said } from "./dom.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { main, moveTo, openMenu, shell, tell } from "./shell.js";
@@ -57,9 +57,9 @@ export function go(path) {
   return draw({ moved: true });
 }
 
-// Draws the current screen. A view gives its title and what goes around it, what has gone wrong in
-// it, its content, what goes at its side, the part of the menu to which it belongs and what makes it
-// change.
+// Draws the current screen. A view gives its title, with its language if a certification has written it,
+// and what goes around it, what has gone wrong in it, its content, what goes at its side, the part of the
+// menu to which it belongs and what makes it change.
 export function draw({ moved = false } = {}) {
   isMoving ||= moved;
   latest = paint(++drawing);
@@ -115,9 +115,9 @@ async function paint(turn) {
 const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`warning.${name}`));
 
 // Where the learner is. The text of some screens already begins with its own title.
-function heading({ title, titled, trail = [] }) {
+function heading({ title, titled, language, trail = [] }) {
   const steps = titled ? trail.slice(0, -1) : trail;
-  const name = titled ? h("p", { id: "place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "place" }, title);
+  const name = titled ? h("p", { id: "place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "place" }, language ? said(title, language) : title);
   const links = steps.map(([step, address], index) => [index > 0 && icon("go"), h("a", { href: address }, step)]);
   return h("div", { class: "grow heading" }, links.length > 0 && h("div", { class: "trail" }, links), name);
 }
