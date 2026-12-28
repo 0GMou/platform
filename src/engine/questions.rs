@@ -216,11 +216,13 @@ pub fn grade(question: &Value, answer: &Value) -> Result<f64> {
             let given = number(answer.as_str().ok_or_else(invalid)?);
             let right = right.as_f64().ok_or_else(invalid)?;
             let tolerance = question["tolerance"].as_f64().unwrap_or(0.0);
-            // The decimals of a computer are not exact.
-            let margin = tolerance + 1e-15 * right.abs().max(1.0);
-            Ok(whole(
-                given.is_some_and(|given| (given - right).abs() <= margin),
-            ))
+            let is_right = given.is_some_and(|given| {
+                // The decimals of a computer are not exact, and less so those of a greater number.
+                let greatest = [right, tolerance, given].map(f64::abs).into_iter();
+                let margin = tolerance + 1e-15 * greatest.fold(1.0, f64::max);
+                (given - right).abs() <= margin
+            });
+            Ok(whole(is_right))
         }
         _ => Err(invalid()),
     }
@@ -450,6 +452,28 @@ mod tests {
         for wrong in ["2.39", "2.61", "-2.5", "two", "inf"] {
             assert_eq!(graded(&question, json!(wrong)), 0.0, "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_number_just_at_its_limit_is_right() {
+        let graded = |value: f64, tolerance: f64, answer: String| {
+            let question = json!({ "kind": "number", "value": value, "tolerance": tolerance });
+            graded(&question, json!(answer))
+        };
+        // In tenths, which are exact until they are divided.
+        let written = |tenths: i32| (f64::from(tenths) / 10.0).to_string();
+        for value in (1..100).step_by(3) {
+            for tolerance in 1..2000 {
+                let [own, admitted] = [value, tolerance].map(|tenths| f64::from(tenths) / 10.0);
+                for side in [-1, 1] {
+                    let limit = value + side * tolerance;
+                    let of = format!("{own} {admitted} {limit}");
+                    assert_eq!(graded(own, admitted, written(limit)), 1.0, "{of}");
+                    assert_eq!(graded(own, admitted, written(limit + side)), 0.0, "{of}");
+                }
+            }
+        }
+        assert_eq!(graded(4_294_967_296.0, 0.0, "4294967294".into()), 0.0);
     }
 
     #[test]
