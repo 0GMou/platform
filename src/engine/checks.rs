@@ -22,6 +22,8 @@ pub struct Reason {
 
 /// Properties that are regular expressions.
 const EXPRESSIONS: [&str; 3] = ["matches", "output-matches", "arguments"];
+/// Tables in which the author chooses the names, which can be those of an expression.
+const NAMED_BY_AUTHOR: [&str; 2] = ["parameters", "properties"];
 
 /// Puts the values in an exercise. In its texts and in its regular expressions they are only themselves.
 pub fn fill(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
@@ -35,9 +37,10 @@ fn fill_rest(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>
         Value::Array(items) => items.iter_mut().for_each(|item| fill_rest(item, value)),
         Value::Object(entries) => {
             for (name, item) in entries {
-                match EXPRESSIONS.contains(&name.as_str()) {
-                    true => fill_with(item, &escaped),
-                    false => fill_rest(item, value),
+                match name.as_str() {
+                    name if EXPRESSIONS.contains(&name) => fill_with(item, &escaped),
+                    name if NAMED_BY_AUTHOR.contains(&name) => fill_with(item, value),
+                    _ => fill_rest(item, value),
                 }
             }
         }
@@ -509,6 +512,20 @@ mod tests {
         assert!(matches(expression, "1.5 {{var.a}}") && !matches(expression, "1x5 {{var.a}}"));
         assert!(matches(expression, "1.5 {{var.a}}\n"));
         assert_eq!(check.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_the_author_names_is_not_an_expression_whatever_its_name() {
+        let mut exercise = json!({ "objectives": [{ "checks": [
+            { "kind": "script", "parameters": { "arguments": "{{var.a}}", "matches": 1 } },
+            { "kind": "cloud-resource", "properties": { "arguments": "{{var.a}}" } },
+            { "kind": "procedure", "used": [{ "program": "ls", "arguments": "{{var.a}}" }] },
+        ] }] });
+        fill(&mut exercise, &|_| Some("/srv/my-team".to_string()));
+        let checks = &exercise["objectives"][0]["checks"];
+        assert_eq!(checks[0]["parameters"]["arguments"], "/srv/my-team");
+        assert_eq!(checks[1]["properties"]["arguments"], "/srv/my-team");
+        assert_eq!(checks[2]["used"][0]["arguments"], r"/srv/my\-team");
     }
 
     #[test]
