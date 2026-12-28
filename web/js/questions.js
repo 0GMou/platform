@@ -181,7 +181,7 @@ function match(item, result) {
       h("select", properties, h("option", { value: "" }, t("question.choose")), list),
     );
   });
-  const element = h("div", { class: "choices" }, hasPictures && h("ol", { class: "choices" }, seen), rows);
+  const element = h("div", { class: "choices" }, hasPictures && h("ol", { class: "choices seen" }, seen), rows);
   const value = () => {
     const chosen = [...element.querySelectorAll("select")].filter((select) => select.value !== "");
     return Object.fromEntries(chosen.map((select) => [select.name, Number(select.value)]));
