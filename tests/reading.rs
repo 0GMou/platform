@@ -3,9 +3,10 @@
 
 mod common;
 
+use std::fs;
 use std::sync::Arc;
 
-use common::machines::bench_with;
+use common::machines::{SERVER, bench_with};
 use common::{Catalog, open, start, wait, workspace};
 use platform::app::App;
 use platform::embedded::FILES;
@@ -95,6 +96,48 @@ fn only_windows_is_said_to_turn_itself_off() {
     let created = lab["created"].as_i64().unwrap();
     assert_eq!(lab["expires"], created + day);
     assert_eq!(lab["turns-off"], false);
+}
+
+#[test]
+fn what_is_said_before_starting_is_what_starting_asks_for() {
+    let processors = "cpus = { minimum = 1, ideal = 2 }";
+    let more = "cpus = { minimum = 9, ideal = 9 }";
+    let bench = bench_with("room-said", "single-server", &[(SERVER, processors, more)]);
+    fs::remove_dir_all(&bench.app.paths.images).unwrap();
+    fs::create_dir_all(&bench.app.paths.images).unwrap();
+    let needs = bench.exercise("create-user")["needs"].clone();
+    let first = needs["first-disk-mib"].as_u64().unwrap();
+    assert!(first > needs["disk-mib"].as_u64().unwrap(), "{needs}");
+    let exam = bench.app.exam(&bench.key, "accounts", "es").unwrap();
+    assert_eq!(
+        (&needs["processors"], &exam["needs"]["processors"]),
+        (&json!(9), &json!(9))
+    );
+    let start = |free: u64| {
+        bench.fake.state().disk_mib = Some(free);
+        bench.ask("create-user", None);
+        bench.exercise("create-user")["problem"].clone()
+    };
+    let problem = start(first - 1);
+    assert_eq!(problem["error"], "not-enough-processors");
+    assert_eq!(problem["facts"], json!({ "needed": 9, "free": 8 }));
+    bench.catalog.publish(SERVER, more, processors);
+    bench.catalog.publish_later("single-server");
+    bench.app.refresh().unwrap();
+    wait(&bench.app);
+    bench.app.install(&bench.key).unwrap();
+    wait(&bench.app);
+    let problem = start(first - 1);
+    assert_eq!(problem["error"], "not-enough-disk");
+    assert_eq!(
+        problem["facts"],
+        json!({ "needed": first, "free": first - 1 })
+    );
+    // With that room, what fails is the download, which is not possible in the tests.
+    assert_ne!(start(first)["error"], "not-enough-disk");
+    bench.place_image();
+    let needs = bench.exercise("create-user")["needs"].clone();
+    assert_eq!(needs["first-disk-mib"], needs["disk-mib"]);
 }
 
 /// The code of the page, by file.

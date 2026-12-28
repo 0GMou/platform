@@ -4,7 +4,7 @@ import { post, reasonOf, remove } from "./api.js";
 import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, said, tag, tool } from "./dom.js";
-import { apart, bytes, date, t } from "./i18n.js";
+import { apart, bytes, date, number, t } from "./i18n.js";
 import { attempt, confirm, dialog, problem, quietly, toast, visit } from "./ui.js";
 
 const POWERS = { on: "good", off: "", saved: "notice", moving: "moving", missing: "bad", silent: "bad" };
@@ -62,16 +62,31 @@ export function working(view, canCancel = true) {
   return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && button(t("cancel"), cancel));
 }
 
+// Those that say how much there is of something, and how much is needed.
+const LACKS = ["not-enough-memory", "not-enough-disk", "not-enough-processors"];
+
+// What some machines ask of a computer. In that of a provider, most of it is not asked of the learner.
+export function room(needs) {
+  const amount = (name) => bytes(needs[name] * MIB);
+  const isFirst = needs["first-disk-mib"] > needs["disk-mib"];
+  return [
+    needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
+    // Any computer has one.
+    needs.processors > 1 && [t("lab.processors"), t("exercise.processors", { count: needs.processors })],
+    needs["disk-mib"] > 0 && [t("lab.disk"), [t("exercise.up-to", { amount: amount("disk-mib") }), isFirst && `. ${t("exercise.first-disk", { amount: amount("first-disk-mib") })}`]],
+    needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
+  ];
+}
+
 export function lastProblem(view) {
   const found = view.problem;
   if (!found) return null;
   const { error, detail, facts, labs = [] } = found;
-  // Only these two are amounts of space of a computer.
-  const space = ["not-enough-memory", "not-enough-disk"].includes(error) && facts;
-  const amount = (name) => bytes(facts[name] * MIB);
+  const lacks = LACKS.includes(error) && facts;
+  const amount = (name) => (error === "not-enough-processors" ? number(facts[name]) : bytes(facts[name] * MIB));
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
-  const message = [reasonOf(error, facts), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const message = [reasonOf(error, facts), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), lacks && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }

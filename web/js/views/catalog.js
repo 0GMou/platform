@@ -175,6 +175,7 @@ function requirements(lab) {
     list.push(
       [t("lab.machines"), `${lab.machines}`],
       [t("lab.memory"), t("lab.amount", { minimum: mebibytes(memory.minimum), ideal: mebibytes(memory.ideal) })],
+      lab.cpus > 1 && [t("lab.processors"), t("exercise.processors", { count: lab.cpus })],
       [t("lab.disk"), mebibytes(lab["disk-gib"] * 1024)],
     );
   }

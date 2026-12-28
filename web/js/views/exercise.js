@@ -5,9 +5,9 @@ import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, line, lines, said, tag } from "../dom.js";
-import { bytes, t } from "../i18n.js";
+import { t } from "../i18n.js";
 import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, works } from "../exercise.js";
-import { lastProblem, signature, toUse, working } from "../labs.js";
+import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
 import { attempt as run, confirm, missing } from "../ui.js";
@@ -64,13 +64,10 @@ async function before(item, key, start, certification, cost) {
     return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), missing(item.problems)) };
   }
   const { needs, plan, lab } = item;
-  const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
     item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
     item.account && item.account !== item.environment && [t("account"), h("a", { href: "/connections" }, nameOf(item.account))],
-    needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-    needs["disk-mib"] > 0 && [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
-    needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
+    ...room(needs),
   ];
   const warnings = [
     plan?.apply.length > 0 && t("exercise.applies", { names: plan.apply.join(", ") }),

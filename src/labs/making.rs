@@ -111,18 +111,20 @@ impl App {
         let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(declared);
-        let missing = images.values().filter(|_| kept.is_none());
-        let sources = missing.filter_map(|image| images::source_for(image, provider));
-        let download: u64 = sources
-            .map(|source| images::needed_disk(&self.paths, source, provider.name()))
-            .sum();
+        let of_images = match kept {
+            Some(_) => 0,
+            None => {
+                let here = [(declared, Some(provider))].into_iter();
+                self.missing_images(resolved, here).disk_mib
+            }
+        };
         let free = provider.capacity(&self.paths.labs)?;
         self.check_memory(provider, least.memory_mib)?;
         let check = |code, needed, free| room::check_in(provider, code, needed, free);
         check(Code::NotEnoughProcessors, least.processors, free.processors)?;
         check(
             Code::NotEnoughDisk,
-            least.disk_mib + download,
+            least.disk_mib + of_images,
             free.disk_mib.saturating_sub(self.promised_disk(provider)?),
         )?;
 

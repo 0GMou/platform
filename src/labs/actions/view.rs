@@ -22,6 +22,14 @@ use crate::{exam, exercise};
 /// How old what another computer said of its disks can be, to show it. It takes a while to know it.
 const SIZES_AGE: Duration = Duration::from_secs(60);
 
+/// MiB that the images of some labs ask for only the first time.
+#[derive(Default)]
+pub(in crate::labs) struct Missing {
+    pub download_mib: u64,
+    /// While they are prepared, besides what the labs take.
+    pub disk_mib: u64,
+}
+
 impl App {
     /// Everything about the labs of this computer.
     pub fn labs(&self) -> Result<Value> {
@@ -258,7 +266,7 @@ impl App {
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
         let place_of_lab = place_of_lab.first().copied();
         let needs = lab::minimum(declared_lab);
-        let download = self.missing_download(resolved, [(declared_lab, place_of_lab)].into_iter());
+        let missing = self.missing_images(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());
         let of_learner = |amount: u64| if is_rented { 0 } else { amount };
         let place_of_lab = place_of_lab.filter(|first| first.is_remote());
@@ -276,9 +284,10 @@ impl App {
                 "needs",
                 json!({
                     "memory-mib": of_learner(needs.memory_mib),
-                    "processors": needs.processors,
+                    "processors": of_learner(needs.processors),
                     "disk-mib": of_learner(needs.disk_mib),
-                    "download-mib": download,
+                    "first-disk-mib": of_learner(needs.disk_mib + missing.disk_mib),
+                    "download-mib": missing.download_mib,
                 }),
             ),
             (
@@ -372,12 +381,12 @@ impl App {
         Ok(practices.collect())
     }
 
-    /// MiB of the images of some labs that are not in this computer yet, with where each one would be made.
-    pub(in crate::labs) fn missing_download<'a>(
+    /// What the images of some labs that are not ready yet take, with where each one would be made.
+    pub(in crate::labs) fn missing_images<'a>(
         &self,
         resolved: &Value,
         labs: impl Iterator<Item = (&'a Value, Option<&'a dyn Provider>)>,
-    ) -> u64 {
+    ) -> Missing {
         let sources = labs.flat_map(|(lab, provider)| {
             let machines = list(&lab["machines"]).iter();
             let images: Vec<_> = machines
@@ -394,13 +403,18 @@ impl App {
             (id, (source, provider))
         });
         let sources: BTreeMap<_, _> = sources.collect();
-        sources
+        let missing = sources
             .into_values()
+            .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none());
+        missing.fold(Missing::default(), |total, (source, provider)| Missing {
             // One of the learner is already here.
-            .filter(|(source, _)| source["kind"] != "own")
-            .filter(|(source, provider)| images::ready(&self.paths, source, provider).is_none())
-            .filter_map(|(source, _)| source["size-mib"].as_u64())
-            .sum()
+            download_mib: total.download_mib
+                + source["size-mib"]
+                    .as_u64()
+                    .filter(|_| source["kind"] != "own")
+                    .unwrap_or(0),
+            disk_mib: total.disk_mib + images::needed_disk(&self.paths, source, provider),
+        })
     }
 
     /// What is happening in a place, and what failed the last time.

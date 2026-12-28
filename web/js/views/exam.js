@@ -7,8 +7,8 @@ import { clock, time } from "../clock.js";
 import { nameOf } from "../costs.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, said, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, works } from "../exercise.js";
-import { apart, bytes, date, number, percent, t } from "../i18n.js";
-import { lastProblem, signature, toUse, working } from "../labs.js";
+import { apart, date, number, percent, t } from "../i18n.js";
+import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, penalty, statement } from "../questions.js";
@@ -104,7 +104,6 @@ function begin(item, key) {
     return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open}` }, t("exam.go-on")));
   }
   if (open) return card({ ...box, side: busy ? tag(t("activity.state.running"), "", "running") : tag(t("exam.ready"), "good") }, ready(item));
-  const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const wanted = state.settings.environment;
   const isElsewhere = needs && wanted && !needs.environments.includes(wanted);
   const prepare = () =>
@@ -118,9 +117,7 @@ function begin(item, key) {
     needs &&
       facts([
         [t("connections.where"), needs.environments.map((name) => (name ? nameOf(name) : t("connections.here"))).join(", ")],
-        [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-        [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
-        needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
+        ...room(needs),
       ]),
     isElsewhere && h("p", { class: "message" }, t("exam.elsewhere", { name: nameOf(wanted) })),
     button(t("exam.prepare"), prepare, "main big", { disabled: busy }),
