@@ -15,6 +15,7 @@ use super::consent::Offer;
 use super::guest::is_unattended;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
+use crate::attempts::Reference;
 use crate::embedded::BRAND;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
@@ -122,13 +123,24 @@ pub struct Lab {
 /// An attempt of a mock exam, with what the lab keeps for it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Sitting {
-    pub attempt: i64,
+    pub attempt: Reference,
     /// Identifier of the exam in the certification.
     pub exam: String,
     pub tasks: Vec<Task>,
     /// Its tasks happen in the same machines, and all of them have the same points.
     #[serde(default)]
     pub shared: bool,
+}
+
+impl Sitting {
+    /// One of its exercises, as the one that is being done.
+    pub fn current(&self, task: &Task) -> Current {
+        Current {
+            exercise: task.exercise.clone(),
+            attempt: self.attempt.clone(),
+            start: task.start.clone(),
+        }
+    }
 }
 
 /// An exercise of a mock exam. Unless they share the machines, each one goes on from its own starting
@@ -278,7 +290,7 @@ pub struct Network {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Current {
     pub exercise: String,
-    pub attempt: i64,
+    pub attempt: Reference,
     /// Point just before its preparation.
     pub start: String,
 }

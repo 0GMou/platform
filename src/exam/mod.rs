@@ -172,10 +172,10 @@ pub fn start(
         version: &content.installed.current.version,
         language: &content.language,
         seed,
-        content: &own,
+        content: own,
         result: Some(serde_json::to_string(&state)?),
     };
-    attempts::start(store, &new)
+    attempts::start(store, new)
 }
 
 /// The exercises of an attempt: their position and their id.

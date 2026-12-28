@@ -16,15 +16,14 @@ use common::machines::{
     bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
-use platform::activity;
 use platform::error::Code;
-use platform::exercise;
 use platform::labs::cml::Cml;
 use platform::labs::environments::Environments;
 use platform::labs::lab::Card;
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
+use platform::{activity, backup, exercise};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -245,6 +244,63 @@ fn a_lab_goes_back_to_its_points() {
         assert_eq!(bench.grade("create-user")["points"], 0.0);
     }
     assert_eq!(kept(), 1);
+}
+
+/// The number of an attempt that is forgotten is given to the next one.
+#[test]
+fn a_point_does_not_take_the_attempt_of_another_exercise() {
+    let bench = bench("points-another");
+    let first = bench.open("create-group")["attempt"].clone();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "First").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let second = bench.open("create-user")["attempt"].clone();
+    assert_eq!(first["id"], second["id"]);
+
+    bench
+        .app
+        .restore_point(&lab, point.as_str().unwrap())
+        .unwrap();
+    let view = bench.exercise("create-group");
+    assert_eq!(view["attempt"]["title"], first["title"]);
+    let groupadd = format!("groupadd {}", bench.value("team"));
+    bench.fake.learner(&groupadd);
+    assert!(bench.grade("create-group")["finished"].is_i64());
+    let states = ["create-group", "create-user"].map(|id| bench.state(id));
+    assert_eq!(states, ["passed", "new"]);
+}
+
+/// The labs are not in the copies, so they refer to attempts that are no longer there.
+#[test]
+fn a_lab_does_not_take_the_attempt_of_another_one_after_restoring_a_copy() {
+    let bench = bench("copy-another");
+    let copy = backup::export(&bench.app.store).unwrap();
+    let attempt = |id: &str| bench.exercise(id)["attempt"].clone();
+    let open = |id: &str| bench.open(id)["lab"]["id"].as_str().unwrap().to_string();
+    for is_deleted in [true, false] {
+        let lab = open("create-group");
+        let number = attempt("create-group")["id"].clone();
+        bench.app.import(&copy).unwrap();
+        let other = open("mount-disk");
+        let own = attempt("mount-disk");
+        assert_eq!(own["id"], number);
+
+        // Nothing is shown, graded nor closed in the attempt of the other lab.
+        assert!(attempt("create-group").is_null());
+        match is_deleted {
+            true => bench.app.delete_lab(&lab).unwrap(),
+            false => {
+                bench.app.grade(&lab).unwrap();
+                let graded = attempt("create-group");
+                assert!(graded["graded"].is_i64() && graded["id"] != number);
+                bench.open("create-group");
+            }
+        }
+        assert_eq!(attempt("mount-disk"), own);
+        assert_eq!(bench.state("mount-disk"), "new");
+        bench.app.delete_lab(&other).unwrap();
+        wait(&bench.app);
+    }
 }
 
 #[test]

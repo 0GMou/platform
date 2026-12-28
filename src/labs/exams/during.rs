@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase};
 use crate::labs::Work;
-use crate::labs::lab::{Current, Lab, Task, exam_place};
+use crate::labs::lab::{Lab, Task, exam_place};
 
 impl App {
     /// Starts the clock, with the first task ready. `whole_computer` is what the learner accepts if
@@ -306,11 +306,7 @@ impl App {
         self.wake_simulator(self.provider_of(lab)?, work)?;
         work.stage("restore");
         self.go_back(lab, point)?;
-        lab.current = Some(Current {
-            exercise: task.exercise.clone(),
-            attempt: lab.sitting()?.attempt,
-            start: task.start.clone(),
-        });
+        lab.current = Some(lab.sitting()?.current(task));
         lab.save(&self.paths)
     }
 

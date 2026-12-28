@@ -434,7 +434,12 @@ fn an_exam_can_be_repeated_with_the_same_values() {
         (&json!(0.0), &json!(false))
     );
     assert_eq!(result["items"][2]["blank"], true);
-    let before = sitting.content();
+    let asked = |sitting: &Sitting| {
+        let mut content = sitting.content();
+        content.as_object_mut().unwrap().remove("code").unwrap();
+        content
+    };
+    let before = asked(&sitting);
 
     let id = app.open_exam(&sitting.bench.key, sitting.exam, "es", Some(sitting.id));
     let again = Sitting {
@@ -442,7 +447,7 @@ fn an_exam_can_be_repeated_with_the_same_values() {
         ..sitting
     };
     assert_eq!(again.view()["phase"], "ready");
-    assert_eq!(again.content(), before);
+    assert_eq!(asked(&again), before);
     again.app().discard_exam(again.id).unwrap();
     again.bench.assert_nothing_left();
     assert!(exam::open(&again.app().store).unwrap().is_none());
@@ -985,6 +990,61 @@ fn an_exam_that_cannot_be_prepared_leaves_nothing() {
     bench.assert_nothing_left();
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     assert!(again.open_exam_summary().unwrap().is_null());
+}
+
+/// The number of an exam that is forgotten is given to the next one.
+#[test]
+fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
+    let sitting = sit("exam-leftover", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let left = bench.lab();
+    bench.fake.state().is_unreachable = true;
+    app.discard_exam(sitting.id).unwrap();
+    wait(app);
+    bench.fake.state().is_unreachable = false;
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    assert_eq!(id, sitting.id);
+    let view = sitting.begin();
+    assert_eq!(view["task"], "create-group");
+    let own = view["lab"]["id"].as_str().unwrap();
+    assert_ne!(own, left);
+    let labs = bench.labs();
+    let exam_of = |id: &str| labs.iter().find(|lab| lab["id"] == id).unwrap()["exam"].clone();
+    assert_eq!((exam_of(own), exam_of(&left)), (json!(id), Value::Null));
+
+    // Only that of the exam has to wait for it.
+    assert_eq!(app.delete_lab(own).unwrap_err().code, Code::ExamOpen);
+    app.delete_lab(&left).unwrap();
+    let ids = |labs: Vec<Value>| labs.iter().map(|lab| lab["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(bench.labs()), [own]);
+    sitting.finish();
+    bench.assert_nothing_left();
+}
+
+/// As when the server in which they were is no longer connected.
+#[test]
+fn the_machines_of_an_exam_that_nobody_remembers_are_deleted_when_opening_it_again() {
+    let sitting = sit("exam-forgotten", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let left = bench.lab();
+    exam::forget(&app.store, sitting.id).unwrap();
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    assert_eq!(id, sitting.id);
+    let ids = |labs: Vec<Value>| labs.iter().map(|lab| lab["id"].clone()).collect::<Vec<_>>();
+    let mut own = ids(bench.labs());
+    own.retain(|id| *id != left);
+    app.stop_labs().unwrap();
+
+    let again = Sitting {
+        bench: Bench {
+            app: reopen(&bench.folder, &bench.fake, &bench.desk),
+            ..sitting.bench
+        },
+        ..sitting
+    };
+    assert_eq!(ids(again.bench.labs()), own);
+    assert_eq!(again.begin()["task"], "create-group");
 }
 
 #[test]

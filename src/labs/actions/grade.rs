@@ -29,13 +29,10 @@ impl App {
             let current = lab.current.clone().ok_or(Code::NotFound)?;
             app.turn_on(lab, work)?;
             let _held = app.hold_consoles(lab)?;
-            let answers = exercise::answers(&app.store, current.attempt)?;
+            let answers = exercise::answers(&app.store, &current.attempt)?;
             let (result, points, maximum) = app.look(lab, &current.exercise, &answers, work)?;
-            let mut attempt = current.attempt;
-            if !exercise::is_open(&app.store, attempt, lab) {
-                attempt = exercise::start(&app.store, lab, &current.exercise)?;
-            }
-            exercise::save_result(&app.store, attempt, &result, points, maximum)?;
+            let attempt = exercise::go_on(&app.store, lab, &current)?;
+            exercise::save_result(&app.store, &attempt, &result, points, maximum)?;
             if points >= maximum && !lab.done.contains(&current.exercise) {
                 app.open_consoles(lab, &lab.consoles())?;
                 lab.done.push(current.exercise.clone());

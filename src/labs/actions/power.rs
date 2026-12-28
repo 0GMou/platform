@@ -10,7 +10,6 @@ use serde_json::json;
 use super::{at_once, in_each};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::exam;
 use crate::labs::guest::{Guest, is_forgetful, is_nested, is_unattended};
 use crate::labs::lab::{Lab, Machine};
 use crate::labs::provider::{Found, Power};
@@ -62,9 +61,9 @@ impl App {
     /// In an exam, the power is only of the learner in the task that is being done, and while there is
     /// time.
     pub(in crate::labs) fn refuse_idle(&self, lab: &Lab) -> Result<()> {
-        if let Some(sitting) = &lab.exam {
-            let clock = exam::clock(&self.store, sitting.attempt)?;
-            if lab.current.is_none() || !clock.is_some_and(|clock| clock.is_running()) {
+        if lab.exam.is_some() {
+            let open = self.exam_of(lab)?;
+            if lab.current.is_none() || !open.is_some_and(|(_, clock)| clock.is_running()) {
                 return Err(Error::new(Code::ExamOpen, &lab.id));
             }
         }

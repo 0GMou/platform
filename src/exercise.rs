@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
-use crate::attempts::{self, New};
+use crate::attempts::{self, New, Reference};
 use crate::engine::variables::fill_with;
 use crate::engine::{checks, procedure, texts};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
-use crate::labs::lab::Lab;
+use crate::labs::lab::{Current, Lab};
 use crate::labs::support::record;
 use crate::paths::now;
 use crate::store::Store;
@@ -22,7 +22,7 @@ use crate::store::Store;
 const KIND: &str = "exercise";
 
 /// Opens an attempt of an exercise of a lab, with everything needed to show it and to repeat it.
-pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
+pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<Reference> {
     let mut content = lab.exercise(id).clone();
     content["introduction"] = lab.content["scenario"]["introduction"].clone();
     checks::fill(&mut content, &lab.lookup(&lab.values_for(Some(id))));
@@ -38,10 +38,21 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
         version: &lab.version,
         language: &lab.language,
         seed: 0,
-        content: &content,
+        content,
         result: None,
     };
-    attempts::start(store, &new)
+    attempts::refer(store, attempts::start(store, new)?)
+}
+
+/// The attempt in which the exercise of a lab goes on: its own one, or another one if that has ended or is
+/// no longer there.
+pub fn go_on(store: &Store, lab: &Lab, current: &Current) -> Result<Reference> {
+    if let Some(id) = attempts::find(store, &current.attempt)?
+        && read(store, id)?.finished.is_none()
+    {
+        return Ok(current.attempt.clone());
+    }
+    start(store, lab, &current.exercise)
 }
 
 /// What is seen where a value is not known yet.
@@ -116,20 +127,15 @@ fn read(store: &Store, id: i64) -> Result<Attempt> {
         .ok_or_else(|| Error::new(Code::NotFound, id))
 }
 
-/// Whether an attempt is still open in a lab. After recovering a copy, its number can be another's.
-pub fn is_open(store: &Store, id: i64, lab: &Lab) -> bool {
-    let attempt = read(store, id);
-    attempt.is_ok_and(|attempt| attempt.finished.is_none() && attempt.content["lab"] == lab.id)
-}
-
 /// Saves a grading. The attempt ends when everything is right.
 pub fn save_result(
     store: &Store,
-    id: i64,
+    attempt: &Reference,
     result: &Value,
     points: f64,
     maximum: f64,
 ) -> Result<()> {
+    let id = attempts::find(store, attempt)?.ok_or(Code::NotFound)?;
     // When nothing could be graded there is nothing to pass.
     let passed = maximum > 0.0 && points >= maximum;
     store.lock().execute(
@@ -140,12 +146,11 @@ pub fn save_result(
 }
 
 /// What the learner has written in the objectives of an attempt, by their id.
-pub fn answers(store: &Store, id: i64) -> Result<Value> {
-    let connection = store.lock();
-    let sql = "SELECT json_extract(content, '$.given') FROM attempts WHERE id = ? AND kind = ?";
-    let found = connection.query_row(sql, (id, KIND), |row| row.get::<_, Option<String>>(0));
-    let text = found.optional()?.flatten();
-    Ok(text.map_or(Ok(Value::Null), |text| serde_json::from_str(&text))?)
+pub fn answers(store: &Store, attempt: &Reference) -> Result<Value> {
+    Ok(match attempts::find(store, attempt)? {
+        Some(id) => read(store, id)?.content["given"].take(),
+        None => Value::Null,
+    })
 }
 
 /// Keeps what the learner has written in the objectives, which is graded with the machines.
@@ -162,7 +167,10 @@ pub fn answer(store: &Store, id: i64, answers: &Value) -> Result<()> {
 }
 
 /// Closes an attempt that is not going to continue, or forgets it when nothing was graded.
-pub fn leave(store: &Store, id: i64) -> Result<()> {
+pub fn leave(store: &Store, attempt: &Reference) -> Result<()> {
+    let Some(id) = attempts::find(store, attempt)? else {
+        return Ok(());
+    };
     let connection = store.lock();
     connection.execute(
         "DELETE FROM attempts WHERE id = ? AND kind = ? AND result IS NULL",
@@ -446,11 +454,19 @@ mod tests {
     fn what_could_not_be_graded_is_not_passed() {
         let store = Store::in_memory(VERSION).unwrap();
         let grade = |points, maximum| {
-            let sql = "INSERT INTO attempts (certification, kind, source, version, language, seed,
-                       content, started_at) VALUES ('c', 'exercise', 'e', '1', 'en', 0, '{}', 0)";
-            store.lock().execute(sql, []).unwrap();
-            let id = store.lock().last_insert_rowid();
-            save_result(&store, id, &json!({}), points, maximum).unwrap();
+            let new = New {
+                kind: KIND,
+                certification: "c",
+                source: "e",
+                version: "1",
+                language: "en",
+                seed: 0,
+                content: json!({}),
+                result: None,
+            };
+            let id = attempts::start(&store, new).unwrap();
+            let attempt = attempts::refer(&store, id).unwrap();
+            save_result(&store, &attempt, &json!({}), points, maximum).unwrap();
             read(&store, id).unwrap().finished.is_some()
         };
         store

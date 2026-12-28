@@ -211,8 +211,8 @@ export function of(attempt) {
 let last = {};
 
 function write(attempt, answer) {
-  const { id, position } = attempt;
-  last = { id, position, answer };
+  const { id, code, position } = attempt;
+  last = { code, position, answer };
   keep(`attempts/${id}/answers`, () => ({ position, answer: answer.value() }));
 }
 
@@ -336,7 +336,7 @@ const isBlank = (value) => value === null || value === "" || (typeof value === "
 
 function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
-  if (last.id === attempt.id && last.position === position) {
+  if (last.code === attempt.code && last.position === position) {
     item.given = last.answer.value();
     attempt.items[position].answered = !isBlank(item.given);
   }

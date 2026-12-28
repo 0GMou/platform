@@ -62,10 +62,10 @@ pub fn start(store: &Store, content: &Content, set_id: &str) -> Result<i64> {
         version: &content.installed.current.version,
         language: &content.language,
         seed,
-        content: &prepared,
+        content: prepared,
         result: None,
     };
-    attempts::start(store, &new)
+    attempts::start(store, new)
 }
 
 /// How many times each question of a set has been answered, by its name.
@@ -104,14 +104,7 @@ fn least_asked(
 pub fn repeat(store: &Store, id: i64) -> Result<i64> {
     let attempt = read(store, id)?;
     close_open(store, &attempt.certification, &attempt.source)?;
-    let connection = store.lock();
-    connection.execute(
-        "INSERT INTO attempts (certification, kind, source, version, language, seed, content, started_at)
-         SELECT certification, kind, source, version, language, seed, content, ?
-         FROM attempts WHERE id = ?",
-        (now(), id),
-    )?;
-    Ok(connection.last_insert_rowid())
+    attempts::repeat(store, id)
 }
 
 /// The attempt of a set that is not finished.
@@ -312,6 +305,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     let values = attempt.content["values"].as_object();
     Ok(json!({
         "id": attempt.id,
+        "code": attempt.content["code"],
         "certification": attempt.certification,
         "set": attempt.source,
         "version": attempt.version,

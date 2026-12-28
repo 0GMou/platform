@@ -101,6 +101,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     }
     let mut view = json!({
         "id": id,
+        "code": attempt.content["code"],
         "kind": KIND,
         "certification": attempt.certification,
         "exam": attempt.exam,

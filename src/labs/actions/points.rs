@@ -160,16 +160,15 @@ impl App {
             app.go_back(lab, &point)?;
             lab.unsettled = None;
             if let Some(left) = left
-                && lab.current.as_ref().map(|current| current.attempt) != Some(left.attempt)
+                && lab.current.as_ref().map(|current| &current.attempt) != Some(&left.attempt)
             {
-                exercise::leave(&app.store, left.attempt)?;
+                exercise::leave(&app.store, &left.attempt)?;
             }
             // The attempt of then could have ended. It continues in another one.
             if let Some(current) = lab.current.clone()
                 && !lab.done.contains(&current.exercise)
-                && !exercise::is_open(&app.store, current.attempt, lab)
             {
-                let attempt = exercise::start(&app.store, lab, &current.exercise)?;
+                let attempt = exercise::go_on(&app.store, lab, &current)?;
                 lab.current = Some(Current { attempt, ..current });
             }
             lab.save(&app.paths)?;

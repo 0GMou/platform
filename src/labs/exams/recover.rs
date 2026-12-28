@@ -41,10 +41,7 @@ impl App {
         }
         // Those labs are deleted with everything that was left halfway.
         for mut lab in lab::all(&self.paths)? {
-            if let Some(sitting) = &lab.exam
-                && lab.complete
-                && exam::clock(&self.store, sitting.attempt)?.is_none()
-            {
+            if lab.exam.is_some() && lab.complete && self.exam_of(&lab)?.is_none() {
                 lab.complete = false;
                 lab.save(&self.paths)?;
             }

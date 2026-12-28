@@ -367,7 +367,7 @@ impl App {
         };
         let finished = lab.done.contains(&current.exercise);
         if !finished || current.exercise == next {
-            exercise::leave(&self.store, current.attempt)?;
+            exercise::leave(&self.store, &current.attempt)?;
             work.stage("restore");
             self.go_back(lab, &current.start)?;
             return Ok(Some(current.start));

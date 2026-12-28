@@ -10,7 +10,9 @@ mod recover;
 mod view;
 
 use crate::app::App;
+use crate::attempts;
 use crate::error::Result;
+use crate::exam::{self, Clock};
 use crate::labs::lab::{self, Lab};
 
 /// The longest extra time, which doubles it.
@@ -18,13 +20,28 @@ const MOST_EXTRA: i64 = 100;
 
 impl App {
     fn exam_labs(&self, id: i64) -> Result<Vec<Lab>> {
-        let mut labs = lab::all(&self.paths)?;
-        let is_own = |lab: &Lab| {
-            lab.exam
-                .as_ref()
-                .is_some_and(|sitting| sitting.attempt == id)
+        let mut own = Vec::new();
+        for lab in lab::all(&self.paths)? {
+            if self.sat_in(&lab)? == Some(id) {
+                own.push(lab);
+            }
+        }
+        Ok(own)
+    }
+
+    /// The attempt for which a lab was made, if it is of an exam that is still in the data.
+    fn sat_in(&self, lab: &Lab) -> Result<Option<i64>> {
+        match &lab.exam {
+            Some(sitting) => attempts::find(&self.store, &sitting.attempt),
+            None => Ok(None),
+        }
+    }
+
+    /// The same if the exam has not ended, with its clock.
+    pub(in crate::labs) fn exam_of(&self, lab: &Lab) -> Result<Option<(i64, Clock)>> {
+        let Some(id) = self.sat_in(lab)? else {
+            return Ok(None);
         };
-        labs.retain(is_own);
-        Ok(labs)
+        Ok(exam::clock(&self.store, id)?.map(|clock| (id, clock)))
     }
 }

@@ -11,7 +11,8 @@ import { control, feedback, lacking, resultOf, statement, toneOf } from "../ques
 import { attempt as run, confirm, toast } from "../ui.js";
 import * as exam from "./exam.js";
 
-// Question being shown, by attempt, so that going back to it does not lose the place.
+// Question being shown, by the code of its attempt, so that going back to it does not lose the place. The
+// number of one that was left blank is given to the next one.
 const places = new Map();
 // Attempts whose last correction is still being seen.
 const closing = new Set();
@@ -24,7 +25,7 @@ export async function show({ id }) {
   const name = isExercise ? "practice" : "tests";
   const section = `/certifications/${attempt.certification}/${name}`;
   const about = [attempt.finished && date(attempt.finished), t("version", { version: attempt.version })];
-  const asks = !attempt.finished || closing.has(attempt.id);
+  const asks = !attempt.finished || closing.has(attempt.code);
   return {
     certification: attempt.certification,
     section,
@@ -57,9 +58,9 @@ function review(attempt) {
 function question(attempt) {
   const { questions } = attempt;
   const pending = questions.findIndex((item) => !item.result);
-  const place = places.get(attempt.id) ?? pending;
+  const place = places.get(attempt.code) ?? pending;
   const move = (to) => {
-    places.set(attempt.id, to);
+    places.set(attempt.code, to);
     // It is read from its beginning.
     return draw({ moved: true });
   };
@@ -73,10 +74,10 @@ function question(attempt) {
     const lacks = lacking(item, given);
     if (lacks) return toast(t(`question.lacks.${lacks}`));
     run(async () => {
-      places.set(attempt.id, place);
+      places.set(attempt.code, place);
       const after = await post(`attempts/${attempt.id}/answers`, { position: place, answer: given });
       // The last answer closes the attempt, but its correction is seen first.
-      if (after.finished) closing.add(attempt.id);
+      if (after.finished) closing.add(attempt.code);
       await draw();
     });
   };
@@ -86,7 +87,7 @@ function question(attempt) {
       await draw({ moved: true });
     });
   const see = () => {
-    closing.delete(attempt.id);
+    closing.delete(attempt.code);
     draw({ moved: true });
   };
   // Each one takes the place of the one before, also for the keyboard.
