@@ -9,7 +9,7 @@ use standard::certification::Certification;
 use standard::resolution;
 
 use crate::error::{Code, Error, Result};
-use crate::install::{self, Installed};
+use crate::install::{self, Installed, Version};
 use crate::language::closest;
 use crate::paths::Paths;
 use crate::store::Store;
@@ -111,8 +111,8 @@ impl Library {
     /// `language` is that of the interface, and yields to the one chosen for the certification.
     pub fn open(&self, store: &Store, paths: &Paths, key: &str, language: &str) -> Result<Content> {
         let record = record(store, key)?;
-        let (installed, in_use) = self.take(paths, key)?;
-        let certification = self.certification(paths, key, &installed)?;
+        let (installed, version, in_use) = self.take(paths, key, None)?;
+        let certification = self.certification(paths, key, &version)?;
         let original = certification.manifest.value["language"].as_str();
         let languages: Vec<String> = original
             .into_iter()
@@ -131,16 +131,23 @@ impl Library {
         })
     }
 
-    /// What is installed, whose folder stays while the other thing that it returns exists.
-    fn take(&self, paths: &Paths, key: &str) -> Result<(Installed, Arc<()>)> {
+    /// What is installed and one of its versions, whose folder stays while the last thing that it returns
+    /// exists. If it is not said which one, it is the one in use.
+    fn take(
+        &self,
+        paths: &Paths,
+        key: &str,
+        version: Option<&str>,
+    ) -> Result<(Installed, Version, Arc<()>)> {
         let mut folders = self.in_use.lock().unwrap();
-        let installed = install::read(paths, key);
-        let installed = installed.ok_or_else(|| Error::new(Code::MissingContent, key))?;
+        let missing = || Error::new(Code::MissingContent, key);
+        let installed = install::read(paths, key).ok_or_else(missing)?;
+        let version = installed.kept(version).ok_or_else(missing)?.clone();
         folders.retain(|_, one| one.strong_count() > 0);
-        let folder = folders.entry(name(key, &installed)).or_default();
+        let folder = folders.entry(name(key, &version)).or_default();
         let in_use = folder.upgrade().unwrap_or_default();
         *folder = Arc::downgrade(&in_use);
-        Ok((installed, in_use))
+        Ok((installed, version, in_use))
     }
 
     /// Deletes the versions of a certification that nobody needs. Those that someone is reading are
@@ -153,11 +160,18 @@ impl Library {
         });
     }
 
-    /// Whether some text of a certification, in any of its languages, gives a file to the learner. The
-    /// others are only for the machines, and can have the answers in them.
-    pub fn gives(&self, paths: &Paths, key: &str, path: &str, in_exam: bool) -> Result<bool> {
-        let (installed, _in_use) = self.take(paths, key)?;
-        let certification = self.certification(paths, key, &installed)?;
+    /// Whether some text of a version, in any of its languages, gives a file to the learner. The others are
+    /// only for the machines, and can have the answers in them.
+    pub fn gives(
+        &self,
+        paths: &Paths,
+        key: &str,
+        version: Option<&str>,
+        path: &str,
+        in_exam: bool,
+    ) -> Result<bool> {
+        let (_, version, _in_use) = self.take(paths, key, version)?;
+        let certification = self.certification(paths, key, &version)?;
         let languages = certification
             .translations
             .keys()
@@ -176,13 +190,13 @@ impl Library {
         &self,
         paths: &Paths,
         key: &str,
-        installed: &Installed,
+        version: &Version,
     ) -> Result<Arc<Certification>> {
-        let name = name(key, installed);
+        let name = name(key, version);
         if let Some(opened) = self.opened.lock().unwrap().get(&name) {
             return Ok(opened.clone());
         }
-        let folder = install::folder(paths, key, &installed.current);
+        let folder = install::folder(paths, key, version);
         let certification = Arc::new(install::open(&folder)?);
         let mut opened = self.opened.lock().unwrap();
         opened.retain(|other, _| !other.starts_with(&format!("{key}/")));
@@ -191,9 +205,9 @@ impl Library {
     }
 }
 
-/// Name of the folder of what is installed, which is different in each installation.
-fn name(key: &str, installed: &Installed) -> String {
-    format!("{key}/{}", installed.current.folder)
+/// Name of the folder of a version, which is different in each installation.
+fn name(key: &str, version: &Version) -> String {
+    format!("{key}/{}", version.folder)
 }
 
 /// What the machines do, which nobody reads.

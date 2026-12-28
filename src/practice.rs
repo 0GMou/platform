@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use markdown::{asset, render, render_with_gaps};
+use markdown::{Origin, asset, render, render_with_gaps};
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Map, Value, json};
 use standard::certification::{list, strings};
@@ -251,13 +251,13 @@ pub struct Closed<'a> {
 }
 
 /// A question for the page. The right answer only goes with it once it is closed.
-pub fn question_view(question: &Value, certification: &str, closed: Option<Closed>) -> Value {
-    let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
+pub fn question_view(question: &Value, origin: Origin, closed: Option<Closed>) -> Value {
+    let html = |text: &Value| json!(text.as_str().map(|text| render(text, origin)));
     let mut view = questions::visible(question);
     let text = question["text"].as_str().unwrap_or_default();
     view["text"] = json!(match view["gaps"].is_array() {
-        true => render_with_gaps(text, certification),
-        false => render(text, certification),
+        true => render_with_gaps(text, origin),
+        false => render(text, origin),
     });
     for list in ["options", "pairs"] {
         let items = view.get_mut(list).and_then(Value::as_array_mut);
@@ -266,7 +266,7 @@ pub fn question_view(question: &Value, certification: &str, closed: Option<Close
         }
     }
     if let Some(image) = view["image"].as_str() {
-        view["image"] = json!(asset(image, certification));
+        view["image"] = json!(asset(image, origin));
     }
     if let Some(choices) = view.get_mut("choices") {
         *choices = list(choices).iter().map(&html).collect();
@@ -298,8 +298,9 @@ pub fn question_view(question: &Value, certification: &str, closed: Option<Close
 /// What the page shows.
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
+    let origin = Origin::of(&attempt.certification, &attempt.version);
     let html = |text: &Value| match text.as_str() {
-        Some(text) => json!(render(text, &attempt.certification)),
+        Some(text) => json!(render(text, origin)),
         None => Value::Null,
     };
     let questions = list(&attempt.content["questions"]).iter().enumerate();
@@ -310,7 +311,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
                 answer: given.map(|(answer, _)| answer),
                 fraction: given.map(|(_, fraction)| *fraction),
             });
-            question_view(question, &attempt.certification, closed)
+            question_view(question, origin, closed)
         })
         .collect();
     let values = attempt.content["values"].as_object();

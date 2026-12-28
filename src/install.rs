@@ -41,6 +41,14 @@ pub struct Version {
     pub folder: String,
 }
 
+impl Installed {
+    /// What is kept of a version, or what is in use if it is not said which one.
+    pub fn kept(&self, version: Option<&str>) -> Option<&Version> {
+        let mut all = std::iter::once(&self.current).chain(&self.previous);
+        all.find(|kept| version.is_none_or(|version| version == kept.version))
+    }
+}
+
 /// What is installed, or none if there is nothing usable.
 pub fn read(paths: &Paths, key: &str) -> Option<Installed> {
     let content = fs::read(paths.certifications.join(key).join(STATE)).ok()?;

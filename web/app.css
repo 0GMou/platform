@@ -398,6 +398,7 @@ option { background: var(--plate); }
 .lamp.moving > .icon { width: 18px; height: 18px; stroke-width: 2; }
 
 .message { padding: 12px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+span.message { display: block; }
 .message.good { border-color: var(--soft); }
 .message.notice { border: 1px dashed var(--ink); }
 .message.bad { background: var(--accent-soft); border-color: var(--bad); }

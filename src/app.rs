@@ -720,9 +720,9 @@ impl App {
     }
 
     /// Whether the learner can have now a file of a certification.
-    pub fn gives_file(&self, key: &str, path: &str) -> Result<bool> {
+    pub fn gives_file(&self, key: &str, version: Option<&str>, path: &str) -> Result<bool> {
         let in_exam = exam::refuse_open(&self.store, Some(key)).is_err();
-        self.library.gives(&self.paths, key, path, in_exam)
+        self.library.gives(&self.paths, key, version, path, in_exam)
     }
 
     // Copies of the data.

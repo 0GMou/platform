@@ -232,6 +232,7 @@
   "notice.caution": "Precaución",
   "player.subtitles": "Subtítulos",
   "player.download": "Este navegador no puede reproducir «{name}». Descárgalo",
+  "file.gone": "Este archivo no se puede mostrar, porque la versión de la certificación que lo tenía ya no está instalada.",
   "error.cancelled": "Se ha cancelado y no ha quedado nada a medias.",
   "error.hypervisor": "El programa que hace las máquinas no ha podido hacer la operación.",
   "error.invalid-image": "La imagen del sistema no se puede usar o no es la que anuncia la certificación.",

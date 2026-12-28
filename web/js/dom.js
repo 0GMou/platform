@@ -32,6 +32,7 @@ export function rich(html, tongue) {
   element.innerHTML = html ?? "";
   for (const block of element.querySelectorAll("pre")) copyable(block);
   for (const player of element.querySelectorAll("video, audio")) playable(player);
+  for (const image of element.querySelectorAll("img")) image.addEventListener("error", () => image.replaceWith(`${image.alt} `, gone()));
   for (const quote of element.querySelectorAll("blockquote[class]")) {
     const kind = quote.className.replace("markdown-alert-", "");
     quote.className = `message ${kind}`;
@@ -69,6 +70,9 @@ function contents(block) {
   return copy.textContent.trimEnd();
 }
 
+// An attempt shows the files of its own version, which are no longer there after two more.
+export const gone = () => h("span", { class: "message notice", ...written(language) }, t("file.gone"));
+
 // When the browser does not know its format, the file can still be opened with another program.
 function playable(player) {
   for (const track of player.querySelectorAll("track")) {
@@ -76,9 +80,11 @@ function playable(player) {
     track.srclang = player.closest("[lang]")?.lang || language;
     if (player.matches("audio")) player.after(spoken(track.track));
   }
-  player.addEventListener("error", () => {
+  player.addEventListener("error", async () => {
     const name = player.getAttribute("aria-label");
-    player.replaceWith(h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name })));
+    const found = await fetch(player.src, { headers: { range: "bytes=0-0" } }).catch(() => null);
+    const download = h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name }));
+    player.replaceWith(...(found?.status === 404 ? [`${name} `, gone()] : [download]));
   });
 }
 

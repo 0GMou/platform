@@ -85,7 +85,11 @@ impl Server {
             ["api" | "cards" | "content", ..] if !has_session => Err(Code::NoSession.into()),
             ["api", path @ ..] => self.api(request, path),
             ["cards", catalog, name] => self.card(catalog, name),
-            ["content", key, path @ ..] => self.content(key, &path.join("/"), request),
+            // An attempt shows the files of its own version.
+            ["content", key, "versions", version, path @ ..] => {
+                self.content(key, Some(version), &path.join("/"), request)
+            }
+            ["content", key, path @ ..] => self.content(key, None, &path.join("/"), request),
             // The page also has to speak without a session.
             ["locales"] => {
                 let known = json!(languages().collect::<Vec<_>>());
@@ -431,17 +435,25 @@ impl Server {
         file(&self.app.paths.cache.join(catalog).join(name))
     }
 
-    fn content(&self, key: &str, path: &str, request: &Request) -> Result<Response> {
+    fn content(
+        &self,
+        key: &str,
+        version: Option<&str>,
+        path: &str,
+        request: &Request,
+    ) -> Result<Response> {
         let missing = || Error::new(Code::NotFound, path);
         if !(markdown::is_open(path) && is_plain(key)) {
             return Err(missing());
         }
         let installed = install::read(&self.app.paths, key).ok_or_else(missing)?;
+        // The name of a folder is never made from an address.
+        let kept = installed.kept(version).ok_or_else(missing)?;
         let is_download = markdown::is_download(path);
-        if is_download && !self.app.gives_file(key, path)? {
+        if is_download && !self.app.gives_file(key, version, path)? {
             return Err(missing());
         }
-        let folder = install::folder(&self.app.paths, key, &installed.current);
+        let folder = install::folder(&self.app.paths, key, kept);
         let response = file(&folder.join(path))?;
         Ok(match is_download {
             true => response.with("Content-Disposition", "attachment"),

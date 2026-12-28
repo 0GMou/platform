@@ -4,6 +4,43 @@ use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Parser, Tag, Ta
 use standard::folder::{self, Asset};
 use standard::text::{Headings, OPTIONS, gaps};
 
+/// The certification of a text, to which its links lead and which has its files.
+#[derive(Clone, Copy)]
+pub struct Origin<'a> {
+    /// The key that it has in the addresses.
+    certification: &'a str,
+    /// The one that has its files. Without it, they are those of the installed one, as the pages always are.
+    version: Option<&'a str>,
+}
+
+impl<'a> Origin<'a> {
+    /// That of something that was begun with a version, and stays as it was.
+    pub fn of(certification: &'a str, version: &'a str) -> Self {
+        Origin {
+            certification,
+            version: Some(version),
+        }
+    }
+
+    fn file(&self, path: &str) -> String {
+        let certification = self.certification;
+        match self.version {
+            Some(version) => format!("/content/{certification}/versions/{version}/{path}"),
+            None => format!("/content/{certification}/{path}"),
+        }
+    }
+}
+
+/// That of the installed version, by its key.
+impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Origin<'a> {
+    fn from(certification: &'a T) -> Self {
+        Origin {
+            certification: certification.as_ref(),
+            version: None,
+        }
+    }
+}
+
 /// Where the characters of a literal text begin, in a part of Unicode without any meaning. Each one is as
 /// far from there as its own from the beginning.
 const LITERAL: u32 = 0xF_0000;
@@ -91,33 +128,30 @@ fn mark_gaps(event: Event) -> Vec<Event> {
     events
 }
 
-/// `certification` is the key used in the addresses of its lessons and files.
-pub fn render(text: &str, certification: &str) -> String {
-    draw(
-        Parser::new_ext(text, OPTIONS).map(reveal).collect(),
-        certification,
-    )
+pub fn render<'a>(text: &str, origin: impl Into<Origin<'a>>) -> String {
+    let events = Parser::new_ext(text, OPTIONS).map(reveal);
+    draw(events.collect(), origin.into())
 }
 
 /// The same, with a mark where each gap of a question is, for the page to put its field there.
-pub fn render_with_gaps(text: &str, certification: &str) -> String {
+pub fn render_with_gaps<'a>(text: &str, origin: impl Into<Origin<'a>>) -> String {
     let events = Parser::new_ext(text, OPTIONS).flat_map(mark_gaps);
-    draw(events.collect(), certification)
+    draw(events.collect(), origin.into())
 }
 
-fn draw(mut events: Vec<Event>, certification: &str) -> String {
+fn draw(mut events: Vec<Event>, origin: Origin) -> String {
     // By what is written in them, as the standard does, and not by what is going to be seen.
     name_headings(&mut events);
     let mut events = events.into_iter();
     let mut seen = Vec::new();
     while let Some(event) = events.next() {
         seen.push(match event {
-            Event::Start(Tag::Link { dest_url, .. }) => link(&dest_url, certification),
+            Event::Start(Tag::Link { dest_url, .. }) => link(&dest_url, origin),
             Event::Start(Tag::Image {
                 dest_url, title, ..
             }) => {
                 let name = description(&mut events);
-                Event::InlineHtml(shown(&dest_url, &title, &name, certification).into())
+                Event::InlineHtml(shown(&dest_url, &title, &name, origin).into())
             }
             other => other,
         });
@@ -169,8 +203,8 @@ fn description<'a>(events: &mut impl Iterator<Item = Event<'a>>) -> String {
 
 /// An image, or what plays a video or a sound, which never starts by itself. The title of these is the
 /// file with their subtitles.
-fn shown(path: &str, title: &str, name: &str, certification: &str) -> String {
-    let address = |path| escape(&asset(path, certification));
+fn shown(path: &str, title: &str, name: &str, origin: Origin) -> String {
+    let address = |path| escape(&asset(path, origin));
     let tag = match folder::asset(path) {
         Asset::Video => "video",
         Asset::Sound => "audio",
@@ -203,15 +237,15 @@ fn plain(events: &[Event]) -> String {
     texts.collect()
 }
 
-fn link<'a>(url: &str, certification: &str) -> Event<'a> {
+fn link<'a>(url: &str, origin: Origin) -> Event<'a> {
     let (path, fragment) = url.split_once('#').unwrap_or((url, ""));
     let html = if let Some(page) = page(path) {
         let hash = if fragment.is_empty() { "" } else { "#" };
+        let certification = origin.certification;
         let to = format!("/certifications/{certification}/{page}{hash}{fragment}");
         format!("<a href=\"{}\">", escape(&to))
     } else if is_download(path) {
-        let to = format!("/content/{certification}/{path}");
-        format!("<a href=\"{}\" download>", escape(&to))
+        format!("<a href=\"{}\" download>", escape(&origin.file(path)))
     } else if path.is_empty() {
         format!("<a href=\"{}\">", escape(url))
     } else if url.starts_with("https://") || url.starts_with("http://") {
@@ -262,9 +296,9 @@ pub fn is_download(path: &str) -> bool {
 }
 
 /// Address of something of the folder `assets/`. Anything else has none.
-pub fn asset(path: &str, certification: &str) -> String {
+pub fn asset(path: &str, origin: Origin) -> String {
     match is_open(path) && !is_download(path) {
-        true => format!("/content/{certification}/{path}"),
+        true => origin.file(path),
         false => String::new(),
     }
 }
@@ -414,6 +448,27 @@ mod tests {
         let output = own("[a](https://a.example/{{gap.a}}) ![b {{gap.a}}](assets/b.svg)");
         assert!(!output.contains("data-gap"), "{output}");
         assert_eq!(render("{{gap.a}}", "k"), "<p>{{gap.a}}</p>\n");
+    }
+
+    #[test]
+    fn what_was_begun_with_a_version_has_its_files() {
+        let text = "![a](assets/a.svg) ![b](assets/b.mp4 \"assets/b.vtt\") [c](files/c.txt) [d](lessons/d.md)";
+        let output = render(text, Origin::of("k", "1.2.0"));
+        for file in [
+            "assets/a.svg",
+            "assets/b.mp4",
+            "assets/b.vtt",
+            "files/c.txt",
+        ] {
+            assert!(
+                output.contains(&format!("\"/content/k/versions/1.2.0/{file}\"")),
+                "{output}"
+            );
+        }
+        assert!(
+            output.contains("\"/certifications/k/lessons/d\""),
+            "{output}"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
+import { EMPTY, gone, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
 import { against, apart, exact, language, percent, t, written } from "./i18n.js";
 
 export function resultOf(item) {
@@ -273,11 +273,18 @@ function hotspot(item, result) {
     element.style.zIndex = `${item.areas.filter((other) => size(other) > size(area)).length}`;
     return element;
   });
+  const image = h("img", { src: item.image, alt: "" });
+  const board = h("div", { class: "hotspot" }, image, areas);
+  // The areas have no place without it, but what was marked in them is still the answer.
+  image.onerror = () => {
+    board.before(gone());
+    board.hidden = true;
+  };
   const element = h(
     "fieldset",
     { class: "choices", "aria-label": t("question.hotspot") },
     item.several && !result && h("p", { class: "soft" }, t("question.multiple")),
-    h("div", { class: "hotspot" }, h("img", { src: item.image, alt: "" }), areas),
+    board,
     result && chosenOf(item, given),
   );
   return { element, value: () => [...element.querySelectorAll("input:checked")].map((input) => input.value) };
