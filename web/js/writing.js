@@ -8,14 +8,19 @@ const WAIT = 300;
 let unsaved = null;
 let saving = Promise.resolve();
 
-// `body` gives what is sent, as it is when it is saved.
+// Saves something at once. It goes one after another, so that the last one is the one that stays. `body`
+// gives what is sent, as it is when it is saved.
+export function save(address, body) {
+  saving = saving.then(() => quietly(() => post(address, body())));
+  return saving;
+}
+
+// The same a moment later, unless there is something newer.
 export function keep(address, body) {
   clearTimeout(unsaved?.timer);
   const send = () => {
     unsaved = null;
-    // One after another, so that the last one is the one that stays.
-    saving = saving.then(() => quietly(() => post(address, body())));
-    return saving;
+    return save(address, body);
   };
   unsaved = { send, timer: setTimeout(send, WAIT) };
 }

@@ -1,10 +1,10 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { post } from "./api.js";
 import { clock } from "./clock.js";
 import { button, card, h, lamp, lines, rich, ring, said, tag, toggle } from "./dom.js";
 import { against, apart, date, has, percent, t, written } from "./i18n.js";
-import { fold, quietly } from "./ui.js";
+import { fold } from "./ui.js";
+import { save } from "./writing.js";
 
 // `title` and `side` tell it from others, when there are several. `more` goes after it.
 export function statement(attempt, { title = t("exercise.statement"), side, more } = {}) {
@@ -180,14 +180,18 @@ export function helps(attempt, more) {
   );
 }
 
+// What has been marked in the works of each attempt. The screen can be drawn again before it is saved.
+const marked = new Map();
+
 // Written works. The application cannot grade them, so the learner compares them with a list, which is
 // only there once what asks for them has ended.
 export function works({ id, language, works: list = [] }) {
-  const checked = list.map((work) => new Set(work.checked ?? []));
+  const checked = marked.get(id) ?? list.map((work) => new Set(work.checked ?? []));
   const mark = (work, point) => (event) => {
     if (event.target.checked) checked[work].add(point);
     else checked[work].delete(point);
-    quietly(() => post(`attempts/${id}/review`, { checked: checked.map((points) => [...points]) }));
+    marked.set(id, checked);
+    save(`attempts/${id}/review`, () => ({ checked: checked.map((points) => [...points]) }));
   };
   return list.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;
