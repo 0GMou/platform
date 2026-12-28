@@ -133,6 +133,7 @@ fn plan() -> Result<Content> {
         },
         language: String::new(),
         languages: Vec::new(),
+        in_use: Arc::default(),
         resolved: serde_json::from_str(PLAN)?,
     })
 }

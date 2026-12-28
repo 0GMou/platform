@@ -1,7 +1,7 @@
 //! Installed certifications, ready to show.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
@@ -94,21 +94,24 @@ pub struct Content {
     pub languages: Vec<String>,
     /// Complete form, as the standard defines it.
     pub resolved: Value,
+    /// While it exists, so does the folder of its version, from which a lab takes what its machines need.
+    pub in_use: Arc<()>,
 }
 
 /// Reading a certification checks it whole, so what has been read is kept.
 #[derive(Default)]
 pub struct Library {
-    /// By name of the folder, which is different in each installation.
+    /// By name of the folder.
     opened: Mutex<HashMap<String, Arc<Certification>>>,
+    /// The folders that someone is reading, by the same name.
+    in_use: Mutex<HashMap<String, Weak<()>>>,
 }
 
 impl Library {
     /// `language` is that of the interface, and yields to the one chosen for the certification.
     pub fn open(&self, store: &Store, paths: &Paths, key: &str, language: &str) -> Result<Content> {
         let record = record(store, key)?;
-        let missing = || Error::new(Code::MissingContent, key);
-        let installed = install::read(paths, key).ok_or_else(missing)?;
+        let (installed, in_use) = self.take(paths, key)?;
         let certification = self.certification(paths, key, &installed)?;
         let original = certification.manifest.value["language"].as_str();
         let languages: Vec<String> = original
@@ -124,14 +127,36 @@ impl Library {
             installed,
             language,
             languages,
+            in_use,
         })
+    }
+
+    /// What is installed, whose folder stays while the other thing that it returns exists.
+    fn take(&self, paths: &Paths, key: &str) -> Result<(Installed, Arc<()>)> {
+        let mut folders = self.in_use.lock().unwrap();
+        let installed = install::read(paths, key);
+        let installed = installed.ok_or_else(|| Error::new(Code::MissingContent, key))?;
+        folders.retain(|_, one| one.strong_count() > 0);
+        let folder = folders.entry(name(key, &installed)).or_default();
+        let in_use = folder.upgrade().unwrap_or_default();
+        *folder = Arc::downgrade(&in_use);
+        Ok((installed, in_use))
+    }
+
+    /// Deletes the versions of a certification that nobody needs. Those that someone is reading are
+    /// deleted in the next sweep.
+    pub fn sweep(&self, paths: &Paths, key: &str) {
+        let folders = self.in_use.lock().unwrap();
+        install::sweep_versions(paths, key, |folder| {
+            let user = folders.get(&format!("{key}/{folder}"));
+            user.is_some_and(|one| one.strong_count() > 0)
+        });
     }
 
     /// Whether some text of a certification, in any of its languages, gives a file to the learner. The
     /// others are only for the machines, and can have the answers in them.
     pub fn gives(&self, paths: &Paths, key: &str, path: &str, in_exam: bool) -> Result<bool> {
-        let missing = || Error::new(Code::MissingContent, key);
-        let installed = install::read(paths, key).ok_or_else(missing)?;
+        let (installed, _in_use) = self.take(paths, key)?;
         let certification = self.certification(paths, key, &installed)?;
         let languages = certification
             .translations
@@ -153,7 +178,7 @@ impl Library {
         key: &str,
         installed: &Installed,
     ) -> Result<Arc<Certification>> {
-        let name = format!("{key}/{}", installed.current.folder);
+        let name = name(key, installed);
         if let Some(opened) = self.opened.lock().unwrap().get(&name) {
             return Ok(opened.clone());
         }
@@ -164,6 +189,11 @@ impl Library {
         opened.insert(name, certification.clone());
         Ok(certification)
     }
+}
+
+/// Name of the folder of what is installed, which is different in each installation.
+fn name(key: &str, installed: &Installed) -> String {
+    format!("{key}/{}", installed.current.folder)
 }
 
 /// What the machines do, which nobody reads.

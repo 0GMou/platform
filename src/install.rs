@@ -259,7 +259,6 @@ fn activate(
         rejected: None,
     };
     write(paths, &entry.key, &installed)?;
-    sweep_versions(paths, &entry.key);
     Ok(installed)
 }
 
@@ -282,7 +281,6 @@ pub fn roll_back(paths: &Paths, key: &str) -> Result<Installed> {
     installed.rejected = Some(installed.current.version);
     installed.current = previous;
     write(paths, key, &installed)?;
-    sweep_versions(paths, key);
     Ok(installed)
 }
 
@@ -308,14 +306,15 @@ pub fn sweep(paths: &Paths) -> Result<()> {
     for entry in fs::read_dir(&paths.certifications)?.flatten() {
         let key = entry.file_name().to_string_lossy().into_owned();
         if is_unique(&key) {
-            sweep_versions(paths, &key);
+            sweep_versions(paths, &key, |_| false);
         }
     }
     Ok(())
 }
 
-/// Deletes the versions that are neither in use nor the previous one.
-fn sweep_versions(paths: &Paths, key: &str) {
+/// Deletes the versions that are neither the current one nor the previous one, unless someone is reading
+/// their folder.
+pub fn sweep_versions(paths: &Paths, key: &str, is_read: impl Fn(&str) -> bool) {
     let root = paths.certifications.join(key);
     let state = fs::read(root.join(STATE)).ok();
     let installed = state.map(|content| serde_json::from_slice::<Installed>(&content));
@@ -332,7 +331,8 @@ fn sweep_versions(paths: &Paths, key: &str) {
         let name = entry.file_name().to_string_lossy().into_owned();
         // Each one is called as its version and something that nothing else has.
         let is_own = name.rsplit_once('-').is_some_and(|(_, end)| is_unique(end));
-        if is_own && entry.path().is_dir() && !kept.contains(&name) {
+        let is_kept = kept.contains(&name) || is_read(&name);
+        if is_own && entry.path().is_dir() && !is_kept {
             let _ = remove_folder(&entry.path());
         }
     }

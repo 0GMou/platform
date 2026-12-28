@@ -109,6 +109,13 @@ struct Operation {
     cancelled: bool,
     /// Name of the part of the work, and how much of it is done.
     stage: Option<(String, Option<u64>)>,
+    /// Nothing is done meanwhile in the labs of what is reserved.
+    alone: bool,
+}
+
+/// Whether a place is of a lab, an exam or a system of a certification.
+fn is_place_of(place: &str, key: &str) -> bool {
+    place.split('/').nth(1) == Some(key)
 }
 
 /// Keeps something reserved while it exists.
@@ -265,7 +272,9 @@ impl App {
         let is_closing = self.closing.load(Ordering::Relaxed);
         let blocked =
             is_closing || busy.contains_key(EVERYTHING) || (what == EVERYTHING && !busy.is_empty());
-        if blocked || busy.contains_key(what) {
+        let mut others = busy.iter();
+        let is_closed = others.any(|(name, other)| other.alone && is_place_of(what, name));
+        if blocked || is_closed || busy.contains_key(what) {
             return Err(Error::new(Code::Busy, what));
         }
         busy.insert(what.to_string(), Operation::default());
@@ -273,6 +282,22 @@ impl App {
             app: self.clone(),
             what: what.to_string(),
         })
+    }
+
+    /// Reserves a certification when nothing is being done in its labs, and keeps it so.
+    fn reserve_alone(self: &Arc<Self>, key: &str) -> Result<Reservation> {
+        let reservation = self.reserve(key)?;
+        let mut busy = self.busy.lock().unwrap();
+        let place = busy.keys().find(|place| is_place_of(place, key)).cloned();
+        if let (None, Some(operation)) = (&place, busy.get_mut(key)) {
+            operation.alone = true;
+        }
+        // Whoever gives up needs it to leave what it had reserved.
+        drop(busy);
+        match place {
+            Some(place) => Err(Error::new(Code::Busy, place)),
+            None => Ok(reservation),
+        }
     }
 
     /// Runs an operation and leaves it in the record.
@@ -530,6 +555,7 @@ impl App {
                 backup::save(&self.store, &self.paths)?;
             }
             let installed = install::install(&self.paths, address, &source, entry, task)?;
+            self.library.sweep(&self.paths, &entry.key);
             library::add(&self.store, &entry.key, &installed)
         })
     }
@@ -647,13 +673,14 @@ impl App {
         self.record("roll-back", &self.title_of(&record), |_| {
             backup::save(&self.store, &self.paths)?;
             let installed = install::roll_back(&self.paths, key)?;
+            self.library.sweep(&self.paths, key);
             library::add(&self.store, key, &installed)
         })
     }
 
     pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
-        let _reservation = self.reserve(key)?;
+        let _reservation = self.reserve_alone(key)?;
         let labs = lab::all(&self.paths)?;
         if labs.iter().any(|lab| lab.certification == key) {
             return Err(Error::new(Code::LabsExist, key));
