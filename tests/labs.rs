@@ -708,12 +708,77 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     let failed = bench.grade("automate-beacon");
     for objective in failed["objectives"].as_array().unwrap() {
         let reason = &objective["result"]["reasons"][0];
-        assert_eq!(reason["property"], "apply", "{failed}");
+        assert_eq!(reason["property"], "apply-silent", "{failed}");
         // What went wrong is for the learner, and the command of the author only for the activity.
-        assert_eq!(reason["found"], "exit code 1");
+        assert_eq!(
+            (&reason["expected"], &reason["found"]),
+            (&json!("0"), &json!("1"))
+        );
     }
     let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
     assert!(log.contains("userdel -r nobody"), "{log}");
+}
+
+#[test]
+fn only_the_clean_machines_go_back_where_that_stops_what_is_running() {
+    let clean = "clean = [\"beacon\"]\n";
+    let graded = |name: &str, changes: &[(&str, &str, &str)]| {
+        let bench = bench_with(name, "lighthouse", changes);
+        bench.fake.state().is_forgetful = true;
+        let view = bench.open("automate-beacon");
+        assert_eq!(view["lab"]["keeps-work"], false);
+        // How many points each machine has had, also those that are no longer there.
+        let had = |machine: &str| {
+            let state = bench.fake.state();
+            let names = state.sizes.keys().map(|(name, _)| name);
+            names.filter(|name| name.ends_with(machine)).count()
+        };
+        let before = (had("-control"), had("-beacon"));
+        let attempt = bench.grade("automate-beacon");
+        assert_eq!(attempt["points"], 1.0, "{attempt}");
+        let after = (had("-control"), had("-beacon"));
+        let lab = bench.app.lab(&bench.lab()).unwrap();
+        assert!(lab.unsettled.is_none());
+        let team = lab.values["tower"]["team"].clone();
+        let mut state = bench.fake.state();
+        for name in ["-control", "-beacon"] {
+            assert_eq!(state.machine(name).power, Power::On);
+        }
+        let is_applied = state.machine("-beacon").inside.groups.contains(&team);
+        (after.0 - before.0, after.1 - before.1, is_applied)
+    };
+    let applied = (AUTOMATE, APPLIED, "groupadd {{var.team}}");
+    assert_eq!(graded("clean-running", &[applied]), (0, 1, false));
+    // Without any, nothing goes back and what was applied stays.
+    let without = [applied, (AUTOMATE, clean, "")];
+    assert_eq!(graded("apply-running", &without), (0, 0, true));
+}
+
+#[test]
+fn a_file_copied_as_the_learner_belongs_to_them() {
+    let scenario = "certifications/lighthouse/scenarios/tower.toml";
+    let copied = "to = \"/srv/setup/signatures.txt\"";
+    let copy = |path: &str, more: &str| {
+        let step = "[[prepare]]\nmachine = \"control\"\nfile = \"files/signatures.txt\"";
+        format!("{step}\nto = \"{path}\"\n{more}\n")
+    };
+    let steps = [
+        copied.to_string(),
+        copy("/srv/own", "as-learner = true"),
+        copy("/srv/other", "as-learner = true\nowner = \"daemon\""),
+    ];
+    let bench = bench_with(
+        "copied",
+        "lighthouse",
+        &[(scenario, copied, &steps.join("\n"))],
+    );
+    bench.open("automate-beacon");
+    let lab = bench.app.lab(&bench.lab()).unwrap();
+    let mut state = bench.fake.state();
+    let owners = &state.machine("-control").inside.owners;
+    assert_eq!(owners["/srv/setup/signatures.txt"], Value::Null);
+    assert_eq!(owners["/srv/own"], lab.machines[0].learner);
+    assert_eq!(owners["/srv/other"], "daemon");
 }
 
 #[test]

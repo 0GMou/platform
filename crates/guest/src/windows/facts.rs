@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::net::{IpAddr, TcpStream};
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use windows_sys::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+use windows_sys::Win32::Globalization::CP_ACP;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetExtendedUdpTable, TCP_TABLE_OWNER_PID_LISTENER, UDP_TABLE_OWNER_PID,
 };
@@ -27,6 +28,7 @@ use windows_sys::Win32::System::Services::{
 };
 
 use super::native::{self, checked, registry, right, wide};
+use super::tool;
 use crate::Result;
 use crate::agent::{number, text};
 
@@ -35,9 +37,17 @@ const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn write(request: &Value, content: &[u8]) -> Result<Value> {
-    let path = Path::new(text(request, "path")?);
+    let place = text(request, "path")?;
+    let path = Path::new(place);
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     fs::write(path, content)?;
+    if let Some(owner) = request["owner"].as_str().filter(|owner| !owner.is_empty()) {
+        // Here the owner of a file cannot write in it just because of that.
+        let everything = format!("{owner}:F");
+        for right in [["/setowner", owner], ["/grant", &everything]] {
+            tool("icacls.exe", &[&[place], &right[..]].concat())?;
+        }
+    }
     Ok(json!({}))
 }
 
@@ -49,7 +59,7 @@ fn expanded(path: &str) -> Result<String> {
         ExpandEnvironmentStringsW(wide(path).as_ptr(), place.as_mut_ptr(), place.len() as u32)
     };
     match size as usize {
-        0 => Err(std::io::Error::last_os_error().into()),
+        0 => Err(io::Error::last_os_error().into()),
         size => Ok(String::from_utf16_lossy(
             &place[..size.min(place.len()) - 1],
         )),
@@ -78,23 +88,29 @@ pub fn file(request: &Value) -> Result<Value> {
         File::open(path)?
             .take(FILE_LIMIT)
             .read_to_end(&mut content)?;
-        facts["content"] = json!(read(&content).replace("\r\n", "\n"));
+        facts["content"] = json!(read(&content, CP_ACP)?.replace("\r\n", "\n"));
     }
     Ok(facts)
 }
 
-/// A text, in the way that its first bytes say.
-fn read(content: &[u8]) -> String {
+/// A text, in the way that its first bytes say. Without them it is UTF-8, or of the code page of the
+/// system, with which PowerShell and many other programs of Windows write if they are not told.
+fn read(content: &[u8], page: u32) -> io::Result<String> {
     let wide = |content: &[u8], number: fn([u8; 2]) -> u16| {
         let letters = content.as_chunks().0.iter().map(|pair| number(*pair));
         String::from_utf16_lossy(&letters.collect::<Vec<_>>())
     };
-    match content {
+    // The last letter of a long one can be cut.
+    let is_cut = content.len() as u64 == FILE_LIMIT;
+    Ok(match content {
         [0xff, 0xfe, content @ ..] => wide(content, u16::from_le_bytes),
         [0xfe, 0xff, content @ ..] => wide(content, u16::from_be_bytes),
         [0xef, 0xbb, 0xbf, content @ ..] => String::from_utf8_lossy(content).into(),
-        content => String::from_utf8_lossy(content).into(),
-    }
+        content => match str::from_utf8(content) {
+            Err(error) if !is_cut || error.error_len().is_some() => native::paged(content, page)?,
+            _ => String::from_utf8_lossy(content).into(),
+        },
+    })
 }
 
 /// The names of a list that Windows makes, which has nothing else.
@@ -175,7 +191,7 @@ pub fn service(request: &Value) -> Result<Value> {
         checked((!services.is_null()).into())?;
         let service = OpenServiceW(services, wide(name).as_ptr(), SERVICE_QUERY_STATUS);
         let asked = match service.is_null() {
-            true => Err(std::io::Error::last_os_error()),
+            true => Err(io::Error::last_os_error()),
             false => checked(QueryServiceStatus(service, &raw mut status)),
         };
         if !service.is_null() {
@@ -267,6 +283,8 @@ pub fn reach(request: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     #[test]
@@ -277,7 +295,40 @@ mod tests {
             b"\xff\xfe\xf1\0",
             b"\xfe\xff\0\xf1",
         ] {
-            assert_eq!(read(content), "\u{f1}");
+            assert_eq!(read(content, 1252).unwrap(), "\u{f1}");
         }
+        for (content, text) in [
+            (&b"caf\xe9 con a\xf1os"[..], "caf\u{e9} con a\u{f1}os"),
+            (b"caf\xe9", "caf\u{e9}"),
+            (b"", ""),
+        ] {
+            assert_eq!(read(content, 1252).unwrap(), text);
+        }
+        assert_eq!(read(b"\xe9", 1251).unwrap(), "\u{439}");
+    }
+
+    #[test]
+    fn a_file_is_of_the_owner_that_is_asked_for() {
+        let path = std::env::temp_dir().join(native::random().unwrap());
+        let owner = std::env::var("USERNAME").unwrap();
+        let mut request = json!({ "path": path, "owner": owner });
+        write(&request, b"one").unwrap();
+        let rights = Command::new("icacls").arg(&path).output().unwrap().stdout;
+        request["owner"] = json!("nobody-has-this-name");
+        let refused = write(&request, b"one").is_err();
+        fs::remove_file(&path).unwrap();
+        // The rights that it has from its folder are said in another way.
+        let rights = String::from_utf8_lossy(&rights).to_lowercase();
+        let own = format!("{}:(f)", owner.to_lowercase());
+        assert!(rights.contains(&own), "{rights}");
+        assert!(refused);
+    }
+
+    #[test]
+    fn a_long_text_does_not_change_because_its_last_letter_is_cut() {
+        let mut content = "\u{f1}".repeat(FILE_LIMIT as usize / 2).into_bytes();
+        content.insert(0, b'a');
+        content.truncate(FILE_LIMIT as usize);
+        assert!(read(&content, 1252).unwrap().starts_with("a\u{f1}\u{f1}"));
     }
 }

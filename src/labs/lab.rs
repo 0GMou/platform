@@ -257,6 +257,9 @@ pub struct Point {
     /// Machines that nobody else could enter then, so they are kept as they were before.
     #[serde(default)]
     pub locked: Vec<String>,
+    /// Names of the machines that it has. Without any, they are all.
+    #[serde(default)]
+    pub machines: Vec<String>,
 }
 
 /// Start of the name of everything the application makes outside its folder.
@@ -329,6 +332,14 @@ impl Lab {
     pub fn names(&self) -> Vec<&str> {
         let machines = self.machines.iter();
         machines.map(|machine| machine.name.as_str()).collect()
+    }
+
+    /// Those of a point, which are all of them if it does not say which ones.
+    pub fn names_of<'a>(&'a self, only: &'a [String]) -> Vec<&'a str> {
+        match only.is_empty() {
+            true => self.names(),
+            false => only.iter().map(String::as_str).collect(),
+        }
     }
 
     /// Its machines in which the application can enter.

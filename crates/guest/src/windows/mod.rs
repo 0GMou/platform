@@ -93,6 +93,20 @@ fn system_folder() -> io::Result<PathBuf> {
     Ok(String::from_utf16_lossy(&place[..size as usize]).into())
 }
 
+/// Something that only a tool of the system does.
+fn tool(program: &str, arguments: &[&str]) -> Result<()> {
+    let ended = Command::new(system_folder()?.join(program))
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    match ended.success() {
+        true => Ok(()),
+        false => Err(format!("{program}: {ended}").into()),
+    }
+}
+
 /// `off` or `restart`.
 pub fn power(how: &str) -> Result<()> {
     let how = match how {

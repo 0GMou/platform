@@ -50,9 +50,22 @@ impl App {
         tolerates: bool,
         work: &Work,
     ) -> Result<String> {
+        self.add_point_of(lab, &[], title, tolerates, work)
+    }
+
+    /// A point that only has some machines, by their names. The others do not go back to it.
+    pub(in crate::labs) fn add_point_of(
+        &self,
+        lab: &mut Lab,
+        only: &[String],
+        title: Option<String>,
+        tolerates: bool,
+        work: &Work,
+    ) -> Result<String> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let mut on = self.machines_on(lab)?;
+        on.retain(|machine| only.is_empty() || only.contains(&machine.name));
         // What a device has can only be asked to it, so it cannot be off.
         let has_forgetful = lab
             .machines
@@ -96,11 +109,12 @@ impl App {
             done: lab.done.clone(),
             current: lab.current.clone(),
             locked,
+            machines: only.to_vec(),
         });
         lab.save(&self.paths)?;
         // The point is also worth it with all the memory that they have.
         let tight = self.tighten(lab).unwrap_or_default();
-        let added = provider.add_point(&lab.names(), &id);
+        let added = provider.add_point(&lab.names_of(only), &id);
         if !was_off && let Err(error) = self.loosen(lab, &tight) {
             work.log(&error.to_string());
         }
@@ -180,7 +194,8 @@ impl App {
         lab.unsettled = Some(point.id);
         lab.returning = true;
         lab.save(&self.paths)?;
-        self.provider_of(lab)?.restore_point(&lab.names(), id)?;
+        let names = lab.names_of(&point.machines);
+        self.provider_of(lab)?.restore_point(&names, id)?;
         self.empty_space(lab)?;
         lab.done = point.done;
         lab.current = point.current;

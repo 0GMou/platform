@@ -150,6 +150,10 @@ impl App {
                 "remote",
                 json!(provider.is_some_and(|provider| provider.is_remote())),
             ),
+            (
+                "keeps-work",
+                json!(provider.is_none_or(|provider| provider.keeps_work())),
+            ),
             ("done", lab.done.iter().map(|id| title(id)).collect()),
             (
                 "current",

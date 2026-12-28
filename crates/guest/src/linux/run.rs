@@ -107,7 +107,8 @@ fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
     let code = match ended.recv_timeout(limit) {
         Ok(status) => {
             let status = status?;
-            let ended_by = || -status.signal().unwrap_or_default();
+            // As any shell says it, which is what the learner sees.
+            let ended_by = || 128 + status.signal().unwrap_or_default();
             Some(status.code().unwrap_or_else(ended_by))
         }
         Err(_) => {
@@ -125,4 +126,21 @@ fn read(mut file: File) -> io::Result<String> {
     let mut content = Vec::new();
     file.take(OUTPUT_LIMIT).read_to_end(&mut content)?;
     Ok(String::from_utf8_lossy(&content).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_ended_by_a_signal_gives_the_same_code_as_in_a_shell() {
+        let code = |command: &str| {
+            let environment = json!({ "HOME": "/" });
+            let request = json!({ "command": command, "timeout": 20, "environment": environment });
+            super::command(&request).unwrap()["code"].clone()
+        };
+        assert_eq!(code("kill -TERM $$"), 143);
+        assert_eq!(code("kill -KILL $$"), 137);
+        assert_eq!(code("exit 3"), 3);
+    }
 }

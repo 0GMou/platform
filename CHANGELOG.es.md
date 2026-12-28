@@ -36,7 +36,7 @@ Primera versión con descarga.
 - **Lecciones:** vídeos y sonidos con subtítulos, avisos, archivos para descargar y enlaces a cualquier otra parte.
 - **Temario oficial:** cómo llevas cada punto, y cómo te ha ido en él en un simulacro. Al fallar un objetivo, qué repasar.
 - **Reloj de los simulacros en Linux:** también va en una ventana por encima de las demás, que puedes mover. Hace falta un escritorio con X11 o con XWayland, como GNOME.
-- **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste.
+- **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste. En un contenedor o en una nube, las demás máquinas no se tocan, para que siga lo que tengas en marcha en ellas.
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
 - **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`, que además lo hace detrás de cada uno que puede ir antes.
 - **Instalador de Windows:** ahora es un MSI, hecho con lo que ya trae Windows. Hyper-V lo prepara la aplicación, con un botón, cuando un laboratorio lo necesita.

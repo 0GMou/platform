@@ -33,6 +33,8 @@ pub struct Inside {
     pub services: BTreeSet<String>,
     /// Owner, group and permissions of each folder.
     pub folders: BTreeMap<String, [String; 3]>,
+    /// To whom each file that has been copied to it has been given.
+    pub owners: BTreeMap<String, Value>,
     /// Programs that the learner has used, with their arguments. Without it, they are not recorded.
     pub record: Option<Vec<[String; 2]>>,
     /// The learner cannot enter anymore.
@@ -183,7 +185,11 @@ impl Inside {
                 json!({})
             }
             "clock" | "sync" => json!({}),
-            "write" => json!({}),
+            "write" => {
+                let owner = request["owner"].clone();
+                self.owners.insert(text("path").into(), owner);
+                json!({})
+            }
             "record" => {
                 self.record = (request["on"] == true).then(Vec::new);
                 json!({})
@@ -302,6 +308,8 @@ pub struct State {
     pub is_old: bool,
     /// They are containers, and not whole computers.
     pub is_container: bool,
+    /// Going back to a point stops what was running, as in a container or in a cloud.
+    pub is_forgetful: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
     /// That program is not even installed.
@@ -575,7 +583,8 @@ impl Provider for Fake {
     }
 
     fn keeps_memory(&self) -> bool {
-        self.state().account.is_none()
+        let state = self.state();
+        state.account.is_none() && !state.is_forgetful
     }
 
     fn is_paid(&self) -> bool {

@@ -34,9 +34,13 @@ export function breaches(list) {
   return h("div", { class: "message bad stack tight" }, list.map(one));
 }
 
-// What happens with the machines when it is checked.
-export function treated({ reboot, clean = [], applies }) {
-  const texts = [clean.length ? t("exercise.clean", { names: clean.join(", "), count: clean.length }) : applies && t("exercise.apply"), reboot && t("exercise.reboots")];
+// What happens with the machines when it is checked. Where going back stops what is running, only those
+// that have to be clean do it.
+export function treated({ reboot, clean = [], applies }, keepsWork = true) {
+  const names = { names: clean.join(", "), count: clean.length };
+  const cleaned = () => (keepsWork ? t("exercise.clean", names) : t("exercise.clean-only", names));
+  const applied = () => (keepsWork ? t("exercise.apply") : t("exercise.apply-only"));
+  const texts = [clean.length ? cleaned() : applies && applied(), reboot && t("exercise.reboots")];
   return texts.filter(Boolean).map((text) => h("p", { class: "small soft" }, text));
 }
 
@@ -116,22 +120,32 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
 }
 
 // Those that say everything on their own.
-const ALONE = new Set(["locked", "reboot"]);
+const ALONE = new Set(["locked", "reboot", "password-unknown"]);
+// Those that say themselves how many seconds there were. What had been written until then can be nothing.
+const LATE = new Set(["timeout-seconds", "apply-late"]);
+// Those in which the machine says something of its own, which nobody has translated.
+const TECHNICAL = new Set(["answer", "apply-answer"]);
 // Those of which it is known that they are not right, and not what there is.
 const UNKNOWN = { password: "reason.other-password", "in-order": "reason.other-order" };
 
 // Why an objective is not achieved. It can give the solution away, so it is closed at first.
 function reasons(list, key) {
   const text = (value) => (value === "true" ? t("yes") : value === "false" ? t("no") : value);
-  const rows = list.map(({ property, expected, found, subject, machine, from }) =>
-    h(
+  const heading = (property, found) => {
+    if (TECHNICAL.has(property)) return `${t("technical-detail")}:`;
+    return t(found.endsWith("…") ? "reason.found-start" : "reason.found");
+  };
+  const rows = list.map(({ property, expected, found, subject, machine, from }) => {
+    const isLate = LATE.has(property);
+    const title = t(`reason.${property}`, isLate ? { count: Number(expected) } : {});
+    return h(
       "div",
       { class: "stack tight reason" },
-      h("p", {}, h("strong", {}, t(`reason.${property}`)), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
-      expected && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
-      !ALONE.has(property) && h("p", { class: "small" }, t(found.endsWith("…") ? "reason.found-start" : "reason.found"), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
-    ),
-  );
+      h("p", {}, h("strong", {}, title), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
+      expected && !isLate && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
+      !ALONE.has(property) && (found || !isLate) && h("p", { class: "small" }, heading(property, found), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
+    );
+  });
   return fold(key, {}, t("exercise.why"), rows);
 }
 

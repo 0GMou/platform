@@ -635,13 +635,11 @@ impl<'a> Guest<'a> {
             Some(code) => format!("exit code {code}"),
             None => "out of time".to_string(),
         };
-        let detail = format!(
-            "{}: {what}: {code}\n{}\n{}",
-            self.machine.id,
-            text("output"),
-            text("errors")
-        );
-        Err(Error::new(Code::StepFailed, detail.trim()))
+        let ended = format!("{}: {what}: {code}", self.machine.id);
+        let detail = format!("{ended}\n{}\n{}", text("output"), text("errors"));
+        // For whoever tells it to the learner, who only wants what comes after the command.
+        let facts = json!({ "code": facts["code"], "said-from": ended.len() });
+        Err(Error::new(Code::StepFailed, detail.trim()).with(facts))
     }
 
     /// Runs a step of the certification, already filled.
@@ -656,7 +654,13 @@ impl<'a> Guest<'a> {
                 fill_with(&mut written, &self.lab.lookup(values));
                 content = written.as_str().unwrap_or_default().into();
             }
-            let request = json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": step["owner"] });
+            // The administrator writes it anyway, because it can be where the learner cannot.
+            let owner = match step["as-learner"] == true && step["owner"].is_null() {
+                true => &json!(self.machine.learner),
+                false => &step["owner"],
+            };
+            let request =
+                json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": owner });
             return self.ask(&request, &content).map(drop);
         }
         let facts = self.run(step, values, given)?;
@@ -665,7 +669,11 @@ impl<'a> Guest<'a> {
         } else {
             "run"
         };
-        self.expect_success(text(what), &facts)
+        let ended = self.expect_success(text(what), &facts);
+        ended.map_err(|mut error| {
+            error.facts["timeout-seconds"] = step["timeout-seconds"].clone();
+            error
+        })
     }
 
     /// Runs the command or the script of a step or a check, already filled, and returns what happened.

@@ -18,8 +18,6 @@ use crate::agent::{number, text};
 const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 /// Whoever tries to reach something waits this long.
 const PATIENCE: Duration = Duration::from_secs(3);
-/// It is part of how every Linux checks its passwords, with all the ways in which they are kept.
-const CHECKERS: [&str; 2] = ["/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"];
 
 pub struct User {
     pub name: String,
@@ -62,9 +60,13 @@ impl User {
         Ok(groups.collect::<std::result::Result<_, _>>()?)
     }
 
-    fn has_password(&self, password: &str) -> Result<bool> {
-        let checker = CHECKERS.into_iter().find(|path| Path::new(path).exists());
-        let mut child = Command::new(checker.ok_or("there is no unix_chkpwd")?)
+    /// Nothing if the machine has no way to know it.
+    fn has_password(&self, password: &str) -> Result<Option<bool>> {
+        let mut checkers = guest::PASSWORD_CHECKERS.into_iter();
+        let Some(checker) = checkers.find(|path| Path::new(path).exists()) else {
+            return Ok(None);
+        };
+        let mut child = Command::new(checker)
             .args([&self.name, "nonull"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -75,7 +77,7 @@ impl User {
             // It does not read it if the user has none.
             let _ = input.write_all(&written);
         }
-        Ok(child.wait()?.success())
+        Ok(Some(child.wait()?.success()))
     }
 }
 
@@ -93,7 +95,7 @@ pub fn user(request: &Value) -> Result<Value> {
     let groups = user.groups()?.into_iter().map(|group| name("group", group));
     let has_password = match request["password"].as_str().filter(|one| !one.is_empty()) {
         Some(password) => user.has_password(password)?,
-        None => false,
+        None => Some(false),
     };
     Ok(json!({
         "exists": true,
@@ -142,13 +144,14 @@ pub fn write(request: &Value, content: &[u8]) -> Result<Value> {
         .truncate(!is_part)
         .open(path)?;
     file.write_all(content)?;
-    if let Some(mode) = request["mode"].as_str().filter(|mode| !mode.is_empty()) {
-        let mode = u32::from_str_radix(mode, 8)?;
-        fs::set_permissions(path, Permissions::from_mode(mode))?;
-    }
     if let Some(owner) = request["owner"].as_str().filter(|owner| !owner.is_empty()) {
         let user = User::find(owner)?.ok_or_else(|| format!("without the user {owner}"))?;
         chown(path, Some(user.uid), Some(user.gid))?;
+    }
+    // At the end, because a new owner takes away the special ones.
+    if let Some(mode) = request["mode"].as_str().filter(|mode| !mode.is_empty()) {
+        let mode = u32::from_str_radix(mode, 8)?;
+        fs::set_permissions(path, Permissions::from_mode(mode))?;
     }
     Ok(json!({}))
 }
@@ -222,4 +225,21 @@ pub fn reach(request: &Value) -> Result<Value> {
     let mut places = places;
     places.dedup();
     Ok(json!({ "open": places.iter().any(is_open) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::temporary;
+    use super::*;
+
+    #[test]
+    fn the_special_permissions_go_on_with_an_owner() {
+        let own = said("id", &["-un"]).unwrap();
+        let path = temporary().unwrap();
+        let request = json!({ "path": path, "mode": "6750", "owner": own });
+        write(&request, b"#!/bin/sh\n").unwrap();
+        let facts = file(&request).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(facts["mode"], "6750");
+    }
 }
