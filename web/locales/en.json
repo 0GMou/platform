@@ -604,6 +604,7 @@
   "limit.more.warn": "If you use it in more, you will only get a warning.",
   "limit.failed": "Your result is 0.",
   "limit.broken": "You used {program} more than allowed, in: {machines}.",
+  "limit.used": "You used {program}, which was not allowed, in: {machines}.",
   "settings.general": "General",
   "settings.reserve.help": "Labs never use it.",
   "about.changes": "Changes",

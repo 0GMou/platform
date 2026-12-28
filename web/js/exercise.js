@@ -29,8 +29,8 @@ export function limits(item) {
 }
 
 export function breaches(list) {
-  const one = ({ program, machines, "on-breach": breach }) =>
-    h("p", {}, t("limit.broken", { program, machines: machines.map((name) => name.split("/").pop()).join(", ") }), breach === "fail" && [" ", t("limit.failed")]);
+  const one = ({ program, machines, "max-machines": most, "on-breach": breach }) =>
+    h("p", {}, t(most ? "limit.broken" : "limit.used", { program, machines: machines.map((name) => name.split("/").pop()).join(", ") }), breach === "fail" && [" ", t("limit.failed")]);
   return h("div", { class: "message bad stack tight" }, list.map(one));
 }
 

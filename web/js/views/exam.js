@@ -203,6 +203,13 @@ function write(attempt, answer) {
   keep(`attempts/${id}/answers`, () => ({ position, answer: answer.value() }));
 }
 
+// How each place is, for those who cannot see its colour.
+function spoken(item, index, total) {
+  const name = item.title ?? t("question.position", { position: index + 1, total });
+  const known = item.answered ? t("exam.answered") : item.visited ? t("exam.visited") : t("exam.not-visited");
+  return [name, known, item.marked && t("exam.marked")].filter(Boolean).join(". ");
+}
+
 // Draws again only the place of an answer. Everything would take the learner away from what they are
 // writing.
 function place(attempt, answer) {
@@ -211,6 +218,7 @@ function place(attempt, answer) {
   const dot = document.querySelector(".dots [aria-current]");
   dot?.classList.toggle("good", isAnswered);
   dot?.classList.toggle("notice", !isAnswered);
+  dot?.setAttribute("aria-label", spoken(attempt.items[attempt.position], attempt.position, attempt.total));
 }
 
 function running(attempt) {
@@ -295,16 +303,13 @@ function places({ items, position, total, rules }, canGo, visit) {
   const forward = rules.navigation === "forward-only";
   const seen = items.filter((item) => item.visited).length;
   const one = (item, index) => {
-    const name = item.title ?? t("question.position", { position: index + 1, total });
-    const known = item.answered ? t("exam.answered") : item.visited ? t("exam.visited") : t("exam.not-visited");
-    const state = [known, item.marked && t("exam.marked")].filter(Boolean).join(". ");
     return h(
       "button",
       {
         type: "button",
         class: `${item.answered ? "good" : item.visited ? "notice" : ""} ${item.marked ? "marked" : ""}`,
-        title: name,
-        "aria-label": `${name}. ${state}`,
+        title: item.title ?? t("question.position", { position: index + 1, total }),
+        "aria-label": spoken(item, index, total),
         "aria-current": index === position ? "step" : null,
         disabled: !canGo || !item.open || (forward && index !== position),
         onclick: visit(index),

@@ -673,6 +673,13 @@ mod tests {
         // The learner finds it as if nobody had tried.
         while console.read().unwrap() {}
         assert_eq!(console.screen.line().trim_end(), "S1>");
+        // Also one that asks who enters before anything else.
+        let unknown = switch(|switch| {
+            switch.mode = None;
+            switch.login = Some(["admin", "another"]);
+        });
+        let mut console = Console::new(unknown, &shell);
+        assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
     }
 
     #[test]
