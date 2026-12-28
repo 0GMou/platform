@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::texts;
 use super::variables::fill_with;
 use super::{procedure, questions};
 
@@ -22,16 +23,21 @@ pub struct Reason {
 /// Properties that are regular expressions.
 const EXPRESSIONS: [&str; 3] = ["matches", "output-matches", "arguments"];
 
-/// Puts the values in an exercise. In a regular expression they only match themselves.
+/// Puts the values in an exercise. In its texts and in its regular expressions they are only themselves.
 pub fn fill(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
+    texts::fill(content, &texts::OF_EXERCISE, value);
+    fill_rest(content, value);
+}
+
+fn fill_rest(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
     let escaped = |placeholder: Placeholder| Some(regex::escape(&value(placeholder)?));
     match content {
-        Value::Array(items) => items.iter_mut().for_each(|item| fill(item, value)),
+        Value::Array(items) => items.iter_mut().for_each(|item| fill_rest(item, value)),
         Value::Object(entries) => {
             for (name, item) in entries {
                 match EXPRESSIONS.contains(&name.as_str()) {
                     true => fill_with(item, &escaped),
-                    false => fill(item, value),
+                    false => fill_rest(item, value),
                 }
             }
         }
@@ -442,7 +448,8 @@ mod tests {
         };
         fill(&mut exercise, &value);
         let check = &exercise["objectives"][0]["checks"][0];
-        assert_eq!(exercise["statement"], "1.5 {{var.a}}");
+        let statement = exercise["statement"].as_str().unwrap();
+        assert_eq!(markdown::revealed(statement), "1.5 {{var.a}}");
         assert_eq!(check["path"], "/1.5 {{var.a}}");
         let expression = check["matches"].as_str().unwrap();
         assert!(matches(expression, "1.5 {{var.a}}") && !matches(expression, "1x5 {{var.a}}"));

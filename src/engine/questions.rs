@@ -2,11 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use markdown::revealed;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text;
 
 use super::random::Random;
+use super::texts;
 use super::variables::{self, Values};
 use crate::error::{Code, Error, Result};
 
@@ -14,7 +16,9 @@ use crate::error::{Code, Error, Result};
 /// result has the answers, and is what an attempt keeps.
 pub fn prepare(set: &Value, values: &Values, random: &mut Random) -> Value {
     let mut set = set.clone();
-    variables::fill(&mut set, values);
+    let known = variables::lookup(values);
+    texts::fill(&mut set, &texts::OF_SET, &known);
+    variables::fill_with(&mut set, &known);
     let questions = set["questions"].as_array_mut();
     for question in questions.into_iter().flatten() {
         match question["kind"].as_str().unwrap_or_default() {
@@ -60,8 +64,8 @@ pub fn prepare(set: &Value, values: &Values, random: &mut Random) -> Value {
 
 /// All the different ones, in any order.
 fn choices<'a>(all: impl Iterator<Item = &'a str>, random: &mut Random) -> Value {
-    let different: BTreeSet<&str> = all.collect();
-    let mut choices: Vec<_> = different.into_iter().collect();
+    let different: BTreeMap<String, &str> = all.map(|text| (revealed(text), text)).collect();
+    let mut choices: Vec<_> = different.into_values().collect();
     random.shuffle(&mut choices);
     json!(choices)
 }
@@ -116,8 +120,12 @@ pub fn right_answer(question: &Value) -> Value {
     match question["kind"].as_str().unwrap_or_default() {
         "single" => question["answer"].clone(),
         "match" => {
-            let position =
-                |right: &Value| list(&question["choices"]).iter().position(|c| c == right);
+            // One can have a value where the other has the same written.
+            let read = |choice: &Value| choice.as_str().map(revealed);
+            let position = |right: &Value| {
+                let mut choices = list(&question["choices"]).iter();
+                choices.position(|choice| read(choice) == read(right))
+            };
             let pairs = list(&question["pairs"]).iter().map(|pair| {
                 let id = pair["id"].as_str().unwrap_or_default();
                 (id.to_string(), json!(position(&pair["right"])))
@@ -353,6 +361,23 @@ mod tests {
 
     fn graded(question: &Value, answer: Value) -> f64 {
         grade(question, &answer).unwrap()
+    }
+
+    #[test]
+    fn a_value_is_the_same_as_what_is_written_with_its_signs() {
+        let set = json!({ "questions": [{
+            "kind": "match", "text": "`{{var.a}}`", "decoys": ["2 *b*", "{{var.a}} c"],
+            "pairs": [
+                { "id": "one", "left": "A", "right": "{{var.a}} b" },
+                { "id": "two", "left": "B", "right": "2 b" },
+            ],
+        }] });
+        let values = Values::from([("a".to_string(), "2".to_string())]);
+        let question = &prepare(&set, &values, &mut Random::new(3))["questions"][0];
+        assert_eq!(list(&question["choices"]).len(), 3);
+        let right = right_answer(question);
+        assert!(right["one"].is_u64() && right["one"] == right["two"]);
+        assert_eq!(graded(question, right), 1.0);
     }
 
     #[test]

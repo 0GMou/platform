@@ -1205,7 +1205,13 @@ impl Bench {
     pub fn place_image_of(&self, certification: &str, image: &str) {
         super::wait(&self.app);
         let content = self.app.content(certification, "es").unwrap();
-        let source = &content.resolved["images"][image]["sources"][0];
+        // The first one can be for another processor.
+        let mut sources = content.resolved["images"][image]["sources"]
+            .as_array()
+            .unwrap()
+            .iter();
+        let is_for_these = |source: &&Value| source["architecture"] != "arm64";
+        let source = sources.find(is_for_these).unwrap();
         let provider = match self.fake.is_remote() {
             true => "proxmox",
             false => "hyper-v",

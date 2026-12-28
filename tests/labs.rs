@@ -326,6 +326,30 @@ fn a_new_machine_that_does_not_answer_is_made_again() {
 }
 
 #[test]
+fn a_value_is_read_as_it_is_wherever_a_statement_has_it() {
+    let bench = bench_with("signs", "rigging", &[]);
+    let view = bench.open("copy-signs");
+    let statement = view["attempt"]["statement"].as_str().unwrap();
+    let shown = [
+        "a*b*c",
+        "_d_ __e__",
+        "x|y",
+        "&lt;b&gt;z&lt;/b&gt;",
+        "p&amp;q &amp;amp;",
+        "f`g",
+    ];
+    for value in shown {
+        assert!(statement.contains(&format!("<td>{value}</td>")), "{value}");
+        let code = format!("<code>{value}</code>");
+        assert!(statement.contains(&code), "{value}");
+        // In the sentence and in the block too.
+        assert_eq!(statement.matches(value).count(), 4, "{value}");
+    }
+    let block = format!("{}\n</code></pre>", shown.join("\n"));
+    assert!(statement.contains(&block), "{statement}");
+}
+
+#[test]
 fn a_start_that_does_not_end_is_tried_once_more_without_losing_anything() {
     let bench = bench_with("hangs", "small-network", &[]);
     bench.open("publish-notice");
