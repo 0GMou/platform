@@ -1523,6 +1523,39 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
 }
 
 #[test]
+fn a_router_is_only_told_what_the_author_wrote() {
+    let about = "certifications/many-disks/certification.toml";
+    let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";
+    let lab = "certifications/many-disks/labs/lone.toml";
+    let exercise = "certifications/many-disks/exercises/clear-note.toml";
+    let bench = bench_with_routers(
+        "told-router",
+        &[
+            (about, "[[blocks]]", datum),
+            (
+                lab,
+                "title =",
+                "learner-data = [\"activation-key\"]\ntitle =",
+            ),
+            (exercise, "sync\n", "echo $LEARNER_ACTIVATION_KEY\n"),
+        ],
+    );
+    let given = bench
+        .app
+        .give_data(&bench.key, "activation-key", "KEY-1234");
+    given.unwrap();
+    bench.open("clear-note");
+    // It has no variables where what the learner gave could be.
+    let typed = bench.fake.state().typed.clone();
+    let written = [
+        "uci set system.@system[0].notes='Obras en el muelle'",
+        "uci commit system",
+        "echo $LEARNER_ACTIVATION_KEY",
+    ];
+    assert_eq!(typed, written);
+}
+
+#[test]
 fn what_was_prepared_with_the_data_of_the_learner_goes_away_with_it() {
     let bench = bench_with_data("given-kept", "keep-prepared = true");
     let (app, key, id) = (&bench.app, bench.key.as_str(), "activation-key");
