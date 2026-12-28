@@ -12,6 +12,7 @@ use crate::store::Store;
 use index::{Entry, Index};
 use source::Source;
 
+pub mod folder;
 pub mod index;
 pub mod source;
 
@@ -110,7 +111,7 @@ pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog) -> Result<()>
 
 /// Saves the index and the images of the cards.
 fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<()> {
-    let content = source.index()?;
+    let content = source.index(&paths.staging)?;
     let index = Index::parse(address, &content)?;
     let folder = paths.cache.join(key);
     fs::create_dir_all(&folder)?;

@@ -2,6 +2,7 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
+import { problemsOf } from "../author.js";
 import { button, card, each, facts, h, picture, rich, said, section, tag } from "../dom.js";
 import { bytes, date, language, languageName, t, written } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
@@ -51,6 +52,7 @@ function one(catalog) {
       h("p", { class: "small soft address" }, about.filter(Boolean).join(" · ")),
     ),
     catalog.problem && h("p", { class: "message notice" }, t(`error.${catalog.problem}`)),
+    catalog.unreadable.map(({ id, problems }) => card({ title: id, image: "notice", flush: true, size: "wide" }, problemsOf(problems))),
     cards.length ? h("div", { class: "board" }, cards) : catalog.title && h("p", { class: "soft" }, t("catalog.empty")),
   );
 }

@@ -16,16 +16,21 @@ export function stopped({ key, draft }) {
   return h("p", { class: "message bad" }, t("author.stopped"), " ", h("a", { href: `/certifications/${key}` }, t("author.see")));
 }
 
+// What the standard says of some files, and in which line.
+export function problemsOf(problems) {
+  const one = ({ file, line: number, text, "is-error": isError = true }) =>
+    line({ title: text, text: `${file}:${number}`, side: tag(t(isError ? "author.error" : "author.warning"), isError ? "bad" : "notice") });
+  return problems.length > 0 && lines(problems.map(one));
+}
+
 // Where its folder is, and what is wrong in it.
 export function folder({ draft }) {
   if (!draft) return null;
   const { problems } = draft;
-  const one = ({ file, line: number, text, "is-error": isError }) =>
-    line({ title: text, text: `${file}:${number}`, side: tag(t(isError ? "author.error" : "author.warning"), isError ? "bad" : "notice") });
   return card(
     { title: t("author.title"), image: "settings", flush: true, size: "wide" },
     h("p", { class: "note small soft" }, t(errors(draft).length ? "author.stopped" : "author.live"), " ", h("code", {}, draft.folder)),
-    problems.length > 0 && lines(problems.map(one)),
+    problemsOf(problems),
   );
 }
 

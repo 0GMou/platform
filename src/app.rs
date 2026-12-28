@@ -336,10 +336,10 @@ impl App {
                 self.card(&catalog.key, entry, language)
             });
             let cards: Vec<_> = cards.collect();
-            let is_partial = index
-                .as_ref()
-                .is_some_and(|index| !index.unreadable.is_empty());
-            let partial = is_partial.then(|| Code::UnreadableEntries.name().to_string());
+            let unreadable = index.iter().flat_map(|index| &index.unreadable);
+            let unreadable: Vec<_> = unreadable.map(|one| one.view(language)).collect();
+            let partial = || Code::UnreadableEntries.name().to_string();
+            let partial = (!unreadable.is_empty()).then(partial);
             let problem = catalog.problem.or(partial);
             result.push(json!({
                 "key": catalog.key,
@@ -350,6 +350,7 @@ impl App {
                 "title": index.as_ref().map(|index| &index.title),
                 "description": index.as_ref().map(|index| &index.description),
                 "certifications": cards,
+                "unreadable": unreadable,
             }));
         }
         Ok(Value::Array(result))

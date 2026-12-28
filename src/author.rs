@@ -16,6 +16,7 @@ use standard::certification::list;
 use standard::diagnostic::{Diagnostic, Language};
 
 use crate::app::App;
+use crate::catalog::folder::certification_of;
 use crate::catalog::source::{self, Source};
 use crate::catalog::{self, Catalog};
 use crate::engine::order;
@@ -129,12 +130,9 @@ impl App {
         }
         let language = Language::from_tag(language).unwrap_or_default();
         let drafts = self.drafts.lock().unwrap();
-        let own = format!("{CERTIFICATIONS}/{}/", installed.id);
-        // An error in another certification also stops this one, but its warnings are only its own.
+        // What is wrong in another certification is told with it.
         let matters = |found: &&Diagnostic| {
-            found.is_error()
-                || found.file.starts_with(&own)
-                || !found.file.starts_with(CERTIFICATIONS)
+            certification_of(&found.file).is_none_or(|name| name == installed.id)
         };
         let mut found: Vec<_> = drafts
             .get(&installed.catalog)
@@ -183,11 +181,24 @@ impl App {
             None => (None, None),
         };
         let index = find()?.and_then(|catalog| catalog::saved(&self.paths, &catalog));
-        let (mut found, mut tried, mut failed) = (0, 0, 0);
-        for entry in index.into_iter().flat_map(|index| index.entries) {
-            if wanted.is_some_and(|wanted| wanted != entry.id) {
-                continue;
+        let is_wanted = |id: &str| wanted.is_none_or(|wanted| wanted == id);
+        let (mut found, mut tried, mut failed, mut broken) = (0, 0, 0, 0);
+        let (entries, unreadable) =
+            index.map_or_else(Default::default, |index| (index.entries, index.unreadable));
+        for one in unreadable.iter().filter(|one| is_wanted(&one.id)) {
+            broken += 1;
+            say(&format!("broken    {}", one.id));
+            for problem in list(&one.view("en")["problems"]) {
+                let text = |name: &str| problem[name].as_str().unwrap_or_default();
+                say(&format!(
+                    "     {}:{}: {}",
+                    text("file"),
+                    problem["line"],
+                    text("text")
+                ));
             }
+        }
+        for entry in entries.into_iter().filter(|entry| is_wanted(&entry.id)) {
             self.install(&entry.key)?;
             self.wait();
             let content = self.content(&entry.key, "en")?;
@@ -213,11 +224,11 @@ impl App {
             }
             self.delete_all_labs()?;
         }
-        if found == 0 {
+        if found + broken == 0 {
             return Err(Error::new(Code::NotFound, wanted.unwrap_or(&address)));
         }
         say(&format!("{tried} tried, {failed} failed"));
-        Ok(failed == 0)
+        Ok(failed + broken == 0)
     }
 
     fn try_one(

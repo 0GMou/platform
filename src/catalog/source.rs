@@ -6,11 +6,11 @@ use std::time::Duration;
 use std::{fs, net::IpAddr};
 
 use standard::catalog::{CATALOG, INDEX};
-use standard::diagnostic::Language;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::transport::DefaultConnector;
 
+use super::folder;
 use crate::client::{InTurns, PATIENCE_TO_TRUST};
 use crate::error::{Code, Error, Result};
 
@@ -84,22 +84,14 @@ fn is_this_computer(host: &str) -> bool {
 }
 
 impl Source {
-    /// Reads the index. That of a folder is always made again, so its author needs no other tool.
-    pub fn index(&self) -> Result<Vec<u8>> {
+    /// Reads the index. That of a folder can need another one, inside `staging`.
+    pub fn index(&self, staging: &Path) -> Result<Vec<u8>> {
         match self {
             Source::Web(base) => {
                 let index = download(&format!("{base}/{INDEX}"), INDEX_LIMIT)?;
                 index.ok_or_else(|| Error::new(Code::NoCatalog, base))
             }
-            Source::Folder(folder) => {
-                let report = standard::catalog::read(folder);
-                let problems = report.diagnostics.iter().filter(|found| found.is_error());
-                let problems: Vec<_> = problems
-                    .map(|found| found.display(Language::default()).to_string())
-                    .collect();
-                let index = report.index.map(String::into_bytes);
-                index.ok_or_else(|| Error::new(Code::InvalidIndex, problems.join("\n")))
-            }
+            Source::Folder(root) => folder::index(root, staging),
         }
     }
 
@@ -240,7 +232,7 @@ mod tests {
                 .take_while(|_| stream.write_all(&piece).is_ok())
                 .count()
         });
-        let error = Source::Web(address).index().unwrap_err();
+        let error = Source::Web(address).index(Path::new("")).unwrap_err();
         assert_eq!(error.code, Code::TooLarge);
         assert!(sender.join().unwrap() as u64 <= 2 * INDEX_LIMIT / (1024 * 1024));
     }

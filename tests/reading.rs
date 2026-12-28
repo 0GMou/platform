@@ -5,7 +5,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{start, wait};
+use common::{Catalog, open, start, wait, workspace};
 use platform::app::App;
 use platform::embedded::FILES;
 use platform::{install, practice};
@@ -22,6 +22,44 @@ fn offered(app: &App, key: &str, language: &str) -> Value {
     let catalogs = app.catalogs(language).unwrap();
     let mut cards = catalogs[0]["certifications"].as_array().unwrap().iter();
     cards.find(|card| card["key"] == key).unwrap().clone()
+}
+
+#[test]
+fn a_broken_certification_does_not_hide_the_others_of_its_folder() {
+    let folder = workspace("broken-one");
+    let catalog = Catalog::serve(&folder);
+    let app = open(&folder);
+    let file = "certifications/many-tongues/certification.toml";
+    catalog.change(file, "title = ", "titel = ");
+    app.link(catalog.folder.to_str().unwrap()).unwrap();
+    let linked = &app.catalogs("es").unwrap()[0];
+    let offered = linked["certifications"].as_array().unwrap();
+    assert_eq!(offered.len(), catalog.amount() - 1);
+    assert_eq!(linked["problem"], "unreadable-entries");
+    let broken = &linked["unreadable"];
+    assert_eq!(broken.as_array().unwrap().len(), 1);
+    assert_eq!(broken[0]["id"], "many-tongues");
+    let texts = broken[0]["problems"].as_array().unwrap().iter();
+    let mut texts = texts.map(|problem| (&problem["file"], &problem["text"]));
+    assert!(texts.any(|problem| problem == (&json!(file), &json!("`titel` no existe aquí."))));
+
+    let key = platform::paths::key(&[linked["address"].as_str().unwrap(), "loose-questions"]);
+    bring(&app, &key);
+    // What is wrong in another one is not of this one.
+    let catalogs = platform::catalog::list(&app.store).unwrap();
+    app.follow(&catalogs[0], &catalog.folder).unwrap();
+    let draft = app.certification(&key, "es").unwrap()["draft"].clone();
+    let problems = draft["problems"].as_array().unwrap();
+    assert!(
+        problems.iter().all(|problem| problem["is-error"] == false),
+        "{draft}"
+    );
+    // Nor does it stop what is saved in this one.
+    let own = "certifications/loose-questions/certification.toml";
+    let title = app.certification(&key, "es").unwrap()["title"].clone();
+    catalog.change(own, &format!("title = {title}"), "title = \"Otro\"");
+    app.follow(&catalogs[0], &catalog.folder).unwrap();
+    assert_eq!(app.certification(&key, "es").unwrap()["title"], "Otro");
 }
 
 /// The code of the page, by file.
@@ -51,7 +89,10 @@ fn every_text_of_a_certification_says_its_language() {
     for (file, content) in scripts() {
         for call in calls(content, "rich(") {
             // Only what it says is taken from this one.
-            assert!(call.contains(", ") || file == "web/js/dom.js", "{file}: rich({call})");
+            assert!(
+                call.contains(", ") || file == "web/js/dom.js",
+                "{file}: rich({call})"
+            );
         }
     }
     let (app, catalog, _) = start("tongues");

@@ -1,6 +1,7 @@
 //! The index of a catalog. It comes from outside, so everything is checked before using it.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -22,7 +23,15 @@ pub struct Index {
     pub standard: String,
     pub entries: Vec<Entry>,
     /// Those that are wrong. The others can be used without them.
-    pub unreadable: Vec<String>,
+    pub unreadable: Vec<Unreadable>,
+}
+
+/// A certification of a catalog that cannot be shown.
+#[derive(Debug)]
+pub struct Unreadable {
+    pub id: String,
+    /// What the standard says of it, which is only known of what is in this computer.
+    pub problems: Vec<Value>,
 }
 
 /// A certification of a catalog.
@@ -57,12 +66,19 @@ impl Index {
         let mut entries: Vec<Entry> = Vec::new();
         let mut unreadable = Vec::new();
         let mut seen = BTreeSet::new();
+        let is_own = Path::new(address).is_absolute();
         for entry in list(&index["certifications"]) {
             // With the same id they would be the same certification for the learner.
             let parsed = Entry::parse(address, entry).filter(|entry| seen.insert(entry.id.clone()));
             match parsed {
                 Some(entry) => entries.push(entry),
-                None => unreadable.push(entry["id"].as_str().unwrap_or("?").to_string()),
+                None => unreadable.push(Unreadable {
+                    id: entry["id"].as_str().unwrap_or("?").to_string(),
+                    problems: match is_own {
+                        true => list(&entry["problems"]).to_vec(),
+                        false => Vec::new(),
+                    },
+                }),
             }
         }
         Ok(Index {
@@ -73,6 +89,18 @@ impl Index {
             entries,
             unreadable,
         })
+    }
+}
+
+impl Unreadable {
+    /// What is shown of it, in a language of the interface.
+    pub fn view(&self, language: &str) -> Value {
+        let problems = self.problems.iter().map(|problem| {
+            let texts = &problem["texts"];
+            let text = texts.get(language).unwrap_or(&texts["en"]);
+            json!({ "file": problem["file"], "line": problem["line"], "text": text })
+        });
+        json!({ "id": self.id, "problems": problems.collect::<Vec<_>>() })
     }
 }
 
@@ -235,7 +263,9 @@ fn parts(version: &str) -> Vec<u64> {
 pub fn card_texts(card: &Value, wanted: &str) -> Value {
     let original = card["language"].as_str();
     let translations = card["translations"].as_object().into_iter().flatten();
-    let languages = original.into_iter().chain(translations.map(|(name, _)| name.as_str()));
+    let languages = original
+        .into_iter()
+        .chain(translations.map(|(name, _)| name.as_str()));
     let language = closest(wanted, languages);
     let translated = &card["translations"][language];
     let text = |name: &str| translated.get(name).unwrap_or(&card[name]).clone();
@@ -285,7 +315,7 @@ mod tests {
             let changed = index(|entry| *entry.pointer_mut(pointer).unwrap() = value.clone());
             let changed = changed.unwrap();
             assert!(changed.entries.is_empty(), "{pointer} {value}");
-            assert_eq!(changed.unreadable, ["one"]);
+            assert_eq!(changed.unreadable[0].id, "one");
         }
     }
 
