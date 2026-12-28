@@ -118,13 +118,19 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
 // Those that say everything on their own.
 const ALONE = new Set(["locked", "reboot"]);
 // Those that say themselves how many seconds there were. What had been written until then can be nothing.
-const LATE = new Set(["timeout-seconds"]);
+const LATE = new Set(["timeout-seconds", "apply-late"]);
+// Those in which the machine says something of its own, which nobody has translated.
+const TECHNICAL = new Set(["answer", "apply-answer"]);
 // Those of which it is known that they are not right, and not what there is.
 const UNKNOWN = { password: "reason.other-password", "in-order": "reason.other-order" };
 
 // Why an objective is not achieved. It can give the solution away, so it is closed at first.
 function reasons(list, key) {
   const text = (value) => (value === "true" ? t("yes") : value === "false" ? t("no") : value);
+  const heading = (property, found) => {
+    if (TECHNICAL.has(property)) return `${t("technical-detail")}:`;
+    return t(found.endsWith("…") ? "reason.found-start" : "reason.found");
+  };
   const rows = list.map(({ property, expected, found, subject, machine, from }) => {
     const isLate = LATE.has(property);
     const title = t(`reason.${property}`, isLate ? { count: Number(expected) } : {});
@@ -133,7 +139,7 @@ function reasons(list, key) {
       { class: "stack tight reason" },
       h("p", {}, h("strong", {}, title), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
       expected && !isLate && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
-      !ALONE.has(property) && (found || !isLate) && h("p", { class: "small" }, t(found.endsWith("…") ? "reason.found-start" : "reason.found"), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
+      !ALONE.has(property) && (found || !isLate) && h("p", { class: "small" }, heading(property, found), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
     );
   });
   return fold(key, {}, t("exercise.why"), rows);

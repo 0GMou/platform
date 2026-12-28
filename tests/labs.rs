@@ -708,9 +708,12 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     let failed = bench.grade("automate-beacon");
     for objective in failed["objectives"].as_array().unwrap() {
         let reason = &objective["result"]["reasons"][0];
-        assert_eq!(reason["property"], "apply", "{failed}");
+        assert_eq!(reason["property"], "apply-silent", "{failed}");
         // What went wrong is for the learner, and the command of the author only for the activity.
-        assert_eq!(reason["found"], "exit code 1");
+        assert_eq!(
+            (&reason["expected"], &reason["found"]),
+            (&json!("0"), &json!("1"))
+        );
     }
     let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
     assert!(log.contains("userdel -r nobody"), "{log}");
