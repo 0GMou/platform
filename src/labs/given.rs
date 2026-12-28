@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::Work;
+use super::actions::lab_title;
 use super::guest::{Guest, STEP_LIMIT};
 use super::lab::{self, Lab};
 use crate::app::App;
@@ -173,6 +174,8 @@ impl App {
             && let Err(error) = self.give_back(lab, work)
         {
             work.log(&error.to_string());
+            let mut error = Error::new(Code::NotReleased, error);
+            error.facts = json!({ "lab": lab.id, "title": lab_title(lab) });
             *work.unreleased.lock().unwrap() = Some(error);
         }
     }

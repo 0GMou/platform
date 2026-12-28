@@ -53,11 +53,24 @@ impl App {
         let views = labs.iter().map(|lab| self.lab_view(lab, &found));
         let foreign = lab::foreign(&self.paths)?.into_iter();
         let foreign = foreign.map(|(id, title)| json!({ "id": id, "title": title }));
+        // The page of a deleted lab is the only one that its learner has open.
+        let unreturned = self.unreturned(&labs);
         Ok(json!({
             "labs": views.collect::<Vec<_>>(),
+            "unreturned": unreturned,
             "foreign": foreign.collect::<Vec<_>>(),
             "images": images,
         }))
+    }
+
+    /// What some labs that are no longer here had outside, and could not be given back.
+    fn unreturned(&self, labs: &[Lab]) -> Vec<Value> {
+        let problems = self.lab_problems.lock().unwrap();
+        let own = problems.iter().filter(|(place, problem)| {
+            let is_here = labs.iter().any(|lab| lab.place() == **place);
+            problem["error"] == Code::NotReleased.name() && !is_here
+        });
+        own.map(|(_, problem)| problem.clone()).collect()
     }
 
     /// Whether it matters how its machines are. While it is made or deleted, only that is shown, and

@@ -9,11 +9,13 @@ import { empty } from "../ui.js";
 
 export async function show({ id }) {
   const find = async () => (await get("labs")).labs.filter((lab) => lab.id === id);
-  const [lab] = await find();
+  const { labs, unreturned } = await get("labs");
+  const lab = labs.find((lab) => lab.id === id);
   const place = { section: "/labs", trail: [[t("menu.labs"), "/labs"]], live: ["labs"] };
   if (!lab) {
     const back = h("a", { class: "button", href: "/labs" }, t("menu.labs"));
-    return { ...place, title: t("labs.gone"), content: empty("labs", t("labs.gone.help"), back) };
+    const own = unreturned.find(({ facts }) => facts.lab === id);
+    return { ...place, title: t("labs.gone"), notice: own && lastProblem({ problem: own }), content: empty("labs", t("labs.gone.help"), back) };
   }
   // One that is not complete is being made or deleted.
   const isWhole = lab.complete || !lab.busy;

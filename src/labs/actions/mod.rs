@@ -172,7 +172,7 @@ fn in_each<'a>(
     at_once(machines, work).into_iter().collect()
 }
 
-fn lab_title(lab: &Lab) -> String {
+pub(in crate::labs) fn lab_title(lab: &Lab) -> String {
     let title = lab.content["scenario"]["title"].as_str();
     title.unwrap_or(&lab.scenario).to_string()
 }

@@ -1735,10 +1735,15 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     // The lab is deleted although it cannot be done.
     bench.fake.state().fails = Some("--remove".into());
     bench.open("copy-notice");
-    app.delete_lab(&bench.lab()).unwrap();
+    let deleted = bench.lab();
+    app.delete_lab(&deleted).unwrap();
     bench.assert_nothing_left();
     let problem = bench.exercise("copy-notice")["problem"].clone();
     assert_eq!(problem["error"], "not-released");
+    // The learner is told where they deleted it, until something else is done with that lab.
+    let unreturned = || app.labs().unwrap()["unreturned"].clone();
+    assert_eq!(unreturned()[0]["facts"]["lab"], json!(deleted));
+    assert!(unreturned()[0]["facts"]["title"].is_string());
 
     // Nor is it silent when the lab is made again, although the exercise can be done.
     bench.open("copy-notice");
@@ -1754,6 +1759,7 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     bench.ask("copy-notice", None);
     let again = bench.exercise("copy-notice");
     assert_eq!(again["problem"]["error"], "not-released");
+    assert_eq!(unreturned(), json!([]));
     assert!(again["attempt"].is_object());
     app.delete_lab(&bench.lab()).unwrap();
     bench.assert_nothing_left();

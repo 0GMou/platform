@@ -197,7 +197,7 @@ impl Work<'_> {
                 error.facts[Code::NotReleased.name()] = true.into();
                 Err(error)
             }
-            _ => Err(Error::new(Code::NotReleased, unreleased)),
+            _ => Err(unreleased),
         }
     }
 }
