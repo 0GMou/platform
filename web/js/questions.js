@@ -30,7 +30,7 @@ export function feedback(item) {
   const { right, explanation } = item.result;
   const { points, maximum } = item.result;
   const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
-  const answers = { text: () => right.join(", "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
+  const answers = { text: () => right.map(apart).join(" · "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
   const accepted = answers && resultOf(item) !== "passed";
   return h(
     "div",

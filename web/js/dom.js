@@ -230,6 +230,9 @@ export function facts(list, kind = "") {
   return h("dl", { class: `facts ${kind}` }, list.filter(Boolean).map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
 }
 
+// Each one apart, because what it says can have commas.
+export const each = (values) => values.map((value) => h("div", {}, h("bdi", {}, value)));
+
 const share = (done, total) => (total ? (100 * done) / total : 0);
 
 export function bar(done, total, label) {

@@ -3,7 +3,7 @@
 import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { folder, stopped } from "../author.js";
-import { bar, button, card, facts, h, icon, line, lines, said, table, tag } from "../dom.js";
+import { bar, button, card, each, facts, h, icon, line, lines, said, table, tag } from "../dom.js";
 import { language, languageName, t, written } from "../i18n.js";
 import { byBlock, overview, progress, sum, syllabus } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
@@ -84,7 +84,7 @@ function about(item, modules) {
     [t("install.version"), version],
     [t("install.origin"), item.catalog],
     [t("install.license"), item.license],
-    item.authors.length && [t("about.authors"), item.authors.join(", ")],
+    item.authors.length && [t("about.authors"), each(item.authors)],
     item.sources.length && [t("about.sources"), item.sources.map(source)],
     item.report && [t("about.report"), h("a", { href: item.report, target: "_blank", rel: "noopener noreferrer" }, item.report)],
   ];

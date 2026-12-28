@@ -2,7 +2,7 @@
 
 import { get, post, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, picture, rich, said, section, tag } from "../dom.js";
+import { button, card, each, facts, h, picture, rich, said, section, tag } from "../dom.js";
 import { bytes, date, language, languageName, t, written } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
 import { attempt, confirm, dialog, empty } from "../ui.js";
@@ -176,7 +176,7 @@ function requirements(lab) {
     );
   }
   list.push([t("lab.internet"), t(lab.internet || lab.cloud ? "yes" : "no")]);
-  if (lab.cloud) list.push([t("lab.permissions"), lab.cloud.permissions.join(", ")]);
+  if (lab.cloud) list.push([t("lab.permissions"), each(lab.cloud.permissions)]);
   return list;
 }
 

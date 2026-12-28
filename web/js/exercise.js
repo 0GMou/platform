@@ -3,7 +3,7 @@
 import { post } from "./api.js";
 import { clock } from "./clock.js";
 import { button, card, h, lamp, lines, rich, ring, said, tag, toggle } from "./dom.js";
-import { date, number, percent, t, written } from "./i18n.js";
+import { apart, date, number, percent, t, written } from "./i18n.js";
 import { fold, quietly } from "./ui.js";
 
 // `title` and `side` tell it from others, when there are several. `more` goes after it.
@@ -98,7 +98,7 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
         { class: "grow" },
         h("p", written(attempt.language), objective.title),
         objective.asks && (write || attempt.given) && field(objective, position),
-        objective.accepted && !result?.achieved && h("p", { class: "small" }, t("question.accepted", { answers: objective.accepted.join(", ") })),
+        objective.accepted && !result?.achieved && h("p", { class: "small" }, t("question.accepted", { answers: objective.accepted.map(apart).join(" · ") })),
         objective.before && h("p", { class: "small soft" }, t("author.before")),
         result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
         objective.advice && fold(`advice ${attempt.id} ${position}`, {}, t("exercise.advice"), rich(objective.advice, attempt.language)),
