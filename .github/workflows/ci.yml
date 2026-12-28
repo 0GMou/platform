@@ -43,7 +43,7 @@ jobs:
           path: mocks
       # The application has inside the program for the machines with Windows too.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64
+        run: .github/packages.sh gcc-mingw-w64-x86-64
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -118,10 +118,10 @@ jobs:
           ref: ${{ inputs.mocks }}
           path: mocks
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64
+        run: .github/packages.sh gcc-mingw-w64-x86-64
       - if: matrix.test == 'kvm' || matrix.test == 'cml-machine'
         run: |
-          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          .github/packages.sh qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
           # The system gives it its own permissions a moment later, and would undo the next ones.
           sudo udevadm settle
@@ -132,7 +132,7 @@ jobs:
       # The same as below, inside a machine in which the application installs it.
       - if: matrix.test == 'cml-machine'
         run: |
-          sudo apt-get install --yes --no-install-recommends xorriso
+          .github/packages.sh xorriso
           ../mocks/servers/cml/files.sh "$RUNNER_TEMP/files"
           CML_FILES="$RUNNER_TEMP/files" cargo test --locked --test cml a_real_machine -- --ignored --nocapture
       # These two need the switch that gives internet, which a Windows Server does not have. A computer
@@ -149,7 +149,7 @@ jobs:
       # Something that behaves like Cisco Modeling Labs, with real routers.
       - if: matrix.test == 'cml'
         run: |
-          sudo apt-get install --yes --no-install-recommends frr iproute2 iputils-ping
+          .github/packages.sh frr iproute2 iputils-ping
           sudo systemctl disable --now frr
           sudo python3 ../mocks/servers/cml/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
           timeout 30 sh -c 'until curl --insecure --silent https://127.0.0.1:9443 > /dev/null; do sleep 1; done'
@@ -157,7 +157,7 @@ jobs:
       # The key goes to a store as the one of any desktop.
       - if: matrix.test == 'proxmox'
         run: |
-          sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools qemu-utils
+          .github/packages.sh dbus-daemon gnome-keyring libsecret-tools qemu-utils
           # The machines of the tests need more room than what is left.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
@@ -171,7 +171,7 @@ jobs:
       # Moto answers instead of Amazon, and the machines are real.
       - if: matrix.test == 'cloud'
         run: |
-          sudo apt-get install --yes --no-install-recommends dbus-daemon gnome-keyring libsecret-tools \
+          .github/packages.sh dbus-daemon gnome-keyring libsecret-tools \
             qemu-system-x86 qemu-utils dnsmasq-base socat python3-venv
           sudo chmod 666 /dev/kvm
           sudo ../mocks/servers/cloud/start.sh "$RUNNER_TEMP/cloud"
