@@ -354,17 +354,23 @@ fn networks(machine: &Machine, provider: &dyn Provider) -> Value {
     json!({ "version": 2, "ethernets": cards })
 }
 
+/// Whether the terminal of the learner enters a machine by SSH, if its environment has it.
+pub fn is_entered(lab: &Lab, machine: &Machine) -> bool {
+    declared(lab, machine)["learner-access"] != false
+        && !machine.is_empty
+        && machine.key.is_some()
+        && !is_device(lab, machine)
+}
+
 /// Settings with which the terminal of the learner enters each machine.
 pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
     let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
-    let accessible = lab.systems().filter(|machine| {
-        declared(lab, machine)["learner-access"] != false
-            && machine.key.is_some()
-            && !is_device(lab, machine)
-    });
-    let hosts = accessible.map(|machine| {
-        format!(
-            "Host {id}\n\
+    let accessible = lab.machines.iter();
+    let hosts = accessible
+        .filter(|one| is_entered(lab, one))
+        .map(|machine| {
+            format!(
+                "Host {id}\n\
              \x20 User {user}\n\
              \x20 HostKeyAlias lab\n\
              \x20 IdentityFile \"{key}\"\n\
@@ -375,12 +381,12 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
              \x20 ServerAliveInterval 15\n\
              \x20 LogLevel ERROR\n\
              \x20 ProxyCommand {proxy}\n",
-            id = machine.id,
-            user = machine.learner,
-            key = path("learner"),
-            known = path("known_hosts"),
-            proxy = proxy(machine),
-        )
-    });
+                id = machine.id,
+                user = machine.learner,
+                key = path("learner"),
+                known = path("known_hosts"),
+                proxy = proxy(machine),
+            )
+        });
     hosts.collect()
 }

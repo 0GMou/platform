@@ -906,6 +906,8 @@
   "exercise.clean.other": "Al corregir, {names} vuelven a como estaban al empezar y se aplica ahí lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
   "exercise.apply": "Al corregir se aplica lo que has hecho. Después recuperas todo como lo dejaste, pero se cierran tus sesiones.",
   "labs.page": "Abrir «{title}»",
+  "labs.page.through": "La página de {name} se abre a través de {machine}, y solo mientras {name} tenga la dirección {address}.",
+  "labs.page.unreachable": "La página de {name} no se puede abrir en tu navegador. Se llega a ella a través de otra máquina de su red en la que se entre por SSH, y ahora no hay ninguna. Su consola sí funciona.",
   "ui.blocked": "El navegador no ha dejado abrir la página. Permite las ventanas emergentes de esta aplicación.",
   "stage.keep": "Guardando el laboratorio ya preparado, para que los siguientes tarden mucho menos",
   "systems.lab": "Laboratorio ya preparado",

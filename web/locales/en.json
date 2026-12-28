@@ -906,6 +906,8 @@
   "exercise.clean.other": "When you check it, {names} go back to their starting point and your work is applied there. Then everything is restored as you left it, but your sessions are closed.",
   "exercise.apply": "When you check it, your work is applied. Then everything is restored as you left it, but your sessions are closed.",
   "labs.page": "Open “{title}”",
+  "labs.page.through": "The page of {name} opens through {machine}, and only while {name} has the address {address}.",
+  "labs.page.unreachable": "The page of {name} cannot be opened in your browser. It is reached through another machine on its network that you enter by SSH, and there is none now. Its console still works.",
   "ui.blocked": "The browser blocked the page. Allow pop-ups for this application.",
   "stage.keep": "Saving the prepared lab, so the next ones are much faster",
   "systems.lab": "Prepared lab",

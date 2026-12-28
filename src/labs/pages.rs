@@ -3,7 +3,7 @@
 
 use std::collections::btree_map::Entry;
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use super::guest::is_device;
 use super::lab::{Lab, Machine};
 use super::{keys, seed};
 use crate::app::App;
@@ -33,6 +34,31 @@ pub fn of(lab: &Lab, machine: &Machine) -> Value {
     let mut pages = json!(list(&seed::declared(lab, machine)["pages"]));
     fill_with(&mut pages, &lab.lookup(&lab.values_for(None)));
     pages
+}
+
+/// By which machine the pages of a device are reached, and its address for that one. Nobody enters a
+/// device by the network, but one that is next to it can ask it for them.
+fn neighbour<'a>(lab: &'a Lab, device: &'a Machine) -> Option<(&'a Machine, IpAddr)> {
+    let consoles = lab.consoles();
+    let mut others = lab.machines.iter();
+    others.find_map(|other| {
+        let is_open = seed::is_entered(lab, other) && !consoles.contains(&other.id);
+        let mut cards = device.cards.iter().filter(|_| is_open);
+        let shared = cards.find_map(|card| {
+            let is_next = other.cards.iter().any(|own| own.network == card.network);
+            card.host().filter(|_| is_next)
+        });
+        Some((other, shared?.parse().ok()?))
+    })
+}
+
+/// How the pages of a machine are reached, if it is a device that has some.
+pub fn reach(lab: &Lab, machine: &Machine) -> Value {
+    if !is_device(lab, machine) || list(&of(lab, machine)).is_empty() {
+        return Value::Null;
+    }
+    let (door, address) = neighbour(lab, machine).unzip();
+    json!({ "machine": door.map(|door| &door.id), "address": address })
 }
 
 impl App {
@@ -118,19 +144,26 @@ impl App {
         self.refuse_idle(lab)?;
         let found = lab.machine(&json!(machine))?;
         let is_closed = seed::declared(lab, found)["learner-access"] == false;
+        let refused = || Error::new(Code::InvalidRequest, machine);
         if is_closed || found.is_empty || lab.consoles().contains(machine) {
-            return Err(Error::new(Code::InvalidRequest, machine));
+            return Err(refused());
         }
-        let own = self.provider_of(lab)?.reach_port(&found.name, port);
-        Ok(own.unwrap_or_else(|| {
-            let mut command = Command::new(keys::client());
-            command
-                .arg("-F")
-                .arg(lab.folder(&self.paths).join("ssh"))
-                .args(["-o", "BatchMode=yes", "-W", &format!("127.0.0.1:{port}")])
-                .arg(machine);
-            command
-        }))
+        if let Some(own) = self.provider_of(lab)?.reach_port(&found.name, port) {
+            return Ok(own);
+        }
+        let (door, address) = match is_device(lab, found) {
+            true => neighbour(lab, found).ok_or_else(refused)?,
+            false => (found, Ipv4Addr::LOCALHOST.into()),
+        };
+        let port = u16::try_from(port).map_err(|_| refused())?;
+        let target = SocketAddr::new(address, port);
+        let mut command = Command::new(keys::client());
+        command
+            .arg("-F")
+            .arg(lab.folder(&self.paths).join("ssh"))
+            .args(["-o", "BatchMode=yes", "-W", &target.to_string()])
+            .arg(&door.id);
+        Ok(command)
     }
 }
 
@@ -184,10 +217,67 @@ fn pass(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use super::super::lab::{Card, Current};
     use super::*;
 
+    #[test]
+    fn a_device_is_reached_through_one_that_is_entered_and_next_to_it() {
+        let machine = |id: &str, cards: &[(&str, &str)]| Machine {
+            id: id.into(),
+            key: Some(id.into()),
+            cards: cards
+                .iter()
+                .map(|(network, address)| Card {
+                    network: network.to_string(),
+                    hardware: String::new(),
+                    address: address.to_string(),
+                })
+                .collect(),
+            ..Machine::default()
+        };
+        let declared = |id: &str, image: &str, pages: Value| json!({ "id": id, "image": image, "pages": pages });
+        let panel = json!([{ "id": "panel", "port": 80 }]);
+        let mut lab = Lab {
+            content: json!({
+                "images": {
+                    "router": { "os": "other", "shell": {} },
+                    "debian": { "os": "linux" },
+                },
+                "lab": { "machines": [
+                    declared("gate", "router", panel.clone()),
+                    declared("next", "router", json!([])),
+                    declared("far", "debian", json!([])),
+                    declared("desk", "debian", panel),
+                ] },
+                "exercises": { "repair": { "console": ["desk"] } },
+            }),
+            machines: vec![
+                machine("gate", &[("cable", ""), ("office", "fd00::1/64")]),
+                machine("next", &[("office", "fd00::2/64")]),
+                machine("far", &[("cable", ""), ("street", "10.0.0.3/24")]),
+                machine("desk", &[("office", "fd00::4/64")]),
+            ],
+            ..Lab::default()
+        };
+        let reached = |lab: &Lab| -> Vec<_> {
+            let machines = lab.machines.iter();
+            machines.map(|machine| reach(lab, machine)).collect()
+        };
+        let desk = json!({ "machine": "desk", "address": "fd00::1" });
+        assert_eq!(reached(&lab), [desk, Value::Null, Value::Null, Value::Null]);
+        // Nobody enters the only one while its start is repaired.
+        lab.current = Some(Current {
+            exercise: "repair".into(),
+            attempt: 1,
+            start: String::new(),
+        });
+        let nobody = json!({ "machine": null, "address": null });
+        assert_eq!(reached(&lab)[0], nobody);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_connection_ends_when_any_side_does() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

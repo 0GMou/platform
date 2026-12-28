@@ -1537,6 +1537,34 @@ fn it_is_said_before_starting_that_a_router_does_not_write_down_its_programs() {
 }
 
 #[test]
+fn the_page_of_a_router_opens_through_a_neighbour() {
+    let bench = bench_with_routers("router-page", &[]);
+    let view = bench.open("reach-router");
+    let router = &view["lab"]["machines"][0];
+    assert_eq!(router["pages"][0]["id"], "luci");
+    let neighbour = json!({ "machine": "desk", "address": "10.82.0.1" });
+    assert_eq!(router["reach"], neighbour);
+    assert!(view["lab"]["machines"][1]["reach"].is_null());
+    let opened = bench.app.open_page(&bench.lab(), "wrt", "luci").unwrap();
+    assert!(opened["address"].as_str().unwrap().starts_with("http://"));
+}
+
+#[test]
+fn the_page_of_a_router_without_neighbours_says_that_it_cannot_be_opened() {
+    let closed = (
+        "certifications/many-disks/labs/gateway.toml",
+        "interfaces = [{ network = \"cable\" }, { network = \"office\" }]",
+        "interfaces = [{ network = \"cable\" }, { network = \"office\" }]\nlearner-access = false",
+    );
+    let bench = bench_with_routers("lone-page", &[closed]);
+    let view = bench.open("reach-router");
+    let router = &view["lab"]["machines"][0];
+    assert_eq!(router["reach"], json!({ "machine": null, "address": null }));
+    let opened = bench.app.open_page(&bench.lab(), "wrt", "luci");
+    assert_eq!(opened.unwrap_err().code, Code::InvalidRequest);
+}
+
+#[test]
 fn a_router_is_only_told_what_the_author_wrote() {
     let about = "certifications/many-disks/certification.toml";
     let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";

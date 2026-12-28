@@ -115,6 +115,7 @@ impl App {
                 "password": if hidden { &None } else { &machine.password },
                 "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
                 "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
+                "reach": if hidden { Value::Null } else { pages::reach(lab, machine) },
                 "console": console,
             })
         });
