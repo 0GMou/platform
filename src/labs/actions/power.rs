@@ -96,6 +96,7 @@ impl App {
                 }
                 app.turn_on(lab, work)?;
                 let silent = app.restart_machines(lab, work)?;
+                app.renew_expiry(lab, |machine| !silent.contains_key(&machine.id))?;
                 match silent.into_values().next() {
                     Some(error) => Err(error),
                     None => Ok(()),
@@ -233,16 +234,20 @@ impl App {
         if lab.exam.is_some() {
             self.give_access(lab, &answering().cloned().collect::<Vec<_>>())?;
         }
-        self.renew_expiry(lab, &ready)
+        let is_connected = !lab.offline;
+        self.renew_expiry(lab, |machine| {
+            ready.contains(&machine.name) || (is_connected && machine.internet.is_some())
+        })
     }
 
-    /// An evaluation can have been activated since the last time, or be again as it was in a point.
-    fn renew_expiry(&self, lab: &mut Lab, started: &[String]) -> Result<()> {
+    /// An evaluation can be again as it was in a point, and with internet it is activated by itself some
+    /// minutes after its first start.
+    fn renew_expiry(&self, lab: &mut Lab, is_asked: impl Fn(&Machine) -> bool) -> Result<()> {
         let folder = lab.folder(&self.paths);
         let mut has_changed = false;
         for index in 0..lab.machines.len() {
             let machine = &lab.machines[index];
-            if machine.expires.is_none() || !started.contains(&machine.name) {
+            if machine.expires.is_none() || !is_asked(machine) {
                 continue;
             }
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);

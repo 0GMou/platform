@@ -1579,12 +1579,17 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
         assert!(lab["problem"].is_null(), "{power}: {}", lab["problem"]);
     }
     // It is asked again in each start, because it can have been activated.
-    bench.fake.state().machine("desk").inside.end = Some(1_900_000_000);
-    for power in ["off", "on"] {
-        bench.app.change_power(&id, power).unwrap();
-        wait(&bench.app);
+    for (end, powers) in [
+        (1_950_000_000, &["restart"][..]),
+        (1_900_000_000, &["off", "on"]),
+    ] {
+        bench.fake.state().machine("desk").inside.end = Some(end);
+        for power in powers {
+            bench.app.change_power(&id, power).unwrap();
+            wait(&bench.app);
+        }
+        assert_eq!(bench.labs()[0]["expires"], end);
     }
-    assert_eq!(bench.labs()[0]["expires"], 1_900_000_000);
     let point = bench.labs()[0]["points"][0]["id"].clone();
     bench
         .app
@@ -1597,6 +1602,17 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
     assert_eq!(passed["points"], passed["maximum"], "{passed}");
     bench.app.delete_lab(&id).unwrap();
     bench.assert_nothing_left();
+}
+
+#[test]
+fn an_evaluation_of_windows_that_is_activated_says_its_new_end() {
+    let bench = bench_with_windows("windows-activated", &[]);
+    bench.open("create-user");
+    assert_eq!(bench.labs()[0]["expires"], 2_000_000_000);
+    // It does it by itself, without any restart.
+    bench.fake.state().machine("server").inside.end = Some(2_010_000_000);
+    bench.grade("create-user");
+    assert_eq!(bench.labs()[0]["expires"], 2_010_000_000);
 }
 
 #[test]
