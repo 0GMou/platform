@@ -70,6 +70,24 @@ pub fn question(check: &Value) -> Option<Value> {
 
 /// What is wrong in the answer of the machine. Nothing means that the check passes.
 pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
+    let kind = check["kind"].as_str().unwrap_or_default();
+    let written = |names: &[&str]| -> String {
+        let written = names.iter().map(|name| facts[*name].as_str());
+        written.map(Option::unwrap_or_default).collect()
+    };
+    if ["command", "script"].contains(&kind) && facts["code"].is_null() {
+        // It was stopped halfway, so what it wrote does not say whether the rest is right.
+        let said = match kind {
+            "script" => written(&["output", "errors"]),
+            _ => written(&["output"]),
+        };
+        let limit = "timeout-seconds";
+        return vec![Reason {
+            property: limit.to_string(),
+            expected: plain(&check[limit]),
+            found: shorten(said.trim()),
+        }];
+    }
     let mut reasons = Vec::new();
     let mut expect = |property: &str, is_right: bool, found: &Value| {
         if !is_right {
@@ -85,9 +103,9 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         }
     };
     let declared = |name: &str| check.get(name).filter(|value| !value.is_null());
-    match check["kind"].as_str().unwrap_or_default() {
+    match kind {
         "command" => {
-            let output = facts["output"].as_str().unwrap_or_default();
+            let output = written(&["output"]);
             // Windows gives with a sign what many write without it.
             let code = |code: &Value| code.as_i64().map(|code| code as u32);
             let is_right = code(&facts["code"]) == code(&check["exit-code"]);
@@ -98,7 +116,7 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                     let is_right = match name {
                         "output-equals" => output.trim() == expected.trim(),
                         "output-contains" => output.contains(&expected),
-                        _ => matches(&expected, output),
+                        _ => matches(&expected, &output),
                     };
                     expect(name, is_right, &json!(shorten(output.trim())));
                 }
@@ -106,10 +124,7 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         }
         "script" => {
             if facts["code"] != 0 {
-                let said =
-                    ["output", "errors"].map(|name| facts[name].as_str().unwrap_or_default());
-                let said = said.concat();
-                reasons.push(match said.trim() {
+                reasons.push(match written(&["output", "errors"]).trim() {
                     "" => Reason {
                         property: "silent".to_string(),
                         expected: "0".to_string(),
@@ -349,6 +364,23 @@ mod tests {
     }
 
     #[test]
+    fn what_does_not_end_in_time_says_only_that() {
+        let facts = json!({ "code": null, "output": "half\n", "errors": "" });
+        let expected = Reason {
+            property: "timeout-seconds".into(),
+            expected: "5".into(),
+            found: "half".into(),
+        };
+        let command = json!({
+            "kind": "command", "exit-code": 0, "output-equals": "whole", "timeout-seconds": 5,
+        });
+        let script = json!({ "kind": "script", "timeout-seconds": 5 });
+        for check in [command, script] {
+            assert_eq!(judge(&check, &facts), [expected.clone()]);
+        }
+    }
+
+    #[test]
     fn an_exit_code_is_the_same_with_and_without_sign() {
         let check = |code: i64| json!({ "kind": "command", "exit-code": code });
         let ends = |code: i64| json!({ "code": code, "output": "" });
@@ -403,7 +435,7 @@ mod tests {
     fn commands_users_services_and_ports() {
         let command = json!({ "kind": "command", "exit-code": 0, "output-equals": "ext4" });
         assert!(wrong(command.clone(), json!({ "code": 0, "output": "ext4\n" })).is_empty());
-        let failed = wrong(command, json!({ "code": null, "output": "" }));
+        let failed = wrong(command, json!({ "code": 1, "output": "" }));
         assert_eq!(failed, ["exit-code", "output-equals"]);
 
         let user = json!({ "exists": true, "uid": 2001, "groups": ["nora", "harbour"] });

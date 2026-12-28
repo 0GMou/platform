@@ -370,6 +370,8 @@
   "reason.password": "Contraseña",
   "reason.shell": "Intérprete de órdenes",
   "reason.target": "Destino del enlace",
+  "reason.timeout-seconds.one": "La comprobación no ha acabado en {count} segundo y se ha parado",
+  "reason.timeout-seconds.other": "La comprobación no ha acabado en {count} segundos y se ha parado",
   "reason.type": "Tipo",
   "reason.uid": "Número de usuario",
   "settings.labs.keep": "Dejar los laboratorios encendidos al cerrar",

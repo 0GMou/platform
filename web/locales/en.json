@@ -370,6 +370,8 @@
   "reason.password": "Password",
   "reason.shell": "Shell",
   "reason.target": "Link target",
+  "reason.timeout-seconds.one": "The check did not end within {count} second and was stopped",
+  "reason.timeout-seconds.other": "The check did not end within {count} seconds and was stopped",
   "reason.type": "Type",
   "reason.uid": "User ID",
   "settings.labs.keep": "Keep labs on when closing",
