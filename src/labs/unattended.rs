@@ -27,8 +27,9 @@ const PROCESSORS: u64 = 4;
 /// telling them.
 const LABEL: &str = "OEMDRV";
 const ANSWERS: &str = "ks.cfg";
-/// What follows the answers of the certification. The last one that is said wins, except in where the
-/// packages come from.
+/// What goes before the answers of the certification.
+const WATCH: &str = include_str!("../../guest/watch.ks");
+/// What follows them. The last one that is said wins, except in where the packages come from.
 const OWN_ANSWERS: &str = include_str!("../../guest/install.ks");
 /// Every way of saying it.
 const ORIGINS: [&str; 9] = [
@@ -77,7 +78,7 @@ pub fn name(lab: &Lab) -> String {
 
 fn answers(certification: &str) -> String {
     let mut is_inside = false;
-    let mut whole = String::new();
+    let mut whole = String::from(WATCH);
     for line in certification.lines() {
         let first = line.split_whitespace().next().unwrap_or_default();
         // What is in a section belongs to its script, or is a package.
@@ -449,10 +450,11 @@ mod tests {
     }
 
     #[test]
-    fn the_answers_of_the_application_go_after_those_of_the_certification() {
+    fn the_answers_of_the_application_go_around_those_of_the_certification() {
         let own = "reboot\r\ncdrom\r\n  nfs --server=a --dir=/b\r\n%packages\r\nurl\r\n%end\r\nurl --url=c";
         let whole = answers(own);
-        assert!(whole.starts_with("reboot\n%packages\nurl\n%end\n\n# From here on"));
+        let between = format!("{WATCH}reboot\n%packages\nurl\n%end\n{OWN_ANSWERS}");
+        assert_eq!(whole, between);
         assert!(whole.contains("\npoweroff\n"));
         for mark in [BEGUN, DONE, FAILED] {
             assert!(whole.contains(mark), "{mark}");
