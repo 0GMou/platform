@@ -1,0 +1,98 @@
+//! What a cloud cannot do is known before starting, without asking it anything.
+
+mod common;
+
+use std::sync::Arc;
+
+use platform::app::App;
+use platform::connections::Connections;
+use platform::labs::aws::{self, Amazon};
+use platform::labs::environments::Environments;
+use platform::labs::oci::{self, Oracle};
+use platform::labs::provider::Provider;
+use platform::paths::Paths;
+use platform::system::keys::Secret;
+use serde_json::{Value, json};
+
+use common::{Catalog, Pocket, wait, workspace};
+
+struct Bench {
+    app: Arc<App>,
+    catalog: Catalog,
+}
+
+impl Bench {
+    /// With both clouds, of which only some are connected.
+    fn new(name: &str, connected: &[&str]) -> Self {
+        let folder = workspace(name);
+        let catalog = Catalog::serve(&folder);
+        let folder = folder.join("app");
+        let paths = Paths::create(&folder).unwrap();
+        let connections = Connections::new(&paths, Box::new(Pocket::default()));
+        for cloud in connected {
+            // Nobody listens there.
+            let settings = json!({ "region": "eu-west-1", "endpoint": "http://127.0.0.1:9" });
+            connections
+                .save(cloud, settings, &Secret::new("secret"))
+                .unwrap();
+        }
+        let connections = Arc::new(connections);
+        let environments: Vec<Arc<dyn Provider>> = vec![
+            Arc::new(Oracle::new(&paths, connections.clone())),
+            Arc::new(Amazon::new(&paths, connections)),
+        ];
+        let app = common::open_with(&folder, Environments::new(environments));
+        app.link(&catalog.address).unwrap();
+        Bench { app, catalog }
+    }
+
+    fn install(&self, certification: &str) {
+        let key = self.catalog.key(certification);
+        self.app.install(&key).unwrap();
+        wait(&self.app);
+    }
+
+    fn problems(&self, certification: &str, exercise: &str) -> Value {
+        let key = self.catalog.key(certification);
+        self.app.exercise(&key, exercise, "es").unwrap()["problems"].clone()
+    }
+}
+
+/// What some exercises say with only one of the clouds.
+fn assert_problems(name: &str, cloud: &str, expected: &[(&str, &str, Value)]) {
+    let bench = Bench::new(name, &[cloud]);
+    for certification in ["far-harbour", "crossroads"] {
+        bench.install(certification);
+    }
+    let found: Vec<_> = expected
+        .iter()
+        .map(|(certification, exercise, _)| {
+            (
+                *certification,
+                *exercise,
+                bench.problems(certification, exercise),
+            )
+        })
+        .collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn amazon_says_what_it_cannot_do() {
+    let expected = [
+        ("far-harbour", "read-plate", json!([])),
+        ("far-harbour", "find-mark", json!(["nested"])),
+        ("crossroads", "find-sails", json!(["nested"])),
+    ];
+    assert_problems("limits-amazon", aws::NAME, &expected);
+}
+
+#[test]
+fn oracle_says_what_it_cannot_do() {
+    let expected = [
+        ("far-harbour", "read-plate", json!([])),
+        ("far-harbour", "find-mark", json!(["nested"])),
+        ("crossroads", "find-sails", json!(["nested"])),
+    ];
+    assert_problems("limits-oracle", oci::NAME, &expected);
+}

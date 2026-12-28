@@ -10,7 +10,7 @@ use super::{given, images, lab, windows};
 use crate::engine::{checks, procedure};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 14] = [
+pub const REASONS: [&str; 15] = [
     "environment",
     "cloud",
     "connection",
@@ -23,6 +23,7 @@ pub const REASONS: [&str; 14] = [
     "container",
     "console",
     "network-start",
+    "nested",
     "link",
     "exam",
 ];
@@ -128,7 +129,10 @@ pub fn problems_in(
         "console",
         !list(&exercise["console"]).is_empty() && !provider.has_console(),
     );
-    let has_empty = machines.iter().any(|machine| machine["empty"] == true);
+    let has = |what: &str| machines.iter().any(|machine| machine[what] == true);
+    let nests = has("nested-virtualization");
+    add("nested", nests && !provider.can_nest());
+    let has_empty = has("empty");
     add("network-start", has_empty && !provider.has_network_start());
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;

@@ -71,6 +71,11 @@ impl Provider for Oracle {
         access::check(&*self.cloud()?)
     }
 
+    fn can_nest(&self) -> bool {
+        // Those with processors of Arm do not.
+        false
+    }
+
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         // Each machine has its own computer, and what is free is looked at apart.
         Ok(Capacity {

@@ -402,6 +402,7 @@
   "unsupported.environment": "This computer cannot create machines, and no server or account is connected in “Servers and cloud”.",
   "unsupported.image": "It uses a system that this version cannot set up.",
   "unsupported.link": "It has a link without addresses, which only this computer or a server with virtual machines can create.",
+  "unsupported.nested": "It runs machines inside one of its machines, which only this computer or a server with virtual machines can do.",
   "unsupported.processor": "This computer’s processor cannot run its system.",
   "unsupported.size": "It does not fit in the free tier of your cloud account.",
   "activity.exam-discard": "Discard “{subject}”",

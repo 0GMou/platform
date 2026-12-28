@@ -63,6 +63,11 @@ impl Provider for Amazon {
         self.cloud()?.identity().map(drop)
     }
 
+    fn can_nest(&self) -> bool {
+        // Those of the family that is used never do, and those that can cost several times more.
+        false
+    }
+
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         // Each machine has its own computer, and only the money ends.
         Ok(Capacity {

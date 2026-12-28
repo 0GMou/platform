@@ -243,6 +243,10 @@ pub trait Provider: Send + Sync {
     fn show_screen(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
+    /// Whether the processor of its machines lets them have others inside.
+    fn can_nest(&self) -> bool {
+        true
+    }
     /// Whether it can keep the disks of a machine for others.
     fn can_keep(&self) -> bool {
         false
