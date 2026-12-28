@@ -2789,7 +2789,7 @@ fn an_exercise_says_that_the_chosen_place_cannot_hold_it() {
 fn the_written_work_of_an_exercise_is_reviewed_once_it_is_right() {
     let exercise = "certifications/single-server/exercises/create-user.toml";
     let work = "[deliverable]\ntitle = \"Report\"\ninstructions = \"Name `{{var.user}}`.\"\nminutes = 15\n\
-                checklist = [\"It names it.\", \"It is short.\"]\n\n[[objectives]]";
+                checklist = [\"It names `{{var.user}}`.\", \"It is short.\"]\n\n[[objectives]]";
     let bench = bench_with(
         "works",
         "single-server",
@@ -2807,7 +2807,9 @@ fn the_written_work_of_an_exercise_is_reviewed_once_it_is_right() {
     bench.create_user();
     let passed = bench.grade("create-user");
     let work = &passed["works"][0];
-    assert_eq!(work["checklist"].as_array().unwrap().len(), 2);
+    let points = work["checklist"].as_array().unwrap();
+    let named = format!("<code>{}</code>", bench.value("user"));
+    assert!(points.len() == 2 && points[0].as_str().unwrap().contains(&named));
     let finished = passed["finished"].as_i64().unwrap();
     assert_eq!(work["until"], finished + 15 * 60);
     assert!(review(json!([["0"]])).is_err());

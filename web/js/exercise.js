@@ -192,7 +192,7 @@ export function works({ id, language, works: list = [] }) {
   return list.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;
     const points = (work.checklist ?? []).map((text, point) =>
-      toggle({ title: said(text, language), checked: checked[index].has(point), onchange: mark(index, point) }),
+      toggle({ title: rich(text, language), checked: checked[index].has(point), onchange: mark(index, point) }),
     );
     return card(
       { title: said(work.title, language), image: "theory", side: work.until && (isOpen ? clock({ deadline: work.until }) : tag(t("exam.work.over"))), size: "wide" },

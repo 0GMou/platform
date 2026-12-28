@@ -286,6 +286,10 @@ pub fn work(declared: &Value, ended: Option<i64>, checked: &Value, certification
     let mut work = declared.clone();
     let text = work["instructions"].as_str().unwrap_or_default();
     work["instructions"] = json!(render(text, certification));
+    let points = list(&declared["checklist"])
+        .iter()
+        .filter_map(Value::as_str);
+    work["checklist"] = points.map(|text| render(text, certification)).collect();
     let end = ended.zip(work["minutes"].as_i64());
     work["until"] = json!(end.map(|(ended, minutes)| ended + minutes * 60));
     work["checked"] = checked.clone();

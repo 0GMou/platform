@@ -7,13 +7,14 @@ use standard::text::Placeholder;
 use super::variables::fill_with;
 
 /// Where an exercise has them, with the introduction of its scenario. A `*` is each one of a list.
-pub const OF_EXERCISE: [&str; 6] = [
+pub const OF_EXERCISE: [&str; 7] = [
     "introduction",
     "statement",
     "hints",
     "solution",
     "objectives/*/advice",
     "deliverable/instructions",
+    "deliverable/checklist",
 ];
 /// The same in a set of questions.
 pub const OF_SET: [&str; 8] = [
