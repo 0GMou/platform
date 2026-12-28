@@ -38,11 +38,22 @@ pub fn credentials(lab: &Lab, machine: &Machine) -> [String; 2] {
 
 /// How its console is, whatever the distribution.
 pub fn shell(image: &Value) -> Result<Shell> {
+    let own = &image["credentials"];
+    // The first start of some asks for the password of its administrator, twice, and locks it without one.
+    let is_asked = own["user"] == "root" && own["password"] != "";
+    let answers =
+        is_asked.then(|| json!([{ "when": "(?i)new root password", "write": own["password"] }]));
     let known = json!({
-        "credentials": image["credentials"],
-        "shell": { "prompt": r"[#$%>] ?$", "error": format!("^{FAILURE}") },
+        "credentials": own,
+        "shell": {
+            "prompt": r"[#$%>] ?$",
+            "error": format!("^{FAILURE}"),
+            "answers": answers,
+        },
     });
-    Shell::of(&known, &[])
+    let mut shell = Shell::of(&known, &[])?;
+    shell.tells = true;
+    Ok(shell)
 }
 
 /// What is written in its console to run what the disc has. Whoever is not the administrator asks for it.
@@ -192,8 +203,10 @@ fn unit(card: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::io::{self, Read, Write};
-    use std::time::Duration;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::error::Code;
@@ -347,5 +360,112 @@ mod tests {
         let wrong = shell("anchor");
         let refused = Console::new(Box::new(Tty::new(true)), &wrong).greet(limit);
         assert_eq!(refused.unwrap_err().code, Code::Locked);
+    }
+
+    /// The console of a system that asks how to configure itself in its first start, as systemd does. What
+    /// is written before a question answers it.
+    struct Wizard {
+        begins: Instant,
+        step: usize,
+        /// It has already been said what it asks.
+        has_asked: bool,
+        written: VecDeque<u8>,
+        password: Option<String>,
+        said: Vec<u8>,
+    }
+
+    const ANY_KEY: usize = 0;
+    const NEW_PASSWORD: usize = 2;
+    const AGAIN: usize = 3;
+    const USER: usize = 4;
+    const ASKED: [&str; 7] = [
+        "\r\nWelcome!\r\n-- Press any key to proceed --\r\n[  OK  ] Finished something.\r\n",
+        "\r\nPlease enter the new timezone name or number (empty to skip): ",
+        "\r\nPlease enter the new root password (empty to skip): (press TAB for no echo) ",
+        "\r\nPlease enter the new root password again: (press TAB for no echo) ",
+        "\r\nvessel login: ",
+        "\r\nPassword: ",
+        "\r\nroot@vessel:~# ",
+    ];
+
+    impl Wizard {
+        fn answer(&mut self) -> Option<String> {
+            if self.step == ANY_KEY {
+                return self.written.pop_front().map(|_| String::new());
+            }
+            let end = self.written.iter().position(|byte| *byte == b'\r')?;
+            let line: Vec<u8> = self.written.drain(..=end).collect();
+            let line = String::from_utf8(line).unwrap();
+            Some(line.trim_matches(['\r', '\x15', '\x03']).to_string())
+        }
+
+        fn go_on(&mut self) {
+            if !self.has_asked {
+                self.said.extend(ASKED[self.step].bytes());
+                self.has_asked = true;
+            }
+            let Some(line) = self.answer() else {
+                return;
+            };
+            self.has_asked = false;
+            self.step = match self.step {
+                // Without one, nobody enters.
+                NEW_PASSWORD if line.is_empty() => USER,
+                AGAIN if self.password.as_ref() != Some(&line) => NEW_PASSWORD,
+                USER if line != "root" => USER,
+                5 if self.password.as_ref() != Some(&line) => USER,
+                6 => 6,
+                step => step + 1,
+            };
+            if self.step == AGAIN {
+                self.password = Some(line);
+            }
+        }
+    }
+
+    impl Write for Wizard {
+        fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+            self.written.extend(content);
+            Ok(content.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Read for Wizard {
+        fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+            if self.begins <= Instant::now() {
+                self.go_on();
+            }
+            if self.said.is_empty() {
+                thread::sleep(Duration::from_millis(20));
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let size = target.len().min(self.said.len());
+            target[..size].copy_from_slice(&self.said[..size]);
+            self.said.drain(..size);
+            Ok(size)
+        }
+    }
+
+    #[test]
+    fn the_first_start_that_asks_for_a_password_receives_it() {
+        let own = |user: &str| json!({ "credentials": { "user": user, "password": "buoy" } });
+        let shell = shell(&own("root")).unwrap();
+        // Longer than what it takes to ask again in silence.
+        let wizard = Wizard {
+            begins: Instant::now() + Duration::from_secs(7),
+            step: ANY_KEY,
+            has_asked: false,
+            written: VecDeque::new(),
+            password: None,
+            said: Vec::new(),
+        };
+        let mut console = Console::new(Box::new(wizard), &shell);
+        console.greet(Duration::from_secs(60)).unwrap();
+        let facts = console.run("id", Duration::from_secs(5)).unwrap();
+        assert_eq!(facts["code"], 0, "{facts}");
     }
 }

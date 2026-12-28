@@ -51,6 +51,9 @@ pub struct Shell {
     /// Users and passwords, in the order in which they are tried.
     credentials: Vec<[String; 2]>,
     pub start: Duration,
+    /// It writes what it does while it starts, so silence is not enough to ask what it waits for. What is
+    /// written before that would answer its first questions.
+    pub tells: bool,
 }
 
 fn expression(written: &Value) -> Result<Regex> {
@@ -92,6 +95,7 @@ impl Shell {
             answers: answers.collect::<Result<_>>()?,
             credentials: own.into_iter().chain(more).map(pair).collect(),
             start: Duration::from_secs(shell["start-seconds"].as_u64().unwrap_or(600)),
+            tells: false,
         })
     }
 }
@@ -130,6 +134,7 @@ pub struct Console<'a> {
     interrupts: bool,
     user_expression: Regex,
     password_expression: Regex,
+    waiting_expression: Regex,
 }
 
 impl<'a> Console<'a> {
@@ -151,6 +156,7 @@ impl<'a> Console<'a> {
             interrupts: false,
             user_expression: expression(r"(?i)(login|user ?name|user)\s*:\s*$"),
             password_expression: expression(r"(?i)password[^:]*:\s*$"),
+            waiting_expression: expression(r"(?i)login:|\b(press|hit)\b.*\b(key|enter|return)\b"),
         }
     }
 
@@ -348,7 +354,10 @@ impl<'a> Console<'a> {
             }
             // A notice that comes after the prompt hides it, and some devices wait for a key.
             let is_silent = heard.elapsed() >= NUDGE;
-            let is_waiting = || self.seen.is_none_or(|seen| self.visible() > seen);
+            let is_waiting = || {
+                let has_more = self.seen.is_none_or(|seen| self.visible() > seen);
+                has_more && (!self.shell.tells || self.seems_to_wait(&line))
+            };
             if is_silent && (is_waiting() || heard.elapsed() >= ANSWER_NUDGE) {
                 self.seen = None;
                 nudges += 1;
@@ -360,6 +369,12 @@ impl<'a> Console<'a> {
                 heard = Instant::now();
             }
         }
+    }
+
+    /// Whether something that has been written looks as if it waited for the learner, although a notice
+    /// hides it.
+    fn seems_to_wait(&self, line: &str) -> bool {
+        !line.trim().is_empty() || self.waiting_expression.is_match(&self.screen.text())
     }
 
     fn clear(&mut self) {
