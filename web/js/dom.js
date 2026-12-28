@@ -62,11 +62,22 @@ function playable(player) {
   for (const track of player.querySelectorAll("track")) {
     track.label = t("player.subtitles");
     track.srclang = player.closest("[lang]")?.lang || language;
+    if (player.matches("audio")) player.after(spoken(track.track));
   }
   player.addEventListener("error", () => {
     const name = player.getAttribute("aria-label");
     player.replaceWith(h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name })));
   });
+}
+
+// A sound has no picture where the browser writes its subtitles.
+function spoken(track) {
+  const line = h("span", { class: "spoken" });
+  track.mode = "hidden";
+  track.addEventListener("cuechange", () => {
+    line.textContent = [...track.activeCues].map((cue) => cue.getCueAsHTML().textContent).join("\n");
+  });
+  return line;
 }
 
 export function plain(html) {
