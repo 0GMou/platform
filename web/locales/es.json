@@ -126,6 +126,7 @@
   "question.gap": "Hueco {position}",
   "question.hotspot": "Zonas de la imagen",
   "question.choose": "Elige",
+  "question.option": "Opción {position}",
   "question.your-place": "La pusiste en el {place}",
   "question.move-up": "Subir {name}",
   "question.move-down": "Bajar {name}",

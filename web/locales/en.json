@@ -126,6 +126,7 @@
   "question.gap": "Gap {position}",
   "question.hotspot": "Areas of the image",
   "question.choose": "Choose",
+  "question.option": "Option {position}",
   "question.your-place": "You put it in position {place}",
   "question.move-up": "Move {name} up",
   "question.move-down": "Move {name} down",

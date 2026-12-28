@@ -76,9 +76,16 @@ function playable(player) {
   });
 }
 
+const PICTURES = "img, video, audio";
+
+// Its words, and the description of its images, for where there is only room for text.
 export function plain(html) {
-  return rich(html).textContent.trim();
+  const element = rich(html);
+  for (const one of element.querySelectorAll(PICTURES)) one.replaceWith(one.getAttribute("alt") ?? one.getAttribute("aria-label") ?? "");
+  return element.textContent.trim();
 }
+
+export const isPicture = (html) => rich(html).querySelector(PICTURES) !== null;
 
 // What is chosen before doing something, which nobody else knows.
 const KEPT = "[data-kept][id]";

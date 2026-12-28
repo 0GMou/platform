@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { EMPTY, h, icon, lamp, plain, rich, tag } from "./dom.js";
+import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
 import { against, exact, percent, t } from "./i18n.js";
 
 export function resultOf(item) {
@@ -95,6 +95,9 @@ function explained(html) {
   return element;
 }
 
+// An image without a description still has a place.
+const nameOf = (html, index) => plain(html) || t("question.option", { position: index + 1 });
+
 function order(item, result) {
   const texts = new Map(item.options.map((option) => [option.id, option.text]));
   if (result) {
@@ -126,7 +129,7 @@ function order(item, result) {
     const properties = {
       type: "button",
       class: "button square",
-      "aria-label": t(`question.move-${name}`, { name: plain(texts.get(ids[index])) }),
+      "aria-label": t(`question.move-${name}`, { name: nameOf(texts.get(ids[index]), index) }),
       disabled: !(index + step in ids),
       onclick: () => swap(index, index + step, direction),
     };
@@ -150,8 +153,11 @@ function order(item, result) {
 }
 
 function match(item, result) {
-  const choices = item.choices.map(plain);
-  const rows = item.pairs.map((pair) => {
+  // A list only has room for text, so its images are seen before, each one with its number.
+  const hasPictures = item.choices.some(isPicture);
+  const choices = item.choices.map((choice, index) => (hasPictures ? `${index + 1}. ` : "") + nameOf(choice, index));
+  const seen = item.choices.map((choice, index) => h("li", { class: "choice" }, h("span", { class: "place" }, `${index + 1}`), rich(choice)));
+  const rows = item.pairs.map((pair, index) => {
     if (result) {
       const given = result.answer?.[pair.id];
       const right = result.right[pair.id];
@@ -167,7 +173,7 @@ function match(item, result) {
     }
     const given = item.given?.[pair.id];
     const list = choices.map((choice, index) => h("option", { value: `${index}`, selected: index === given }, choice));
-    const properties = { name: pair.id, "aria-label": plain(pair.text) };
+    const properties = { name: pair.id, "aria-label": nameOf(pair.text, index) };
     return h(
       "div",
       { class: "choice pair" },
@@ -175,7 +181,7 @@ function match(item, result) {
       h("select", properties, h("option", { value: "" }, t("question.choose")), list),
     );
   });
-  const element = h("div", { class: "choices" }, rows);
+  const element = h("div", { class: "choices" }, hasPictures && h("ol", { class: "choices" }, seen), rows);
   const value = () => {
     const chosen = [...element.querySelectorAll("select")].filter((select) => select.value !== "");
     return Object.fromEntries(chosen.map((select) => [select.name, Number(select.value)]));
