@@ -565,7 +565,7 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 span.gap { min-width: 0; }
 .gap.good { border-color: var(--ink); }
 .gap.bad { border-color: var(--bad); }
-.hotspot { position: relative; width: min(100%, 900px); }
+.hotspot { position: relative; isolation: isolate; width: min(100%, 900px); }
 .hotspot img { display: block; width: 100%; }
 .area { position: absolute; box-shadow: 0 0 0 1px var(--plate); display: grid; place-items: center; border: 2px dashed var(--ink); border-radius: 8px; background: color-mix(in srgb, var(--plate) 25%, transparent); cursor: pointer; }
 .area:hover, .area:has(:focus-visible) { background: color-mix(in srgb, var(--accent) 25%, transparent); }

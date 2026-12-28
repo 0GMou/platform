@@ -248,6 +248,7 @@ function chosenOf({ areas }, given) {
 function hotspot(item, result) {
   const name = `question-${names++}`;
   const given = (result ? result.answer : item.given) ?? [];
+  const size = ({ width, height }) => width * height;
   const areas = item.areas.map((area) => {
     const chosen = given.includes(area.id);
     const isRight = result?.right.includes(area.id);
@@ -257,6 +258,8 @@ function hotspot(item, result) {
     const element = h("label", { class: `area ${tone || ""}`, title }, input, tone && lamp(tone));
     const { x, y, width, height } = area;
     Object.assign(element.style, { left: `${x}%`, top: `${y}%`, width: `${width}%`, height: `${height}%` });
+    // The smaller of two that overlap goes on top, or it could not be pressed.
+    element.style.zIndex = `${item.areas.filter((other) => size(other) > size(area)).length}`;
     return element;
   });
   const element = h(
