@@ -416,6 +416,8 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
                 _ => fs::metadata(&path)?.len(),
             },
             "environment": details["environment"],
+            // It is made again from the file of the learner, instead of being downloaded.
+            "is-own": details["checksum"].is_string() && details["url"].is_null(),
         }));
     }
     for folder in kept::folders(paths)? {

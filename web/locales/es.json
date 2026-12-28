@@ -980,6 +980,7 @@
   "stage.keep": "Guardando el laboratorio ya preparado, para que los siguientes tarden mucho menos",
   "systems.lab": "Laboratorio ya preparado",
   "systems.lab.question": "Se borrará «{name}», ya preparado. La próxima vez que haga falta, se preparará otra vez.",
+  "systems.own.question": "Se borrará «{name}», pero no tu archivo. Si un ejercicio la necesita, se preparará otra vez con él.",
   "stage.release": "Devolviendo lo que el laboratorio tiene fuera de este equipo",
   "stage.wait": "Esperando a que otro laboratorio termine de preparar una imagen del sistema",
   "unsupported.learner-data": "Necesita un dato que solo tienes tú, como la clave de una suscripción.",

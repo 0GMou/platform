@@ -83,8 +83,8 @@ fn an_exercise_is_made_solved_graded_and_deleted() {
     assert_eq!(bench.state("create-user"), "passed");
     let image = bench.app.labs().unwrap()["images"][0].clone();
     assert_eq!(
-        (&image["title"], &image["used"]),
-        (&json!("Small"), &json!(false))
+        (&image["title"], &image["used"], &image["is-own"]),
+        (&json!("Small"), &json!(false), &json!(false))
     );
     bench.remove_image();
     assert_eq!(bench.app.labs().unwrap()["images"], json!([]));
@@ -1385,7 +1385,10 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     // It says which system it is, and from which file it comes.
     let system = own["title"].as_str().unwrap();
     assert_eq!(images[0]["title"], format!("{system} · system.iso"));
-    assert_eq!(images[0]["used"], true);
+    assert_eq!(
+        (&images[0]["used"], &images[0]["is-own"]),
+        (&json!(true), &json!(true))
+    );
 
     // The next lab does not install it again.
     bench.app.delete_lab(&bench.lab()).unwrap();

@@ -980,6 +980,7 @@
   "stage.keep": "Saving the prepared lab, so the next ones are much faster",
   "systems.lab": "Prepared lab",
   "systems.lab.question": "The prepared lab “{name}” will be deleted. The next time it is needed, it will be prepared again.",
+  "systems.own.question": "“{name}” will be deleted, but not your file. If an exercise needs it, it will be prepared again from it.",
   "stage.release": "Releasing what the lab uses outside this computer",
   "stage.wait": "Waiting for another lab to finish preparing a system image",
   "unsupported.learner-data": "It needs something only you have, such as a subscription key.",
