@@ -6,7 +6,7 @@ use markdown::render;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::{Attempt, KIND, Phase, exercises, read};
+use super::{Attempt, KIND, Phase, exercises, read, score};
 use crate::engine::checks;
 use crate::error::Result;
 use crate::exercise::{objectives_view, work as work_view};
@@ -207,6 +207,8 @@ impl Attempt {
         if !self.is_partial() {
             view["score"] = score["score"].clone();
             view["passed"] = score["passed"].clone();
+            // Without it, a score above the mark would not say why it is not enough.
+            view["below"] = self.below();
         }
         if ["blocks", "full"].contains(&feedback) {
             let blocks = list(&self.content["blocks"]);
@@ -223,8 +225,7 @@ impl Attempt {
             });
             view["syllabus"] = named.collect();
             let sections = list(&score["sections"]).iter().map(|own| {
-                let position = own["section"].as_u64().unwrap_or(0) as usize;
-                let title = &self.sections()[position]["title"];
+                let title = self.title_of(own);
                 json!({ "title": title, "share": own["share"], "minimum": own["minimum"] })
             });
             view["sections"] = sections.collect();
@@ -234,6 +235,22 @@ impl Attempt {
             view["items"] = items.collect();
         }
         view
+    }
+
+    /// The parts that have not reached their minimum, without saying how they went.
+    fn below(&self) -> Value {
+        let number = |value: &Value| value.as_f64().unwrap_or(0.0);
+        let below = list(&self.state.score["sections"])
+            .iter()
+            .filter(|own| !score::reaches(number(&own["share"]), number(&own["minimum"])));
+        below
+            .map(|own| json!({ "title": self.title_of(own), "minimum": own["minimum"] }))
+            .collect()
+    }
+
+    /// Name of the part that a result is of.
+    fn title_of(&self, own: &Value) -> &Value {
+        &self.sections()[own["section"].as_u64().unwrap_or(0) as usize]["title"]
     }
 
     /// Exercises in which a password of the learner did not let anyone look at a machine. They are told

@@ -597,6 +597,7 @@
   "exam.resting.go-on": "Start the next part",
   "exam.sections": "Parts with a minimum score",
   "exam.section.score": "{share} (at least {minimum})",
+  "exam.below": "The exam is not passed, because you did not reach the minimum of {minimum} in “{title}”.",
   "exam.work.help": "The application cannot grade it. Check it yourself:",
   "exam.work.over": "Time is up",
   "exam.work.later": "You can review it with a list when you finish the exercise.",

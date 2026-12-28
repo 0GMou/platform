@@ -472,6 +472,7 @@ function done(attempt) {
       card(
         { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
         result.score === undefined ? h("p", {}, t(result.partial ? "exam.partial" : "exam.no-score")) : score(rules.pass, result.score, result.passed),
+        result.below?.map(({ title, minimum }) => h("p", { class: "message" }, t("exam.below", { title, minimum: percentage(minimum) }))),
         h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       ),
       repeating(t("exam.repeat.help"), again),

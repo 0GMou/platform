@@ -597,6 +597,7 @@
   "exam.resting.go-on": "Empezar la parte siguiente",
   "exam.sections": "Partes con nota mínima",
   "exam.section.score": "{share} (mínimo {minimum})",
+  "exam.below": "No se aprueba, porque en «{title}» no has llegado al mínimo del {minimum}.",
   "exam.work.help": "La aplicación no puede corregirlo. Compruébalo tú:",
   "exam.work.over": "Tiempo terminado",
   "exam.work.later": "Podrás repasarlo con una lista cuando termines el ejercicio.",

@@ -1141,3 +1141,30 @@ fn an_exam_says_where_its_facts_come_from_and_not_while_it_lasts() {
     sitting.finish();
     assert_eq!(checked(&sitting.view()), "2026-12-28");
 }
+
+/// Answers everything right but some questions, by their identifier.
+fn answer_all(sitting: &Sitting, wrong: &[(&str, Value)]) {
+    let content = sitting.content();
+    for (position, item) in content["items"].as_array().unwrap().iter().enumerate() {
+        let question = &item["question"];
+        let other = wrong.iter().find(|(id, _)| question["id"] == **id);
+        let answer = other.map_or_else(|| right_answer(question), |(_, answer)| answer.clone());
+        sitting.answer(position, &answer);
+    }
+}
+
+#[test]
+fn a_part_below_its_minimum_is_said_even_if_only_the_score_is_shown() {
+    let sitting = sit("exam-floor", "paper-exams", "floor", &[]);
+    sitting.begin();
+    answer_all(&sitting, &[("sides", json!(["red"]))]);
+    let result = sitting.finish();
+    assert_eq!(
+        (&result["score"], &result["passed"]),
+        (&json!(90.0), &json!(false))
+    );
+    let title = &sitting.content()["sections"][1]["title"];
+    assert_eq!(result["below"], json!([{ "title": title, "minimum": 0.6 }]));
+    // And nothing of how each part went.
+    assert!(result["sections"].is_null() && !result.to_string().contains("share"));
+}
