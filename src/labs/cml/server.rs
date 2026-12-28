@@ -223,13 +223,19 @@ fn detail(path: &str, status: u16, said: &Value) -> String {
     format!("{path}: {status} {reason}")
 }
 
+fn is_full(said: &str) -> bool {
+    ["slots are in use", "licenses are in use"]
+        .iter()
+        .any(|known| said.contains(known))
+}
+
 fn problem(path: &str, status: u16, said: &Value) -> Error {
     let code = match status {
         404 => Code::MissingMachine,
         // Its door answers, but not the service behind it.
         502..=504 => Code::Unreachable,
         // Its license only admits some devices that are on.
-        400 if said.to_string().contains("slots are in use") => Code::FullSimulator,
+        400 if is_full(&said.to_string()) => Code::FullSimulator,
         _ => Code::Hypervisor,
     };
     Error::new(code, detail(path, status, said))

@@ -39,6 +39,7 @@ When using it:
 
 - **Connecting:** through the console of each device, with a command for your terminal. While grading, the application uses that console, and then gives it back to you.
 - **Saving or going back to a point:** each device starts with the configuration it had, because the simulator does not keep its memory.
+- **In a mock exam that restarts the machines:** only what you have saved in each device counts. If you leave a task and come back to it, what you had done is already saved.
 - **Limit of the free edition:** 5 devices on at once, counting yours.
 
 ## Oracle Cloud

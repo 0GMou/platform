@@ -735,8 +735,17 @@ impl<'a> Guest<'a> {
     /// Keeps what a device has now, in it and in the environment.
     fn keep_configuration(&self) -> Result<()> {
         let shell = self.shell()?;
+        let is_in_exam = self.lab.exam.is_some();
+        let mut before = None;
         let facts = self.with_console(&shell, |console| {
             console.enter(ENTER_LIMIT)?;
+            // An exam can ask that what the learner has not saved is lost.
+            if is_in_exam && !shell.saved.is_empty() {
+                let facts = console.run(&shell.saved, PATIENCE)?;
+                // It is wrong when it has nothing.
+                let written = facts["output"].as_str().filter(|_| facts["code"] == 0);
+                before = Some(written.unwrap_or_default().to_string());
+            }
             let saved = console.run(&shell.save.join("\n"), PATIENCE)?;
             match saved["code"] == 0 {
                 true => console.run(&shell.configuration, PATIENCE),
@@ -746,7 +755,7 @@ impl<'a> Guest<'a> {
         self.expect_success("save", &facts)?;
         let configuration = facts["output"].as_str().unwrap_or_default();
         self.provider
-            .keep_configuration(&self.machine.name, configuration)
+            .keep_configuration(&self.machine.name, configuration, before.as_deref())
     }
 
     fn expect_success(&self, what: &str, facts: &Value) -> Result<()> {

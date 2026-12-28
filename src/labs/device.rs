@@ -29,6 +29,8 @@ const LIMIT: usize = 4 * 1024 * 1024;
 const ENTER: &[u8] = b"\r";
 /// What stops a program or leaves a menu, in almost any console.
 const INTERRUPT: &[u8] = b"\x03";
+/// What deletes a line that has not been sent yet. Unlike the other, it does not disturb a start.
+const ERASE: &[u8] = b"\x15";
 
 /// How to talk with the machines of an image.
 pub struct Shell {
@@ -41,6 +43,8 @@ pub struct Shell {
     pub save: Vec<String>,
     /// Command that writes all of it.
     pub configuration: String,
+    /// Command that writes the one with which it would start now, if it has one.
+    pub saved: String,
     /// What it can ask before it admits commands, with what is answered.
     answers: Vec<(Regex, String)>,
     /// Users and passwords, in the order in which they are tried.
@@ -82,6 +86,7 @@ impl Shell {
             notice: optional("notice")?,
             begin: strings(&shell["begin"]).map(str::to_string).collect(),
             configuration: text(&shell["configuration"]),
+            saved: text(&shell["saved-configuration"]),
             save: strings(&shell["save"]).map(str::to_string).collect(),
             answers: answers.collect::<Result<_>>()?,
             credentials: own.into_iter().chain(more).map(pair).collect(),
@@ -152,6 +157,8 @@ impl<'a> Console<'a> {
     pub fn enter(&mut self, limit: Duration) -> Result<()> {
         let end = Instant::now() + limit;
         self.interrupts = true;
+        // A command that the learner has left half written would be obeyed.
+        self.write(ERASE)?;
         self.write(ENTER)?;
         self.reach_prompt(end)?;
         self.interrupts = false;
@@ -510,6 +517,7 @@ mod tests {
 
         fn read(&mut self, byte: u8) {
             match byte {
+                0x15 => self.line.clear(),
                 0x03 => {
                     self.line.clear();
                     if self.mode == Some("(config)#") {

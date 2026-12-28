@@ -682,7 +682,8 @@ pub fn needs<'a>(lab: &'a Value, images: &'a Value, provider: &dyn Provider) -> 
     needs.collect()
 }
 
-pub fn minimum(lab: &Value) -> Minimum {
+/// `keeps_memory` says whether the environment writes the memory of a machine that is saved.
+pub fn minimum(lab: &Value, keeps_memory: bool) -> Minimum {
     let machines = list(&lab["machines"]).iter();
     let zero = Minimum {
         memory_mib: 0,
@@ -694,12 +695,12 @@ pub fn minimum(lab: &Value) -> Minimum {
         let extra = list(&machine["extra-disks"]).iter();
         let extra: u64 = extra.map(|disk| number(&disk["size-gib"])).sum();
         let memory = number(&machine["memory-mib"]["minimum"]);
+        let written = if keeps_memory { memory } else { 0 };
         Minimum {
             memory_mib: total.memory_mib + memory,
             // Machines share the processors, so the one that needs the most decides.
             processors: total.processors.max(number(&machine["cpus"]["minimum"])),
-            // Saving a machine writes its memory.
-            disk_mib: total.disk_mib + (number(&machine["disk-gib"]) + extra) * 1024 + memory,
+            disk_mib: total.disk_mib + (number(&machine["disk-gib"]) + extra) * 1024 + written,
         }
     })
 }

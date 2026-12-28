@@ -16,7 +16,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::guest::is_by_console;
 use crate::labs::lab::{self, Card, Lab, place, written_hardware};
 use crate::labs::provider::{Found, Inventory, Power, Provider};
-use crate::labs::{console, images, pages, seed, support, windows};
+use crate::labs::{cml, console, images, pages, seed, support, windows};
 use crate::library::{Content, sorted};
 use crate::system::package;
 use crate::{exam, exercise};
@@ -270,16 +270,20 @@ impl App {
             exercise::asks(declared, &scenarios["introduction"], &known, key)
         });
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
-        let shows_machines = lab.as_ref().is_some_and(|lab| self.shows_machines(lab));
-        let inventory = match shows_machines || has_problem {
-            true => self.inventory(&lab::all(&self.paths)?)?,
-            false => Inventory::default(),
+        let inventory = match &lab {
+            // The other labs can be what does not let it go on.
+            _ if has_problem => self.inventory(&lab::all(&self.paths)?)?,
+            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab)?,
+            _ => Inventory::default(),
         };
         let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
         let preferred = &self.settings()?["environment"];
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
         let place_of_lab = place_of_lab.first().copied();
-        let needs = lab::minimum(declared_lab);
+        let needs = lab::minimum(
+            declared_lab,
+            place_of_lab.is_none_or(Provider::keeps_memory),
+        );
         let record = support::record(declared, declared_lab, &resolved["images"], false);
         let missing = self.missing_images(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());
@@ -439,8 +443,12 @@ impl App {
     pub(in crate::labs) fn operation(&self, place: &str, found: &Inventory) -> Value {
         let mut problem = json!(self.lab_problems.lock().unwrap().get(place));
         // In a cloud, those that are off go on taking what is free.
-        if problem["error"] == Code::NotEnoughMemory.name() {
-            problem["labs"] = self.labs_on(place, found);
+        let error = problem["error"].as_str().unwrap_or_default();
+        if error == Code::NotEnoughMemory.name() {
+            let environment = problem["facts"]["environment"].clone();
+            problem["labs"] = self.labs_on(place, environment.as_str(), found);
+        } else if error == Code::FullSimulator.name() {
+            problem["labs"] = self.labs_on(place, Some(cml::NAME), found);
         }
         json!({
             "place": place,
@@ -451,17 +459,27 @@ impl App {
     }
 
     /// The other labs that are on, with the memory that each one takes. The learner decides whether
-    /// any of them can wait.
-    fn labs_on(&self, place: &str, found: &Inventory) -> Value {
+    /// any of them can wait. Only those of the environment that lacks it, or of this computer without
+    /// one, can give it.
+    fn labs_on(&self, place: &str, environment: Option<&str>, found: &Inventory) -> Value {
+        let is_near = |lab: &Lab| match environment {
+            Some(name) => lab.environment == name,
+            None => self.provider_of(lab).is_ok_and(|one| !one.is_remote()),
+        };
         let labs = lab::all(&self.paths).unwrap_or_default().into_iter();
-        let others = labs.filter(|lab| lab.complete && lab.place() != place);
+        let others = labs.filter(|lab| lab.complete && lab.place() != place && is_near(lab));
         let views = others.filter_map(|lab| {
-            let names = lab.names();
-            let machines = found.machines.iter();
-            let on = machines.filter(|machine| {
-                machine.power == Power::On && names.contains(&machine.name.as_str())
+            let on = lab.machines.iter().filter_map(|machine| {
+                let mut found = found.machines.iter();
+                let found = found.find(|found| found.name == machine.name)?;
+                // Not every environment says it.
+                let memory = match found.memory_mib {
+                    0 => machine.memory_mib,
+                    said => said,
+                };
+                (found.power == Power::On).then_some(memory)
             });
-            let memory: u64 = on.map(|machine| machine.memory_mib).sum();
+            let memory: u64 = on.sum();
             let view = json!({ "id": lab.id, "title": lab_title(&lab), "memory-mib": memory });
             (memory > 0).then_some(view)
         });

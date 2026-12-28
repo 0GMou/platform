@@ -2376,10 +2376,13 @@ fn a_linux_that_nobody_prepares_is_entered_by_its_console() {
         (&shown["user"], &shown["password"]),
         (&json!("root"), &json!(""))
     );
-    // Its page cannot be reached from here, and that is said before trying.
+    // No other machine can reach its page, and that is said before trying.
     assert_eq!(
-        (&shown["by-console"], &shown["pages"][0]["id"]),
-        (&json!(true), &json!("panel"))
+        (&shown["reach"], &shown["pages"][0]["id"]),
+        (
+            &json!({ "machine": null, "address": null }),
+            &json!("panel")
+        )
     );
     let refused = app.open_page(&bench.lab(), "server", "panel").unwrap_err();
     assert_eq!(refused.code, Code::InvalidRequest);

@@ -138,6 +138,12 @@ impl App {
     pub(in crate::labs) fn inventory(&self, labs: &[Lab]) -> Result<Inventory> {
         self.environments.list(&lab::environments(labs), &mark())
     }
+
+    /// The same with a single lab, without asking for the others.
+    pub(in crate::labs) fn inventory_of(&self, lab: &Lab) -> Result<Inventory> {
+        let environments = lab::environments(std::slice::from_ref(lab));
+        self.environments.list(&environments, &lab.prefix())
+    }
 }
 
 /// Does the same in some machines at once, and fails if one of them fails.

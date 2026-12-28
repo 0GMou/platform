@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Graded, Phase};
 use crate::exercise;
-use crate::labs::guest::Guest;
+use crate::labs::guest::{Guest, is_forgetful};
 use crate::labs::lab::Lab;
 use crate::labs::{Silent, Work, seed};
 
@@ -115,17 +115,28 @@ impl App {
                 if attempt.state.results.contains_key(&position) {
                     continue;
                 }
+                let has_to_restart = restarts(&lab, &task.exercise);
                 let (mut silent, is_restarted) = match woken.take().filter(|_| is_shared) {
+                    // Those that keep no memory only restart by going back to what was saved in them.
+                    Some((_, false)) if has_to_restart && self.is_forgetful(&lab)? => {
+                        self.stop_machines(&lab)?;
+                        self.give_saved(&lab, end)?;
+                        (self.wake(&lab, work)?, true)
+                    }
                     Some(woken) => woken,
                     None => {
                         self.go_to_task(&mut lab, &task, end, work)?;
+                        let is_new = has_to_restart && self.is_forgetful(&lab)?;
+                        if is_new {
+                            self.give_saved(&lab, end)?;
+                        }
                         // Those of the task before, which can be the same.
                         held.clear();
                         held = self.hold_consoles(&lab)?;
                         work.stage("start");
                         // Those of a console can be in any moment of their start.
-                        let is_restarted = !lab.consoles().is_empty();
-                        let silent = match is_restarted {
+                        let has_consoles = !lab.consoles().is_empty();
+                        let silent = match has_consoles && !is_new {
                             true => {
                                 self.start_machines(&lab, work)?;
                                 self.restart_machines(&lab, work)?
@@ -137,11 +148,11 @@ impl App {
                         let locked = point.into_iter().flat_map(|point| &point.locked);
                         let locked = locked.map(|id| (id.clone(), Error::new(Code::Locked, id)));
                         let silent = silent.into_iter().chain(locked).collect();
-                        (silent, is_restarted)
+                        (silent, is_new || has_consoles)
                     }
                 };
                 let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
-                let restarts = restarts(&lab, &task.exercise) && !is_restarted;
+                let restarts = has_to_restart && !is_restarted;
                 let answers = attempt.state.answers.get(&position).unwrap_or(&Value::Null);
                 let (result, points, maximum) = self.examine(
                     &mut lab,
@@ -174,6 +185,20 @@ impl App {
             self.destroy_lab(&lab, work)?;
         }
         self.finish_exam(id, &BTreeSet::new())
+    }
+
+    /// Whether the machines of a lab always start again as new, with what their consoles said.
+    fn is_forgetful(&self, lab: &Lab) -> Result<bool> {
+        let provider = self.provider_of(lab)?;
+        let mut machines = lab.machines.iter();
+        Ok(machines.all(|machine| is_forgetful(provider, lab, machine)))
+    }
+
+    /// Leaves machines that are off as if their power had been cut when that point was made.
+    fn give_saved(&self, lab: &Lab, point: &str) -> Result<()> {
+        let provider = self.provider_of(lab)?;
+        let mut machines = lab.machines.iter();
+        machines.try_for_each(|machine| provider.give_saved(&machine.name, point))
     }
 
     /// The learner has nothing more to do in the machines.

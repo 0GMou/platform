@@ -39,6 +39,7 @@ Al usarlo:
 
 - **Entrar:** por la consola de cada equipo, con una orden para tu terminal. Mientras se corrige, la aplicación usa esa consola, y después te la devuelve.
 - **Guardar o volver a un punto:** cada equipo arranca con la configuración que tenía, porque el simulador no guarda su memoria.
+- **En un simulacro que reinicia las máquinas:** solo cuenta lo que hayas guardado en cada equipo. Si dejas una tarea y vuelves a ella, lo que habías hecho ya está guardado.
 - **Límite de la edición gratuita:** 5 equipos encendidos a la vez, contando los tuyos.
 
 ## Oracle Cloud

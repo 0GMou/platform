@@ -188,13 +188,21 @@ impl App {
             )
         });
         let labs: Vec<(&Value, u64, Option<&dyn Provider>)> = labs.collect();
-        let needs = labs.iter().map(|(lab, _, _)| minimum(lab));
+        let keeps = |place: &Option<&dyn Provider>| place.is_none_or(|place| place.keeps_memory());
+        let needs = labs
+            .iter()
+            .map(|(lab, _, place)| minimum(lab, keeps(place)));
         let (memory, processors) = needs.fold((0, 0), |most, needs| {
             (most.0.max(needs.memory_mib), most.1.max(needs.processors))
         });
-        let disk = labs.iter().map(|(lab, exercises, _)| {
-            let needs = minimum(lab);
-            needs.disk_mib + 2 * exercises * needs.memory_mib
+        let disk = labs.iter().map(|(lab, exercises, place)| {
+            let needs = minimum(lab, keeps(place));
+            let of_points = if keeps(place) {
+                2 * exercises * needs.memory_mib
+            } else {
+                0
+            };
+            needs.disk_mib + of_points
         });
         let disk: u64 = disk.sum();
         let images = labs.iter().map(|(lab, _, place)| (*lab, *place));

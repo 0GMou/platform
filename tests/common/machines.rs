@@ -1110,7 +1110,7 @@ impl Write for Keyboard {
                     };
                     self.said.extend(format!("\r\n{prompt}").bytes());
                 }
-                0x03 => self.line.clear(),
+                0x03 | 0x15 => self.line.clear(),
                 _ => {
                     self.line.push((*byte).into());
                     self.said.push(*byte);
@@ -1155,6 +1155,7 @@ impl Write for Cable {
         // Nobody reads it while it starts.
         for byte in content.iter().filter(|_| self.is_ready) {
             match byte {
+                0x15 => self.line.clear(),
                 b'\r' | 0x03 => {
                     let line = String::from_utf8(std::mem::take(&mut self.line)).unwrap();
                     if *byte == b'\r' && !line.is_empty() {

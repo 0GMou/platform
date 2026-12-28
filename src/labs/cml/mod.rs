@@ -41,8 +41,12 @@ const RECORD: &str = "cml";
 const CABLE: &str = "cable";
 /// Extension of the files with the configuration of a machine.
 const CONFIGURATION: &str = "configuration";
+/// And of those with what the learner had saved in it.
+const SAVED: &str = "saved";
 /// Name of the one that has not been put in a point yet.
 const LATEST: &str = "latest";
+/// Labs of the server that are read at once.
+const AT_ONCE: usize = 6;
 /// Space between the machines in the page of the server.
 const STEP: usize = 200;
 
@@ -203,24 +207,40 @@ impl Cml {
 
     /// The labs of the server that have something whose name begins like this, or could have it.
     fn places(server: &Server, prefix: &str) -> Result<Vec<Place>> {
+        let ids = server.get("labs")?;
+        let ids: Vec<_> = list(&ids).iter().filter_map(Value::as_str).collect();
         let mut places = Vec::new();
-        for id in list(&server.get("labs")?).iter().filter_map(Value::as_str) {
-            let path = format!("labs/{}", encode(id));
-            let facts = match server.get(&path) {
-                // Another one was being deleted at the same time.
-                Err(error) if error.code == Code::MissingMachine => continue,
-                facts => facts?,
-            };
-            let own = format!("{}-", facts["lab_title"].as_str().unwrap_or_default());
-            let is_own = own.starts_with(&mark());
-            if is_own && (own.starts_with(prefix) || prefix.starts_with(&own)) {
-                match Self::read(server, path, own) {
-                    Err(error) if error.code == Code::MissingMachine => {}
-                    place => places.push(place?),
-                }
-            }
+        // It answers slowly, and to several at once in the same time.
+        for ids in ids.chunks(AT_ONCE) {
+            let found = thread::scope(|scope| {
+                let looks = ids.iter();
+                let looks = looks.map(|id| scope.spawn(|| Self::look(server, id, prefix)));
+                let looks: Vec<_> = looks.collect();
+                let looks = looks.into_iter();
+                let found = looks.map(|look| look.join().expect("it does not panic"));
+                found.collect::<Result<Vec<_>>>()
+            });
+            places.extend(found?.into_iter().flatten());
         }
         Ok(places)
+    }
+
+    /// A lab of the server, if it is one of those.
+    fn look(server: &Server, id: &str, prefix: &str) -> Result<Option<Place>> {
+        let path = format!("labs/{}", encode(id));
+        let place = server.get(&path).and_then(|facts| {
+            let own = format!("{}-", facts["lab_title"].as_str().unwrap_or_default());
+            let is_asked = own.starts_with(prefix) || prefix.starts_with(&own);
+            match own.starts_with(&mark()) && is_asked {
+                true => Self::read(server, path, own).map(Some),
+                false => Ok(None),
+            }
+        });
+        match place {
+            // Another one was being deleted at the same time.
+            Err(error) if error.code == Code::MissingMachine => Ok(None),
+            place => place,
+        }
     }
 
     fn read(server: &Server, path: String, prefix: String) -> Result<Place> {
@@ -390,6 +410,16 @@ impl Cml {
         Ok(folder.join(format!("{machine}.{point}.{CONFIGURATION}")))
     }
 
+    /// Makes a device that is off start as new with a configuration.
+    fn renew(server: &Server, machine: &str, configuration: &str) -> Result<()> {
+        let place = Self::place(server, machine)?;
+        let node = place.node(machine)?;
+        server.put(&place.path(node, "/wipe_disks"))?;
+        let configuration = json!({ "configuration": configuration });
+        server.ask("PATCH", &place.path(node, ""), Some(&configuration))?;
+        Ok(())
+    }
+
     /// Whether the server has what is needed to start a kind of device.
     fn has_device(server: &Server, kind: &str) -> Result<bool> {
         let path = format!("node_definitions/{}/image_definitions", encode(kind));
@@ -404,6 +434,13 @@ impl Cml {
 /// Name of what takes a machine to the internet.
 fn outside(machine: &str) -> String {
     format!("{machine}-internet")
+}
+
+fn remove(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 impl Provider for Cml {
@@ -595,8 +632,17 @@ impl Provider for Cml {
         Ok(())
     }
 
-    fn keep_configuration(&self, machine: &str, configuration: &str) -> Result<()> {
+    fn keep_configuration(
+        &self,
+        machine: &str,
+        configuration: &str,
+        saved: Option<&str>,
+    ) -> Result<()> {
         let file = self.file(machine, LATEST)?;
+        match saved {
+            Some(saved) => write_whole(&file.with_extension(SAVED), saved.as_bytes())?,
+            None => remove(&file.with_extension(SAVED))?,
+        }
         Ok(write_whole(&file, configuration.as_bytes())?)
     }
 
@@ -610,7 +656,12 @@ impl Provider for Cml {
             if !latest.is_file() {
                 return Err(Error::new(Code::NoAnswer, machine));
             }
-            fs::copy(latest, self.file(machine, point)?)?;
+            let own = self.file(machine, point)?;
+            fs::copy(&latest, &own)?;
+            let saved = latest.with_extension(SAVED);
+            if saved.is_file() {
+                fs::copy(saved, own.with_extension(SAVED))?;
+            }
         }
         Ok(())
     }
@@ -623,20 +674,22 @@ impl Provider for Cml {
         let server = self.server()?;
         Self::stop_all(&server, machines)?;
         for (machine, configuration) in machines.iter().zip(kept) {
-            let place = Self::place(&server, machine)?;
-            let node = place.node(machine)?;
-            server.put(&place.path(node, "/wipe_disks"))?;
-            let configuration = json!({ "configuration": configuration });
-            server.ask("PATCH", &place.path(node, ""), Some(&configuration))?;
+            Self::renew(&server, machine, &configuration)?;
         }
         Ok(())
     }
 
-    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
-        match fs::remove_file(self.file(machine, point)?) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+    fn give_saved(&self, machine: &str, point: &str) -> Result<()> {
+        match fs::read_to_string(self.file(machine, point)?.with_extension(SAVED)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            saved => Self::renew(&*self.server()?, machine, &saved?),
         }
+    }
+
+    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
+        let own = self.file(machine, point)?;
+        remove(&own.with_extension(SAVED))?;
+        remove(&own)
     }
 
     fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {

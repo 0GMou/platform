@@ -420,14 +420,24 @@ pub trait Provider: Send + Sync {
     fn keeps_work(&self) -> bool {
         self.keeps_memory()
     }
-    /// Receives the configuration that a device has now. Without its memory, it is all that a point has
-    /// of it.
-    fn keep_configuration(&self, machine: &str, _configuration: &str) -> Result<()> {
+    /// Receives the configuration that a device has now, and the one with which it was going to start, if
+    /// it is known. Without its memory, it is all that a point has of it.
+    fn keep_configuration(
+        &self,
+        machine: &str,
+        _configuration: &str,
+        _saved: Option<&str>,
+    ) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Gives a device that is off the last configuration that was received from it, as if it was new.
     fn give_configuration(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Gives a device that has gone back to a point only what the learner had saved in it by then, if it is
+    /// known.
+    fn give_saved(&self, _machine: &str, _point: &str) -> Result<()> {
+        Ok(())
     }
     /// The account in which there can be labs without machines.
     fn account(&self) -> Option<&dyn Account> {

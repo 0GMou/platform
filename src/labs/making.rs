@@ -115,7 +115,7 @@ impl App {
         let images = known["images"].as_object().cloned().unwrap_or_default();
         let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
-        let least = minimum(declared);
+        let least = minimum(declared, provider.keeps_memory());
         let of_images = match kept {
             Some(_) => 0,
             None => {
