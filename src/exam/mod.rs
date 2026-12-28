@@ -373,7 +373,10 @@ impl Attempt {
         if self.content["pausable"] != true {
             return Err(Error::new(Code::InvalidRequest, "pausable"));
         }
-        if self.state.held.is_none() {
+        if self.state.phase == Phase::Resting {
+            // That of the exam has already stopped.
+            self.state.rest = self.state.rested.take().map(|rested| rested - now());
+        } else if self.state.held.is_none() {
             self.hold()?;
         }
         self.state.held = None;
@@ -406,6 +409,11 @@ impl Attempt {
     pub fn resume(&mut self) -> Result<()> {
         if self.state.phase != Phase::Paused {
             return Err(Error::new(Code::InvalidRequest, "paused"));
+        }
+        if let Some(rest) = self.state.rest.take() {
+            self.state.rested = Some(now() + rest);
+            self.state.phase = Phase::Resting;
+            return Ok(());
         }
         self.state.deadline = self.state.left.take().map(|left| now() + left);
         self.state.phase = Phase::Running;
@@ -459,6 +467,7 @@ impl Attempt {
         let end = self.state.deadline.take().unwrap_or(i64::MAX);
         self.state.handed = Some(now().min(end));
         self.state.left = None;
+        self.state.rest = None;
         self.state.held = None;
         self.state.rested = None;
         self.state.phase = Phase::Grading;

@@ -49,6 +49,8 @@ pub struct State {
     pub extra: i64,
     /// Seconds that were left when the clock stopped.
     pub left: Option<i64>,
+    /// Seconds of the rest that were left when it was paused in it.
+    pub rest: Option<i64>,
     /// The clock is stopped because the application is getting the machines ready. This is the last
     /// moment in which it was known to be doing it.
     pub held: Option<i64>,
@@ -117,6 +119,7 @@ impl State {
             self.held,
             self.rested,
             self.left,
+            self.rest,
             self.handed,
         ];
         let moments = moments.into_iter().flatten();

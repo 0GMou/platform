@@ -727,6 +727,49 @@ fn a_pause_stops_the_clock_and_the_machines() {
 }
 
 #[test]
+fn a_pause_stops_the_break_between_two_parts_too() {
+    let sitting = sit("exam-break-pause", "paper-exams", "parts", &[]);
+    let (app, bench, id) = (sitting.app(), &sitting.bench, sitting.id);
+    sitting.begin();
+    let next = sitting.view()["section"]["next"].as_u64().unwrap() as usize;
+    app.visit_exam(id, next, false).unwrap();
+    let resting = sitting.view();
+    assert_eq!(resting["phase"], "resting");
+    exam::change(&app.store, id, |attempt| {
+        attempt.state.rested = Some(platform::paths::now() + 100);
+        Ok(())
+    })
+    .unwrap();
+    app.pause_exam(id).unwrap();
+    let paused = sitting.view();
+    assert!(paused["phase"] == "paused" && paused["rested"].is_null());
+    assert!((98..=100).contains(&paused["rest"].as_i64().unwrap()));
+    assert_eq!(paused["left"], resting["left"]);
+    wait_until(|| !app.has_exam_running());
+
+    // It goes on where it was, which is not the next part.
+    app.resume_exam(id).unwrap();
+    let again = sitting.view();
+    let rested = again["rested"].as_i64().unwrap() - platform::paths::now();
+    assert!(again["phase"] == "resting" && again["left"] == resting["left"]);
+    assert!((97..=100).contains(&rested), "{rested}");
+    assert!(app.has_exam_running());
+
+    // Closing the application is also a pause.
+    app.stop_labs().unwrap();
+    let other = reopen(&bench.folder, &bench.fake, &bench.desk);
+    other.go_on_with_exam().unwrap();
+    assert_eq!(other.exam_attempt(id).unwrap()["phase"], "paused");
+    other.resume_exam(id).unwrap();
+    other.end_rest(id).unwrap();
+    let view = other.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["position"]),
+        (&json!("running"), &json!(next))
+    );
+}
+
+#[test]
 fn the_clock_stops_while_the_machines_are_made_ready() {
     let sitting = sit("exam-held", "single-server", "accounts", &[]);
     let (app, bench) = (sitting.app(), &sitting.bench);

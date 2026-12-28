@@ -58,8 +58,12 @@ impl App {
         if attempt.state.phase != Phase::Paused {
             return Err(Error::new(Code::InvalidRequest, id));
         }
-        let labs = self.exam_labs(id)?;
-        let current = labs.into_iter().find(|lab| lab.current.is_some());
+        let mut labs = self.exam_labs(id)?.into_iter();
+        let current = match attempt.state.rest {
+            // Nobody works in the machines during a rest.
+            Some(_) => None,
+            None => labs.find(|lab| lab.current.is_some()),
+        };
         let app = self.clone();
         let resume = move || {
             exam::change(&app.store, id, Attempt::resume)?;
