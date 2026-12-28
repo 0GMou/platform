@@ -296,15 +296,19 @@ impl App {
         let started = self.start_machines(lab, work)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
-        let mut silent = Silent::new();
-        for machine in lab.systems() {
-            let provider = self.provider_of(lab)?;
+        let provider = self.provider_of(lab)?;
+        // Those that do not start would add up what is waited for each one.
+        let waited = at_once(lab.systems(), |machine| {
             let guest = Guest::new(provider, lab, machine, &folder);
             let was_off = off.contains(&machine.name);
             let answered = match consoles.contains(&machine.id) {
                 true => guest.wait_repaired(work, was_off),
                 false => guest.wait_on(work, was_off),
             };
+            (machine, answered)
+        });
+        let mut silent = Silent::new();
+        for (machine, answered) in waited {
             match answered {
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error);
@@ -365,8 +369,11 @@ impl App {
         if !own.is_empty() {
             provider.start(&own, !lab.offline)?;
         }
-        for (machine, guest, boot) in restarting {
-            match guest.wait(work, Some(&boot)) {
+        let waited = at_once(restarting, |(machine, guest, boot)| {
+            (machine, guest.wait(work, Some(&boot)))
+        });
+        for (machine, answered) in waited {
+            match answered {
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error);
                 }

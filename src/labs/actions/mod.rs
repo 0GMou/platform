@@ -147,15 +147,15 @@ impl App {
 }
 
 /// Does the same in some machines at once, and returns what it gives in each of them.
-fn at_once<'a, T: Send>(
-    machines: impl IntoIterator<Item = &'a Machine>,
-    work: impl Fn(&'a Machine) -> T + Sync,
+fn at_once<I: Send, T: Send>(
+    items: impl IntoIterator<Item = I>,
+    work: impl Fn(I) -> T + Sync,
 ) -> Vec<T> {
     thread::scope(|scope| {
         let work = &work;
-        let started = machines
+        let started = items
             .into_iter()
-            .map(|machine| scope.spawn(move || work(machine)));
+            .map(|item| scope.spawn(move || work(item)));
         let started: Vec<_> = started.collect();
         let ended = started
             .into_iter()

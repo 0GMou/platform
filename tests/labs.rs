@@ -408,6 +408,26 @@ fn a_start_that_does_not_end_is_tried_once_more_without_losing_anything() {
 }
 
 #[test]
+fn those_that_do_not_start_are_waited_for_at_once() {
+    let bench = bench_with("pair", START, &[]);
+    bench.open("repair-pair");
+    for machine in ["-server", "-backup"] {
+        bench.fake.state().machine(machine).hangs = 9;
+    }
+    let failed = bench.grade("repair-pair");
+    assert_eq!(failed["points"], 0.0, "{failed}");
+    for (index, machine) in ["server", "backup"].into_iter().enumerate() {
+        let reason = &failed["objectives"][index]["result"]["reasons"][0];
+        assert_eq!(reason["machine"], machine, "{failed}");
+    }
+    // Both were turned on for the last time at once, not one after the other was given up.
+    let mut state = bench.fake.state();
+    let [server, backup] = ["-server", "-backup"].map(|name| state.machine(name).started);
+    let apart = server.max(backup) - server.min(backup);
+    assert!(apart < Duration::from_secs(2), "{apart:?}");
+}
+
+#[test]
 fn a_start_is_repaired_with_only_the_console() {
     let bench = bench_with("console", START, &[]);
     let machine = |view: &Value| view["lab"]["machines"][0].clone();
