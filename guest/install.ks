@@ -1,7 +1,9 @@
 
 # From here on, by the application.
 cmdline
-cdrom
+# The disc, where the installer has it. With "cdrom" it asks its own service for the discs while that one is
+# preparing the disk, and now and then both wait for each other forever.
+url --url=file:///run/install/repo
 eula --agreed
 firstboot --disable
 poweroff

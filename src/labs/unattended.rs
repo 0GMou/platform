@@ -27,8 +27,21 @@ const PROCESSORS: u64 = 4;
 /// telling them.
 const LABEL: &str = "OEMDRV";
 const ANSWERS: &str = "ks.cfg";
-/// What follows the answers of the certification. The last one that is said wins.
+/// What follows the answers of the certification. The last one that is said wins, except in where the
+/// packages come from.
 const OWN_ANSWERS: &str = include_str!("../../guest/install.ks");
+/// Every way of saying it.
+const ORIGINS: [&str; 9] = [
+    "bootc",
+    "cdrom",
+    "harddrive",
+    "hmc",
+    "liveimg",
+    "nfs",
+    "ostreecontainer",
+    "ostreesetup",
+    "url",
+];
 /// How the installation says how it goes, each one alone in its line.
 const BEGUN: &str = "installation: begun";
 const DONE: &str = "installation: done";
@@ -63,7 +76,24 @@ pub fn name(lab: &Lab) -> String {
 }
 
 fn answers(certification: &str) -> String {
-    format!("{}\n{OWN_ANSWERS}", certification.replace("\r\n", "\n"))
+    let mut is_inside = false;
+    let mut whole = String::new();
+    for line in certification.lines() {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        // What is in a section belongs to its script, or is a package.
+        match first {
+            "%end" => is_inside = false,
+            _ if first.starts_with('%') && !matches!(first, "%include" | "%ksappend") => {
+                is_inside = true;
+            }
+            _ => {}
+        }
+        if is_inside || !ORIGINS.contains(&first) {
+            whole.push_str(line);
+            whole.push('\n');
+        }
+    }
+    whole + OWN_ANSWERS
 }
 
 /// Installs a system and turns its disk into a base. If something fails, whoever deletes the lab also
@@ -185,9 +215,10 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
         }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => {
-                if line != said.1 {
+                let new = without_dots(&line);
+                if new != said.1 {
+                    said = (Instant::now(), new.to_string());
                     state.hear(&line, work);
-                    said = (Instant::now(), line);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -326,6 +357,11 @@ fn packages(line: &str) -> Option<(u64, u64)> {
     Some((done.parse().ok()?, total.parse().ok()?))
 }
 
+/// What a line says. While the installer waits, which can be forever, its screen only adds dots.
+fn without_dots(line: &str) -> &str {
+    line.trim_end_matches(['.', ' '])
+}
+
 /// The lines that a machine writes, without anything that is not text.
 fn read_lines(port: impl Read + Send + 'static) -> Receiver<String> {
     let (sender, lines) = sync_channel(1024);
@@ -379,6 +415,13 @@ mod tests {
         assert_eq!(packages(&lines[1]), Some((3, 12)));
         assert_eq!(packages("Task started: Installation queue (1/43)"), None);
         assert_eq!(packages("Installing one (more)"), None);
+        for waiting in ["Starting", "Starting.", "Starting automated.. ..."] {
+            assert_eq!(
+                without_dots(&format!("{waiting}...")),
+                without_dots(waiting)
+            );
+        }
+        assert_eq!(without_dots("....."), "");
         assert_eq!(lines.len(), 6);
     }
 
@@ -407,8 +450,9 @@ mod tests {
 
     #[test]
     fn the_answers_of_the_application_go_after_those_of_the_certification() {
-        let whole = answers("reboot\r\n%packages\r\n%end");
-        assert!(whole.starts_with("reboot\n%packages\n%end\n"));
+        let own = "reboot\r\ncdrom\r\n  nfs --server=a --dir=/b\r\n%packages\r\nurl\r\n%end\r\nurl --url=c";
+        let whole = answers(own);
+        assert!(whole.starts_with("reboot\n%packages\nurl\n%end\n\n# From here on"));
         assert!(whole.contains("\npoweroff\n"));
         for mark in [BEGUN, DONE, FAILED] {
             assert!(whole.contains(mark), "{mark}");
