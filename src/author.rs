@@ -17,6 +17,7 @@ use standard::diagnostic::{Diagnostic, Language};
 
 use crate::app::App;
 use crate::catalog::folder::certification_of;
+use crate::catalog::index::Entry;
 use crate::catalog::source::{self, Source};
 use crate::catalog::{self, Catalog};
 use crate::engine::order;
@@ -62,8 +63,8 @@ impl App {
     pub fn watch_folders(self: &Arc<Self>) {
         let app = self.clone();
         thread::spawn(move || {
-            // By address: the last look, and the one whose content is already here.
-            let mut seen: BTreeMap<String, (u64, Option<u64>)> = BTreeMap::new();
+            // By address: the last look and, once what was in it has been read, what waits to be installed.
+            let mut seen: BTreeMap<String, (u64, Option<Vec<Entry>>)> = BTreeMap::new();
             while !app.closing.load(Ordering::Relaxed) {
                 thread::sleep(PAUSE);
                 // Going through all the files is only worth it while someone sees what changes.
@@ -75,21 +76,24 @@ impl App {
                         continue;
                     };
                     let now = mark(&folder);
-                    let (last, read) = seen.entry(catalog.address.clone()).or_default();
-                    let is_steady = *last == now;
-                    *last = now;
-                    // What is busy now is tried in the next look.
-                    if is_steady && *read != Some(now) && app.follow(&catalog, &folder).is_ok() {
-                        *read = Some(now);
+                    let (last, waiting) = seen.entry(catalog.address.clone()).or_default();
+                    if *last != now {
+                        (*last, *waiting) = (now, None);
+                        continue;
                     }
+                    // What is busy now is tried in the next look.
+                    *waiting = match waiting.take() {
+                        None => app.follow(&catalog, &folder).ok(),
+                        Some(entries) => Some(app.bring_changes(&catalog, entries)),
+                    };
                 }
             }
         });
     }
 
-    /// Reads a folder that has changed. With errors, what is installed stays as it was. Fails if it has
-    /// to be tried again.
-    pub fn follow(self: &Arc<Self>, catalog: &Catalog, folder: &Path) -> Result<()> {
+    /// Reads a folder that has changed, and installs what is new in it. With errors, what is installed
+    /// stays as it was. Returns what has to wait, and fails if it has to be read again.
+    pub fn follow(self: &Arc<Self>, catalog: &Catalog, folder: &Path) -> Result<Vec<Entry>> {
         {
             let _reservation = self.reserve("catalogs")?;
             let found = standard::catalog::read(folder).diagnostics;
@@ -102,25 +106,41 @@ impl App {
         }
         self.events.changed("library");
         let index = catalog::saved(&self.paths, catalog);
-        for entry in index.into_iter().flat_map(|index| index.entries) {
+        Ok(self.bring_changes(catalog, index.map_or_else(Vec::new, |index| index.entries)))
+    }
+
+    /// Installs again those that have changed. Returns the ones that have to wait, because of an exam or of
+    /// what is being done with them.
+    fn bring_changes(self: &Arc<Self>, catalog: &Catalog, entries: Vec<Entry>) -> Vec<Entry> {
+        let mut waiting = Vec::new();
+        for entry in entries {
             let Some(installed) = install::read(&self.paths, &entry.key) else {
                 continue;
             };
             if installed.catalog != catalog.address
                 || installed.rejected.as_ref() == Some(&entry.version)
                 || entry.check().is_err()
-                || install::is_same(&self.paths, &entry.key, &installed, &entry)
             {
                 continue;
             }
-            exam::refuse_open(&self.store, Some(&entry.key))?;
-            let reservation = self.reserve(&entry.key)?;
+            // First of all: looking at whether they are the same reads all their files.
+            if exam::refuse_open(&self.store, Some(&entry.key)).is_err() {
+                waiting.push(entry);
+                continue;
+            }
+            if install::is_same(&self.paths, &entry.key, &installed, &entry) {
+                continue;
+            }
+            let Ok(reservation) = self.reserve(&entry.key) else {
+                waiting.push(entry);
+                continue;
+            };
             // Its result is in the record.
             let _ = self.bring(&reservation, &catalog.address, &entry);
             drop(reservation);
             self.events.changed("library");
         }
-        Ok(())
+        waiting
     }
 
     /// Where the author has a certification, and what the standard says of it. Null if it comes from
