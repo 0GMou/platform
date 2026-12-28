@@ -85,6 +85,7 @@ function conditions(rules) {
     [t("exam.navigation"), t(`exam.navigation.${rules.navigation}`)],
     [t("exam.internet"), t(`exam.internet.${rules.internet}`)],
     [t("exam.feedback"), t(`exam.feedback.${rules.feedback}`)],
+    rules.pass.minimum !== 0 && [t("exam.scale"), t("exam.scale.range", rules.pass)],
     rules.penalty != null && [t("exam.penalty"), rules.penalty ? penalty(rules) : t("exam.penalty.no")],
     [t("exam.pause"), t(rules.pausable ? "exam.pause.yes" : "exam.pause.no")],
     yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
@@ -479,12 +480,20 @@ function done(attempt) {
   };
 }
 
+// The scale does not always begin at zero, and then nothing right is not zero either.
 function score(pass, value, passed) {
+  const { minimum, maximum } = pass;
   return h(
     "div",
     { class: "row score" },
-    ring(value, pass.maximum, number(value), !passed),
-    h("div", { class: "stack tight grow" }, h("strong", {}, t("progress.score", { points: number(value), maximum: number(pass.maximum) })), h("span", { class: "small soft" }, passMark(pass))),
+    ring(value - minimum, maximum - minimum, number(value), !passed),
+    h(
+      "div",
+      { class: "stack tight grow" },
+      h("strong", {}, t("progress.score", { points: number(value), maximum: number(maximum) })),
+      h("span", { class: "small soft" }, passMark(pass)),
+      minimum !== 0 && h("span", { class: "small soft" }, t("exam.scale.range", pass)),
+    ),
   );
 }
 

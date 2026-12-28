@@ -503,6 +503,8 @@
   "exam.feedback.result": "Only the score",
   "exam.feedback.blocks": "The score, and how you did in each block",
   "exam.feedback.full": "Every answer with its correction",
+  "exam.scale": "Scale",
+  "exam.scale.range": "The score goes from {minimum} to {maximum}",
   "exam.penalty": "Wrong answers",
   "exam.penalty.no": "They take nothing away",
   "exam.pause": "Pauses",

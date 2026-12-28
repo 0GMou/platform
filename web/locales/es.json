@@ -503,6 +503,8 @@
   "exam.feedback.result": "Solo la nota",
   "exam.feedback.blocks": "La nota y cómo ha ido cada bloque",
   "exam.feedback.full": "Todo corregido",
+  "exam.scale": "Escala",
+  "exam.scale.range": "La nota va de {minimum} a {maximum}",
   "exam.penalty": "Respuestas incorrectas",
   "exam.penalty.no": "No restan",
   "exam.pause": "Pausas",
