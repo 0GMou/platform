@@ -24,7 +24,8 @@ use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
-    SERVICE_AUTO_START, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+    SERVICE_AUTO_START, SERVICE_DEMAND_START, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_STATUS,
 };
 
 use super::native::{self, checked, registry, right, wide};
@@ -213,11 +214,14 @@ pub fn service(request: &Value) -> Result<Value> {
         &format!(r"SYSTEM\CurrentControlSet\Services\{name}"),
         "Start",
     );
-    // The others are for when someone asks for it, or never.
-    let is_enabled = start.is_some_and(|start| start <= SERVICE_AUTO_START);
+    let enabled = match start {
+        Some(start) if start <= SERVICE_AUTO_START => "enabled",
+        Some(SERVICE_DEMAND_START) => "manual",
+        _ => "disabled",
+    };
     Ok(json!({
         "running": if is_running { "active" } else { "inactive" },
-        "enabled": if is_enabled { "enabled" } else { "disabled" },
+        "enabled": enabled,
     }))
 }
 
