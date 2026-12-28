@@ -29,7 +29,8 @@ const LIMIT: usize = 4 * 1024 * 1024;
 const ENTER: &[u8] = b"\r";
 /// What stops a program or leaves a menu, in almost any console.
 const INTERRUPT: &[u8] = b"\x03";
-/// What deletes a line that has not been sent yet. Unlike the other, it does not disturb a start.
+/// What deletes a line that has not been sent yet. What the learner has left half written would be
+/// obeyed. Unlike the other, it does not disturb a start.
 const ERASE: &[u8] = b"\x15";
 
 /// How to talk with the machines of an image.
@@ -157,7 +158,6 @@ impl<'a> Console<'a> {
     pub fn enter(&mut self, limit: Duration) -> Result<()> {
         let end = Instant::now() + limit;
         self.interrupts = true;
-        // A command that the learner has left half written would be obeyed.
         self.write(ERASE)?;
         self.write(ENTER)?;
         self.reach_prompt(end)?;
@@ -190,6 +190,7 @@ impl<'a> Console<'a> {
 
     /// The same with one that is starting, which nothing should interrupt.
     pub fn greet(&mut self, limit: Duration) -> Result<()> {
+        self.write(ERASE)?;
         self.write(ENTER)?;
         self.reach_prompt(Instant::now() + limit)?;
         self.is_nudged = true;
@@ -718,6 +719,17 @@ mod tests {
     }
 
     #[test]
+    fn a_line_left_half_written_is_not_obeyed_either_when_it_is_only_greeted() {
+        let shell = shell(&[]);
+        let left = |switch: &mut Switch| {
+            switch.mode = Some("#");
+            switch.line = "sleep".to_string();
+        };
+        let mut console = Console::new(switch(left), &shell);
+        console.greet(Duration::from_secs(2)).unwrap();
+    }
+
+    #[test]
     fn the_questions_of_the_first_start_are_answered() {
         let (typed, keys) = channel::<Vec<u8>>();
         let (said, heard) = channel();
@@ -728,7 +740,8 @@ mod tests {
                 "Booting\r\n\r\nWould you like to enter the initial configuration dialog? [yes/no]: ",
             );
             let mut is_asking = true;
-            for byte in keys.into_iter().flatten() {
+            let keys = keys.into_iter().flatten();
+            for byte in keys.filter(|byte| !ERASE.contains(byte)) {
                 if byte != b'\r' {
                     line.push(byte);
                     continue;
@@ -762,7 +775,8 @@ mod tests {
             let say = |text: &str| drop(said.send(text.as_bytes().to_vec()));
             let mut asked = "login";
             say("Login: ");
-            for byte in keys.into_iter().flatten() {
+            let keys = keys.into_iter().flatten();
+            for byte in keys.filter(|byte| !ERASE.contains(byte)) {
                 if byte != b'\r' {
                     line.push(byte);
                     continue;
