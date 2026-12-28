@@ -99,7 +99,11 @@ impl App {
             if let (Some(reasons), Some(given)) =
                 (reasons, checks::wrong_answer(objective, answers))
             {
-                reasons.push(reason("written", given));
+                let is_blank = given.trim().is_empty();
+                reasons.push(reason(
+                    if is_blank { "unwritten" } else { "written" },
+                    given,
+                ));
             }
         }
         let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);

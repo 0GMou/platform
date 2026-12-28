@@ -372,6 +372,7 @@
   "reason.output-equals": "Resultado de la orden",
   "reason.output-matches": "Resultado de la orden",
   "reason.owner": "Propietario",
+  "reason.unwritten": "Falta tu respuesta",
   "reason.written": "Tu respuesta no es correcta",
   "reason.locked": "Tiene una contraseña que no es la que pide el ejercicio, y no se ha podido mirar nada más",
   "reason.reboot": "La máquina no ha vuelto a arrancar",

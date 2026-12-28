@@ -47,6 +47,8 @@ img { max-width: 100%; }
 a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 4px; }
 a:hover { text-decoration-thickness: 2px; }
 code, pre { font-family: var(--mono); font-size: 0.9em; }
+/* What is written in it can have several spaces together, and they are a part of it. */
+:not(pre) > code { white-space: pre-wrap; }
 button, select, input { font: inherit; color: inherit; }
 
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -629,7 +631,7 @@ span.gap { min-width: 0; }
 
 .command { display: flex; align-items: center; min-height: 40px; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); overflow: clip; }
 .command.closed { padding-inline: 12px; border-style: dashed; background: none; }
-.command > code { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: nowrap; font-size: 12px; }
+.command > code { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: pre; font-size: 12px; }
 .command > .button { align-self: stretch; height: auto; border-radius: 0; }
 
 /* Choosing a file */

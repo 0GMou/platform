@@ -6,8 +6,8 @@ mod common;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -110,7 +110,7 @@ fn what_is_found_out_is_written_and_graded_with_the_machines() {
     let reasons = |view: &Value| view["objectives"][1]["result"]["reasons"].clone();
     let blank = bench.grade("create-user");
     assert_eq!(blank["points"], 3.0);
-    assert_eq!(reasons(&blank)[0]["property"], "written");
+    assert_eq!(reasons(&blank)[0]["property"], "unwritten");
     write(json!({ "member": "nobody" })).unwrap();
     let failed = bench.grade("create-user");
     assert_eq!(
@@ -119,8 +119,8 @@ fn what_is_found_out_is_written_and_graded_with_the_machines() {
     );
     let reason = &reasons(&failed)[0];
     assert_eq!(
-        (&reason["found"], &reason["expected"]),
-        (&json!("nobody"), &json!(""))
+        (&reason["property"], &reason["found"], &reason["expected"]),
+        (&json!("written"), &json!("nobody"), &json!(""))
     );
     // What was expected is not in anything that the page receives.
     let team = bench.value("team");
@@ -1774,6 +1774,43 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     app.install(key).unwrap();
     wait(app);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+/// Whoever writes a certification saves it while a lab of it is being made, and whoever follows it can
+/// update it.
+#[test]
+fn a_certification_can_be_updated_while_its_lab_is_made() {
+    let bench = bench("update-meanwhile");
+    let (app, key) = (bench.app.clone(), bench.key.clone());
+    let refused = Arc::new(Mutex::new(None));
+    let answer = refused.clone();
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        if what != "create_network" || answer.lock().unwrap().is_some() {
+            return;
+        }
+        // The version with which it began is no longer the one before.
+        for _ in 0..2 {
+            app.install(&key).unwrap();
+            while app.certification(&key, "es").unwrap()["busy"] == true {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        *answer.lock().unwrap() = Some(app.remove(&key).unwrap_err().code);
+    }));
+    bench.open("create-user");
+    assert_eq!(*refused.lock().unwrap(), Some(Code::Busy));
+    bench.fake.state().moment = None;
+
+    // What it was reading is deleted when nobody needs it.
+    let folder = bench.app.paths.certifications.join(&bench.key);
+    let versions = || {
+        let entries = fs::read_dir(&folder).unwrap().flatten();
+        entries.filter(|entry| entry.path().is_dir()).count()
+    };
+    assert!(versions() > 1);
+    bench.app.install(&bench.key).unwrap();
+    wait(&bench.app);
+    assert_eq!(versions(), 1);
 }
 
 /// Cancels what a machine is doing in a command that does not end, and returns how the exercise is left.

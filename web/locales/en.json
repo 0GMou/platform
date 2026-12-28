@@ -372,6 +372,7 @@
   "reason.output-equals": "Command output",
   "reason.output-matches": "Command output",
   "reason.owner": "Owner",
+  "reason.unwritten": "Your answer is missing",
   "reason.written": "Your answer is not right",
   "reason.locked": "It has a password that is not the one of the exercise, and nothing else could be checked",
   "reason.reboot": "The machine did not start up again",
