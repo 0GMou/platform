@@ -49,7 +49,7 @@ const SHUTDOWN: &str = "status/shutdown";
 const TO_DISK: server::Fields = &[("todisk", "1")];
 /// How long it waits for what the server was already doing with a machine.
 const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
-/// How long the server can fail to list its machines because one of them has just gone.
+/// How long the server can fail to list what it has because something of it has just gone.
 const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// How long a machine that the server has just saved can take to go off.
 const OFF_LIMIT: Duration = Duration::from_secs(30);

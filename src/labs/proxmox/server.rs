@@ -14,6 +14,7 @@ use standard::certification::list;
 use ureq::Agent;
 use ureq::http::Request;
 
+use super::LIST_LIMIT;
 use crate::client::{self, Fingerprint, Trust};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
@@ -63,9 +64,11 @@ fn is_busy(error: &Error) -> bool {
     is_waiting("start worker failed") || is_waiting("can't lock file") && is_waiting("got timeout")
 }
 
-/// Whether the server has failed because a machine went away while it looked at all of them.
+/// Whether the server has failed because a machine or its disk went away while it looked at all of them.
 pub fn is_gone(error: &Error) -> bool {
-    error.detail.contains("Configuration file") && error.detail.contains("does not exist")
+    let says = |text: &str| error.detail.contains(text);
+    says("Configuration file") && says("does not exist")
+        || says("qemu-img: Could not open") && says("No such file or directory")
 }
 
 pub type Connection = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
@@ -162,6 +165,20 @@ impl Server {
 
     pub fn get(&self, path: &str) -> Result<Value> {
         self.ask("GET", path, &[])
+    }
+
+    /// Everything of one kind. It fails if any of them is being deleted while the server looks at it, so then
+    /// it is asked again.
+    pub fn all(&self, path: &str, fields: Fields) -> Result<Vec<Value>> {
+        let start = Instant::now();
+        loop {
+            match self.ask("GET", path, fields) {
+                Err(error) if is_gone(&error) && start.elapsed() < LIST_LIMIT => {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                found => return Ok(list(&found?).to_vec()),
+            }
+        }
     }
 
     pub fn ask(&self, method: &str, path: &str, fields: Fields) -> Result<Value> {
@@ -390,8 +407,7 @@ impl Server {
     /// What there is in the storage of the labs, of one kind.
     pub fn contents(&self, kind: &str) -> Result<Vec<Value>> {
         let path = format!("storage/{}/content", name());
-        let found = self.ask("GET", &path, &[("content", kind)])?;
-        Ok(list(&found).to_vec())
+        self.all(&path, &[("content", kind)])
     }
 
     /// Names of its files, of one kind.

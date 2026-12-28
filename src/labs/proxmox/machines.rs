@@ -65,18 +65,9 @@ pub(super) fn size_mib(written: &str) -> Option<u64> {
 impl Proxmox {
     /// Machines whose name starts like this. The key only sees those of the labs.
     pub(super) fn machines(server: &Server, prefix: &str) -> Result<Vec<Machine>> {
-        let start = Instant::now();
-        let found = loop {
-            match server.ask("GET", "qemu", &[("full", "1")]) {
-                // Another one was being deleted while the server looked at them.
-                Err(error) if is_gone(&error) && start.elapsed() < LIST_LIMIT => {
-                    thread::sleep(Duration::from_millis(200));
-                }
-                found => break found?,
-            }
-        };
+        let found = server.all("qemu", &[("full", "1")])?;
         let number = |value: &Value| value.as_u64().unwrap_or(0);
-        let found = list(&found).iter().map(|facts| Machine {
+        let found = found.iter().map(|facts| Machine {
             number: number(&facts["vmid"]),
             name: facts["name"].as_str().unwrap_or_default().to_string(),
             power: power(facts),
@@ -362,7 +353,8 @@ mod tests {
                 let head = stream.by_ref().lines().map(|line| line.unwrap());
                 let head: Vec<_> = head.take_while(|line| !line.is_empty()).collect();
                 assert!(head[0].contains(path), "{head:?}");
-                let body = json!({ "data": data }).to_string();
+                let what = if status == 200 { "data" } else { "message" };
+                let body = json!({ what: data }).to_string();
                 let size = body.len();
                 let head = format!("HTTP/1.1 {status} -\r\nConnection: close");
                 write!(
@@ -399,6 +391,19 @@ mod tests {
         assert!(ask().unwrap().is_none());
         assert_eq!(ask().unwrap().unwrap()["net0"], "tag=7");
         assert_eq!(ask().unwrap_err().code, Code::Hypervisor);
+    }
+
+    #[test]
+    fn a_disk_that_someone_deletes_meanwhile_is_not_a_failure() {
+        let gone = "qemu-img: Could not open 'a.qcow2': Could not open 'a.qcow2': No such file or directory";
+        let server = server(vec![
+            ("/content?", 500, json!(gone)),
+            ("/content?", 200, json!([{ "volid": "labs:import/one" }])),
+            ("/content?", 500, json!("another problem")),
+        ]);
+        assert_eq!(server.files("import").unwrap(), ["one"]);
+        let error = server.files("import").unwrap_err();
+        assert_eq!(error.code, Code::Hypervisor);
     }
 
     #[test]
