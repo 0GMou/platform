@@ -7,9 +7,14 @@ use standard::text::{Headings, OPTIONS};
 /// Where the characters of a literal text begin, in a part of Unicode without any meaning. Each one is as
 /// far from there as its own from the beginning.
 const LITERAL: u32 = 0xF_0000;
+/// Where there is a literal text without anything. The signs around it would have another meaning alone.
+const NOTHING: char = '\u{F0080}';
 
 /// A text to put inside another one with Markdown. It is always read as it is, wherever it is.
 pub fn literal(text: &str) -> String {
+    if text.is_empty() {
+        return NOTHING.into();
+    }
     let hide = |c: char| match c.is_ascii() {
         true => char::from_u32(LITERAL + c as u32).unwrap_or(c),
         false => c,
@@ -23,7 +28,8 @@ pub fn revealed(text: &str) -> String {
         let own = (c as u32).checked_sub(LITERAL).and_then(char::from_u32);
         own.filter(char::is_ascii).unwrap_or(c)
     };
-    text.chars().map(show).collect()
+    let written = text.chars().filter(|c| *c != NOTHING);
+    written.map(show).collect()
 }
 
 /// Once its Markdown is known, what is inside a text can be read as it is.
@@ -294,6 +300,7 @@ mod tests {
             "~~a~~",
             "{{gap.a}}",
             "ñ*1*",
+            "",
         ];
         for value in values {
             let own = literal(value);
