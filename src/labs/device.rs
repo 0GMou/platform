@@ -547,6 +547,7 @@ mod tests {
                     self.user = user.to_string();
                     self.asks = Some("Password: ");
                 }
+                (Some(">" | "#"), "disable") => self.mode = Some(">"),
                 (Some(">"), "enable") if self.secret.is_some() => self.asks = Some("Password: "),
                 (Some(">"), "enable") => self.mode = Some("#"),
                 (Some("#"), "enable" | "terminal length 0") => {}
@@ -577,7 +578,7 @@ mod tests {
     fn shell(credentials: &[[&str; 2]]) -> Shell {
         let image = json!({ "os": "other", "shell": {
             "prompt": r"^[\w.-]+(\([\w-]+\))?[>#]$",
-            "begin": ["enable", "terminal length 0"],
+            "begin": ["disable", "enable", "terminal length 0"],
             "error": "^% ",
             "notice": "^% Use ",
             "answers": [{ "when": r"\[yes/no\]: $", "write": "no" }],
@@ -673,6 +674,10 @@ mod tests {
         // The learner finds it as if nobody had tried.
         while console.read().unwrap() {}
         assert_eq!(console.screen.line().trim_end(), "S1>");
+        // The same when they have left it with all the permissions, which it does not ask for again.
+        let unknown = switch(|switch| (switch.mode, switch.secret) = (Some("#"), Some("another")));
+        let mut console = Console::new(unknown, &shell);
+        assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
         // Also one that asks who enters before anything else.
         let unknown = switch(|switch| {
             switch.mode = None;

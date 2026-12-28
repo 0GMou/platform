@@ -413,7 +413,7 @@ fn an_exam_goes_from_one_lab_to_another_and_is_graded() {
 fn a_password_of_the_learner_does_not_stop_an_exam() {
     let result = sit("cml-locked", |bench, lab| {
         bench.learner_of(lab, "r2", &ADDRESS.replace("0.1 ", "0.2 "));
-        let secret = "\nconfigure terminal\nenable secret AnotherOne1\nend\ndisable";
+        let secret = "\nconfigure terminal\nenable secret AnotherOne1\nend";
         bench.learner_of(lab, "r1", &format!("{ADDRESS}{secret}"));
         false
     });
