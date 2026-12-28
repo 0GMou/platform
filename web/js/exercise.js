@@ -13,6 +13,7 @@ export function statement(attempt, { title = t("exercise.statement"), side, more
     attempt.introduction && h("div", { class: "message" }, rich(attempt.introduction)),
     rich(attempt.statement),
     limits(attempt),
+    unrecorded(attempt),
     more,
   );
 }
@@ -26,6 +27,11 @@ export function limits(item) {
     return h("li", {}, text, " ", h("span", { class: "soft" }, t(`limit.${most ? "more." : ""}${breach}`)));
   };
   return h("ul", { class: "plain small" }, list.map(one));
+}
+
+// Machines whose programs nobody writes down, so what is asked about them does not count.
+export function unrecorded({ unrecorded: names = [] }) {
+  return names.length > 0 && h("p", { class: "small soft" }, t("exercise.unrecorded", { names: names.join(", "), count: names.length }));
 }
 
 export function breaches(list) {

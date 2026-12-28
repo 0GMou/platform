@@ -146,10 +146,7 @@ impl App {
                 .flat_map(|check| [&check["machine"], &check["from"]])
                 .find_map(|machine| silent.get_key_value(machine.as_str()?));
             // It was not recorded when the exercise began, so what the learner did is not known.
-            let is_unknown = list(&objective["checks"]).iter().any(|check| {
-                let machine = check["machine"].as_str().unwrap_or_default();
-                check["kind"] == "procedure" && unable.contains(machine)
-            });
+            let is_unknown = procedure::looks_in(objective, |id| unable.contains(id));
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
                 _ if failure.is_some() => Some(failure.clone().into_iter().collect()),

@@ -599,6 +599,8 @@
   "exam.work.over": "Time is up",
   "exam.work.later": "You can review it with a list when you finish the exercise.",
   "exercise.recorded": "The programs you use in the machines, and everything you type after their name, are recorded to grade the exercise. The record stays inside the lab and is deleted with it.",
+  "exercise.unrecorded.one": "{names} is a network device and does not record which programs you use. Limits on programs do not count there, and your choice of programs is not graded.",
+  "exercise.unrecorded.other": "{names} are network devices and do not record which programs you use. Limits on programs do not count there, and your choice of programs is not graded.",
   "limit.none": "You cannot use {program}.",
   "limit.most.one": "You can use {program} in only {count} machine.",
   "limit.most.other": "You can use {program} in up to {count} machines.",

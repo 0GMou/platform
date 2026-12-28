@@ -25,6 +25,13 @@ pub fn is_needed(exercise: &Value) -> bool {
     kinds.any(|kind| kind == "procedure") || !list(&exercise["tool-limits"]).is_empty()
 }
 
+/// Whether an objective needs to know which programs are used in one of these machines.
+pub fn looks_in(objective: &Value, is_one: impl Fn(&str) -> bool) -> bool {
+    let mut checks = list(&objective["checks"]).iter();
+    checks
+        .any(|check| check["kind"] == "procedure" && check["machine"].as_str().is_some_and(&is_one))
+}
+
 /// Programs that a check asks about.
 pub fn programs(check: &Value) -> Vec<&Value> {
     let parts = ["used", "not-used"].map(|name| list(&check[name]));

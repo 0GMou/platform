@@ -599,6 +599,8 @@
   "exam.work.over": "Tiempo terminado",
   "exam.work.later": "Podrás repasarlo con una lista cuando termines el ejercicio.",
   "exercise.recorded": "Se registran los programas que uses en las máquinas, con todo lo que escribas detrás de su nombre, para corregir el ejercicio. El registro se queda dentro del laboratorio y se borra con él.",
+  "exercise.unrecorded.one": "{names} es un equipo de red y no registra qué programas usas. Ahí no cuentan los límites de programas ni se corrige con cuáles lo haces.",
+  "exercise.unrecorded.other": "{names} son equipos de red y no registran qué programas usas. Ahí no cuentan los límites de programas ni se corrige con cuáles lo haces.",
   "limit.none": "No puedes usar {program}.",
   "limit.most.one": "Solo puedes usar {program} en {count} máquina.",
   "limit.most.other": "Puedes usar {program} en {count} máquinas como máximo.",

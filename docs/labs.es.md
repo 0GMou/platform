@@ -61,7 +61,7 @@ Si la certificación pide internet, sus máquinas salen sin ver nada más, salvo
 
 **Solo tienes la consola.** Algunos ejercicios dejan una máquina que no arranca o a la que nadie puede entrar. Entonces la página te da la orden de su consola: lo que mostraría su pantalla desde que se enciende, con el menú de arranque. Si no aparece nada, pulsa Intro. Se sale con `Ctrl+]`. Hay consola en Hyper-V, KVM y Proxmox.
 
-**Se comprueba qué programas usas.** Solo en algunos ejercicios, y avisándote antes. Las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él.
+**Se comprueba qué programas usas.** Solo en algunos ejercicios, y avisándote antes. Las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él. Un equipo de red no apunta nada: el ejercicio lo dice antes de empezar, y ahí no cuenta lo que pide sobre los programas.
 
 <br>
 

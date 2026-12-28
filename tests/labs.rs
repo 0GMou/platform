@@ -1523,6 +1523,20 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
 }
 
 #[test]
+fn it_is_said_before_starting_that_a_router_does_not_write_down_its_programs() {
+    let bench = bench_with_routers("unwritten", &[]);
+    let said = |view: &Value| (view["records"].clone(), view["unrecorded"].clone());
+    // It cannot use `vi`, and nobody would know.
+    let alone = (json!(false), json!(["gate"]));
+    assert_eq!(said(&bench.exercise("clear-note")), alone);
+    let view = bench.open("clear-note");
+    assert_eq!(said(&view["attempt"]), alone);
+    // Nothing is said of one that asks for nothing about them.
+    let other = (json!(false), json!([]));
+    assert_eq!(said(&bench.exercise("reach-router")), other);
+}
+
+#[test]
 fn a_router_is_only_told_what_the_author_wrote() {
     let about = "certifications/many-disks/certification.toml";
     let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";

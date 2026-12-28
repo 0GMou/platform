@@ -108,19 +108,10 @@ pub fn problems_in(
     let needs = lab::needs(lab, &resolved["images"], provider);
     add("size", !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
-    // Nothing in a device records what the learner does.
-    let is_recorded = |check: &Value| {
-        let image = |machine: &Value| {
-            let id = machine["image"].as_str().unwrap_or_default();
-            &resolved["images"][id]
-        };
-        let mut devices = machines
-            .iter()
-            .filter(|machine| Shell::is_in(image(machine)));
-        check["kind"] != "procedure" || devices.all(|machine| machine["id"] != check["machine"])
-    };
+    let without = record(exercise, lab, &resolved["images"], false).without;
     let can_check = |objective: &Value| {
-        checks::is_supported(objective) && list(&objective["checks"]).iter().all(is_recorded)
+        checks::is_supported(objective)
+            && !procedure::looks_in(objective, |id| without.contains(&id))
     };
     add("checks", !objectives.any(can_check));
     add("container", is_container && needs_computer(lab, exercise));
@@ -138,6 +129,38 @@ pub fn problems_in(
         gives_addresses && networks.any(|network| network["kind"] == "link"),
     );
     problems
+}
+
+/// What can be known of the programs that the learner uses in an exercise.
+pub struct Record<'a> {
+    /// Whether some machine writes them down for it.
+    pub is_on: bool,
+    /// The devices in which it would need to know them. Nothing in them writes them down.
+    pub without: Vec<&'a str>,
+}
+
+/// `is_limited` says whether the programs of its exam have limits, besides those of the exercise.
+pub fn record<'a>(
+    exercise: &Value,
+    lab: &'a Value,
+    images: &Value,
+    is_limited: bool,
+) -> Record<'a> {
+    let is_limited = is_limited || !list(&exercise["tool-limits"]).is_empty();
+    let is_device =
+        |machine: &&Value| Shell::is_in(&images[machine["image"].as_str().unwrap_or_default()]);
+    let machines = list(&lab["machines"]).iter();
+    let machines = machines.filter(|machine| machine["empty"] != true);
+    let (devices, systems): (Vec<_>, Vec<_>) = machines.partition(is_device);
+    let is_asked = |id: &str| {
+        let mut objectives = list(&exercise["objectives"]).iter();
+        is_limited || objectives.any(|objective| procedure::looks_in(objective, |one| one == id))
+    };
+    let devices = devices.into_iter().filter_map(|one| one["id"].as_str());
+    Record {
+        is_on: !systems.is_empty() && (is_limited || procedure::is_needed(exercise)),
+        without: devices.filter(|id| is_asked(id)).collect(),
+    }
 }
 
 /// Whether something of an exercise only exists in a whole computer: its services, its disks, or the
@@ -169,4 +192,38 @@ fn has_level(level: Option<&str>) -> bool {
 #[cfg(not(target_arch = "x86_64"))]
 fn has_level(level: Option<&str>) -> bool {
     level.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn what_a_device_does_not_write_down_is_known_before() {
+        let images = json!({ "debian": { "os": "linux" }, "wrt": { "os": "other", "shell": {} } });
+        let machine = |id: &str, image: &str| json!({ "id": id, "image": image });
+        let both = json!({ "machines": [machine("desk", "debian"), machine("gate", "wrt")] });
+        let alone = json!({ "machines": [machine("gate", "wrt")] });
+        let asks = |machine: &str| json!({ "objectives": [{ "checks": [{ "kind": "procedure", "machine": machine }] }] });
+        let limited = json!({ "tool-limits": [{ "program": "vi" }] });
+        let nothing =
+            json!({ "objectives": [{ "checks": [{ "kind": "command", "machine": "gate" }] }] });
+        for (exercise, lab, is_limited, is_on, without) in [
+            (&limited, &both, false, true, &["gate"][..]),
+            (&limited, &alone, false, false, &["gate"]),
+            (&asks("gate"), &both, false, true, &["gate"]),
+            (&asks("desk"), &both, false, true, &[]),
+            (&nothing, &both, false, false, &[]),
+            (&nothing, &both, true, true, &["gate"]),
+        ] {
+            let record = record(exercise, lab, &images, is_limited);
+            assert_eq!(
+                (record.is_on, &*record.without),
+                (is_on, without),
+                "{exercise}"
+            );
+        }
+    }
 }

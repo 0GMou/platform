@@ -53,17 +53,25 @@ impl App {
         let is_own = |open: &exam::Open| open.certification == key && open.exam == id;
         let mut attempts = exam::history(&self.store, key)?;
         attempts.retain(|attempt| attempt["exam"] == id);
-        let records = !list(&declared["tool-limits"]).is_empty()
-            || exercises
-                .iter()
-                .any(|(_, exercise)| procedure::is_needed(exercise));
+        let is_limited = !list(&declared["tool-limits"]).is_empty();
+        let records: Vec<_> = exercises
+            .iter()
+            .map(|(_, exercise)| {
+                let scenario = exercise["scenario"].as_str().unwrap_or_default();
+                let lab = &resolved["scenarios"][scenario]["lab"];
+                let lab = &resolved["labs"][lab.as_str().unwrap_or_default()];
+                support::record(exercise, lab, &resolved["images"], is_limited)
+            })
+            .collect();
+        let unrecorded: BTreeSet<_> = records.iter().flat_map(|one| &one.without).collect();
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),
             ("certification", resolved["certification"]["title"].clone()),
             ("rules", exam::rules(declared, key)),
             ("sections", sections.collect()),
-            ("records", json!(records)),
+            ("records", json!(records.iter().any(|one| one.is_on))),
+            ("unrecorded", json!(unrecorded)),
             (
                 "can-cut",
                 json!(self.can_cut(open.as_ref().map(|open| open.id))?),
