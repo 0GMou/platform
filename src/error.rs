@@ -51,6 +51,7 @@ codes! {
     InvalidImage "invalid-image" 409
     InstallerImage "installer-image" 409
     PackedImage "packed-image" 409
+    ForeignInstaller "foreign-installer" 409
     IgnoredAnswers "ignored-answers" 409
     FailedInstallation "failed-installation" 409
     NotADisk "not-a-disk" 409

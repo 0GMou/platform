@@ -1299,6 +1299,32 @@ fn only_the_files_that_the_certification_admits_are_used() {
     bench.open("create-user");
 }
 
+/// The disc of an installer with these names, all of them in every folder.
+fn disc(names: &[&str]) -> Vec<u8> {
+    const SECTOR: usize = 2048;
+    let mut disc = small_disk(0);
+    disc[32769..32774].copy_from_slice(b"CD001");
+    let entry = |name: &[u8]| {
+        let mut entry = vec![0; (33 + name.len()).next_multiple_of(2)];
+        entry[0] = entry.len() as u8;
+        entry[2..6].copy_from_slice(&20u32.to_le_bytes());
+        entry[10..14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+        entry[25] = 2;
+        entry[32] = name.len() as u8;
+        entry[33..][..name.len()].copy_from_slice(name);
+        entry
+    };
+    let folder: Vec<_> = names
+        .iter()
+        .flat_map(|name| entry(name.as_bytes()))
+        .collect();
+    disc[20 * SECTOR..][..SECTOR].fill(0);
+    disc[20 * SECTOR..][..folder.len()].copy_from_slice(&folder);
+    let root = entry(&[0]);
+    disc[16 * SECTOR + 156..][..root.len()].copy_from_slice(&root);
+    disc
+}
+
 /// A certification that says how to install its system, and the installer of the learner.
 fn bench_with_installer(name: &str) -> (Bench, String) {
     let source = "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
@@ -1315,12 +1341,22 @@ fn bench_with_installer(name: &str) -> (Bench, String) {
     ];
     let bench = bench_with(name, "single-server", &changes);
     bench.remove_image();
-    let mut installer = small_disk(0);
-    installer[32769..32774].copy_from_slice(b"CD001");
     let path = bench.folder.join("system.iso");
-    fs::write(&path, installer).unwrap();
+    let choose = |installer: Vec<u8>| {
+        fs::write(&path, installer).unwrap();
+        let path = path.to_str().unwrap();
+        bench.app.choose_image(&bench.key, "debian", path)
+    };
+    // One of another family, one for another processor, and one without the system.
+    let right = ["BASEOS", "IMAGES", "PXEBOOT", "EFI", "BOOT", "BOOTX64.EFI"];
+    for wrong in [&right[3..], &right[..5], &right[1..]] {
+        assert_eq!(
+            choose(disc(wrong)).unwrap_err().code,
+            Code::ForeignInstaller
+        );
+    }
+    choose(disc(&right)).unwrap();
     let path = path.to_str().unwrap().to_string();
-    bench.app.choose_image(&bench.key, "debian", &path).unwrap();
     assert!(bench.exercise("create-user")["problems"] == json!([]));
     (bench, path)
 }
@@ -1480,13 +1516,17 @@ fn an_installation_cut_with_the_application_begins_again() {
 fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
     let bench = bench_with(name, "windows-office", changes);
     for image in ["server", "client"] {
-        let mut installer = small_disk(0);
-        installer[32769..32774].copy_from_slice(b"CD001");
-        installer[0] = image.as_bytes()[0];
         let path = bench.folder.join(format!("{image}.iso"));
-        fs::write(&path, installer).unwrap();
-        let path = path.to_str().unwrap();
-        bench.app.choose_image(&bench.key, image, path).unwrap();
+        let choose = |names: &[&str]| {
+            let mut installer = disc(names);
+            installer[0] = image.as_bytes()[0];
+            fs::write(&path, installer).unwrap();
+            let path = path.to_str().unwrap();
+            bench.app.choose_image(&bench.key, image, path)
+        };
+        let wrong = choose(&["IMAGES", "PXEBOOT"]).unwrap_err();
+        assert_eq!(wrong.code, Code::ForeignInstaller);
+        choose(&["SOURCES"]).unwrap();
         wait(&bench.app);
     }
     // It is not downloaded in the tests.

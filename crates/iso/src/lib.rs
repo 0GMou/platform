@@ -1,5 +1,7 @@
 //! Writes the small disc with which a new machine configures itself: a few files in one folder, in
-//! ISO 9660 with the Joliet names that every system reads.
+//! ISO 9660 with the Joliet names that every system reads. It also says what one that someone else wrote has.
+
+use std::io::{self, Read, Seek, SeekFrom};
 
 const SECTOR: usize = 2048;
 /// Sectors before the files: 16 empty ones, three descriptors, four tables and two folders.
@@ -49,6 +51,67 @@ pub fn build(label: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
         put(*start, content);
     }
     disc
+}
+
+/// Whether a disc has a file or a folder. Its path is written as in the shortest names of the format, such
+/// as `EFI/BOOT/BOOTX64.EFI`.
+pub fn has(disc: &mut (impl Read + Seek), path: &str) -> io::Result<bool> {
+    /// Nobody writes a longer one, and what it says is not trusted.
+    const LONGEST_FOLDER: u64 = 1 << 20;
+    let mut folder = [0; 34];
+    disc.seek(SeekFrom::Start(16 * SECTOR as u64 + 156))?;
+    disc.read_exact(&mut folder)?;
+    let mut folder = place(&folder);
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let mut content = Vec::new();
+        disc.seek(SeekFrom::Start(folder.0))?;
+        disc.by_ref()
+            .take(folder.1.min(LONGEST_FOLDER))
+            .read_to_end(&mut content)?;
+        // An entry is never in two sectors.
+        let found = content.chunks(SECTOR).find_map(|sector| {
+            let mut rest = sector;
+            loop {
+                let length = usize::from(*rest.first()?);
+                let entry = rest.get(..length).filter(|entry| entry.len() > 33)?;
+                let name = entry.get(33..33 + usize::from(entry[32]))?;
+                let name = name.split(|byte| *byte == b';').next().unwrap_or_default();
+                let is_folder = entry[25] & 2 != 0;
+                if name.eq_ignore_ascii_case(part.as_bytes())
+                    && (is_folder || parts.peek().is_none())
+                {
+                    return Some(place(entry));
+                }
+                rest = &rest[length..];
+            }
+        });
+        match found {
+            Some(found) => folder = found,
+            None => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Where what an entry names begins, and its size.
+fn place(entry: &[u8]) -> (u64, u64) {
+    let number = |at: usize| {
+        let bytes = [entry[at], entry[at + 1], entry[at + 2], entry[at + 3]];
+        u64::from(u32::from_le_bytes(bytes))
+    };
+    (number(2) * SECTOR as u64, number(10))
+}
+
+/// Whether a disc says that it also has its files in UDF, as those with files too large for this format.
+pub fn has_udf(disc: &mut (impl Read + Seek)) -> io::Result<bool> {
+    let mut start = Vec::new();
+    disc.seek(SeekFrom::Start(16 * SECTOR as u64))?;
+    disc.by_ref()
+        .take(16 * SECTOR as u64)
+        .read_to_end(&mut start)?;
+    let mut marks = start.chunks(SECTOR).filter_map(|sector| sector.get(1..5));
+    Ok(marks.any(|mark| mark == b"NSR0"))
 }
 
 fn wide(text: &str) -> Vec<u8> {
@@ -146,5 +209,32 @@ mod tests {
         // The first two are the folder itself and the one that has it.
         let wanted = files.map(|(name, content)| (wide(name), content));
         assert_eq!(found[2..], wanted);
+    }
+
+    #[test]
+    fn what_a_disc_has_is_known() {
+        // One with a folder inside another one, where the files of the first one were.
+        let mut disc = build("one", &[("a", &[0; SECTOR]), ("b", &[0; SECTOR])]);
+        let has = |disc: &[u8], path: &str| has(&mut io::Cursor::new(disc), path).unwrap();
+        assert!(has(&disc, "FILE0."));
+        assert!(!has(&disc, "FILE2.") && !has(&disc, "FILE0./FILE0."));
+        let inside = [
+            entry(&[0], FILES_START, SECTOR, true),
+            entry(b"PXEBOOT", FILES_START + 1, SECTOR, true),
+        ];
+        disc[FILES_START * SECTOR..][..inside.concat().len()].copy_from_slice(&inside.concat());
+        let images = entry(b"IMAGES", FILES_START, SECTOR, true);
+        disc[23 * SECTOR + 68..][..images.len()].copy_from_slice(&images);
+        assert!(has(&disc, "IMAGES") && has(&disc, "IMAGES/PXEBOOT"));
+        assert!(!has(&disc, "PXEBOOT") && !has(&disc, "IMAGES/PXEBOOT/VMLINUZ"));
+        // One that says that its folder is outside, or that is cut.
+        disc[16 * SECTOR + 158..][..4].fill(0xff);
+        assert!(!has(&disc, "IMAGES"));
+        assert!(super::has(&mut io::Cursor::new(&disc[..SECTOR]), "IMAGES").is_err());
+
+        let is_udf = |disc: &[u8]| has_udf(&mut io::Cursor::new(disc)).unwrap();
+        assert!(!is_udf(&disc));
+        disc[20 * SECTOR..][..6].copy_from_slice(b"\0NSR02");
+        assert!(is_udf(&disc));
     }
 }

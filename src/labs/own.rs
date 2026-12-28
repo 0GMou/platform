@@ -130,6 +130,33 @@ fn installation(image: &Value) -> Option<&Value> {
     from_learner(image, INSTALLER).find_map(|source| source.get("installation"))
 }
 
+/// Fails if an installer would never read the answers of a certification, which is only known after
+/// waiting for a long time: it is of another family of systems, or for another processor.
+fn check_family(path: &Path, image: &Value, installation: &Value) -> Result<()> {
+    let mut disc = File::open(path)?;
+    let start = match image["architecture"] == "arm64" {
+        true => "EFI/BOOT/BOOTAA64.EFI",
+        false => "EFI/BOOT/BOOTX64.EFI",
+    };
+    let mut has = |path| iso::has(&mut disc, path);
+    let is_right = match installation["kickstart"].is_string() {
+        // The smallest ones have the installer and not the system, which is asked of the internet.
+        true => {
+            let mut with_system = false;
+            for folder in ["BASEOS", "MINIMAL", "PACKAGES"] {
+                with_system |= has(folder)?;
+            }
+            with_system && has("IMAGES/PXEBOOT")? && has(start)?
+        }
+        // Those of Windows leave a single file out of UDF, unless someone has made them again.
+        false => has("SOURCES")? || iso::has_udf(&mut disc)?,
+    };
+    match is_right {
+        true => Ok(()),
+        false => Err(Error::new(Code::ForeignInstaller, path.display())),
+    }
+}
+
 /// The only files that the certification admits in place of one of a format, if it says so. One that only
 /// asks for an installer does not admit any disk instead, nor the other way round.
 fn admitted<'a>(image: &'a Value, format: &str) -> Vec<&'a Value> {
@@ -252,6 +279,7 @@ impl App {
             let installation = installation(&image);
             let installation =
                 installation.ok_or_else(|| Error::new(Code::InstallerImage, path.display()))?;
+            check_family(&path, &image, installation)?;
             found.size = installation["disk-gib"]
                 .as_u64()
                 .unwrap_or_default()
