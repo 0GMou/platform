@@ -306,6 +306,9 @@ pub struct Point {
     pub created: i64,
     pub done: Vec<String>,
     pub current: Option<Current>,
+    /// What the learner had written then in the objectives of the current exercise.
+    #[serde(default)]
+    pub given: Value,
     /// Machines that nobody else could enter then, so they are kept as they were before.
     #[serde(default)]
     pub locked: Vec<String>,

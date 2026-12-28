@@ -304,6 +304,52 @@ fn a_lab_does_not_take_the_attempt_of_another_one_after_restoring_a_copy() {
 }
 
 #[test]
+fn what_was_written_at_a_point_comes_back_with_it() {
+    let bench = bench_with("points-written", "single-server", &[WRITTEN]);
+    let id = |view: &Value| view["attempt"]["id"].as_i64().unwrap();
+    let write = |view: &Value, text: &str| {
+        let answers = json!({ "member": text });
+        exercise::answer(&bench.app.store, id(view), &answers).unwrap();
+    };
+    let before = bench.open("create-user");
+    let found = format!("the {}", bench.value("team"));
+    write(&before, &found);
+    bench.create_user();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Written").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let go_back = || {
+        let point = point.as_str().unwrap();
+        bench.app.restore_point(&lab, point).unwrap();
+        let view = bench.exercise("create-user");
+        (view["attempt"]["given"]["member"].clone(), view)
+    };
+
+    // The attempt ends, so it goes on in another one.
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    let (written, after) = go_back();
+    assert_ne!(id(&before), id(&after));
+    assert_eq!(written, json!(found));
+    // It is not that of the last attempt, but what there was then.
+    write(&after, "nobody");
+    bench.open("share-folder");
+    assert_eq!(go_back().0, json!(found));
+
+    // A copy without the attempt, restored in the meantime.
+    write(&go_back().1, "nobody");
+    let forget = "DELETE FROM attempts";
+    bench.app.store.lock().execute(forget, ()).unwrap();
+    assert_eq!(go_back().0, json!(found));
+
+    // The application is killed while it goes back, and ends it in the next start.
+    bench.app.store.lock().execute(forget, ()).unwrap();
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    let view = bench.exercise("create-user");
+    assert_eq!(view["attempt"]["given"]["member"], json!(found));
+}
+
+#[test]
 fn what_fails_leaves_nothing() {
     let bench = bench("failures");
     let fails = |expected: Code| {
@@ -845,6 +891,22 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     }
     let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
     assert!(log.contains("userdel -r nobody"), "{log}");
+}
+
+/// The one of the lab can be missing, after restoring a copy.
+#[test]
+fn grading_in_clean_machines_opens_one_attempt_only() {
+    let changes = [(AUTOMATE, APPLIED, "true")];
+    let bench = bench_with("clean-attempt", "lighthouse", &changes);
+    let count = |sql: &str| -> i64 {
+        let connection = bench.app.store.lock();
+        connection.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    bench.open("automate-beacon");
+    let forget = "DELETE FROM attempts RETURNING id";
+    assert!(count(forget) > 0);
+    assert!(bench.grade("automate-beacon")["graded"].is_i64());
+    assert_eq!(count("SELECT count(*) FROM attempts"), 1);
 }
 
 #[test]

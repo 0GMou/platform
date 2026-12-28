@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::thread;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -101,6 +101,11 @@ impl App {
             return Err(Error::new(Code::Locked, locked.join(", ")).with(machines));
         }
         let id = unique();
+        // In an exam it is in its attempt, which does not go back.
+        let given = match lab.current.as_ref().filter(|_| lab.exam.is_none()) {
+            Some(current) => exercise::answers(&self.store, &current.attempt)?,
+            None => Value::Null,
+        };
         lab.points.push(Point {
             id: id.clone(),
             title,
@@ -108,6 +113,7 @@ impl App {
             created: now(),
             done: lab.done.clone(),
             current: lab.current.clone(),
+            given,
             locked,
             machines: only.to_vec(),
         });
@@ -158,20 +164,11 @@ impl App {
             work.stage("restore");
             let left = lab.current.clone();
             app.go_back(lab, &point)?;
-            lab.unsettled = None;
             if let Some(left) = left
                 && lab.current.as_ref().map(|current| &current.attempt) != Some(&left.attempt)
             {
                 exercise::leave(&app.store, &left.attempt)?;
             }
-            // The attempt of then could have ended. It continues in another one.
-            if let Some(current) = lab.current.clone()
-                && !lab.done.contains(&current.exercise)
-            {
-                let attempt = exercise::go_on(&app.store, lab, &current)?;
-                lab.current = Some(Current { attempt, ..current });
-            }
-            lab.save(&app.paths)?;
             app.tidy_points(lab)?;
             app.turn_on(lab, work)
         })
@@ -208,6 +205,14 @@ impl App {
             lab.done.clear();
             lab.current = None;
             lab.bare = true;
+        }
+        if let Some(current) = lab.current.clone()
+            && !lab.done.contains(&current.exercise)
+            && lab.exam.is_none()
+        {
+            // The attempt of then could have ended. It continues in another one.
+            let attempt = exercise::go_on(&self.store, lab, &current, &point.given)?;
+            lab.current = Some(Current { attempt, ..current });
         }
         lab.unsettled = None;
         lab.returning = false;

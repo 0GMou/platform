@@ -21,8 +21,9 @@ use crate::store::Store;
 
 const KIND: &str = "exercise";
 
-/// Opens an attempt of an exercise of a lab, with everything needed to show it and to repeat it.
-pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<Reference> {
+/// Opens an attempt of an exercise of a lab, with everything needed to show it and to repeat it. `given` is
+/// what the learner had already written in its objectives.
+pub fn start(store: &Store, lab: &Lab, id: &str, given: &Value) -> Result<Reference> {
     let mut content = lab.exercise(id).clone();
     content["introduction"] = lab.content["scenario"]["introduction"].clone();
     checks::fill(&mut content, &lab.lookup(&lab.values_for(Some(id))));
@@ -31,6 +32,7 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<Reference> {
     content["lab"] = json!(lab.id);
     content["values"] = json!(lab.values);
     content["drawn"] = json!(lab.drawn);
+    content["given"] = given.clone();
     let new = New {
         kind: KIND,
         certification: &lab.certification,
@@ -44,15 +46,15 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<Reference> {
     attempts::refer(store, attempts::start(store, new)?)
 }
 
-/// The attempt in which the exercise of a lab goes on: its own one, or another one if that has ended or is
-/// no longer there.
-pub fn go_on(store: &Store, lab: &Lab, current: &Current) -> Result<Reference> {
+/// The attempt in which the exercise of a lab goes on: its own one, or another one with what was `given` if
+/// that has ended or is no longer there.
+pub fn go_on(store: &Store, lab: &Lab, current: &Current, given: &Value) -> Result<Reference> {
     if let Some(id) = attempts::find(store, &current.attempt)?
         && read(store, id)?.finished.is_none()
     {
         return Ok(current.attempt.clone());
     }
-    start(store, lab, &current.exercise)
+    start(store, lab, &current.exercise, given)
 }
 
 /// What is seen where a value is not known yet.
