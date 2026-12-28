@@ -15,11 +15,12 @@ declare -A groups=(
     [stops]=a_forced_close_while_it_stops_or_is_deleted_leaves_it_whole_or_gone
     [back]='a_forced_close_while_it_goes_back_leaves_it_whole a_forced_close_leaves_nothing'
     [author]='what_an_author_writes_is_tried_and_seen the_exercises_of_several_machines_are_linked'
-    [life]='the_life_of_a_lab an_exam_of_several_machines_is_graded_after_a_restart a_start_is_repaired_from_its_console'
+    [life]='the_life_of_a_lab an_exam_of_several_machines_is_graded_after_a_restart'
+    [exams]='an_exam_from_beginning_to_end an_exam_on_the_same_machine a_start_is_repaired_from_its_console an_empty_machine_is_installed_by_the_network'
     # It waits for a machine that never ends its start, and the quick tests already do it without machines.
     [start]=one_about_the_start_is_tried_too
     # Of `tests/cml.rs`.
-    [routers]=the_routers_of_a_lab_are_configured_saved_and_graded
+    [devices]='the_routers_of_a_lab_are_configured_saved_and_graded a_switch_separates_two_computers'
 )
 
 # Test, system, part, how many of its functions run at the same time, and `night` if it is only for it: the same
@@ -36,22 +37,24 @@ hyper-v windows-2022 stops 1
 hyper-v windows-2022 back 2
 hyper-v windows-2022 author 2
 hyper-v windows-2022 life 2
-hyper-v windows-2022 rest 2
-proxmox ubuntu-26.04 again 1
-proxmox ubuntu-26.04 stops 1
+hyper-v windows-2022 exams 3
+hyper-v windows-2022 rest 3
 proxmox ubuntu-26.04 back 2
 proxmox ubuntu-26.04 author 2
+proxmox ubuntu-26.04 stops 1
 proxmox ubuntu-26.04 life 2
-proxmox ubuntu-26.04 rest 2
-cloud ubuntu-26.04 again 1
+proxmox ubuntu-26.04 again 1
+proxmox ubuntu-26.04 exams 3
+proxmox ubuntu-26.04 rest 3
+cloud ubuntu-26.04 again_life 2
 cloud ubuntu-26.04 stops 1
-cloud ubuntu-26.04 back 2
 cloud ubuntu-26.04 author 2
 cloud ubuntu-26.04 rest 2
-cml ubuntu-24.04 routers 1
+cloud ubuntu-26.04 back 2
+cml ubuntu-24.04 devices 1
 cml ubuntu-24.04 rest 1
-kvm ubuntu-26.04 again_stops 2
-kvm ubuntu-26.04 back_author_life 2
+kvm ubuntu-26.04 again_stops_life 2
+kvm ubuntu-26.04 back_author 2
 kvm ubuntu-26.04 rest 2
 cml-machine ubuntu-24.04 all 1
 podman ubuntu-26.04 all 4
