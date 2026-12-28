@@ -175,6 +175,12 @@ impl Cml {
         settings.is_some_and(|settings| settings["lab"].is_string())
     }
 
+    /// Whether an error only says that the one of this computer is off, or still starting. Then what is in
+    /// front of it answers instead.
+    fn is_asleep(&self, error: &Error) -> bool {
+        [Code::Unreachable, Code::NoCml].contains(&error.code) && self.is_home()
+    }
+
     /// What there is in the one of this computer while it is off.
     fn asleep(&self, prefix: &str) -> Result<Inventory> {
         let mut all = Inventory::default();
@@ -424,7 +430,7 @@ impl Provider for Cml {
     fn capacity(&self, _: &Path) -> Result<Capacity> {
         let facts = self.server().and_then(|server| server.get("system_stats"));
         let facts = match facts {
-            Err(error) if error.code == Code::Unreachable && self.is_home() => Value::Null,
+            Err(error) if self.is_asleep(&error) => Value::Null,
             facts => facts?,
         };
         let facts = &facts["all"];
@@ -521,9 +527,7 @@ impl Provider for Cml {
         let places = self.server();
         let places = places.and_then(|server| Self::places(&server, prefix));
         let places = match places {
-            Err(error) if error.code == Code::Unreachable && self.is_home() => {
-                return self.asleep(prefix);
-            }
+            Err(error) if self.is_asleep(&error) => return self.asleep(prefix),
             places => places?,
         };
         for place in places {
@@ -721,5 +725,48 @@ impl Provider for Cml {
 
     fn keeps_work(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::keys::KeyStore;
+
+    struct Nowhere;
+
+    impl KeyStore for Nowhere {
+        fn check(&self) -> Result<()> {
+            Ok(())
+        }
+
+        fn read(&self, _: &str) -> Result<Option<Secret>> {
+            Ok(None)
+        }
+
+        fn write(&self, _: &str, _: &Secret) -> Result<()> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_the_one_of_this_computer_can_be_starting() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let connections = Arc::new(Connections::new(&paths, Box::new(Nowhere)));
+        let cml = Cml::new(&paths, connections.clone(), Vec::new());
+        let look = |settings: Value| {
+            let key = Secret::new("a password");
+            connections.save(NAME, settings, &key).unwrap();
+            [Code::Unreachable, Code::NoCml, Code::NoCmlAccess]
+                .map(|code| cml.is_asleep(&Error::new(code, "")))
+        };
+        assert_eq!(look(json!({ "lab": "one" })), [true, true, false]);
+        assert_eq!(look(json!({ "address": "https://one" })), [false; 3]);
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

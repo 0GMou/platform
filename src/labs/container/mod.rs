@@ -73,14 +73,14 @@ impl Container {
         outside(&self.name)
     }
 
-    /// The names that it knows, in a file of this computer: otherwise the engine writes them again in
-    /// each start.
-    fn hosts(&self, folder: &Path) -> PathBuf {
-        folder.join(format!("{}.hosts", self.name))
+    /// One of its files that are kept in this computer.
+    fn file(&self, folder: &Path, file: &str) -> PathBuf {
+        folder.join(format!("{}.{file}", self.name))
     }
 
-    fn hosts_of(&self, folder: &Path, point: &str) -> PathBuf {
-        folder.join(format!("{}.{point}.hosts", self.name))
+    /// The same one, as it was in a point.
+    fn file_of(&self, folder: &Path, point: &str, file: &str) -> PathBuf {
+        folder.join(format!("{}.{point}.{file}", self.name))
     }
 
     /// Name of the image that keeps a point.
@@ -142,7 +142,6 @@ impl Containers {
         let engine = self.engine()?;
         let memory = format!("{}m", container.memory_mib);
         let processors = container.processors.to_string();
-        let hosts = container.hosts(folder);
         let mut arguments: Vec<String> = [
             "create",
             // What the image starts is what runs. If it is a shell, it waits for someone to write.
@@ -167,7 +166,9 @@ impl Containers {
         ]
         .map(str::to_string)
         .to_vec();
-        arguments.extend(engine.own_hosts(&hosts)?);
+        for file in engine.own_files() {
+            arguments.extend(engine.own_file(file, &container.file(folder, file))?);
+        }
         let networks = engine.networks(&container.cards, container.is_open);
         arguments.extend(networks);
         arguments.push(container.image.clone());
@@ -341,7 +342,10 @@ impl Provider for Containers {
         container.save(machine.folder)?;
         let hosts = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n127.0.1.1\t";
         let hosts = format!("{hosts}{}\n", machine.host);
-        write_synced(&container.hosts(machine.folder), hosts.as_bytes())?;
+        for file in engine.own_files() {
+            let content = if *file == "hosts" { hosts.as_str() } else { "" };
+            write_synced(&container.file(machine.folder, file), content.as_bytes())?;
+        }
         if container.has_internet {
             engine.create_outside(&container.outside())?;
         }
@@ -473,7 +477,10 @@ impl Provider for Containers {
         self.frozen(machines, || {
             for name in machines {
                 let (folder, container) = self.find(name)?;
-                fs::copy(container.hosts(&folder), container.hosts_of(&folder, point))?;
+                for file in engine.own_files() {
+                    let kept = container.file_of(&folder, point, file);
+                    fs::copy(container.file(&folder, file), kept)?;
+                }
                 engine.ask(&["commit", name, &container.point(point)])?;
             }
             Ok(())
@@ -488,8 +495,11 @@ impl Provider for Containers {
             container.is_connected = false;
             container.image = container.point(point);
             container.save(&folder)?;
-            // The file is the same one, because the container could be reading it.
-            fs::copy(container.hosts_of(&folder, point), container.hosts(&folder))?;
+            // They are the same files, because the container could be reading them.
+            for file in engine.own_files() {
+                let kept = container.file_of(&folder, point, file);
+                fs::copy(kept, container.file(&folder, file))?;
+            }
             self.create(&folder, &container)?;
             for stale in container.stale.clone() {
                 self.remove_point(name, &stale)?;
@@ -510,11 +520,15 @@ impl Provider for Containers {
         if is_used {
             return Ok(());
         }
-        self.engine()?.remove_image(&image)?;
-        match fs::remove_file(container.hosts_of(&folder, point)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+        let engine = self.engine()?;
+        engine.remove_image(&image)?;
+        for file in engine.own_files() {
+            match fs::remove_file(container.file_of(&folder, point, file)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
         }
+        Ok(())
     }
 
     fn remove_machine(&self, machine: &str, folder: &Path) -> Result<()> {
@@ -531,7 +545,8 @@ impl Provider for Containers {
         for entry in fs::read_dir(folder)?.flatten() {
             let file = entry.file_name();
             let file = file.to_string_lossy();
-            if file.starts_with(&format!("{machine}.")) && file.ends_with(".hosts") {
+            let is_own = |own: &&str| file.ends_with(&format!(".{own}"));
+            if file.starts_with(&format!("{machine}.")) && engine.own_files().iter().any(is_own) {
                 fs::remove_file(entry.path())?;
             }
         }

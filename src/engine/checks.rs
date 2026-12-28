@@ -73,9 +73,13 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
     let mut reasons = Vec::new();
     let mut expect = |property: &str, is_right: bool, found: &Value| {
         if !is_right {
+            let expected = plain(&check[property]);
             reasons.push(Reason {
                 property: property.to_string(),
-                expected: plain(&check[property]),
+                expected: match EXPRESSIONS.contains(&property) {
+                    true => literal(&expected).unwrap_or_default(),
+                    false => expected,
+                },
                 found: plain(found),
             });
         }
@@ -217,6 +221,25 @@ fn matches(expression: &str, text: &str) -> bool {
     Regex::new(expression).is_ok_and(|expression| expression.is_match(text))
 }
 
+/// What a regular expression looks for, if it is only a text. Any other one says nothing to a learner.
+pub(super) fn literal(expression: &str) -> Option<String> {
+    let body = expression.strip_prefix("(?m)").unwrap_or(expression);
+    let mut chars = body.strip_prefix('^').unwrap_or(body).chars();
+    let mut text = String::new();
+    while let Some(next) = chars.next() {
+        match next {
+            // The values of the exercise are written like this.
+            '\\' => text.push(chars.next().filter(|one| !one.is_alphanumeric())?),
+            '$' if chars.as_str().is_empty() => {}
+            '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$' => {
+                return None;
+            }
+            other => text.push(other),
+        }
+    }
+    Some(text)
+}
+
 /// Enough to understand what has happened.
 fn shorten(text: &str) -> String {
     const LIMIT: usize = 300;
@@ -324,6 +347,20 @@ mod tests {
         );
         assert_eq!(judge(&check, &facts("no notice"))[0].found, "no notice");
         assert!(judge(&check, &json!({ "code": 0 })).is_empty());
+    }
+
+    #[test]
+    fn an_expression_is_only_shown_if_it_can_be_read() {
+        let look = |wanted: &str| {
+            let check = json!({ "kind": "command", "exit-code": 0, "output-matches": wanted });
+            let reason = judge(&check, &json!({ "code": 0, "output": "other" })).remove(0);
+            (reason.expected, reason.found)
+        };
+        let shown = |text: &str| (text.to_string(), "other".to_string());
+        assert_eq!(look(r"(?m)^name: r\-1$"), shown("name: r-1"));
+        assert_eq!(look(r"10\.0\.0\.1"), shown("10.0.0.1"));
+        assert_eq!(look(r"(?m)^78 +VENTAS +active"), shown(""));
+        assert_eq!(look(r"\d"), shown(""));
     }
 
     #[test]

@@ -199,6 +199,7 @@ impl App {
                     ),
                     ("id", json!(id)),
                     ("title", image["title"].clone()),
+                    ("os", image["os"].clone()),
                     ("ready", json!(self.is_ready(image))),
                     // Without it, there is no lab.
                     ("needed", json!(!has_disk)),

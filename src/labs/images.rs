@@ -167,10 +167,11 @@ pub fn ensure(
     let result = bring(paths, provider, source, &staging, lab, work);
     let _ = remove_folder(&staging);
     let path = result?;
-    // One of the learner is not that of the certification.
+    // One of the learner is not that of the certification, so it also says its file.
     let own = source["path"].as_str().map(Path::new);
     let own = own.and_then(|path| path.file_name()?.to_str());
-    let title = own.or(image["title"].as_str()).unwrap_or_default();
+    let title = [image["title"].as_str(), own];
+    let title = title.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let mut details = json!({ "title": title, "environment": provider.name() });
     // The file of a container only says which one it is, and so does that of another computer.
     let size = (source["kind"] == "container").then(|| &source["size-mib"]);

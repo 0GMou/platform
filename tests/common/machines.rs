@@ -286,6 +286,8 @@ impl Made {
 #[derive(Default)]
 pub struct State {
     pub machines: BTreeMap<String, Made>,
+    /// Those that were deleted to make them again from a point, as with containers.
+    pub between: BTreeMap<String, Made>,
     pub networks: BTreeSet<String>,
     /// The machines start, but nothing answers inside.
     pub silent: bool,
@@ -310,6 +312,10 @@ pub struct State {
     pub memory_mib: Option<u64>,
     /// What each machine uses of its own.
     pub used_mib: u64,
+    /// What another program takes from the computer when the next point is made.
+    pub eaten_mib: u64,
+    /// The memory that each machine had in each point.
+    pub sizes: BTreeMap<(String, String), u64>,
     /// Which machine tried to reach which address.
     pub reached: Vec<(String, String)>,
     /// Where the server is that is installed in a machine, and it is reached by its internal channel.
@@ -844,7 +850,18 @@ impl Provider for Fake {
     }
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        let mut state = self.state();
+        let eaten = std::mem::take(&mut state.eaten_mib);
+        state.memory_mib = state.memory_mib.map(|memory| memory - eaten);
+        drop(state);
         for machine in machines {
+            let mut state = self.state();
+            if let Some(made) = state.machines.get(*machine) {
+                let size = made.memory_mib;
+                let place = (machine.to_string(), point.to_string());
+                state.sizes.insert(place, size);
+            }
+            drop(state);
             self.alter("add_point", machine, |made| {
                 let is_off = made.power == Power::Off;
                 made.points
@@ -856,7 +873,15 @@ impl Provider for Fake {
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
         for machine in machines {
+            let mut state = self.state();
+            if let Some(made) = state.between.remove(*machine) {
+                state.machines.insert(machine.to_string(), made);
+            }
+            drop(state);
+            let place = (machine.to_string(), point.to_string());
+            let size = self.state().sizes.get(&place).copied();
             self.alter("restore_point", machine, |made| {
+                made.memory_mib = size.unwrap_or(made.memory_mib);
                 let (inside, is_off) = made.points[point].clone();
                 made.inside = inside;
                 // What nobody could read is as it was before.

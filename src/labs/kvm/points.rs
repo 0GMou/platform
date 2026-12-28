@@ -121,6 +121,7 @@ impl Kvm {
                 machine.points.push(Point {
                     name: point.to_string(),
                     has_memory,
+                    memory_mib: Some(machine.memory_mib),
                 });
             })?;
         }

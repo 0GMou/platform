@@ -65,6 +65,7 @@ Necesitas QEMU 7.2 o posterior, su firmware UEFI y OpenSSH. Se hace una sola vez
 
 Instala Podman o Docker. Un contenedor arranca en un momento y ocupa muy poco, pero no es una máquina completa:
 
+- **Docker en Linux:** solo responde a los usuarios del grupo `docker`. Para añadir el tuyo, ejecuta `sudo usermod -aG docker $USER`, cierra la sesión y vuelve a entrar ([pasos de Docker](https://docs.docker.com/engine/install/linux-postinstall/)). **Estar en ese grupo equivale a tener permisos de administrador.** Podman no lo necesita.
 - **No sirve para todo.** No tiene servicios del sistema, discos propios ni registro de los programas que usas. El ejercicio que los necesita pide una máquina, y los simulacros también.
 - **Al guardarlo** conserva sus archivos, pero no lo que estaba en marcha.
 - **Internet:** solo en Linux con Podman, `ip` y `nsenter`, porque con Docker vería tu red.

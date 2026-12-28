@@ -35,7 +35,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | **It was already set up**, and it does not work | Restart the computer. If nothing changes, turn on processor virtualization in the BIOS |
 | **KVM or QEMU is missing** | Follow [the KVM steps](prepare.md#kvm) and check virtualization in the BIOS |
 | **Your user cannot use KVM** | Do steps 2 and 3 [of KVM](prepare.md#kvm), log out and back in |
-| **Creating containers requires Podman or Docker** | Install one of them, or open it if you already have it |
+| **Creating containers requires Podman or Docker** | Install one of them, or open it if you already have it. With Docker on Linux, your user has to be in the `docker` group: see [Containers](prepare.md#containers) |
 | **There is not enough free memory** | Save another lab, close programs or lower **Memory to keep free** in **Settings** |
 | **There is not enough free space on the disk** | Delete labs you do not use and, in **Images**, the ones that are unused |
 | **Hyper-V cannot provide it: its “Default Switch” network is missing** | It is the network through which Hyper-V gives internet. Restart the computer so that Windows creates it again |

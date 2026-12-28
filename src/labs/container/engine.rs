@@ -166,12 +166,22 @@ impl Engine {
     }
 
     /// Arguments that leave the names that a container knows in a file of this computer.
-    pub fn own_hosts(self, file: &Path) -> Result<[String; 2]> {
+    /// Files of `/etc` that a container has from this computer. Otherwise the engine writes them again in
+    /// each start, and with that of Docker the machines know each other by name without anyone saying it.
+    pub fn own_files(self) -> &'static [&'static str] {
+        match self {
+            Engine::Podman => &["hosts"],
+            Engine::Docker => &["hosts", "resolv.conf"],
+        }
+    }
+
+    /// Arguments with which a container has one of them.
+    pub fn own_file(self, name: &str, file: &Path) -> Result<[String; 2]> {
         let path = file.to_str();
         let path = path.ok_or_else(|| Error::new(Code::Files, file.display()))?;
         // Some systems only let a container read what is marked as its own.
         let mark = if cfg!(target_os = "linux") { ":Z" } else { "" };
-        Ok(["--volume".into(), format!("{path}:/etc/hosts{mark}")])
+        Ok(["--volume".into(), format!("{path}:/etc/{name}{mark}")])
     }
 
     /// Whether the application can change the network of a container by itself. Then it also gives it its
@@ -422,5 +432,8 @@ mod tests {
         assert_eq!(Engine::Docker.later_networks(&cards), &cards[1..]);
         assert_eq!(Engine::Docker.networks(&[], false), ["--network", "none"]);
         assert_eq!(Engine::Docker.later_networks(&[]), []);
+        // Podman already makes its networks without names.
+        assert_eq!(Engine::Podman.own_files(), ["hosts"]);
+        assert_eq!(Engine::Docker.own_files(), ["hosts", "resolv.conf"]);
     }
 }

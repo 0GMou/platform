@@ -98,7 +98,13 @@ impl App {
             locked,
         });
         lab.save(&self.paths)?;
-        if let Err(error) = provider.add_point(&lab.names(), &id) {
+        // The point is also worth it with all the memory that they have.
+        let tight = self.tighten(lab).unwrap_or_default();
+        let added = provider.add_point(&lab.names(), &id);
+        if !was_off && let Err(error) = self.loosen(lab, &tight) {
+            work.log(&error.to_string());
+        }
+        if let Err(error) = added {
             self.tidy_points(lab)?;
             return Err(error);
         }
@@ -208,8 +214,7 @@ impl App {
             // In an exam nobody enters until it has ended going back.
             && lab.exam.is_none()
             && lab.cloud().is_none();
-        let is_used = |found: &Found| matches!(found.power, Power::On | Power::Saved);
-        if is_kept && self.found(lab)?.iter().any(is_used) {
+        if is_kept && self.is_used(lab)? {
             self.tidy_points(lab)?;
             self.add_lab_point(lab, Some(String::new()), work)?;
         }
@@ -217,6 +222,15 @@ impl App {
             work.stage("restore");
         }
         self.settle_lab(lab)
+    }
+
+    /// Whether there can be something of the learner in a lab that was going back. While a machine is
+    /// missing it had not ended, so what the others have is what was being left.
+    fn is_used(&self, lab: &Lab) -> Result<bool> {
+        let found = self.found(lab)?;
+        let is_there = |name: &&str| found.iter().any(|found| found.name == **name);
+        let is_used = |found: &Found| matches!(found.power, Power::On | Power::Saved);
+        Ok(lab.names().iter().all(is_there) && found.iter().any(is_used))
     }
 
     /// Before what only makes sense with what the learner has just done. If the lab had to go back first,
@@ -281,6 +295,20 @@ impl App {
         let found = self.found(lab).unwrap_or_default();
         self.provider_of(lab).is_ok_and(can_be)
             && found.iter().any(|found| found.power == Power::Moving)
+    }
+
+    /// Whether something of a lab is off or saved. Only the learner turns on what costs money.
+    pub(in crate::labs) fn is_stopped(&self, lab: &Lab) -> bool {
+        let is_rented = self
+            .provider_of(lab)
+            .is_ok_and(|provider| provider.is_rented());
+        let is_still = |found: &Found| matches!(found.power, Power::Off | Power::Saved);
+        let found = self.found(lab).unwrap_or_default();
+        !is_rented
+            && lab.systems().any(|machine| {
+                let mut found = found.iter();
+                found.any(|found| found.name == machine.name && is_still(found))
+            })
     }
 
     pub(in crate::labs) fn tidy_points(&self, lab: &mut Lab) -> Result<()> {

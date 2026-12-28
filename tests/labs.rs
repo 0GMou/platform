@@ -709,6 +709,23 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     for objective in failed["objectives"].as_array().unwrap() {
         let reason = &objective["result"]["reasons"][0];
         assert_eq!(reason["property"], "apply", "{failed}");
+        // What went wrong is for the learner, and the command of the author only for the activity.
+        assert_eq!(reason["found"], "exit code 1");
+    }
+    let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
+    assert!(log.contains("userdel -r nobody"), "{log}");
+}
+
+#[test]
+fn the_activity_does_not_say_the_values_of_an_exercise() {
+    let bench = bench("quiet");
+    bench.open("create-user");
+    let lab = bench.app.lab(&bench.lab()).unwrap();
+    let values = lab.values_for(None);
+    assert!(!values.is_empty());
+    let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
+    for (name, value) in &values {
+        assert!(!log.contains(&format!("{name} = {value}")), "{log}");
     }
 }
 
@@ -933,6 +950,7 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
         (&json!("debian"), &json!(false))
     );
     assert!(before["own"].is_null());
+    let named = |file: &str| format!("{} · {file}", before["title"].as_str().unwrap());
 
     let path = bench.folder.join("mine.raw");
     let choose = || app.choose_image(key, "debian", path.to_str().unwrap());
@@ -967,13 +985,13 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
             .map(|image| image["title"].clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(titles(), ["mine.raw"]);
+    assert_eq!(titles(), [named("mine.raw")]);
 
     // The lab that exists goes on with it, and it is not needed anymore.
     app.leave_image(key, "debian").unwrap();
     assert!(own()["own"].is_null());
     fs::remove_file(&path).unwrap();
-    assert_eq!(titles(), ["mine.raw"]);
+    assert_eq!(titles(), [named("mine.raw")]);
     app.delete_lab(&bench.lab()).unwrap();
     bench.assert_nothing_left();
 }
@@ -1050,7 +1068,10 @@ fn bench_with_installer(name: &str) -> (Bench, String) {
 fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     let (bench, _) = bench_with_installer("installer");
     let own = bench.app.own_images("es").unwrap()[0].clone();
-    assert_eq!(own["installs"], true);
+    assert_eq!(
+        (&own["installs"], &own["os"]),
+        (&json!(true), &json!("linux"))
+    );
     bench.fake.state().said =
         Some("installation: begun\nInstalling one (1/2)\ninstallation: done\n".into());
     bench.open("create-user");
@@ -1064,7 +1085,9 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
         assert_eq!(state.machines.len(), 1);
     }
     let images = bench.app.labs().unwrap()["images"].clone();
-    assert_eq!(images[0]["title"], "system.iso");
+    // It says which system it is, and from which file it comes.
+    let system = own["title"].as_str().unwrap();
+    assert_eq!(images[0]["title"], format!("{system} · system.iso"));
     assert_eq!(images[0]["used"], true);
 
     // The next lab does not install it again.
@@ -1931,6 +1954,38 @@ fn what_is_done_after_going_back_alone_is_not_lost() {
     let kept = kept[0]["id"].as_str().unwrap();
     bench.app.restore_point(&lab, kept).unwrap();
     assert_eq!(bench.grade("create-user")["points"], 4.0);
+}
+
+#[test]
+fn going_back_ends_although_a_machine_was_not_made_again_yet() {
+    let bench = bench_with("between", "small-network", &[]);
+    bench.open("publish-notice");
+    bench.app.save_point(&bench.lab(), "Before").unwrap();
+    wait(&bench.app);
+    let turn_on = "systemctl enable --now web.service";
+    bench.fake.learner_in("-web", turn_on);
+    go_back_alone(&bench);
+    {
+        let mut state = bench.fake.state();
+        let mut names = state.machines.keys();
+        let name = names.find(|name| name.ends_with("-client")).unwrap();
+        let name = name.clone();
+        let made = state.machines.remove(&name).unwrap();
+        state.between.insert(name, made);
+    }
+    bench.app.finish_labs().unwrap();
+    wait(&bench.app);
+    let lab = bench.labs()[0].clone();
+    let machines = lab["machines"].as_array().unwrap();
+    assert!(machines.iter().all(|machine| machine["power"] == "on"));
+    // Nothing of what was being left is kept, and the point is still there.
+    let points = lab["points"].as_array().unwrap().iter();
+    let titles: Vec<_> = points.map(|point| &point["title"]).collect();
+    assert_eq!(titles, ["Before"]);
+    assert_eq!(bench.exercise("publish-notice")["problem"], Value::Null);
+    bench.fake.learner_in("-web", turn_on);
+    let passed = bench.grade("publish-notice");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
 }
 
 #[test]

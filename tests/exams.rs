@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{APPLIED, Bench, START, WRITTEN, bench_with, reopen};
+use common::machines::{APPLIED, Bench, SERVER, START, WRITTEN, bench_with, reopen};
 use common::wait;
 use platform::activity;
 use platform::app::App;
@@ -855,17 +855,15 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     sitting.app().stop_labs().unwrap();
     wait_until(|| !sitting.app().has_exam_running());
 
-    // The clock did not stop, and the lab is as it was.
+    // The clock only stops while the lab is turned on again, as it was.
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
-    let view = app.exam_attempt(sitting.id).unwrap();
-    assert_eq!(
-        (&view["phase"], &view["deadline"]),
-        (&json!("running"), &deadline)
-    );
-    let lab = view["lab"]["id"].as_str().unwrap().to_string();
-    app.change_power(&lab, "on").unwrap();
+    wait_until(|| sitting.power() == ["on"].into());
     wait(&app);
+    let view = app.exam_attempt(sitting.id).unwrap();
+    assert_eq!(view["phase"], "running");
+    let more = view["deadline"].as_i64().unwrap() - deadline.as_i64().unwrap();
+    assert!((0..5).contains(&more), "{more}");
     app.stop_labs().unwrap();
     wait_until(|| !app.has_exam_running());
 
@@ -879,6 +877,60 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     assert_eq!(result["items"][0]["points"], 1.0);
     let attempt = exam::read(&app.store, sitting.id).unwrap();
     assert!(attempt.state.handed.unwrap() <= platform::paths::now() - 60);
+}
+
+#[test]
+fn an_exam_fits_where_there_is_little_memory() {
+    let more = [(SERVER, "ideal = 1024", "ideal = 4096")];
+    let bench = bench_with("exam-tight", "single-server", &more);
+    let app = &bench.app;
+    {
+        // The machine takes everything, and then there is a bit less than it had.
+        let mut state = bench.fake.state();
+        state.used_mib = 300;
+        state.memory_mib = Some(1024 + 3000);
+        state.eaten_mib = 100;
+    }
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    let before = app.exam(&bench.key, "accounts", "es").unwrap();
+    assert!(before["problem"].is_null(), "{}", before["problem"]);
+    app.begin_exam(id, false, 0).unwrap();
+    wait(app);
+    for position in [1, 0, 2] {
+        // The learner opens something else each time.
+        bench.fake.state().eaten_mib = 200;
+        app.visit_exam(id, position, false).unwrap();
+        wait(app);
+        let view = app.exam_attempt(id).unwrap();
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        // It does not go on with less than what there is for it.
+        let state = bench.fake.state();
+        let free = state.free_memory();
+        assert!((1024..1030).contains(&free), "{free}");
+    }
+}
+
+#[test]
+fn the_machines_of_an_exam_are_turned_on_when_it_goes_on() {
+    let sitting = sit("exam-saved", "single-server", "accounts", &[]);
+    sitting.begin();
+    let bench = &sitting.bench;
+    // It was killed after going back to a point, and before turning them on.
+    let mut lab = lab::all(&sitting.app().paths).unwrap().remove(0);
+    lab.unsettled = Some(lab.current.as_ref().unwrap().start.clone());
+    lab.save(&sitting.app().paths).unwrap();
+    for power in [Power::Saved, Power::Off] {
+        bench.fake.state().machine("").power = power;
+        let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+        app.go_on_with_exam().unwrap();
+        wait_until(|| sitting.power() == ["on"].into());
+        wait(&app);
+        let is_closed = || bench.fake.state().machine("").inside.is_closed;
+        wait_until(|| !is_closed());
+        let view = app.exam_attempt(sitting.id).unwrap();
+        assert!(view["phase"] == "running" && view["deadline"].is_i64());
+    }
 }
 
 #[test]

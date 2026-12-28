@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::checks::Reason;
+use super::checks::{Reason, literal};
 
 /// A program that the learner has used, with its arguments joined by spaces.
 #[derive(Clone, Debug, Deserialize)]
@@ -82,7 +82,8 @@ fn matches(wanted: &Value, used: &Use) -> bool {
 
 fn describe(wanted: &Value) -> String {
     let text = |name: &str| wanted[name].as_str().unwrap_or_default();
-    format!("{} {}", text("program"), text("arguments"))
+    let arguments = literal(text("arguments")).unwrap_or_default();
+    format!("{} {arguments}", text("program"))
         .trim()
         .to_string()
 }

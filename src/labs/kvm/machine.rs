@@ -94,6 +94,9 @@ pub struct Point {
     pub name: String,
     /// Without it, the machine was off.
     pub has_memory: bool,
+    /// What it had then, with which it goes on. Those made before do not say it.
+    #[serde(default)]
+    pub memory_mib: Option<u64>,
 }
 
 /// Every record of a folder.

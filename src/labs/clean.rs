@@ -93,12 +93,56 @@ impl App {
         work.stage("apply");
         match self.run_steps(lab, &exercise["apply"], Some(id), work) {
             // It is something of the learner, so it is a result.
-            Err(error)
-                if [Code::StepFailed, Code::NoAnswer, Code::Locked].contains(&error.code) =>
-            {
-                Ok(Some(reason("apply", &work.task.cover(&error.detail))))
+            Err(error) if error.code == Code::Locked => Ok(Some(reason("locked", ""))),
+            Err(error) if [Code::StepFailed, Code::NoAnswer].contains(&error.code) => {
+                // In an exam, the learner cannot know yet that it has not gone well.
+                if lab.exam.is_none() {
+                    work.log(&error.to_string());
+                }
+                let said = work.task.cover(&error.detail);
+                Ok(Some(reason("apply", &ending(&said))))
             }
             result => result.map(|()| None),
         }
+    }
+}
+
+/// The last lines of what a step has said, which is where what is wrong usually is. The command is of the
+/// author, so it is not said.
+fn ending(detail: &str) -> String {
+    const LINES: usize = 3;
+    let is_result = |line: &str| line.contains(": exit code ") || line.ends_with(": out of time");
+    let Some(place) = detail.lines().position(is_result) else {
+        return detail.to_string();
+    };
+    let said: Vec<_> = detail.lines().skip(place + 1).collect();
+    let said: Vec<_> = said
+        .into_iter()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    match said.is_empty() {
+        true => detail.lines().nth(place).map_or_else(String::new, |line| {
+            line.rsplit(": ").next().unwrap_or_default().to_string()
+        }),
+        false => said[said.len().saturating_sub(LINES)..].join("\n"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_cannot_be_applied_says_its_end_and_not_the_command_of_the_author() {
+        let trace = "Traceback (most recent call last):\n  File \"tool\", line 9\n    run()\n\nNameError: name 'x'";
+        let detail = format!("beacon: cd /srv\ntool --secret: exit code 1\n{trace}");
+        let said = ending(&detail);
+        assert_eq!(
+            said,
+            "  File \"tool\", line 9\n    run()\nNameError: name 'x'"
+        );
+        assert_eq!(ending("beacon: tool: exit code 6"), "exit code 6");
+        assert_eq!(ending("beacon: tool: out of time\nhalf"), "half");
+        assert_eq!(ending("beacon: it is mute"), "beacon: it is mute");
     }
 }

@@ -181,9 +181,6 @@ impl App {
         for name in ["scripts", "files"] {
             copy_folder(&version.join(name), &folder.join(name))?;
         }
-        for (name, value) in &lab.values_for(None) {
-            work.log(&format!("{name} = {value}"));
-        }
         if lab
             .machines
             .iter()

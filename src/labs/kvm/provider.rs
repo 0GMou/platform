@@ -387,12 +387,14 @@ impl Provider for Kvm {
             let known = machine.points.iter().find(|known| known.name == point);
             let known = known.ok_or_else(|| failed(&machine.name, "no such point"))?;
             let resume = known.has_memory.then(|| point.to_string());
+            let memory_mib = known.memory_mib.unwrap_or(machine.memory_mib);
             for (_, file) in machine.disks() {
                 let disk = folder.join(file);
                 run(DISK_TOOL, &["snapshot", "-a", point, text(&disk)?])?;
             }
             self.change(folder, machine, |machine| {
                 machine.resume = resume;
+                machine.memory_mib = memory_mib;
                 machine.frozen = false;
             })?;
             self.tidy(folder, machine)?;

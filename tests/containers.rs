@@ -356,6 +356,10 @@ fn containers_see_each_other_and_nothing_else() {
     let graded = bench.grade("look");
     assert_eq!(graded["points"], graded["maximum"], "{graded}");
 
+    // No engine tells a machine the names of the others: that can be what an exercise asks for.
+    let names = "timeout 5 getent hosts server || echo unknown";
+    assert_eq!(bench.learner(&view, 0, names), "unknown");
+
     // Neither the internet nor this computer, by any of its addresses.
     let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let port = listener.local_addr().unwrap().port();

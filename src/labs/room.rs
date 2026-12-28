@@ -17,6 +17,9 @@ use crate::error::{Code, Error, Result};
 
 /// What a machine that gives up memory keeps free, so that the next program that it opens fits.
 const MARGIN_MIB: u64 = 64;
+/// With less than this free, going back to a point later could need more than what there is: other
+/// programs also take memory.
+const TIGHT_MIB: i64 = 2048;
 /// How long the memory that a machine gives up takes to be free, at most.
 const RELEASE_LIMIT: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(200);
@@ -76,7 +79,7 @@ pub fn even(memory_mib: u64) -> u64 {
 }
 
 /// A machine that is on and has more than it needs.
-struct Holder<'a> {
+pub(super) struct Holder<'a> {
     provider: &'a dyn Provider,
     name: String,
     memory_mib: u64,
@@ -248,6 +251,42 @@ impl App {
             .unwrap_or_else(|broken| broken.into_inner());
         for holder in self.holders(slice::from_ref(lab))? {
             let memory = holder.memory_mib - holder.spare;
+            holder.provider.resize(&holder.name, memory)?;
+        }
+        Ok(())
+    }
+
+    /// Before a point is made, takes from the machines what they do not use, if there is little left. They
+    /// go back to it with the memory that they had then. Returns whoever has given something up.
+    pub(super) fn tighten(&self, lab: &Lab) -> Result<Vec<Holder<'_>>> {
+        let _turn = self
+            .room
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        if self.free_memory(self.provider_of(lab)?)? >= TIGHT_MIB {
+            return Ok(Vec::new());
+        }
+        let mut holders = self.holders(slice::from_ref(lab))?;
+        holders.retain(|holder| {
+            let memory = holder.memory_mib - holder.spare;
+            holder.spare > 0 && holder.provider.resize(&holder.name, memory).is_ok()
+        });
+        Ok(holders)
+    }
+
+    /// Gives them back what they had, or what is left of it.
+    pub(super) fn loosen(&self, lab: &Lab, holders: &[Holder<'_>]) -> Result<()> {
+        if holders.is_empty() {
+            return Ok(());
+        }
+        let _turn = self
+            .room
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        let free = sum(self.free_memory(self.provider_of(lab)?)?, 0);
+        let spare: Vec<u64> = holders.iter().map(|holder| holder.spare).collect();
+        for (holder, part) in holders.iter().zip(split(free, &spare)) {
+            let memory = holder.memory_mib - holder.spare + (part & !1);
             holder.provider.resize(&holder.name, memory)?;
         }
         Ok(())

@@ -72,9 +72,10 @@ impl App {
                 thread::spawn(move || {
                     let labs = app.exam_labs(open.id).unwrap_or_default();
                     let mut current = labs.iter().filter(|lab| lab.current.is_some());
-                    // It had gone back, but it was not on yet.
+                    // It was not on yet, or it was put away when the application was killed. The clock
+                    // goes on, so the learner does not have to turn it on.
                     if attempt.state.phase == Phase::Running
-                        && current.any(|lab| app.is_frozen(lab))
+                        && current.any(|lab| app.is_frozen(lab) || app.is_stopped(lab))
                     {
                         let _ = app.end_going_back(&attempt);
                     }

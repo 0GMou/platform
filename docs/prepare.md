@@ -65,6 +65,7 @@ You need QEMU 7.2 or later, its UEFI firmware and OpenSSH. You only do this once
 
 Install Podman or Docker. A container starts in a moment and takes up very little, but it is not a complete machine:
 
+- **Docker on Linux:** it only answers the users of the `docker` group. To add yours, run `sudo usermod -aG docker $USER`, log out and back in ([steps of Docker](https://docs.docker.com/engine/install/linux-postinstall/)). **Being in that group is the same as being an administrator.** Podman does not need it.
 - **It is not enough for everything.** It has no system services, no disks of its own and no record of the programs you use. An exercise that needs them asks for a machine, and so do mock exams.
 - **When it is saved** it keeps its files, but not what was running.
 - **Internet:** only on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.

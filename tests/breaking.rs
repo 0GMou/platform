@@ -181,8 +181,8 @@ fn end_exam(app: &Arc<App>, id: i64, moment: &Moment) {
     }
     if phase != "grading" {
         for position in (0..view["total"].as_u64().unwrap() as usize).rev() {
-            app.visit_exam(id, position, false).unwrap();
-            wait(app);
+            // Its machines are being turned on by themselves, and meanwhile the clock is stopped.
+            until(app, || app.visit_exam(id, position, false).is_ok());
             let view = app.exam_attempt(id).unwrap();
             assert!(view["problem"].is_null(), "{}", view["problem"]);
             assert_eq!(view["phase"], "running");
