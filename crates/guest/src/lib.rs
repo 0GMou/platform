@@ -3,6 +3,10 @@
 /// The one of the application and the one of a machine have to be the same.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// What says if a password is the one of an account. It is part of how almost every Linux checks them, with
+/// all the ways in which they are kept.
+pub const PASSWORD_CHECKERS: [&str; 2] = ["/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"];
+
 /// The program that reads a script, with its argument, as its first line says.
 pub fn interpreter(script: &[u8]) -> Vec<String> {
     let first = script.split(|byte| *byte == b'\n').next();

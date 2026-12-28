@@ -205,7 +205,12 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                 );
             }
             if declared("password").is_some() {
-                expect("password", facts["password"] == true, &Value::Null);
+                // The machine can have nothing with which to know it.
+                let property = match facts["password"].is_null() {
+                    true => "password-unknown",
+                    false => "password",
+                };
+                expect(property, facts["password"] == true, &Value::Null);
             }
             if let Some(expected) = declared("groups") {
                 let has = |group: &str| strings(&facts["groups"]).any(|found| found == group);
@@ -447,7 +452,9 @@ mod tests {
         let check = json!({ "kind": "user", "exists": true, "password": "a b" });
         let facts = |right: bool| json!({ "exists": true, "password": right });
         assert!(wrong(check.clone(), facts(true)).is_empty());
-        assert_eq!(wrong(check, facts(false)), ["password"]);
+        assert_eq!(wrong(check.clone(), facts(false)), ["password"]);
+        let unknown = json!({ "exists": true, "password": null });
+        assert_eq!(wrong(check, unknown), ["password-unknown"]);
 
         let service = json!({ "running": "active", "enabled": "disabled" });
         let check = json!({ "kind": "service", "running": true, "enabled": true });

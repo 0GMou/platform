@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use guest::{interpreter, is_open};
+use guest::{PASSWORD_CHECKERS, interpreter, is_open};
 use serde_json::{Value, json};
 
 use super::engine::{Engine, Said};
@@ -66,6 +66,36 @@ if command -v bash > /dev/null; then
 elif command -v nc > /dev/null; then
   nc -z -w 3 \"$1\" \"$2\" 2> /dev/null && echo open || echo closed
 else echo 'the image has neither bash nor nc' >&2; exit 1; fi";
+
+/// Whether what it reads is the password of an account, or `unknown` if the image has nothing that knows
+/// how to compare it: neither what every Linux with PAM has, nor Perl, nor BusyBox. Nothing of this goes
+/// in the arguments of a program, which whoever is inside can see.
+const PASSWORD: &str = "\
+account=$1; shift
+password=$(cat)
+for checker; do
+  [ -x \"$checker\" ] || continue
+  printf '%s\\0' \"$password\" | \"$checker\" \"$account\" nonull > /dev/null 2>&1 && echo yes || echo no
+  exit
+done
+while IFS=: read -r name kept rest; do [ \"$name\" != \"$account\" ] || break; done < /etc/shadow
+case $kept in '' | '!'* | '*'*) echo no; exit ;; esac
+if command -v perl > /dev/null; then
+  printf '%s\\n%s' \"$kept\" \"$password\" |
+    perl -e 'chomp($kept = <STDIN>); $/ = undef; exit(crypt(<STDIN>, $kept) ne $kept)' && echo yes || echo no
+  exit
+fi
+kind=${kept#?}; kind=${kind%%\\$*}
+salt=${kept#\\$*\\$}; salt=${salt%\\$*}
+case $kind in 1) kind=md5 ;; 5) kind=sha256 ;; 6) kind=sha512 ;; *) kind= ;; esac
+if [ -n \"$kind\" ] && command -v cryptpw > /dev/null; then
+  made=$(printf '%s\\n' \"$password\" | cryptpw -m \"$kind\" -S \"$salt\")
+  if [ \"${made%\\$*}\" = \"${kept%\\$*}\" ]; then
+    [ \"$made\" = \"$kept\" ] && echo yes || echo no
+    exit
+  fi
+fi
+echo unknown";
 
 /// Joins whoever enters with a port. When one of them ends, the other has nothing to wait for.
 pub const JOIN: &str = "\
@@ -235,7 +265,19 @@ pub fn answer(engine: Engine, machine: &str, request: &Value, content: &[u8]) ->
             file(&said.output, &accounts, !size.is_empty())
                 .ok_or_else(|| Error::new(Code::StepFailed, asked("path")))
         }
-        "user" => Ok(Accounts::read(engine, machine)?.user(asked("name"))),
+        "user" => {
+            let mut user = Accounts::read(engine, machine)?.user(asked("name"));
+            let password = asked("password");
+            if user["exists"] == true && !password.is_empty() {
+                let script = [&[PASSWORD, asked("name")], &PASSWORD_CHECKERS[..]].concat();
+                let said = ask(&script, password.as_bytes())?;
+                user["password"] = match text(&said.output).trim() {
+                    "unknown" => Value::Null,
+                    said => json!(said == "yes"),
+                };
+            }
+            Ok(user)
+        }
         "group" => {
             let accounts = Accounts::read(engine, machine)?;
             let group = accounts.groups.iter().find(|one| one[0] == asked("name"));

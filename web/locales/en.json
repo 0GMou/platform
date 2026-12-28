@@ -368,6 +368,7 @@
   "reason.script": "Check",
   "reason.silent": "The check does not say what is wrong, only its exit code",
   "reason.password": "Password",
+  "reason.password-unknown": "This machine has nothing with which to check a password, so it is not known whether it is the right one. It is not up to you",
   "reason.shell": "Shell",
   "reason.target": "Link target",
   "reason.timeout-seconds.one": "The check did not end within {count} second and was stopped",

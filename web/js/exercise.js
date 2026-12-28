@@ -120,7 +120,7 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
 }
 
 // Those that say everything on their own.
-const ALONE = new Set(["locked", "reboot"]);
+const ALONE = new Set(["locked", "reboot", "password-unknown"]);
 // Those that say themselves how many seconds there were. What had been written until then can be nothing.
 const LATE = new Set(["timeout-seconds", "apply-late"]);
 // Those in which the machine says something of its own, which nobody has translated.

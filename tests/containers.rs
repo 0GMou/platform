@@ -287,7 +287,7 @@ mode = "755"
 
 [[prepare]]
 machine = "server"
-run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && nohup listen > /dev/null 2>&1 &"
+run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && echo 'ana:one $1 two' | chpasswd && nohup listen > /dev/null 2>&1 &"
 
 [[prepare]]
 machine = "server"
@@ -315,7 +315,7 @@ solution = "Run `sudo install -d -o ana -g crew -m 750 /srv/shared`."
 id = "ready"
 title = "What was prepared is there"
 checks = [
-  { kind = "user", machine = "server", name = "ana", uid = 3001, groups = ["crew"] },
+  { kind = "user", machine = "server", name = "ana", uid = 3001, groups = ["crew"], password = "one $1 two" },
   { kind = "group", machine = "server", name = "crew", gid = 3000 },
   { kind = "group", machine = "server", name = "other", exists = false },
   { kind = "file", machine = "server", path = "/srv/special", owner = "ana", mode = "6750" },
