@@ -7,7 +7,7 @@ import { bar, button, card, facts, h, rich } from "../dom.js";
 import { date, t } from "../i18n.js";
 import * as exercise from "../exercise.js";
 import * as practice from "../modules/practice.js";
-import { control, feedback, lacking, resultOf, statement, toneOf } from "../questions.js";
+import { answering, control, feedback, lacking, resultOf, statement, toneOf } from "../questions.js";
 import { attempt as run, confirm, toast } from "../ui.js";
 import * as exam from "./exam.js";
 
@@ -66,7 +66,7 @@ function question(attempt) {
   const item = questions[place];
   const next = questions.findIndex((other, index) => index > place && !other.result);
   const following = next >= 0 ? next : pending;
-  const answer = control(item);
+  const answer = answering(item, `${attempt.id} ${place}`);
   const send = (event) => {
     event.preventDefault();
     const given = answer.value();

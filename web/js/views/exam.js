@@ -11,7 +11,7 @@ import { against, apart, date, lasting, number, percent, percentage, t } from ".
 import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
-import { control, feedback, penalty, statement } from "../questions.js";
+import { answering, control, feedback, isBlank, penalty, statement } from "../questions.js";
 import { attempt as run, confirm, fold, missing, quietly, source } from "../ui.js";
 import { keep, saved } from "../writing.js";
 
@@ -207,13 +207,8 @@ export function of(attempt) {
   };
 }
 
-// The last answer written. The page can be drawn again before it is saved.
-let last = {};
-
-function write(attempt, answer) {
-  const { id, position } = attempt;
-  last = { id, position, answer };
-  keep(`attempts/${id}/answers`, () => ({ position, answer: answer.value() }));
+function write({ id, position }, value) {
+  keep(`attempts/${id}/answers`, () => ({ position, answer: value() }));
 }
 
 // How each place is, for those who cannot see its colour.
@@ -332,17 +327,12 @@ function places({ items, position, total, rules }, canGo, visit) {
   return h("div", { class: "stack" }, bar(seen, total, label), h("nav", { class: "dots", "aria-label": t("exam.parts") }, items.map(one)));
 }
 
-const isBlank = (value) => value === null || value === "" || (typeof value === "object" && Object.values(value).every(isBlank));
-
 function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
-  if (last.id === attempt.id && last.position === position) {
-    item.given = last.answer.value();
-    attempt.items[position].answered = !isBlank(item.given);
-  }
-  const answer = control(item);
+  const answer = answering(item, `${attempt.id} ${position}`);
+  attempt.items[position].answered = !isBlank(item.given);
   const oninput = () => {
-    write(attempt, answer);
+    write(attempt, answer.value);
     place(attempt, answer.value());
   };
   return h(
@@ -366,7 +356,7 @@ function waiting({ item }, steps) {
 function inExercise(attempt, steps) {
   const { item, position, total } = attempt;
   const oninput = (value) => {
-    write(attempt, { value });
+    write(attempt, value);
     place(attempt, value());
   };
   const end = [...treated(item), steps].filter(Boolean);
