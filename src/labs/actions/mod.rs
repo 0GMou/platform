@@ -146,22 +146,30 @@ impl App {
     }
 }
 
-/// Does the same in some machines at once, and fails if one of them fails.
-fn in_each<'a>(
+/// Does the same in some machines at once, and returns what it gives in each of them.
+fn at_once<'a, T: Send>(
     machines: impl IntoIterator<Item = &'a Machine>,
-    work: impl Fn(&Machine) -> Result<()> + Sync,
-) -> Result<()> {
+    work: impl Fn(&'a Machine) -> T + Sync,
+) -> Vec<T> {
     thread::scope(|scope| {
         let work = &work;
         let started = machines
             .into_iter()
             .map(|machine| scope.spawn(move || work(machine)));
         let started: Vec<_> = started.collect();
-        let mut ended = started
+        let ended = started
             .into_iter()
             .map(|one| one.join().expect("it does not panic"));
-        ended.try_for_each(|result| result)
+        ended.collect()
     })
+}
+
+/// The same, and fails if one of them fails.
+fn in_each<'a>(
+    machines: impl IntoIterator<Item = &'a Machine>,
+    work: impl Fn(&Machine) -> Result<()> + Sync,
+) -> Result<()> {
+    at_once(machines, work).into_iter().collect()
 }
 
 fn lab_title(lab: &Lab) -> String {

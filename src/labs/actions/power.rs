@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::in_each;
+use super::{at_once, in_each};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam;
@@ -342,19 +342,28 @@ impl App {
             self.stop_machines(lab)?;
             return self.wake(lab, work);
         }
-        let guests = lab.machines.iter();
-        let guests = guests.map(|machine| (machine, Guest::new(provider, lab, machine, &folder)));
-        let guests: Vec<_> = guests.collect();
         let mut silent = Silent::new();
         let mut restarting = Vec::new();
-        for (machine, guest) in &guests {
-            match guest.launch_restart() {
+        let launched = at_once(&lab.machines, |machine| {
+            let guest = Guest::new(provider, lab, machine, &folder);
+            let launched = guest.launch_restart();
+            (machine, guest, launched)
+        });
+        for (machine, guest, launched) in launched {
+            match launched {
                 Ok(boot) => restarting.push((machine, guest, boot)),
                 Err(error) if error.code == Code::NoAnswer => {
                     silent.insert(machine.id.clone(), error);
                 }
                 Err(error) => return Err(error),
             }
+        }
+        // What stops does not go on by itself, and each wait would only turn on its own machine.
+        let off = self.off(lab)?;
+        let own = restarting.iter().map(|(machine, ..)| machine.name.as_str());
+        let own: Vec<_> = own.filter(|own| off.iter().any(|off| off == own)).collect();
+        if !own.is_empty() {
+            provider.start(&own, !lab.offline)?;
         }
         for (machine, guest, boot) in restarting {
             match guest.wait(work, Some(&boot)) {
@@ -415,22 +424,24 @@ impl App {
         let consoles = lab.consoles();
         let machines = lab.machines.iter();
         let machines: Vec<_> = machines.filter(|machine| is_included(machine)).collect();
-        for machine in &machines {
+        // The order does not end until a device is off, so they are not asked one after another.
+        in_each(machines.iter().copied(), |machine| {
             if is_unattended(lab, machine) {
                 let _ = provider.press_button(&machine.name);
-                continue;
+                return Ok(());
             }
             let guest = Guest::new(provider, lab, machine, &folder);
             if !consoles.contains(&machine.id) {
                 let _ = guest.launch_stop();
-                continue;
+                return Ok(());
             }
             // One that does not answer is in the middle of its start, and nobody else would stop it.
             let mut tries = (0..CONSOLE_TRIES).map(|_| guest.launch_stop());
-            if !tries.any(|asked| asked.is_ok()) {
-                provider.cut_power(&machine.name)?;
+            match tries.any(|asked| asked.is_ok()) {
+                true => Ok(()),
+                false => provider.cut_power(&machine.name),
             }
-        }
+        })?;
         let start = Instant::now();
         loop {
             let found = self.found(lab)?;
