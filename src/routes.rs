@@ -22,7 +22,8 @@ use crate::{activity, backup, exam, exercise, install, practice, progress};
 /// The secret, in the address that opens the application.
 const SESSION: &str = "session";
 /// And as a cookie. The browser shares them between all the programs of `127.0.0.1`, whatever their port
-/// is, so its name says whose it is, and the port tells apart two of this one.
+/// is, and keeps them after they end, so its name says whose it is and the folder of its data. With the
+/// port, which is another one in each run, they would pile up.
 const COOKIE: &str = "platform-session";
 const PAGE: &str = "index.html";
 /// The most that the page sends, apart from a copy of the data.
@@ -52,8 +53,9 @@ impl Server {
         format!("http://127.0.0.1:{}/?{SESSION}={}", self.port, self.session)
     }
 
-    fn cookie(&self) -> String {
-        format!("{COOKIE}-{}", self.port)
+    /// Name of the cookie. Each run of a folder replaces that of the one before.
+    pub fn cookie(&self) -> String {
+        format!("{COOKIE}-{}", self.app.paths.id)
     }
 
     pub fn respond(&self, request: &Request) -> Response {

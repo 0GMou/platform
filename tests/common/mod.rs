@@ -217,6 +217,19 @@ pub fn wait(app: &App) {
     }
 }
 
+/// The cookie that a browser gets from the address that opens the application.
+pub fn cookie(address: &str) -> String {
+    let address = address.trim().strip_prefix("http://").unwrap();
+    let (host, entry) = address.split_once('/').unwrap();
+    let mut stream = TcpStream::connect(host).unwrap();
+    write!(stream, "GET /{entry} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let mut headers = answer.lines();
+    let cookie = headers.find_map(|line| line.strip_prefix("Set-Cookie: "));
+    cookie.unwrap().split(';').next().unwrap().to_string()
+}
+
 /// Keys that only last as long as the test.
 #[derive(Default)]
 pub struct Pocket(Mutex<BTreeMap<String, Secret>>);

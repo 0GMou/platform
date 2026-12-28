@@ -143,6 +143,7 @@ impl Page {
     }
 
     fn ask(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let cookie = format!("{}=s", self.0.cookie());
         let response = self.0.respond(&Request {
             method: method.into(),
             path: path.split('/').map(str::to_string).collect(),
@@ -150,7 +151,7 @@ impl Page {
             headers: [
                 ("Host", "127.0.0.1:1"),
                 ("Origin", "http://127.0.0.1:1"),
-                ("Cookie", "platform-session-1=s"),
+                ("Cookie", cookie.as_str()),
             ]
             .map(|(a, b)| (a.into(), b.into()))
             .to_vec(),

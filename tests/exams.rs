@@ -1016,11 +1016,12 @@ fn a_page_can_do_a_whole_exam() {
         session: "secret".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=secret", server.cookie());
     let try_to = |method: &str, path: &str, body: Value| -> (u16, Value) {
         let headers = [
             ("host", "127.0.0.1:1"),
             ("origin", "http://127.0.0.1:1"),
-            ("cookie", "platform-session-1=secret"),
+            ("cookie", cookie.as_str()),
         ];
         let response = server.respond(&Request {
             method: method.into(),

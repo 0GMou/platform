@@ -29,10 +29,11 @@ fn answer(app: &Arc<App>, method: &str, path: &str) -> Response {
         session: "s".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=s", server.cookie());
     let headers = [
         ("Host", "127.0.0.1:1"),
         ("Origin", "http://127.0.0.1:1"),
-        ("Cookie", "platform-session-1=s"),
+        ("Cookie", cookie.as_str()),
     ];
     server.respond(&Request {
         method: method.into(),

@@ -226,6 +226,24 @@ mod tests {
     }
 
     #[test]
+    fn the_cookies_of_other_programs_leave_room() {
+        let listener = bind(0).unwrap();
+        let place = listener.local_addr().unwrap();
+        thread::spawn(|| {
+            serve(listener, |request| {
+                let own = request.cookie("own").unwrap_or_default();
+                Response::new("text/plain", own.to_string())
+            })
+        });
+        let mut stream = TcpStream::connect(place).unwrap();
+        let others = "other=0123456789; ".repeat(3_000);
+        write!(stream, "GET / HTTP/1.1\r\nCookie: {others}own=mine\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.ends_with("\r\n\r\nmine"), "{answer}");
+    }
+
+    #[test]
     fn an_answer_ends_even_if_a_program_was_started_meanwhile() {
         let listener = bind(0).unwrap();
         let place = listener.local_addr().unwrap();

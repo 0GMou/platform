@@ -23,6 +23,7 @@ use platform::{activity, backup, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
 use standard::certification::list;
+use web_server::Request;
 
 const THEORY: &str = "reading-room";
 const LABS: &str = "small-network";
@@ -477,6 +478,7 @@ fn only_the_page_of_the_application_can_use_it() {
         session,
         heartbeat,
     };
+    let (name, address) = (server.cookie(), server.entry());
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
 
     let own = format!("127.0.0.1:{port}");
@@ -493,8 +495,7 @@ fn only_the_page_of_the_application_can_use_it() {
     };
     let status = |answer: String| answer.split(' ').nth(1).unwrap().to_string();
     // Another application of this computer, and another run of this one with its own folder.
-    let cookie =
-        format!("Cookie: session=1; platform-session-1=other; platform-session-{port}=secret\r\n");
+    let cookie = format!("Cookie: session=1; {name}1=other; {name}=secret\r\n");
     let cookie = cookie.as_str();
     let origin = format!("{cookie}Origin: http://{own}\r\n");
     let foreign = format!("{cookie}Origin: https://example.org\r\n");
@@ -505,14 +506,11 @@ fn only_the_page_of_the_application_can_use_it() {
     let policy =
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\n";
     assert!(ask("GET", &image, &own, cookie).contains(policy));
-    let wrong = format!("Cookie: platform-session-{port}=other\r\n");
+    let wrong = format!("Cookie: {name}=other\r\n");
+    let another = format!("Cookie: {name}1=secret\r\n");
     for (path, host, extra) in [
         ("/api/state", own.as_str(), ""),
-        (
-            "/api/state",
-            own.as_str(),
-            "Cookie: platform-session-1=secret\r\n",
-        ),
+        ("/api/state", own.as_str(), another.as_str()),
         ("/api/state", own.as_str(), wrong.as_str()),
         ("/api/state", "example.org", cookie),
         (image.as_str(), own.as_str(), ""),
@@ -560,7 +558,35 @@ fn only_the_page_of_the_application_can_use_it() {
     // The secret is changed for a cookie that other pages cannot send.
     let entry = ask("GET", "/?session=secret", &own, "");
     assert!(entry.contains("Location: /\r\n") && entry.contains("HttpOnly; SameSite=Strict"));
+    assert_eq!(common::cookie(&address), format!("{name}=secret"));
     assert!(!ask("GET", "/?session=wrong", &own, "").contains("Set-Cookie"));
+}
+
+#[test]
+fn a_browser_only_keeps_the_last_cookie_of_a_folder() {
+    let folder = workspace("cookies");
+    let [app, other] = ["app", "other"].map(|name| open(&folder.join(name)));
+    // Each run has its own port and its own secret.
+    let cookie = |app: &Arc<App>, port| {
+        let server = Server {
+            app: app.clone(),
+            port,
+            session: format!("secret-{port}"),
+            heartbeat: HEARTBEAT,
+        };
+        let answer = server.respond(&Request {
+            method: "GET".into(),
+            path: Vec::new(),
+            query: vec![("session".into(), server.session.clone())],
+            headers: vec![("Host".into(), format!("127.0.0.1:{port}"))],
+            content: Vec::new().into(),
+        });
+        let mut headers = answer.headers.into_iter();
+        let (_, cookie) = headers.find(|(name, _)| *name == "Set-Cookie").unwrap();
+        cookie.split('=').next().unwrap().to_string()
+    };
+    assert_eq!(cookie(&app, 1), cookie(&app, 2));
+    assert_ne!(cookie(&app, 1), cookie(&other, 1));
 }
 
 #[test]
@@ -574,10 +600,11 @@ fn closing_the_last_page_is_noticed_without_any_event() {
         session: "secret".to_string(),
         heartbeat: Duration::from_millis(20),
     };
+    let name = server.cookie();
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let page = || {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: platform-session-{port}=secret");
+        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: {name}=secret");
         write!(stream, "GET /api/events HTTP/1.1\r\n{host}\r\n\r\n").unwrap();
         stream.read_exact(&mut [0; 12]).unwrap();
         stream
@@ -612,11 +639,12 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
         session: "secret".to_string(),
         heartbeat: HEARTBEAT,
     };
+    let name = server.cookie();
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let own = format!("127.0.0.1:{port}");
     let prepare = || {
         let mut stream = TcpStream::connect(&own).unwrap();
-        let session = format!("Cookie: platform-session-{port}=secret\r\nOrigin: http://{own}");
+        let session = format!("Cookie: {name}=secret\r\nOrigin: http://{own}");
         write!(
             stream,
             "POST /api/hyper-v HTTP/1.1\r\nHost: {own}\r\n{session}\r\n\r\n"
