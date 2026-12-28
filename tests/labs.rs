@@ -1535,7 +1535,7 @@ fn it_is_said_before_starting_that_a_router_does_not_write_down_its_programs() {
     assert_eq!(said(&view["attempt"]), limited);
     // Nothing is said of one that asks for nothing about them.
     let free = (json!(false), json!([]));
-    assert_eq!(said(&bench.exercise("join-cable")), free);
+    assert_eq!(said(&bench.exercise("close-router")), free);
 }
 
 #[test]
