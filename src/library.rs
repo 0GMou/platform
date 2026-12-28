@@ -168,18 +168,31 @@ impl Library {
 /// What the machines do, which nobody reads.
 const FOR_MACHINES: [&str; 2] = ["prepare", "solve"];
 /// What cannot be read during an exam.
-const CLOSED: [&str; 4] = ["lessons", "hints", "solution", "explanation"];
+const CLOSED: [&str; 5] = ["lessons", "hints", "solution", "advice", "explanation"];
 
-fn is_given(place: &Value, path: &str, in_exam: bool) -> bool {
+fn is_given(resolved: &Value, path: &str, in_exam: bool) -> bool {
+    let kinds = resolved.as_object().into_iter().flatten();
+    let mut kinds = kinds.filter(|(kind, _)| !(in_exam && CLOSED.contains(&kind.as_str())));
+    kinds.any(|(kind, content)| match kind.as_str() {
+        "certification" => has_link(content, path, in_exam),
+        // The author chooses their names, which can be those of what is closed.
+        _ => {
+            let mut items = content.as_object().into_iter().flat_map(Map::values);
+            items.any(|item| has_link(item, path, in_exam))
+        }
+    })
+}
+
+fn has_link(place: &Value, path: &str, in_exam: bool) -> bool {
     match place {
         Value::String(text) => {
             text.contains(path) && markdown::downloads(text).iter().any(|one| one == path)
         }
-        Value::Array(items) => items.iter().any(|item| is_given(item, path, in_exam)),
+        Value::Array(items) => items.iter().any(|item| has_link(item, path, in_exam)),
         Value::Object(fields) => fields.iter().any(|(name, value)| {
             let name = name.as_str();
             let is_read = !FOR_MACHINES.contains(&name) && !(in_exam && CLOSED.contains(&name));
-            is_read && is_given(value, path, in_exam)
+            is_read && has_link(value, path, in_exam)
         }),
         _ => false,
     }
@@ -239,6 +252,38 @@ pub fn version_state(installed: &Installed) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn during_an_exam_nothing_closed_gives_a_file() {
+        let text = |name: &str| json!(format!("See [this](files/{name}.txt)."));
+        let resolved = json!({
+            "lessons": { "one": { "text": text("lesson") } },
+            "exercises": {
+                "one": {
+                    "statement": text("statement"),
+                    "hints": [text("hint")],
+                    "solution": text("solution"),
+                    "objectives": [{ "title": "Make it", "advice": text("advice") }],
+                    "solve": [{ "run": text("answer") }],
+                },
+                "prepare": { "statement": text("prepare") },
+                "solution": { "statement": text("named") },
+            },
+            "questions": {
+                "one": { "questions": [{ "text": text("question"), "explanation": text("explanation") }] },
+            },
+        });
+        let gives =
+            |name: &str, in_exam| is_given(&resolved, &format!("files/{name}.txt"), in_exam);
+        for name in ["lesson", "hint", "solution", "advice", "explanation"] {
+            assert!(gives(name, false) && !gives(name, true), "{name}");
+        }
+        // The last two are only called like something that is closed.
+        for name in ["statement", "question", "prepare", "named"] {
+            assert!(gives(name, false) && gives(name, true), "{name}");
+        }
+        assert!(!gives("answer", false));
+    }
 
     #[test]
     fn the_closest_language_is_chosen() {

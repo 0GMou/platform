@@ -546,6 +546,7 @@ pub fn review(store: &Store, id: i64, checked: &Value) -> Result<()> {
 /// Attempts that have ended, from newest to oldest. The score is only there if the exam shows it.
 pub fn history(store: &Store, certification: &str) -> Result<Vec<Value>> {
     let more = "kind, source AS exam, json_extract(content, '$.pass.maximum') AS maximum,
+                json_extract(content, '$.pass.score') AS mark,
                 CASE WHEN json_extract(content, '$.feedback') <> 'none'
                      THEN json_extract(result, '$.score.score') END AS points,
                 CASE WHEN json_extract(content, '$.feedback') <> 'none'

@@ -8,10 +8,18 @@ use standard::ladder::{Ladder, Slot, Way};
 use super::order::{ladder, names, sort};
 use super::random::Random;
 
+/// How far from the average an exam can be: its minutes, as a part of them or at least these ones, and its
+/// level.
+struct Margin(f64, f64, f64);
+
 /// Draws among which the exam that is most like the others is chosen.
-const SAMPLE: usize = 40;
-/// How far from the average the minutes of an exam can be, as a part of them, and its level.
-const CLOSE: (f64, f64) = (0.05, 1.0);
+const SAMPLE: usize = 200;
+/// How an exam usually is. One minute is never too much.
+const CLOSE: Margin = Margin(0.05, 1.0, 1.0);
+/// How it can be when it has an exercise that would never come out.
+const FAR: Margin = Margin(0.2, 3.0, 2.0);
+/// Exams like the others in which an exercise should have been, to know that it is never in one.
+const ENOUGH: f64 = 3.0;
 /// Times that another practice is looked for when it is the same as the last one.
 const TRIES: usize = 20;
 /// Much more than any two numbers that decide between exercises done the same times.
@@ -85,7 +93,8 @@ pub fn practice(
 }
 
 /// The exercises of an exam, besides those that it always has. Of several draws, one that takes about as
-/// long as the average and is about as hard.
+/// long as the average and is about as hard. When an exercise is in none of those, the ones that suit it
+/// best are as good.
 pub fn exam(
     ladder: &Ladder,
     exercises: &Value,
@@ -101,7 +110,8 @@ pub fn exam(
         .collect();
     let usual = known.iter().sum::<f64>() / known.len().max(1) as f64;
     let weigh = |drawn: &[usize]| {
-        let own = drawn.iter().map(|one| &exercises[ladder.id(*one)]);
+        let all = fixed.iter().chain(drawn);
+        let own = all.map(|one| &exercises[ladder.id(*one)]);
         own.fold((0.0, 0.0), |(minutes, level), exercise| {
             let own = match exercise["level"].as_str() {
                 Some("easy") => 1.0,
@@ -122,18 +132,38 @@ pub fn exam(
     let count = draws.len() as f64;
     let minutes = draws.iter().map(|((minutes, _), _)| minutes).sum::<f64>() / count;
     let level = draws.iter().map(|((_, level), _)| level).sum::<f64>() / count;
-    // How many times it is farther than what is close.
-    let distance = |(own_minutes, own_level): (f64, f64)| {
-        let margin = (minutes * CLOSE.0).max(f64::EPSILON);
-        let minutes = (own_minutes - minutes).abs() / margin;
-        minutes.max((own_level - level).abs() / CLOSE.1)
+    // How many times it is farther than a margin.
+    let distance = |(own_minutes, own_level): (f64, f64), Margin(part, least, levels): &Margin| {
+        let far = (own_minutes - minutes).abs() / (minutes * part).max(*least);
+        far.max((own_level - level).abs() / levels)
     };
-    let closest = draws.into_iter().min_by(|(one, _), (other, _)| {
-        // Any that is close is as good as the first one.
-        let far = |weight| distance(weight).max(1.0);
-        far(*one).total_cmp(&far(*other))
+    let is_close = |weight| distance(weight, &CLOSE) <= 1.0;
+    let close = draws.iter().filter(|(weight, _)| is_close(*weight)).count() as f64;
+    // In how many draws each exercise is, and how far the nearest one is.
+    let mut known = BTreeMap::new();
+    for (weight, drawn) in &draws {
+        for one in drawn {
+            let (times, nearest) = known.entry(*one).or_insert((0.0, f64::MAX));
+            *times += 1.0;
+            *nearest = distance(*weight, &CLOSE).min(*nearest);
+        }
+    }
+    let suits_best = |weight, one: &usize| {
+        let (times, nearest) = known[one];
+        let is_left_out = nearest > 1.0 && times * close / count >= ENOUGH;
+        is_left_out && distance(weight, &CLOSE) <= nearest && distance(weight, &FAR) <= 1.0
+    };
+    let mut good = draws.iter().filter(|(weight, drawn)| {
+        is_close(*weight) || drawn.iter().any(|one| suits_best(*weight, one))
     });
-    closest.map(|(_, drawn)| drawn)
+    let closest = || {
+        let far = |(weight, _): &(_, _)| distance(*weight, &CLOSE);
+        draws
+            .iter()
+            .min_by(|one, other| far(one).total_cmp(&far(other)))
+    };
+    let chosen = good.next().or_else(closest);
+    chosen.map(|(_, drawn)| drawn.clone())
 }
 
 #[cfg(test)]
@@ -255,22 +285,54 @@ mod tests {
 
     #[test]
     fn exams_take_about_the_same_time_and_are_as_hard() {
+        // In the largest one, each exercise is only in some of the draws.
+        for (amount, times) in [(30, 50), (200, 10)] {
+            let mut exercises = json!({});
+            for number in 0..amount {
+                let level = ["easy", "medium", "hard"][number % 3];
+                exercises[format!("e{number}")] =
+                    json!({ "block": "x", "minutes": 2 + number % 11, "level": level });
+            }
+            let ladder = ladder(&exercises);
+            let slots = slots(&ladder, &exercises, &all(&exercises), &json!({ "x": 10 }));
+            let mut random = Random::new(5);
+            for _ in 0..times {
+                let drawn = exam(&ladder, &exercises, &[], &slots, Way::Apart, &mut random);
+                let drawn = drawn.unwrap();
+                let minutes = drawn
+                    .iter()
+                    .map(|one| exercises[ladder.id(*one)]["minutes"].as_u64());
+                let minutes: u64 = minutes.map(Option::unwrap).sum();
+                assert!((62..=76).contains(&minutes), "{amount}: {minutes}");
+            }
+        }
+    }
+
+    #[test]
+    fn any_exercise_can_come_out_in_a_short_exam() {
         let mut exercises = json!({});
-        for number in 0..30 {
-            let level = ["easy", "medium", "hard"][number % 3];
-            exercises[format!("e{number}")] =
-                json!({ "block": "x", "minutes": 2 + number % 11, "level": level });
+        for (block, minutes) in [("x", vec![3, 3, 3, 3, 5, 6]), ("y", vec![3, 3, 2])] {
+            for (number, minutes) in minutes.into_iter().enumerate() {
+                let level = if minutes > 3 { "hard" } else { "medium" };
+                exercises[format!("{block}{number}")] =
+                    json!({ "block": block, "minutes": minutes, "level": level });
+            }
         }
         let ladder = ladder(&exercises);
-        let slots = slots(&ladder, &exercises, &all(&exercises), &json!({ "x": 10 }));
-        let mut random = Random::new(5);
-        for _ in 0..50 {
+        let draw = json!({ "x": 1, "y": 2 });
+        let slots = slots(&ladder, &exercises, &all(&exercises), &draw);
+        let mut random = Random::new(6);
+        let mut times = BTreeMap::new();
+        for _ in 0..200 {
             let drawn = exam(&ladder, &exercises, &[], &slots, Way::Apart, &mut random).unwrap();
-            let minutes = drawn
-                .iter()
-                .map(|one| exercises[ladder.id(*one)]["minutes"].as_u64());
-            let minutes: u64 = minutes.map(Option::unwrap).sum();
-            assert!((62..=76).contains(&minutes), "{minutes}");
+            for one in drawn {
+                *times.entry(ladder.id(one)).or_insert(0) += 1;
+            }
         }
+        // As if nothing were looked at, the ones of `x` would be in 33 and those of `y` in 133.
+        assert!(
+            times.len() == 9 && times.values().all(|times| *times > 8),
+            "{times:?}"
+        );
     }
 }

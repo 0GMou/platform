@@ -584,6 +584,8 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     assert!(score["score"].as_f64().unwrap() > 60.0, "{score}");
     let history = exam::history(&app.store, &bench.key).unwrap();
     assert!(history[0]["points"].is_null() && history[0]["passed"].is_null());
+    // To write the score so that it is never seen as the mark without reaching it.
+    assert_eq!(history[0]["mark"], 66);
     // Nor does the record, which the learner can read.
     let done = activity::list(&app.store).unwrap();
     let graded = done.iter().find(|task| task["kind"] == "exam-grade");
@@ -1126,4 +1128,128 @@ fn a_machine_with_an_unknown_password_is_warned_and_does_not_stop_the_exam() {
         result["locked"],
         json!([{ "title": title, "machines": [] }])
     );
+}
+
+#[test]
+fn an_exam_says_where_its_facts_come_from_and_not_while_it_lasts() {
+    let sitting = sit("exam-sources", "paper-exams", "report", &[]);
+    let checked = |view: &Value| view["rules"]["sources"][0]["checked"].clone();
+    let before = sitting.app().exam(&sitting.bench.key, "report", "es");
+    assert_eq!(checked(&before.unwrap()), "2026-12-28");
+    // Only the allowed material can be consulted meanwhile.
+    assert!(checked(&sitting.begin()).is_null());
+    sitting.finish();
+    assert_eq!(checked(&sitting.view()), "2026-12-28");
+}
+
+/// Answers everything right but some questions, by their identifier.
+fn answer_all(sitting: &Sitting, wrong: &[(&str, Value)]) {
+    let content = sitting.content();
+    for (position, item) in content["items"].as_array().unwrap().iter().enumerate() {
+        let question = &item["question"];
+        let other = wrong.iter().find(|(id, _)| question["id"] == **id);
+        let answer = other.map_or_else(|| right_answer(question), |(_, answer)| answer.clone());
+        sitting.answer(position, &answer);
+    }
+}
+
+#[test]
+fn a_part_below_its_minimum_is_said_even_if_only_the_score_is_shown() {
+    let sitting = sit("exam-floor", "paper-exams", "floor", &[]);
+    sitting.begin();
+    answer_all(&sitting, &[("sides", json!(["red"]))]);
+    let result = sitting.finish();
+    assert_eq!(
+        (&result["score"], &result["passed"]),
+        (&json!(90.0), &json!(false))
+    );
+    let title = &sitting.content()["sections"][1]["title"];
+    assert_eq!(result["below"], json!([{ "title": title, "minimum": 0.6 }]));
+    // And nothing of how each part went.
+    assert!(result["sections"].is_null() && !result.to_string().contains("share"));
+}
+
+#[test]
+fn an_exam_says_how_many_questions_a_case_can_bring() {
+    let bench = bench_with("exam-case", "paper-exams", &[]);
+    let part = |exam: &str| {
+        let view = bench.app.exam(&bench.key, exam, "es").unwrap();
+        let part = &view["sections"][0];
+        (
+            part["items"].as_u64().unwrap(),
+            part["most"].as_u64().unwrap(),
+        )
+    };
+    // Two things, and one of them can be a case of three questions.
+    assert_eq!(part("case"), (2, 4));
+    assert_eq!((part("mixed"), part("scale")), ((5, 5), (9, 9)));
+}
+
+#[test]
+fn an_exam_without_machines_does_not_speak_of_them() {
+    let sitting = sit("exam-silent", "paper-exams", "silent", &[]);
+    let before = sitting.app().exam(&sitting.bench.key, "silent", "es");
+    assert_eq!(before.unwrap()["rules"]["machines"], false);
+    // Without accepting the cut, there is nothing without internet.
+    assert_eq!(sitting.begin()["rules"]["internet"], "not-cut");
+}
+
+#[test]
+fn a_task_says_what_happens_in_this_exam_with_a_program() {
+    let limit = |more: &str| format!("[[tool-limits]]\nprogram = \"tmux\"\n{more}\n");
+    let own = |more: &str| {
+        (
+            "certifications/single-server/exercises/create-group.toml",
+            "[[objectives]]",
+            limit(more) + "\n[[objectives]]",
+        )
+    };
+    let exam = |more: &str| (ACCOUNTS, "[[sections]]", limit(more) + "\n[[sections]]");
+    let warns = "on-breach = \"warn\"";
+    // The strictest of the two is the one that counts, and it says of what.
+    for (name, changes, is_whole) in [
+        ("exam-limit", [exam(""), own(warns)], true),
+        ("exam-limit-own", [exam(warns), own("")], false),
+    ] {
+        let changes = changes
+            .each_ref()
+            .map(|(file, from, to)| (*file, *from, to.as_str()));
+        let sitting = sit(name, "single-server", "accounts", &changes);
+        let view = sitting.begin();
+        let limits = view["item"]["tool-limits"].as_array().unwrap();
+        assert_eq!(limits.len(), 1, "{limits:?}");
+        assert_eq!(
+            (&limits[0]["on-breach"], &limits[0]["of"]),
+            (
+                &json!("fail"),
+                &json!(if is_whole { "exam" } else { "task" })
+            ),
+            "{name}"
+        );
+        // Both tasks are right, and the program has been used in the first one.
+        let [number, team, user] = ["number", "team", "user"].map(|name| sitting.value(name));
+        let fake = &sitting.bench.fake;
+        fake.learner(&format!("groupadd {team}"));
+        fake.learner("tmux");
+        sitting.visit(1);
+        fake.learner(&format!("useradd -m -u {number} -G {team} {user}"));
+        let result = sitting.finish();
+        let has_points = |value: &Value| value.as_f64().unwrap() > 0.0;
+        assert_eq!(has_points(&result["score"]), !is_whole, "{result}");
+        let points = &result["items"][0]["points"];
+        assert_eq!(has_points(points), is_whole, "{result}");
+    }
+}
+
+#[test]
+fn a_task_says_why_it_only_has_the_console_of_another_one() {
+    let sitting = sit("exam-console-shared", START, "shared", &[]);
+    let view = sitting.begin();
+    for position in 0..view["total"].as_u64().unwrap() as usize {
+        let view = sitting.visit(position);
+        let machine = &view["lab"]["machines"][0];
+        assert!(machine["console"].is_string());
+        let is_of_another = view["task"] == "leave-notice";
+        assert_eq!(machine["console-of-another"], is_of_another, "{machine}");
+    }
 }

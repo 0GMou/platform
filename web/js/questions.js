@@ -1,7 +1,7 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { h, icon, lamp, plain, rich, tag } from "./dom.js";
-import { exact, percent, t } from "./i18n.js";
+import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
+import { against, exact, percent, t } from "./i18n.js";
 
 export function resultOf(item) {
   const { fraction } = item.result;
@@ -29,7 +29,7 @@ export const penalty = (item) => t("question.penalty", { part: percent(item.pena
 export function feedback(item) {
   const { right, explanation } = item.result;
   const { points, maximum } = item.result;
-  const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
+  const worth = maximum ? t("question.points", { points: against(points, maximum), maximum }) : t("question.no-points");
   const answers = { text: () => right.join(", "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
   const accepted = answers && resultOf(item) !== "passed";
   return h(
@@ -95,6 +95,9 @@ function explained(html) {
   return element;
 }
 
+// An image without a description still has a place.
+const nameOf = (html, index) => plain(html) || t("question.option", { position: index + 1 });
+
 function order(item, result) {
   const texts = new Map(item.options.map((option) => [option.id, option.text]));
   if (result) {
@@ -126,7 +129,7 @@ function order(item, result) {
     const properties = {
       type: "button",
       class: "button square",
-      "aria-label": t(`question.move-${name}`, { name: plain(texts.get(ids[index])) }),
+      "aria-label": t(`question.move-${name}`, { name: nameOf(texts.get(ids[index]), index) }),
       disabled: !(index + step in ids),
       onclick: () => swap(index, index + step, direction),
     };
@@ -150,8 +153,11 @@ function order(item, result) {
 }
 
 function match(item, result) {
-  const choices = item.choices.map(plain);
-  const rows = item.pairs.map((pair) => {
+  // A list only has room for text, so its images are seen before, each one with its number.
+  const hasPictures = item.choices.some(isPicture);
+  const choices = item.choices.map((choice, index) => (hasPictures ? `${index + 1}. ` : "") + nameOf(choice, index));
+  const seen = item.choices.map((choice, index) => h("li", { class: "choice" }, h("span", { class: "place" }, `${index + 1}`), rich(choice)));
+  const rows = item.pairs.map((pair, index) => {
     if (result) {
       const given = result.answer?.[pair.id];
       const right = result.right[pair.id];
@@ -167,7 +173,7 @@ function match(item, result) {
     }
     const given = item.given?.[pair.id];
     const list = choices.map((choice, index) => h("option", { value: `${index}`, selected: index === given }, choice));
-    const properties = { name: pair.id, "aria-label": plain(pair.text) };
+    const properties = { name: pair.id, "aria-label": nameOf(pair.text, index) };
     return h(
       "div",
       { class: "choice pair" },
@@ -175,7 +181,7 @@ function match(item, result) {
       h("select", properties, h("option", { value: "" }, t("question.choose")), list),
     );
   });
-  const element = h("div", { class: "choices" }, rows);
+  const element = h("div", { class: "choices" }, hasPictures && h("ol", { class: "choices seen" }, seen), rows);
   const value = () => {
     const chosen = [...element.querySelectorAll("select")].filter((select) => select.value !== "");
     return Object.fromEntries(chosen.map((select) => [select.name, Number(select.value)]));
@@ -231,9 +237,9 @@ function gap({ id, choices }, position, item, result) {
   const given = item.given?.[id] ?? "";
   if (choices) {
     const list = choices.map((choice) => h("option", { value: choice, selected: choice === given }, choice));
-    return h("select", { class: "gap", name: id, "aria-label": name }, h("option", { value: "" }, "…"), list);
+    return h("select", { class: "gap", name: id, "aria-label": name }, h("option", { value: "" }, EMPTY), list);
   }
-  const input = field({ class: "gap", name: id }, name);
+  const input = field({ class: "gap", name: id, placeholder: EMPTY }, name);
   input.value = given;
   return input;
 }
@@ -248,6 +254,7 @@ function chosenOf({ areas }, given) {
 function hotspot(item, result) {
   const name = `question-${names++}`;
   const given = (result ? result.answer : item.given) ?? [];
+  const size = ({ width, height }) => width * height;
   const areas = item.areas.map((area) => {
     const chosen = given.includes(area.id);
     const isRight = result?.right.includes(area.id);
@@ -257,6 +264,8 @@ function hotspot(item, result) {
     const element = h("label", { class: `area ${tone || ""}`, title }, input, tone && lamp(tone));
     const { x, y, width, height } = area;
     Object.assign(element.style, { left: `${x}%`, top: `${y}%`, width: `${width}%`, height: `${height}%` });
+    // The smaller of two that overlap goes on top, or it could not be pressed.
+    element.style.zIndex = `${item.areas.filter((other) => size(other) > size(area)).length}`;
     return element;
   });
   const element = h(

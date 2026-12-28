@@ -35,12 +35,14 @@ export function rich(html, tag = "div") {
   return element;
 }
 
+// How a gap without an answer is seen.
+export const EMPTY = "…";
+
 // Some browsers do not let a page write there. Then it stays selected to copy it by hand.
 function copyable(block) {
-  const text = block.textContent;
   const button = tool("copy", t("copy"), async () => {
     try {
-      await navigator.clipboard.writeText(text.trimEnd());
+      await navigator.clipboard.writeText(contents(block));
       button.replaceChildren(icon("check"));
       setTimeout(() => button.replaceChildren(icon("copy")), 2000);
     } catch {
@@ -50,6 +52,16 @@ function copyable(block) {
   const frame = h("div", { class: "copyable" });
   block.replaceWith(frame);
   frame.append(block, button);
+}
+
+// As it is seen, also with what is written in its gaps. Of a corrected one, what was right.
+function contents(block) {
+  const copy = block.cloneNode(true);
+  const fields = "input, select";
+  const written = [...block.querySelectorAll(fields)].map((field) => field.value || EMPTY);
+  copy.querySelectorAll(fields).forEach((field, index) => field.replaceWith(written[index]));
+  for (const wrong of copy.querySelectorAll("del")) wrong.remove();
+  return copy.textContent.trimEnd();
 }
 
 // When the browser does not know its format, the file can still be opened with another program.
@@ -64,9 +76,16 @@ function playable(player) {
   });
 }
 
+const PICTURES = "img, video, audio";
+
+// Its words, and the description of its images, for where there is only room for text.
 export function plain(html) {
-  return rich(html).textContent.trim();
+  const element = rich(html);
+  for (const one of element.querySelectorAll(PICTURES)) one.replaceWith(one.getAttribute("alt") ?? one.getAttribute("aria-label") ?? "");
+  return element.textContent.trim();
 }
+
+export const isPicture = (html) => rich(html).querySelector(PICTURES) !== null;
 
 // What is chosen before doing something, which nobody else knows.
 const KEPT = "[data-kept][id]";

@@ -11,7 +11,7 @@ use super::{given, images, lab, plain, windows};
 use crate::engine::{checks, procedure, variables};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 24] = [
+pub const REASONS: &[&str] = &[
     "environment",
     "permissions",
     "cloud",
@@ -20,6 +20,7 @@ pub const REASONS: [&str; 24] = [
     "own-image",
     "learner-data",
     "processor",
+    "server-processor",
     "size",
     "machine-size",
     "checks",
@@ -36,6 +37,7 @@ pub const REASONS: [&str; 24] = [
     "ipv6",
     "cable",
     "exam",
+    "exam-account",
 ];
 
 /// Why an exercise cannot be done here. Nothing means that it can.
@@ -151,7 +153,11 @@ fn problems_as_is(
             // The one of another computer is known when it is asked.
             && (provider.is_remote() || has_level(image["cpu-level"].as_str()))
     };
-    add("processor", !own.iter().all(|image| can_run(image)));
+    let processor = match provider.is_remote() {
+        true => "server-processor",
+        false => "processor",
+    };
+    add(processor, !own.iter().all(|image| can_run(image)));
     let needs = lab::needs(lab, &resolved["images"], provider);
     let size = match provider.is_paid() {
         true => "machine-size",

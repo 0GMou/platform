@@ -7,12 +7,12 @@ import { clock, time } from "../clock.js";
 import { nameOf } from "../costs.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, unrecorded, works } from "../exercise.js";
-import { bytes, date, number, percent, t } from "../i18n.js";
+import { against, bytes, date, number, percent, percentage, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, penalty, statement } from "../questions.js";
-import { attempt as run, confirm, fold, missing, quietly } from "../ui.js";
+import { attempt as run, confirm, fold, missing, quietly, source } from "../ui.js";
 import { keep, saved } from "../writing.js";
 
 const LIVE = ["exam", "labs"];
@@ -56,16 +56,18 @@ export async function show({ key, exam: id }) {
 
 // The whole computer is only left without internet if the learner accepts it when they begin.
 function offline({ rules, "can-cut": canCut }) {
-  if (rules.internet !== "computer-offline") return rules.internet;
-  return canCut ? "choice" : "lab-offline";
+  const { internet, machines } = rules;
+  if (internet !== "computer-offline") return internet;
+  if (canCut) return machines ? "choice" : "choice.alone";
+  return machines ? "lab-offline" : "not-cut";
 }
 
 // What a part has, and what it asks for.
-function about({ items, minutes, minimum, "break-minutes": rest }) {
+function about({ items, most, minutes, minimum, "break-minutes": rest }) {
   return [
-    t("exam.items", { count: items }),
+    most > items ? t("exam.items.between", { least: items, most }) : t("exam.items", { count: items }),
     minutes && t("minutes", { count: minutes }),
-    minimum && t("exam.part.minimum", { minimum: number(minimum) }),
+    minimum && t("exam.part.minimum", { minimum: number(minimum, 10) }),
     rest && t("exam.part.break", { time: t("minutes", { count: rest }) }),
   ]
     .filter(Boolean)
@@ -81,16 +83,18 @@ function preparing(item) {
 
 function conditions(rules) {
   const most = rules["max-restores"];
-  const yes = (name) => rules[name] && t("yes");
+  const { machines } = rules;
   return [
     [t("exam.navigation"), t(`exam.navigation.${rules.navigation}`)],
     [t("exam.internet"), t(`exam.internet.${rules.internet}`)],
     [t("exam.feedback"), t(`exam.feedback.${rules.feedback}`)],
+    rules.pass.minimum !== 0 && [t("exam.scale"), t("exam.scale.range", rules.pass)],
     rules.penalty != null && [t("exam.penalty"), rules.penalty ? penalty(rules) : t("exam.penalty.no")],
     [t("exam.pause"), t(rules.pausable ? "exam.pause.yes" : "exam.pause.no")],
-    yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
-    yes("reboot") && [t("exam.reboot"), t("exam.reboot.yes")],
-    most != null && [t("exam.restores"), t("exam.restores.most", { count: most })],
+    machines && rules["shared-machines"] && [t("exam.shared"), t("exam.shared.yes")],
+    machines && rules.reboot && [t("exam.reboot"), t("exam.reboot.yes")],
+    machines && most != null && [t("exam.restores"), t("exam.restores.most", { count: most })],
+    rules.sources.length > 0 && [t("about.sources"), rules.sources.map(source)],
   ];
 }
 
@@ -130,7 +134,8 @@ function begin(item, key) {
 // Everything is made. The clock begins when the learner says so.
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
-  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: t("exam.cut.help") });
+  const without = t(rules.machines ? "exam.cut.machines" : "exam.cut.nothing");
+  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: `${t("exam.cut.help")} ${without}` });
   const cuts = () => asks && canCut && whole.control.checked;
   const extras = [0, 25, 50, 100].map((extra) => h("option", { value: `${extra}` }, extra ? t("exam.extra.more", { extra }) : t("exam.extra.none")));
   const extra = h("select", { id: "extra-time", "data-kept": "" }, extras);
@@ -151,7 +156,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
     asks &&
       (canCut
         ? h("div", { class: "lines" }, whole)
-        : h("p", { class: "message" }, t("exam.cut.impossible"))),
+        : h("p", { class: "message" }, t(rules.machines ? "exam.cut.impossible" : "exam.cut.impossible.alone"))),
     lines([line({ title: h("label", { for: "extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
@@ -160,11 +165,11 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
 
 function past({ attempts }) {
   if (!attempts.length) return null;
-  const one = ({ id, finished, points, maximum, passed }) =>
+  const one = ({ id, finished, points, maximum, mark, passed }) =>
     line({
       href: `/attempts/${id}`,
       title: date(finished),
-      side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: number(points), maximum: number(maximum) }), passed ? "good" : "bad"),
+      side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: against(points, mark), maximum }), passed ? "good" : "bad"),
     });
   return card({ title: t("exam.past"), image: "progress", flush: true }, lines(attempts.map(one)));
 }
@@ -295,9 +300,7 @@ function leaving(problem, act) {
 
 function internet({ id, cut, rules }) {
   if (rules.internet === "allowed") return null;
-  if (!cut.accepted || cut.on) {
-    return facts([[t("exam.internet"), t(cut.accepted ? "exam.internet.computer-offline" : "exam.internet.lab-offline")]]);
-  }
+  if (!cut.accepted || cut.on) return facts([[t("exam.internet"), t(`exam.internet.${rules.internet}`)]]);
   const again = () =>
     run(async () => {
       await post(`attempts/${id}/cut`);
@@ -387,7 +390,7 @@ function restore({ restores, rules, busy }, act) {
 }
 
 function paused(attempt) {
-  const { id, left, busy } = attempt;
+  const { id, left, rules, busy } = attempt;
   const act = (path) => async () => {
     await post(`attempts/${id}/${path}`);
     await draw();
@@ -398,7 +401,7 @@ function paused(attempt) {
     content: card(
       { title: t("exam.paused"), image: "exam" },
       h("span", { class: "clock" }, time(left)),
-      h("p", { class: "soft" }, t("exam.paused.help")),
+      h("p", { class: "soft" }, t(rules.machines ? "exam.paused.machines" : "exam.paused.help")),
       button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }),
       button(t("exam.finish"), finish, "", { disabled: busy }),
     ),
@@ -458,7 +461,7 @@ function done(attempt) {
     });
   const { items = [], blocks = [], sections = [], syllabus = [] } = result;
   const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
-  const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1), minimum: percent(minimum, 1) }), share, 1);
+  const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1, minimum), minimum: percentage(minimum) }), share, 1);
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
   const corrections = [...works({ id: attempt.id, works: result.works }), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
@@ -471,6 +474,7 @@ function done(attempt) {
       card(
         { title: t("progress.result"), image: "exam", side: result.score !== undefined && tag(t(result.passed ? "exam.passed" : "exam.failed"), result.passed ? "good" : "bad") },
         result.score === undefined ? h("p", {}, t(result.partial ? "exam.partial" : "exam.no-score")) : score(rules.pass, result.score, result.passed),
+        result.below?.map(({ title, minimum }) => h("p", { class: "message" }, t("exam.below", { title, minimum: percentage(minimum) }))),
         h("a", { class: "button main", href: `/${address(attempt)}` }, t("exam.another")),
       ),
       repeating(t("exam.repeat.help"), again),
@@ -479,12 +483,21 @@ function done(attempt) {
   };
 }
 
+// The scale does not always begin at zero, and then nothing right is not zero either.
 function score(pass, value, passed) {
+  const { minimum, maximum } = pass;
+  const points = against(value, pass.score);
   return h(
     "div",
     { class: "row score" },
-    ring(value, pass.maximum, number(value), !passed),
-    h("div", { class: "stack tight grow" }, h("strong", {}, t("progress.score", { points: number(value), maximum: number(pass.maximum) })), h("span", { class: "small soft" }, passMark(pass))),
+    ring(value - minimum, maximum - minimum, points, !passed),
+    h(
+      "div",
+      { class: "stack tight grow" },
+      h("strong", {}, t("progress.score", { points, maximum })),
+      h("span", { class: "small soft" }, passMark(pass)),
+      minimum !== 0 && h("span", { class: "small soft" }, t("exam.scale.range", pass)),
+    ),
   );
 }
 
@@ -498,7 +511,7 @@ function corrected(item, index, total, attempt) {
     );
   }
   const { points, maximum } = item;
-  const worth = item.ungraded ? t("exam.ungraded") : maximum ? t("question.points", { points, maximum }) : t("question.no-points");
+  const worth = item.ungraded ? t("exam.ungraded") : maximum ? t("question.points", { points: against(points, maximum), maximum }) : t("question.no-points");
   return fold(
     `corrected ${attempt.id} ${index}`,
     { class: "card flush wide", open: points < maximum },

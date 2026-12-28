@@ -531,6 +531,7 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .statement { font-size: 17px; font-weight: 500; }
 
 .choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.choices.seen { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
 .choice { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--ground); transition: background-color 0.15s, border-color 0.15s; }
 label.choice:not(:has(:disabled)) { cursor: pointer; }
 label.choice:not(:has(:disabled)):hover { background: var(--raised); }
@@ -565,7 +566,7 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 span.gap { min-width: 0; }
 .gap.good { border-color: var(--ink); }
 .gap.bad { border-color: var(--bad); }
-.hotspot { position: relative; width: min(100%, 900px); }
+.hotspot { position: relative; isolation: isolate; width: min(100%, 900px); }
 .hotspot img { display: block; width: 100%; }
 .area { position: absolute; box-shadow: 0 0 0 1px var(--plate); display: grid; place-items: center; border: 2px dashed var(--ink); border-radius: 8px; background: color-mix(in srgb, var(--plate) 25%, transparent); cursor: pointer; }
 .area:hover, .area:has(:focus-visible) { background: color-mix(in srgb, var(--accent) 25%, transparent); }

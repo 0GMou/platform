@@ -529,6 +529,8 @@ fn several_environments_share_the_work() {
     };
     assert_eq!(problems(&bench, &bench.key, "create-user"), json!([]));
     assert_eq!(problems(&bench, &key, "write-note"), json!([]));
+    let exam = bench.app.exam(&key, "note", "es").unwrap();
+    assert_eq!(exam["problems"], json!(["exam"]));
 
     // A computer of its own is preferred, and what only exists as a container goes to the other one.
     let view = bench.open("create-user");
@@ -578,6 +580,21 @@ fn several_environments_share_the_work() {
     bench.app = reopen_with(&bench.folder, only, &bench.desk);
     assert_eq!(problems(&bench, &key, "write-note"), json!([]));
     assert_ne!(problems(&bench, &bench.key, "create-user"), json!([]));
+}
+
+#[test]
+fn it_is_said_whose_processor_cannot_run_a_system() {
+    let other = |own: &str, other: &str| {
+        let changes = [(IMAGE, own, other)];
+        bench_with("processor", "single-server", &changes)
+    };
+    let bench = other("architecture = \"x86-64\"", "architecture = \"arm64\"");
+    let problems = || bench.exercise("create-user")["problems"].clone();
+    if cfg!(target_arch = "x86_64") {
+        assert_eq!(problems(), json!(["processor"]));
+    }
+    bench.fake.state().server = Some(1 << 20);
+    assert_eq!(problems(), json!(["server-processor"]));
 }
 
 #[test]
@@ -2047,6 +2064,9 @@ run = "echo '{{resource.far}}' > /far""#,
     );
     let id = "create-group";
     assert_eq!(bench.exercise(id)["problems"], json!(["cloud"]));
+    // Connecting the account would not be enough for an exam.
+    let exam = bench.app.exam(&bench.key, "accounts", "es").unwrap();
+    assert_eq!(exam["problems"], json!(["exam-account"]));
     let cloud = Fake::default();
     let mut space = Space::default();
     let mine = space.make("AWS::EC2::VPC", "near", &Value::Null);
@@ -2063,7 +2083,7 @@ run = "echo '{{resource.far}}' > /far""#,
 
     // The account does not wait while an exam is paused.
     let exam = bench.app.exam(&bench.key, "accounts", "es").unwrap();
-    assert_eq!(exam["problems"], json!(["exam"]));
+    assert_eq!(exam["problems"], json!(["exam-account"]));
     // The machine is free, and what is made in the account is not known.
     bench.ask(id, None);
     let problem = bench.exercise(id)["problem"].clone();

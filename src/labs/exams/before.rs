@@ -12,7 +12,7 @@ use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase, choice};
 use crate::labs::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
 use crate::labs::making::Groups;
-use crate::labs::provider::{Inventory, Provider};
+use crate::labs::provider::{Inventory, Kind, Provider};
 use crate::labs::{Work, support};
 use crate::library::Content;
 
@@ -29,28 +29,25 @@ impl App {
         let sections = sections.map(|(position, section)| {
             // There is no rest after the last one.
             let is_last = position + 1 == declared_sections.len();
-            let sets = strings(&section["questions"]);
-            let questions: usize = sets
-                .map(|set| {
-                    let all = list(&resolved["questions"][set]["questions"]).len();
-                    let quota = section["quotas"][set].as_u64();
-                    quota.map_or(all, |quota| quota as usize)
-                })
-                .sum();
-            let tasks = choice::most_tasks(section);
-            let items = section["count"]
-                .as_u64()
-                .unwrap_or((questions + tasks) as u64);
+            let (fewest, most) = choice::amounts(resolved, section);
             json!({
                 "title": section["title"],
-                "items": items,
+                "items": fewest,
+                "most": most,
                 "minutes": section["duration-minutes"],
                 "minimum": section["minimum"],
                 "break-minutes": if is_last { &Value::Null } else { &section["break-minutes"] },
             })
         });
         let open = exam::open(&self.store)?;
-        let is_own = |open: &exam::Open| open.certification == key && open.exam == id;
+        let own = open
+            .as_ref()
+            .filter(|open| open.certification == key && open.exam == id);
+        // Once it is prepared, it is known whether a task has come out.
+        let has_machines = match own {
+            Some(open) => self.has_tasks(open.id)?,
+            None => !exercises.is_empty(),
+        };
         let mut attempts = exam::history(&self.store, key)?;
         attempts.retain(|attempt| attempt["exam"] == id);
         let is_limited = !list(&declared["tool-limits"]).is_empty();
@@ -68,7 +65,7 @@ impl App {
         for (name, value) in [
             ("id", json!(id)),
             ("certification", resolved["certification"]["title"].clone()),
-            ("rules", exam::rules(declared, key)),
+            ("rules", exam::rules(declared, key, has_machines)),
             ("sections", sections.collect()),
             ("records", json!(records.iter().any(|one| one.is_on))),
             ("unrecorded", json!(unrecorded)),
@@ -83,12 +80,17 @@ impl App {
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)?),
             ("open", json!(open.as_ref().map(|open| open.id))),
-            ("own", json!(open.as_ref().is_some_and(is_own))),
+            ("own", json!(own.is_some())),
             ("attempts", json!(attempts)),
         ] {
             view[name] = value;
         }
         Ok(view)
+    }
+
+    fn has_tasks(&self, attempt: i64) -> Result<bool> {
+        let content = exam::read(&self.store, attempt)?.content;
+        Ok(exam::exercises(&content).next().is_some())
     }
 
     fn all_machines(&self) -> Result<Inventory> {
@@ -104,10 +106,11 @@ impl App {
         let mut problems = Vec::new();
         for (_, exercise) in choice::possible_exercises(resolved, declared) {
             let mut found = support::problems(resolved, exercise, &computers);
-            if !found.is_empty()
-                && support::problems(resolved, exercise, &self.environments).is_empty()
-            {
-                found = vec!["exam"];
+            if !found.is_empty() {
+                let unsuited = self.unsuited(resolved, exercise, &found);
+                if !unsuited.is_empty() {
+                    found = unsuited;
+                }
             }
             for problem in found {
                 if !problems.contains(&problem) {
@@ -116,6 +119,31 @@ impl App {
             }
         }
         problems
+    }
+
+    /// Why an exercise that can be practised cannot be in an exam, if it is because of where it happens.
+    fn unsuited(
+        &self,
+        resolved: &Value,
+        exercise: &Value,
+        found: &[&'static str],
+    ) -> Vec<&'static str> {
+        // Connecting the account would not be enough.
+        if found.contains(&"cloud") {
+            return vec!["exam-account"];
+        }
+        let mut reasons = Vec::new();
+        for provider in self.environments.iter() {
+            let reason = match provider.kind() {
+                Kind::Container => "exam",
+                Kind::Computer => "exam-account",
+            };
+            let missing = support::problems_in(resolved, exercise, provider, &self.environments);
+            if missing.is_empty() && !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        reasons
     }
 
     /// The most that it could need. Only one of its labs is on at the same time, but all of them

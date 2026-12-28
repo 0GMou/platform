@@ -6,6 +6,11 @@ use standard::certification::{list, strings};
 /// What an item gives and the most that it could give. Those that do not count have a maximum of 0.
 pub type Points = (f64, f64);
 
+/// Whether a part has enough, from 0 to 1. The sums of fractions are not exact.
+pub fn reaches(share: f64, minimum: f64) -> bool {
+    share >= minimum - 1e-9
+}
+
 pub struct Score {
     /// In the scale of the exam.
     pub score: f64,
@@ -56,7 +61,9 @@ pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
             Some((position, share, minimum))
         })
         .collect();
-    let reaches = |(_, share, minimum): &(usize, f64, f64)| *share >= minimum - 1e-9;
+    let has_all = sections
+        .iter()
+        .all(|(_, share, minimum)| reaches(*share, *minimum));
     // Share of the items that belong to each one of a list.
     let each = |name: &str, belongs: &dyn Fn(&Value, &str) -> bool| {
         let all = list(&content[name]).iter();
@@ -69,7 +76,7 @@ pub fn score(content: &Value, points: &[Points], failed: bool) -> Score {
     Score {
         score,
         // The sums of fractions are not exact.
-        passed: score >= pass("score") - (maximum - minimum) * 1e-9 && sections.iter().all(reaches),
+        passed: score >= pass("score") - (maximum - minimum) * 1e-9 && has_all,
         sections,
         blocks: each("blocks", &|item, id| item["block"] == id),
         syllabus: each("syllabus", &|item, id| {
