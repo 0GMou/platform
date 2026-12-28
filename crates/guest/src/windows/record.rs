@@ -30,6 +30,10 @@ const LIMIT: usize = 100_000;
 /// The system and its own services.
 const OWN: [&str; 3] = ["S-1-5-18", "S-1-5-19", "S-1-5-20"];
 const WAIT: u32 = 10_000;
+/// What PowerShell adds, always in this order, to those with which it looks for how to complete what is
+/// being written. In the record nothing else distinguishes them from the ones that someone writes.
+const LOOKING: &str = "-ErrorAction Ignore -WarningAction Ignore -InformationAction Ignore \
+                       -Verbose False -Debug False";
 
 pub struct Record {
     /// Where each record was when it began.
@@ -276,6 +280,7 @@ fn rest(command: &str) -> &str {
 
 /// Each line says what it is, of which order, and a value. The words change with the language:
 /// `CommandInvocation(Get-Item): "Get-Item"` and `ParameterBinding(Get-Item): name="Path"; value="C:\"`.
+/// What the Tab key looks for is not there, because nobody has ordered it.
 fn invocations(payload: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for line in payload.lines() {
@@ -294,6 +299,7 @@ fn invocations(payload: &str) -> Vec<(String, String)> {
             arguments.push_str(&format!("{space}-{name} {value}"));
         }
     }
+    found.retain(|(_, arguments)| !arguments.starts_with(LOOKING));
     found
 }
 
@@ -317,6 +323,22 @@ mod tests {
         let found = invocations(payload);
         let first = ("New-Item".into(), "-Path C:\\a \"b\" -Force True".into());
         assert_eq!(found, [first, ("Out-Null".into(), String::new())]);
+    }
+
+    #[test]
+    fn what_the_tab_key_looks_for_is_not_an_order() {
+        let looking = "CommandInvocation(Get-Service): \"Get-Service\"\r\n\
+             ParameterBinding(Get-Service): name=\"ErrorAction\"; value=\"Ignore\"\r\n\
+             ParameterBinding(Get-Service): name=\"WarningAction\"; value=\"Ignore\"\r\n\
+             ParameterBinding(Get-Service): name=\"InformationAction\"; value=\"Ignore\"\r\n\
+             ParameterBinding(Get-Service): name=\"Verbose\"; value=\"False\"\r\n\
+             ParameterBinding(Get-Service): name=\"Debug\"; value=\"False\"\r\n\
+             ParameterBinding(Get-Service): name=\"Name\"; value=\"Spool*\"\r\n";
+        assert_eq!(invocations(looking), []);
+        let typed = "CommandInvocation(Get-Service): \"Get-Service\"\r\n\
+             ParameterBinding(Get-Service): name=\"ErrorAction\"; value=\"Ignore\"\r\n\
+             ParameterBinding(Get-Service): name=\"Name\"; value=\"Spooler\"\r\n";
+        assert_eq!(invocations(typed).len(), 1);
     }
 
     #[test]
