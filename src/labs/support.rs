@@ -3,7 +3,6 @@
 use serde_json::Value;
 use standard::certification::list;
 
-use super::device::Shell;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
 use super::{given, images, lab, windows};
@@ -75,7 +74,7 @@ pub fn problems_in(
     );
     let prepares = |image: &Value| match windows::is_system(image) {
         true => windows::can_prepare(image) && provider.runs_windows(),
-        false if Shell::is_in(image) => provider.has_console(),
+        false if image["os"] == "other" => provider.has_console(),
         false => images::can_prepare(image) || (is_container && image["os"] == "linux"),
     };
     let lacks_own = |image: &Value| {
@@ -95,7 +94,8 @@ pub fn problems_in(
     let mut lacking = own.iter().filter(|image| lacks(image)).peekable();
     let is_known = lacking.peek().is_some() && lacking.clone().all(|image| is_to_connect(image));
     add("connection", is_known);
-    add("image", !is_known && lacking.next().is_some());
+    let is_told = tells_unattended(lab, scenario, exercise, &resolved["images"]);
+    add("image", is_told || (!is_known && lacking.next().is_some()));
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));
@@ -157,7 +157,7 @@ pub fn record<'a>(
 ) -> Record<'a> {
     let is_limited = is_limited || !list(&exercise["tool-limits"]).is_empty();
     let is_device =
-        |machine: &&Value| Shell::is_in(&images[machine["image"].as_str().unwrap_or_default()]);
+        |machine: &&Value| images[machine["image"].as_str().unwrap_or_default()]["os"] == "other";
     let machines = list(&lab["machines"]).iter();
     let machines = machines.filter(|machine| machine["empty"] != true);
     let (devices, systems): (Vec<_>, Vec<_>) = machines.partition(is_device);
@@ -170,6 +170,23 @@ pub fn record<'a>(
         is_on: !systems.is_empty() && (is_limited || procedure::is_needed(exercise)),
         without: devices.filter(|id| is_asked(id)).collect(),
     }
+}
+
+/// Whether an exercise prepares or checks a machine with which only the learner can talk.
+fn tells_unattended(lab: &Value, scenario: &Value, exercise: &Value, images: &Value) -> bool {
+    let machines = list(&lab["machines"]).iter();
+    let mut unattended = machines.filter(|machine| {
+        images::is_unattended(&images[machine["image"].as_str().unwrap_or_default()])
+    });
+    let is_told = |id: &Value| {
+        let mut places = [lab, scenario, exercise].into_iter();
+        let mut objectives = list(&exercise["objectives"]).iter();
+        let is_in = |actions: &Value| list(actions).iter().any(|action| action["machine"] == *id);
+        places.any(|place| is_in(&place["prepare"]))
+            || is_in(&lab["release"])
+            || objectives.any(|objective| is_in(&objective["checks"]))
+    };
+    unattended.any(|machine| is_told(&machine["id"]))
 }
 
 /// Whether something of an exercise only exists in a whole computer: its services, its disks, or the
@@ -208,6 +225,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn nobody_speaks_with_what_is_only_for_the_learner() {
+        let images = json!({ "debian": { "os": "linux" }, "mute": { "os": "other" } });
+        let machine = |id: &str, image: &str| json!({ "id": id, "image": image });
+        let machines = json!([machine("desk", "debian"), machine("wall", "mute")]);
+        let of = |id: &str| json!([{ "machine": id }]);
+        let tells = |lab: Value, scenario: Value, exercise: Value| {
+            let mut lab = lab;
+            lab["machines"] = machines.clone();
+            tells_unattended(&lab, &scenario, &exercise, &images)
+        };
+        for (id, expected) in [("desk", false), ("wall", true)] {
+            let (none, steps) = (json!({}), json!({ "prepare": of(id) }));
+            let checks = json!({ "objectives": [{ "checks": of(id) }] });
+            assert_eq!(tells(steps.clone(), none.clone(), none.clone()), expected);
+            assert_eq!(tells(none.clone(), steps.clone(), none.clone()), expected);
+            assert_eq!(tells(none.clone(), none.clone(), steps), expected);
+            assert_eq!(tells(none.clone(), none.clone(), checks), expected);
+            assert_eq!(
+                tells(json!({ "release": of(id) }), none.clone(), none),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn what_a_device_does_not_write_down_is_known_before() {

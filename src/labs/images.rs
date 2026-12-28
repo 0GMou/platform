@@ -47,11 +47,16 @@ pub fn source_for<'a>(image: &'a Value, provider: &dyn Provider) -> Option<&'a V
     suitable.or(sources.first()).copied()
 }
 
-/// Whether the application knows how to prepare the machines of an image.
+/// Whether the application knows how to prepare the machines of an image, if there is something to prepare.
 pub fn can_prepare(image: &Value) -> bool {
     windows::can_prepare(image)
         || (image["os"] == "linux" && image["initialization"] == "cloud-init")
-        || Shell::is_in(image)
+        || image["os"] == "other"
+}
+
+/// Whether only the learner talks with the machines of an image, because it does not say how to do it.
+pub fn is_unattended(image: &Value) -> bool {
+    image["os"] == "other" && !Shell::is_in(image)
 }
 
 /// Whether the learner has to give the disk of an image for an environment.

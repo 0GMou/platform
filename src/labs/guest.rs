@@ -12,7 +12,7 @@ use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Firmware, Found, Key, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, agent, console, container, windows};
+use super::{AGENT_PORT, Work, agent, console, container, images, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
@@ -89,7 +89,11 @@ impl<'a> Guest<'a> {
     }
 
     fn shell(&self) -> Result<Shell> {
-        Shell::of(self.image(), &self.lab.credentials(&self.machine.id))
+        let image = self.image();
+        if !Shell::is_in(image) {
+            return Err(Error::new(Code::InvalidCertification, &self.machine.id));
+        }
+        Shell::of(image, &self.lab.credentials(&self.machine.id))
     }
 
     /// Does something in its console, once it admits commands.
@@ -741,7 +745,12 @@ fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
 
 /// Whether a machine is only reached by its console.
 pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
-    Shell::is_in(image(lab, machine))
+    image(lab, machine)["os"] == "other"
+}
+
+/// Whether nobody but the learner talks with a machine.
+pub fn is_unattended(lab: &Lab, machine: &Machine) -> bool {
+    machine.is_empty || images::is_unattended(image(lab, machine))
 }
 
 /// How the disk of a machine starts. An empty one admits any system.

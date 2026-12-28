@@ -244,6 +244,8 @@ pub struct Made {
     pub has_internet: bool,
     /// Nothing is installed in it, so nobody has anything to ask it.
     pub is_empty: bool,
+    /// Whether it received what the application gives to those in which it enters.
+    pub has_disc: bool,
     /// How many times its button has been pressed.
     pub pressed: u64,
     pub is_offline: bool,
@@ -268,6 +270,7 @@ impl Made {
             least_mib: u64::MAX,
             has_internet: false,
             is_empty: false,
+            has_disc: false,
             pressed: 0,
             is_offline: false,
             hangs: 0,
@@ -684,6 +687,7 @@ impl Provider for Fake {
         let mut made = Made::new(machine.name, machine.memory_mib);
         made.has_internet = machine.internet.is_some();
         made.is_empty = machine.by_network;
+        made.has_disc = machine.seed.is_some();
         let base = machine.base.map(fs::read_to_string);
         let base = base.and_then(io::Result::ok).unwrap_or_default();
         if let Some(number) = base.strip_prefix("kept ") {
@@ -860,7 +864,7 @@ impl Provider for Fake {
 
     fn press_button(&self, machine: &str) -> Result<()> {
         self.alter("press_button", machine, |made| {
-            assert!(made.is_empty);
+            assert!(!made.has_disc);
             made.pressed += 1;
             made.power = Power::Off;
         })

@@ -84,8 +84,11 @@ fn id(
     provider: &dyn Provider,
     version: &Path,
 ) -> Result<Option<String>> {
-    // One with Windows would not have its settings in its new cards.
-    let is_ready = |image: &Value| images::can_prepare(image) && !windows::is_system(image);
+    // One with Windows would not have its settings in its new cards, and nobody would give them to one
+    // that is only for the learner.
+    let is_ready = |image: &Value| {
+        images::can_prepare(image) && !windows::is_system(image) && !images::is_unattended(image)
+    };
     let is_ready = images.values().all(is_ready);
     if declared["keep-prepared"] != true || !provider.can_keep() || !is_ready {
         return Ok(None);

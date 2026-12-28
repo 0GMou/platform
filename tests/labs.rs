@@ -1567,6 +1567,55 @@ fn the_page_of_a_router_without_neighbours_says_that_it_cannot_be_opened() {
 }
 
 #[test]
+fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
+    let silent = "certifications/many-disks/images/openwrt-silent.toml";
+    let source = "https://downloads.openwrt.org";
+    let limit = "[[tool-limits]]\nprogram = \"vi\"\n\n[[objectives]]\nid = \"desk\"";
+    let bench = bench_with_routers(
+        "silent-router",
+        &[
+            (silent, source, "https://127.0.0.1:1"),
+            (
+                "certifications/many-disks/exercises/silent-neighbour.toml",
+                "[[objectives]]\nid = \"desk\"",
+                limit,
+            ),
+        ],
+    );
+    let (fake, app) = (&bench.fake, &bench.app);
+    bench.place_image_of(&bench.key, "openwrt-silent");
+    // Nobody waits for it, however long it takes.
+    fake.state().routers = Some(Duration::from_secs(3600));
+    let before = bench.exercise("silent-neighbour");
+    assert_eq!(before["problems"], json!([]));
+    assert_eq!(before["unrecorded"], json!(["mute"]));
+    let view = bench.open("silent-neighbour");
+    let mute = &view["lab"]["machines"][0];
+    assert_eq!(
+        (&mute["id"], &mute["power"]),
+        (&json!("mute"), &json!("on"))
+    );
+    assert!(mute["access"].as_str().unwrap().contains(" --console "));
+
+    // The other one is graded.
+    let graded = bench.grade("silent-neighbour");
+    assert_eq!(graded["problem"], Value::Null);
+    let id = bench.lab();
+    let pressed = fake.state().machine("-mute").pressed;
+    app.change_power(&id, "off").unwrap();
+    wait(app);
+    assert_eq!(fake.state().machine("-mute").pressed, pressed + 1);
+    app.change_power(&id, "on").unwrap();
+    wait(app);
+    app.save_point(&id, "Antes de seguir").unwrap();
+    wait(app);
+    assert_eq!(app.lab(&id).unwrap().points.len(), 2);
+    assert_eq!(fake.state().typed, Vec::<String>::new());
+    app.delete_lab(&id).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
 fn a_router_is_only_told_what_the_author_wrote() {
     let about = "certifications/many-disks/certification.toml";
     let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";

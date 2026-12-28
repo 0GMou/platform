@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::{Guest, START_LIMIT, firmware, is_device};
+use super::guest::{Guest, START_LIMIT, firmware, is_device, is_unattended};
 use super::kept::Kept;
 use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Kind, NewCard, NewMachine, Provider};
@@ -297,7 +297,7 @@ impl App {
         let mut secrets: BTreeMap<_, _> = secrets.collect();
         for index in 0..lab.machines.len() {
             let machine = &lab.machines[index];
-            if machine.is_empty {
+            if is_unattended(lab, machine) {
                 continue;
             }
             let guest = Guest::new(provider, lab, machine, &folder);
