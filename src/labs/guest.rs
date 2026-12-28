@@ -13,7 +13,7 @@ use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Firmware, Found, Key, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, agent, console, container, windows};
+use super::{AGENT_PORT, Work, agent, console, container, plain, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
@@ -36,6 +36,8 @@ const PAUSE: Duration = Duration::from_millis(500);
 pub const STEP_LIMIT: u64 = 60;
 /// Longest answer. The program that answers never says so much, but the machine could change it.
 const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
+/// Time for a system that nobody has prepared to have what it needs.
+const SETUP_LIMIT: Duration = Duration::from_secs(180);
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
 const ENTER_LIMIT: Duration = Duration::from_secs(60);
 /// What `boot` says of a device, which does not tell one start from another.
@@ -128,6 +130,16 @@ impl<'a> Guest<'a> {
 
     fn is_mute(&self) -> bool {
         is_mute(self.lab, self.machine)
+    }
+
+    /// Whether nothing prepares its first start.
+    pub fn is_plain(&self) -> bool {
+        !self.is_container() && plain::is(self.lab, self.machine)
+    }
+
+    /// Whether the learner only has its console to enter in it.
+    pub fn is_by_console(&self) -> bool {
+        self.is_device() || self.is_plain()
     }
 
     fn image(&self) -> &Value {
@@ -230,6 +242,26 @@ impl<'a> Guest<'a> {
             }
         };
         serde_json::from_str(&answer).map_err(|error| self.silent(&error))
+    }
+
+    /// Leaves what it needs in a system that nobody has prepared, as someone in front of it would.
+    pub fn set_up(&self, work: &Work, limit: Duration) -> Result<()> {
+        let shell = plain::shell(self.image())?;
+        let guest = self.during(work);
+        let start = Instant::now();
+        while let Err(error) = guest.with_console(&shell, |console| console.greet(PATIENCE)) {
+            if error.code != Code::NoAnswer || start.elapsed() > limit {
+                return Err(error);
+            }
+            thread::sleep(PAUSE);
+        }
+        let facts = guest.with_console(&shell, |console| {
+            console.enter(ENTER_LIMIT)?;
+            let facts = console.run(&plain::order(), SETUP_LIMIT)?;
+            console.end()?;
+            Ok(facts)
+        })?;
+        self.expect_success(plain::SCRIPT, &facts)
     }
 
     /// Identifier of the current start, which changes every time the machine starts.
@@ -443,7 +475,7 @@ impl<'a> Guest<'a> {
 
     /// Waits until the first configuration has ended, and prevents it from happening again.
     pub fn settle(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return Ok(());
         }
         if self.is_container() {
@@ -562,7 +594,7 @@ impl<'a> Guest<'a> {
 
     /// Ends the sessions of the learner and does not let new ones begin.
     pub fn close_access(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return Ok(console::close(self.folder, &self.machine.name)?);
         }
         self.change_access("closed", super::seed::close_access)
@@ -570,6 +602,9 @@ impl<'a> Guest<'a> {
 
     /// Lets the learner enter again.
     pub fn open_access(&self) -> Result<()> {
+        if self.is_by_console() {
+            return Ok(console::open(self.folder, &self.machine.name)?);
+        }
         self.change_access("open", super::seed::open_access)
     }
 
@@ -582,15 +617,15 @@ impl<'a> Guest<'a> {
 
     /// Does not let the learner enter until it is ready.
     pub fn hold_access(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return self.close_access();
         }
         self.change_access("held", super::seed::hold_access)
     }
 
     pub fn give_access(&self) -> Result<()> {
-        if self.is_device() {
-            return Ok(console::open(self.folder, &self.machine.name)?);
+        if self.is_by_console() {
+            return self.open_access();
         }
         self.change_access("open", super::seed::give_access)
     }
@@ -800,7 +835,7 @@ impl<'a> Guest<'a> {
 }
 
 /// The image of a machine, as the certification describes it.
-fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
+pub fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     let declared = super::seed::declared(lab, machine);
     &lab.content["images"][declared["image"].as_str().unwrap_or_default()]
 }
@@ -808,6 +843,11 @@ fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
 /// Whether a machine is only reached by its console.
 pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
     device::is_device(image(lab, machine))
+}
+
+/// Whether the learner only has the console of a machine to enter in it, if it is not a container.
+pub fn is_by_console(lab: &Lab, machine: &Machine) -> bool {
+    is_device(lab, machine) || plain::is(lab, machine)
 }
 
 /// Whether its image does not say how to talk with it. Only the learner knows how it is inside.

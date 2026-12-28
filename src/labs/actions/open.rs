@@ -320,7 +320,8 @@ impl App {
             }
             work.log(&machine.name);
             let guest = Guest::new(provider, lab, machine, &folder);
-            if seed::declared(lab, machine)["learner-access"] != false {
+            let can_enter = seed::declared(lab, machine)["learner-access"] != false;
+            if can_enter && !guest.is_by_console() {
                 guest.close_access()?;
             }
             // Its system could no longer stop well.

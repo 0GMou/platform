@@ -10,10 +10,10 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 
-use super::guest::is_device;
+use super::guest::is_by_console;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
-use super::{AGENT_PORT, agent, windows};
+use super::{AGENT_PORT, agent, plain, windows};
 use crate::embedded::BRAND;
 use crate::paths::random_bytes;
 
@@ -79,28 +79,38 @@ pub struct Keys {
 /// What the system reads in its first start: each file with its content.
 pub type Files = Vec<(&'static str, String)>;
 
-/// The disc that has them. `more` is what is not text.
-pub fn disc(files: &[(&str, String)], more: &[(&str, &[u8])]) -> Vec<u8> {
+/// The disc that has them, for a machine. `more` is what is not text.
+pub fn disc(
+    lab: &Lab,
+    machine: &Machine,
+    files: &[(&str, String)],
+    more: &[(&str, &[u8])],
+) -> Vec<u8> {
     let files = files.iter();
     let files = files.map(|(name, content)| (*name, content.as_bytes()));
     let files: Vec<_> = files.chain(more.iter().copied()).collect();
-    iso::build("cidata", &files)
+    let label = match plain::is(lab, machine) {
+        true => plain::LABEL,
+        false => "cidata",
+    };
+    iso::build(label, &files)
 }
 
 pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Files {
     if windows::is(lab, machine) {
         return windows::files(lab, machine, keys, provider);
     }
-    let declared = declared(lab, machine);
-    let user_data = format!(
-        "#cloud-config\n{}",
-        user_data(declared, machine, keys, provider)
-    );
+    let user_data = user_data(lab, machine, keys, provider);
+    let networks = networks(machine, provider);
+    if plain::is(lab, machine) {
+        let script = plain::script(&machine.id, &user_data, &networks);
+        return vec![(plain::SCRIPT, script)];
+    }
     let meta_data = json!({ "instance-id": machine.name, "local-hostname": machine.id });
     vec![
-        ("user-data", user_data),
+        ("user-data", format!("#cloud-config\n{user_data}")),
         ("meta-data", meta_data.to_string()),
-        ("network-config", networks(machine, provider).to_string()),
+        ("network-config", networks.to_string()),
     ]
 }
 
@@ -111,11 +121,12 @@ pub fn declared<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     found.unwrap_or(&Value::Null)
 }
 
-fn user_data(declared: &Value, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Value {
+fn user_data(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider) -> Value {
+    let declared = declared(lab, machine);
     let channel = provider.channel();
     let (name, folder) = (name(), folder());
     let (own_place, access) = agent::places(channel);
-    let has_access = declared["learner-access"] != false;
+    let has_access = declared["learner-access"] != false && !plain::is(lab, machine);
     let mut user = json!({
         "name": machine.learner,
         "gecos": machine.learner,
@@ -360,7 +371,7 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
     let accessible = lab.systems().filter(|machine| {
         declared(lab, machine)["learner-access"] != false
             && machine.key.is_some()
-            && !is_device(lab, machine)
+            && !is_by_console(lab, machine)
     });
     let hosts = accessible.map(|machine| {
         format!(

@@ -16,7 +16,9 @@ use super::guest::{Guest, START_LIMIT, firmware, is_device};
 use super::kept::Kept;
 use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Kind, NewCard, NewMachine, Provider};
-use super::{Work, agent, cml, consent, given, images, keys, room, seed, unattended, windows};
+use super::{
+    Work, agent, cml, consent, given, images, keys, plain, room, seed, unattended, windows,
+};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -159,7 +161,14 @@ impl App {
                 name: name(id),
             })
             .collect();
-        lab.machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
+        let mut machines = describe_machines(&lab, free.processors, provider.is_scarce(), name)?;
+        if provider.kind() == Kind::Computer {
+            for machine in machines.iter_mut().filter(|one| plain::is(&lab, one)) {
+                let [user, password] = plain::credentials(&lab, machine);
+                (machine.learner, machine.password) = (user, Some(password));
+            }
+        }
+        lab.machines = machines;
         if let Some((id, kept)) = kept {
             for machine in &mut lab.machines {
                 machine.take_after(kept.machine(&machine.id)?);
@@ -241,7 +250,7 @@ impl App {
                 let server = server.map(|server| ("ssh.zip", server));
                 let program = windows::is(lab, machine).then_some(("agent.exe", agent::WINDOWS));
                 let more: Vec<_> = program.into_iter().chain(server).collect();
-                write_private(&disc, &seed::disc(files, &more))?;
+                write_private(&disc, &seed::disc(lab, machine, files, &more))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
             let cards = machine.cards.iter().filter_map(|card| {
@@ -303,7 +312,11 @@ impl App {
                 continue;
             }
             let guest = Guest::new(provider, lab, machine, &folder).during(work);
-            if let Err(error) = guest.wait_for(work, None, limit) {
+            let prepared = match kept.is_none() && guest.is_plain() {
+                true => guest.set_up(work, limit),
+                false => Ok(()),
+            };
+            if let Err(error) = prepared.and_then(|()| guest.wait_for(work, None, limit)) {
                 if error.code == Code::NoAnswer && guest.first_start().is_some() {
                     // Only to know what happened to it.
                     match guest.turn_again(work, limit / 2) {

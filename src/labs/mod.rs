@@ -31,6 +31,7 @@ mod making;
 pub mod oci;
 pub mod own;
 pub mod pages;
+mod plain;
 pub mod provider;
 pub mod proxmox;
 mod remote;

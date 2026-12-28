@@ -61,6 +61,8 @@ If the certification asks for internet, its machines go out without seeing anyth
 
 **You only have the console.** Some exercises leave a machine that does not start or that nobody can get into. Then the page gives you the command for its console: what its screen would show from the moment it is turned on, with the boot menu. If nothing appears, press Enter. To leave, press `Ctrl+]`. There are consoles in Hyper-V, KVM and Proxmox.
 
+**You enter by the console.** Network devices, and Linux systems that nobody prepares, have no other way in. The page gives you the same command and, for a Linux system, the user and the password that it comes with.
+
 **The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down the ones you run, with everything you type after their name. That record does not leave the lab and is deleted with it.
 
 <br>

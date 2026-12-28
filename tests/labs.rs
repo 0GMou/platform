@@ -2037,6 +2037,40 @@ checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
     assert_eq!(problems, json!(["network-start"]));
 }
 
+#[test]
+fn a_linux_that_nobody_prepares_is_entered_by_its_console() {
+    let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
+    let changes = [(IMAGE, "initialization = \"cloud-init\"", bare)];
+    let bench = bench_with("plain", "single-server", &changes);
+    let (fake, app) = (&bench.fake, &bench.app);
+    assert_eq!(bench.exercise("create-user")["problems"], json!([]));
+    let view = bench.open("create-user");
+    let shown = view["lab"]["machines"][0].clone();
+    assert!(shown["access"].as_str().unwrap().contains("--console"));
+    assert_eq!(
+        (&shown["user"], &shown["password"]),
+        (&json!("root"), &json!(""))
+    );
+    // The application has left the console as it was, for whoever comes next.
+    assert_eq!(fake.state().machine("").user, None);
+    let lab = app.lab(&bench.lab()).unwrap();
+    let access = fs::read_to_string(lab.folder(&app.paths).join("ssh")).unwrap();
+    assert_eq!(access, "");
+
+    // The rest is as in any other.
+    bench.create_user();
+    let passed = bench.grade("create-user");
+    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    app.change_power(&lab.id, "off").unwrap();
+    wait(app);
+    bench.open("create-user");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+
+    fake.state().without_console = true;
+    assert_eq!(bench.exercise("create-user")["problems"], json!(["image"]));
+}
+
 /// A device of which nobody has said how to talk with it.
 const MUTE: &str = r#"title = "Un equipo callado"
 os = "other"

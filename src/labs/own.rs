@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
 use super::provider::Inventory;
-use super::{Work, images};
+use super::{Work, images, plain};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::store::Store;
@@ -200,6 +200,7 @@ impl App {
                     ("id", json!(id)),
                     ("title", image["title"].clone()),
                     ("os", image["os"].clone()),
+                    ("plain", json!(plain::is_system(image))),
                     ("ready", json!(self.is_ready(image))),
                     // Without it, there is no lab.
                     ("needed", json!(!has_disk)),

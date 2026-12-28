@@ -249,6 +249,10 @@ pub struct Made {
     pub is_empty: bool,
     /// Nothing of the application can be in it.
     pub is_device: bool,
+    /// Nobody has prepared its system, so nothing answers in it until someone does it by its console.
+    pub is_plain: bool,
+    /// Who is in its console.
+    pub user: Option<String>,
     /// How many times its button has been pressed.
     pub pressed: u64,
     pub is_offline: bool,
@@ -273,6 +277,8 @@ impl Made {
             has_internet: false,
             is_empty: false,
             is_device: false,
+            is_plain: false,
+            user: None,
             pressed: 0,
             is_offline: false,
             hangs: 0,
@@ -711,6 +717,9 @@ impl Provider for Fake {
         made.has_internet = machine.internet.is_some();
         made.is_empty = machine.by_network;
         made.is_device = is_device;
+        // The name of the disc says who has to read it.
+        let seed = machine.seed.map(|seed| fs::read(seed).unwrap());
+        made.is_plain = seed.is_some_and(|disc| disc[16 * 2048 + 40..].starts_with(b"setup"));
         made.limit_mib = machine.memory_limit_mib;
         let base = machine.base.map(fs::read_to_string);
         let base = base.and_then(io::Result::ok).unwrap_or_default();
@@ -779,6 +788,18 @@ impl Provider for Fake {
 
     fn console(&self, machine: &str, _: Duration) -> Result<Box<dyn Stream>> {
         let mut state = self.state();
+        if state
+            .machines
+            .get(machine)
+            .is_some_and(|made| made.is_plain)
+        {
+            return Ok(Box::new(Keyboard {
+                fake: self.clone(),
+                machine: machine.to_string(),
+                line: String::new(),
+                said: Vec::new(),
+            }));
+        }
         let Some(said) = state.said.clone() else {
             return Ok(Box::new(io::empty()));
         };
@@ -970,12 +991,14 @@ impl Provider for Fake {
         assert!(found.is_none_or(|(_, made)| !made.is_empty && !made.is_device));
         match found {
             Some((_, made)) if made.inside.is_locked => Err(Error::new(Code::Locked, id)),
-            Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
-                fake: self.clone(),
-                machine: name.clone(),
-                asked: Vec::new(),
-                answer: None,
-            })),
+            Some((name, made)) if !state.silent && !made.is_mute && !made.is_plain => {
+                Ok(Box::new(Line {
+                    fake: self.clone(),
+                    machine: name.clone(),
+                    asked: Vec::new(),
+                    answer: None,
+                }))
+            }
             _ => Err(Error::new(Code::NoAnswer, id)),
         }
     }
@@ -994,6 +1017,63 @@ impl Provider for Fake {
 
     fn access(&self, _: &str) -> Option<String> {
         self.state().is_container.then(|| "enter it".to_string())
+    }
+}
+
+/// The console of a Linux in which `root` enters without a password.
+struct Keyboard {
+    fake: Fake,
+    machine: String,
+    line: String,
+    said: Vec<u8>,
+}
+
+impl Write for Keyboard {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        for byte in content {
+            match byte {
+                b'\r' => {
+                    let line = std::mem::take(&mut self.line);
+                    let obeyed = self.fake.change(&self.machine, |made| {
+                        match made.user.is_some() {
+                            true if line == "exit" => made.user = None,
+                            true if line.contains("sh $d/setup.sh") => made.is_plain = false,
+                            false if line == "root" => made.user = Some(line),
+                            _ => {}
+                        }
+                        made.user.is_some()
+                    });
+                    let prompt = match obeyed.is_ok_and(|is_in| is_in) {
+                        true => "root@localhost:~# ",
+                        false => "localhost login: ",
+                    };
+                    self.said.extend(format!("\r\n{prompt}").bytes());
+                }
+                0x03 => self.line.clear(),
+                _ => {
+                    self.line.push((*byte).into());
+                    self.said.push(*byte);
+                }
+            }
+        }
+        Ok(content.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Keyboard {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        if self.said.is_empty() {
+            thread::sleep(Duration::from_millis(20));
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let size = target.len().min(self.said.len());
+        target[..size].copy_from_slice(&self.said[..size]);
+        self.said.drain(..size);
+        Ok(size)
     }
 }
 

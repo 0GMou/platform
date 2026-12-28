@@ -217,6 +217,12 @@ impl<'a> Console<'a> {
         Ok(json!({ "code": code, "output": output, "errors": "" }))
     }
 
+    /// Ends the session, so that whoever comes next begins their own.
+    pub fn end(&mut self) -> Result<()> {
+        self.write(b"exit")?;
+        self.write(ENTER)
+    }
+
     /// Leaves it as someone who ends a job would.
     pub fn leave(&mut self) {
         let _ = self.write(INTERRUPT);

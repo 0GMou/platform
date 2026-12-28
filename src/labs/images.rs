@@ -17,7 +17,7 @@ use super::device;
 use super::kept::{self, Kept};
 use super::lab::Lab;
 use super::provider::Provider;
-use super::{Work, computer, own, proxmox, unattended, windows};
+use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique};
@@ -52,6 +52,7 @@ pub fn can_prepare(image: &Value) -> bool {
     windows::can_prepare(image)
         || (image["os"] == "linux" && image["initialization"] == "cloud-init")
         || device::is_device(image)
+        || plain::is_system(image)
 }
 
 /// Whether the learner has to give the disk of an image for an environment.

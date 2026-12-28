@@ -234,12 +234,16 @@ function inMachines(lab, more) {
 
 // Those of its machines, which are almost always the same one.
 function passwords({ machines }) {
-  const all = [...new Map(machines.filter(({ password }) => password).map((machine) => [machine.user + machine.password, machine])).values()];
+  const all = [...new Map(machines.filter(hasUser).map((machine) => [machine.user + machine.password, machine])).values()];
   return all.length > 0 && h("div", { class: "note stack enter" }, all.map(credentials));
 }
 
-function credentials({ user, password }) {
-  return [h("p", { class: "small soft" }, t("labs.password", { user })), command({ access: password })];
+// Whether it asks who enters. Some systems have a user without a password.
+const hasUser = ({ password }) => password !== null;
+
+function credentials({ user, password, system }) {
+  const text = password ? (system === "windows" ? "labs.password" : "labs.password.console") : "labs.password.none";
+  return [h("p", { class: "small soft" }, t(text, { user })), password && command({ access: password })];
 }
 
 // It is opened by the application, because a page cannot.
@@ -271,7 +275,7 @@ export function whole(machine, lab) {
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
     machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
-    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), machine.password && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), hasUser(machine) && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }
 
