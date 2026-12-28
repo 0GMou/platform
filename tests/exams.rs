@@ -1127,3 +1127,15 @@ fn a_machine_with_an_unknown_password_is_warned_and_does_not_stop_the_exam() {
         json!([{ "title": title, "machines": [] }])
     );
 }
+
+#[test]
+fn an_exam_says_where_its_facts_come_from_and_not_while_it_lasts() {
+    let sitting = sit("exam-sources", "paper-exams", "report", &[]);
+    let checked = |view: &Value| view["rules"]["sources"][0]["checked"].clone();
+    let before = sitting.app().exam(&sitting.bench.key, "report", "es");
+    assert_eq!(checked(&before.unwrap()), "2026-12-28");
+    // Only the allowed material can be consulted meanwhile.
+    assert!(checked(&sitting.begin()).is_null());
+    sitting.finish();
+    assert_eq!(checked(&sitting.view()), "2026-12-28");
+}

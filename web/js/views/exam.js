@@ -12,7 +12,7 @@ import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
 import { control, feedback, penalty, statement } from "../questions.js";
-import { attempt as run, confirm, fold, missing, quietly } from "../ui.js";
+import { attempt as run, confirm, fold, missing, quietly, source } from "../ui.js";
 import { keep, saved } from "../writing.js";
 
 const LIVE = ["exam", "labs"];
@@ -90,6 +90,7 @@ function conditions(rules) {
     yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
     yes("reboot") && [t("exam.reboot"), t("exam.reboot.yes")],
     most != null && [t("exam.restores"), t("exam.restores.most", { count: most })],
+    rules.sources.length > 0 && [t("about.sources"), rules.sources.map(source)],
   ];
 }
 

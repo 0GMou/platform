@@ -4,11 +4,11 @@ import { get, patch, post, remove } from "../api.js";
 import { draw, go } from "../app.js";
 import { folder, stopped } from "../author.js";
 import { bar, button, card, facts, h, icon, line, lines, table, tag } from "../dom.js";
-import { language, languageName, t } from "../i18n.js";
+import { languageName, t } from "../i18n.js";
 import { byBlock, overview, progress, sum, syllabus } from "../modules/blocks.js";
 import { modulesOf } from "../modules/index.js";
 import { hero, stepsOf } from "../next.js";
-import { attempt, confirm } from "../ui.js";
+import { attempt, confirm, source } from "../ui.js";
 import * as exam from "./exam.js";
 import { attemptsOf, lastAttempts } from "./progress.js";
 
@@ -107,14 +107,6 @@ function contents(item, modules) {
   if (!modules.length) return null;
   const rows = item.blocks.map((block) => [h("span", { class: "name" }, block.title), ...modules.map(({ tally }) => `${tally(block)[1] || "–"}`)]);
   return card({ title: t("module.content"), image: "summary", flush: true, size: "whole" }, table([t("about.block"), ...modules.map(({ name }) => t(`about.${name}`))], rows));
-}
-
-function source({ title, url, checked }) {
-  const day = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" });
-  const link = h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, title);
-  const when = new Date(checked);
-  // Some catalogs have dates that do not exist.
-  return h("div", {}, link, ` (${Number.isNaN(when.getTime()) ? checked : day.format(when)})`);
 }
 
 function languages(item) {

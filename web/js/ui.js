@@ -2,7 +2,7 @@
 
 import { drawAfter } from "./app.js";
 import { button, h, icon, tool } from "./dom.js";
-import { t } from "./i18n.js";
+import { language, t } from "./i18n.js";
 
 export function dialog(title, content, actions) {
   const element = h("dialog", { "aria-labelledby": "dialog-title" });
@@ -118,6 +118,15 @@ export function fold(key, { open = false, ...properties }, title, ...content) {
 export function origin(item, items) {
   const repeated = items.some((other) => other !== item && other.title === item.title);
   return repeated && h("p", { class: "small soft address" }, item.catalog);
+}
+
+// Where a fact comes from, and when it was last read.
+export function source({ title, url, checked }) {
+  const day = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" });
+  const link = h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, title);
+  const when = new Date(checked);
+  // Some catalogs have dates that do not exist.
+  return h("div", {}, link, ` (${Number.isNaN(when.getTime()) ? checked : day.format(when)})`);
 }
 
 export function empty(image, text, ...actions) {
