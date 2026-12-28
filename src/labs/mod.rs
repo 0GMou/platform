@@ -44,7 +44,7 @@ pub mod windows;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::activity::Task;
 use crate::app::App;
@@ -137,6 +137,9 @@ pub struct Work<'a> {
     pub task: &'a Task,
     /// What it keeps reserved.
     pub place: &'a str,
+    /// Why what a deleted lab had outside could not be given back. It does not stop anything, but the
+    /// learner has to know it at the end, whatever that is.
+    pub unreleased: &'a Mutex<Option<Error>>,
 }
 
 impl Work<'_> {
@@ -169,5 +172,21 @@ impl Work<'_> {
 
     pub fn log(&self, line: &str) {
         self.task.log(line);
+    }
+
+    /// How it ends for the learner, with what could not be given back.
+    fn end(&self, result: Result<()>) -> Result<()> {
+        let unreleased = self.unreleased.lock().unwrap().take();
+        let Some(unreleased) = unreleased else {
+            return result;
+        };
+        match result {
+            Err(mut error) if error.code != Code::Cancelled => {
+                error.detail = format!("{}\n{}", error.detail, unreleased.detail);
+                error.facts[Code::NotReleased.name()] = true.into();
+                Err(error)
+            }
+            _ => Err(Error::new(Code::NotReleased, unreleased)),
+        }
     }
 }

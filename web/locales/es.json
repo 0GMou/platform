@@ -914,7 +914,7 @@
   "unsupported.learner-data": "Necesita un dato que solo tienes tú, como la clave de una suscripción.",
   "error.invalid-data": "El dato no tiene la forma que espera la certificación.",
   "error.no-data": "Falta un dato que tienes que dar tú. Está en «Servidores y nube».",
-  "error.not-released": "El laboratorio se ha borrado, pero no se pudo devolver lo que tenía fuera, como un registro en tu cuenta. Quítalo tú en la página del fabricante. El motivo está en la actividad.",
+  "error.not-released": "Se ha borrado un laboratorio, pero no se pudo devolver lo que tenía fuera, como un registro en tu cuenta. Quítalo tú en la página del fabricante. El motivo está en la actividad.",
   "data.write": "Dar el dato",
   "data.change": "Cambiar",
   "data.forget": "Olvidar",

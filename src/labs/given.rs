@@ -166,11 +166,18 @@ impl App {
     }
 
     /// Runs what the certification asks for before deleting the machines, if they have been prepared. It
-    /// is only tried once. The internet that an exam took away comes back.
-    pub(super) fn release(&self, lab: &Lab, work: &Work) -> Result<()> {
-        if !lab.holds {
-            return Ok(());
+    /// is only tried once, and the lab is deleted in any case.
+    pub(super) fn release(&self, lab: &Lab, work: &Work) {
+        if lab.holds
+            && let Err(error) = self.give_back(lab, work)
+        {
+            work.log(&error.to_string());
+            *work.unreleased.lock().unwrap() = Some(error);
         }
+    }
+
+    /// The internet that an exam took away comes back.
+    fn give_back(&self, lab: &Lab, work: &Work) -> Result<()> {
         let mut lab = lab.clone();
         lab.holds = false;
         lab.save(&self.paths)?;

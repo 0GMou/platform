@@ -445,9 +445,7 @@ impl App {
             }
         }
         self.wake_simulator(provider, work)?;
-        if let Err(error) = self.release(lab, work) {
-            work.log(&error.to_string());
-        }
+        self.release(lab, work);
         let start = Instant::now();
         let (limit, pause) = match self.is_elsewhere(lab) {
             true => REMOTE_DELETE_LIMIT,

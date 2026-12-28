@@ -71,7 +71,7 @@ export function lastProblem(view) {
   const amount = (name) => bytes(facts[name] * MIB);
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
-  const message = [reasonOf(error, facts), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const message = [reasonOf(error, facts), facts?.["not-released"] && t("error.not-released"), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), space && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }

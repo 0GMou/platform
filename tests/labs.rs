@@ -1525,6 +1525,9 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     bench.ask("copy-notice", None);
     let problem = bench.exercise("copy-notice")["problem"].clone();
     assert_eq!(problem["error"], "step-failed");
+    // What it had outside could not be given back either, and only the learner can do it now.
+    assert_eq!(problem["facts"]["not-released"], true);
+    assert_eq!(problem["detail"].to_string().matches("wrong").count(), 2);
     let log = activity::list(&app.store).unwrap()[0]["log"].to_string();
     for text in [&problem.to_string(), &log] {
         assert!(text.contains("•••") && !text.contains("KEY-1234"), "{text}");
@@ -1539,6 +1542,24 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     bench.assert_nothing_left();
     let problem = bench.exercise("copy-notice")["problem"].clone();
     assert_eq!(problem["error"], "not-released");
+
+    // Nor is it silent when the lab is made again, although the exercise can be done.
+    bench.open("copy-notice");
+    let record = bench
+        .folder
+        .join("app/labs")
+        .join(bench.lab())
+        .join("lab.json");
+    let written = fs::read_to_string(&record).unwrap();
+    let halfway = written.replacen("\"complete\": true", "\"complete\": false", 1);
+    assert_ne!(halfway, written);
+    fs::write(&record, halfway).unwrap();
+    bench.ask("copy-notice", None);
+    let again = bench.exercise("copy-notice");
+    assert_eq!(again["problem"]["error"], "not-released");
+    assert!(again["attempt"].is_object());
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
 
     app.forget_data(key, id).unwrap();
     assert_eq!(

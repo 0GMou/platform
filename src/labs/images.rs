@@ -502,6 +502,7 @@ mod tests {
                     app: &app,
                     task,
                     place,
+                    unreleased: &Default::default(),
                 };
                 work.stage("download");
                 let url = url.clone();

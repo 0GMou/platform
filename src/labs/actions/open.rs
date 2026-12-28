@@ -206,10 +206,7 @@ impl App {
                     values = Some(self.accept_again(found, content, id, values)?);
                     accepts_cost = true;
                 }
-                match self.close_lab(found, work) {
-                    Err(error) if error.code == Code::NotReleased => work.log(&error.to_string()),
-                    result => result?,
-                }
+                self.close_lab(found, work)?;
                 lab = None;
                 returned = None;
             }

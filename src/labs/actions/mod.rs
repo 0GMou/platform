@@ -8,7 +8,7 @@ mod power;
 mod remove;
 mod view;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::Value;
@@ -48,14 +48,13 @@ impl App {
         self.events.changed("labs");
         thread::spawn(move || {
             let result = app.record(kind, &subject, |task| {
-                work(
-                    &app,
-                    &Work {
-                        app: &app,
-                        task,
-                        place: &place,
-                    },
-                )
+                let tools = Work {
+                    app: &app,
+                    task,
+                    place: &place,
+                    unreleased: &Mutex::default(),
+                };
+                tools.end(work(&app, &tools))
             });
             if let Err(error) = result {
                 if error.code != Code::Cancelled {
