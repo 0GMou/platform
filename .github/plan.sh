@@ -1,88 +1,155 @@
 #!/bin/bash
-# Says which tests with real machines are pending, as the matrix of a job of ci.yml:
-# `plan.sh <folder of platform> <folder of mocks>`. A test that has passed with the same content does not run
-# again, whatever the commit or the branch is. Each one that passes leaves a file in GitHub, with the content
-# in its name.
-#   ONLY  runs only this test, and NAME only those of its functions that have this in their name
-#   ALL   `true` also repeats what has passed
+# Says what of ci.yml is pending, as its outputs: `plan.sh <folder of platform> <folder of mocks>`. What has
+# passed with the same content does not run again, whatever the commit or the branch is. Each part that passes
+# leaves a file in GitHub, with the content in its name.
+#   ONLY   runs only this test, and NAME only those of its functions that have this in their name
+#   NIGHT  `true` also runs what is only for the night
+#   ALL    `true` also repeats what has passed, and what is only for the night
 set -euo pipefail
 platform=$1 mocks=$2
 
-# Test, system and part. The slowest ones go first, because GitHub does not run all of them at once.
-jobs() {
-    for part in killed rest long; do
-        echo "hyper-v windows-2022 $part"
-        for test in proxmox cloud kvm; do
-            echo "$test ubuntu-26.04 $part"
-            echo "$test ubuntu-24.04 $part"
-        done
-    done
-    # Once is enough for these.
-    echo "cml ubuntu-24.04 all"
-    echo "cml-machine ubuntu-24.04 all"
-    for system in ubuntu-24.04 ubuntu-26.04; do
-        echo "podman $system all"
-        echo "docker $system all"
-    done
-}
+# The functions of `tests/common/battery.rs` that are in the same part. `rest` is all those that no other part of
+# the same test and system has, so a new one is never forgotten.
+declare -A groups=(
+    [again]=a_forced_close_while_it_is_opened_again_or_kept_leaves_it_whole
+    [stops]=a_forced_close_while_it_stops_or_is_deleted_leaves_it_whole_or_gone
+    [back]='a_forced_close_while_it_goes_back_leaves_it_whole a_forced_close_leaves_nothing'
+    [author]='what_an_author_writes_is_tried_and_seen the_exercises_of_several_machines_are_linked'
+    [life]='the_life_of_a_lab an_exam_of_several_machines_is_graded_after_a_restart a_start_is_repaired_from_its_console'
+    # It waits for a machine that never ends its start, and the quick tests already do it without machines.
+    [start]=one_about_the_start_is_tried_too
+    # Of `tests/cml.rs`.
+    [routers]=the_routers_of_a_lab_are_configured_saved_and_graded
+)
 
-# The functions of `tests/common/battery.rs` that each part runs. The rest are all those that no other part
-# has, so a new one is never forgotten.
-killed=(a_complete_lab_survives_a_forced_close)
-long=(what_an_author_writes_is_tried_and_seen the_life_of_a_lab the_exercises_of_several_machines_are_linked)
+# Test, system, part, how many of its functions run at the same time, and `night` if it is only for it: the same
+# in an older system, or what is not worth its time in each change. The slowest ones go first, because GitHub
+# does not run all of them at once.
+jobs='
+lint ubuntu-26.04 all 1
+lint windows-2025 all 1
+quick ubuntu-26.04 all 1
+quick windows-2025 all 1
+hyper-v windows-2022 again 1
+hyper-v windows-2022 stops 1
+hyper-v windows-2022 back 2
+hyper-v windows-2022 author 2
+hyper-v windows-2022 life 2
+hyper-v windows-2022 rest 2
+proxmox ubuntu-26.04 again 1
+proxmox ubuntu-26.04 stops 1
+proxmox ubuntu-26.04 back 2
+proxmox ubuntu-26.04 author 2
+proxmox ubuntu-26.04 life 2
+proxmox ubuntu-26.04 rest 2
+cloud ubuntu-26.04 again 1
+cloud ubuntu-26.04 stops 1
+cloud ubuntu-26.04 back 2
+cloud ubuntu-26.04 author 2
+cloud ubuntu-26.04 rest 2
+cml ubuntu-24.04 routers 1
+cml ubuntu-24.04 rest 1
+kvm ubuntu-26.04 again_stops 2
+kvm ubuntu-26.04 back_author_life 2
+kvm ubuntu-26.04 rest 2
+cml-machine ubuntu-24.04 all 1
+podman ubuntu-26.04 all 4
+docker ubuntu-26.04 all 4
+hyper-v windows-2022 start 1 night
+proxmox ubuntu-26.04 start 1 night
+kvm ubuntu-26.04 start 1 night
+kvm ubuntu-24.04 all 2 night
+podman ubuntu-24.04 all 4 night
+docker ubuntu-24.04 all 4 night
+'
+
+# What the programs of a part receive to run only its functions.
 filter() {
-    case $1 in
-        killed) echo "${killed[*]}" ;;
-        long) echo "${long[*]}" ;;
-        rest) printf -- '--skip %s ' "${killed[@]}" "${long[@]}" ;;
+    local test=$1 os=$2 part=$3 other name
+    case $part in
+        all) ;;
+        rest)
+            while read -r other; do
+                for name in $(filter "$test" "$os" "$other"); do
+                    printf -- '--skip %s ' "$name"
+                done
+            done < <(awk -v test="$test" -v os="$os" '$1 == test && $2 == os && $3 != "rest" { print $3 }' <<< "$jobs")
+            ;;
+        *) for name in ${part//_/ }; do printf '%s ' "${groups[$name]}"; done ;;
     esac
 }
 
-# What begins like this only changes the tests that are named. What is not here changes all of them.
+# What begins like this only changes the quick tests and those that are named, or none at all with `-`. What is
+# not here changes all of them.
 owners='
-.editorconfig
+.editorconfig -
+.gitignore -
+docs/ -
+installer/ -
+.github/ISSUE_TEMPLATE/ -
+.github/pull_request_template.md -
+.github/workflows/advisories.yml -
+.github/workflows/agreement.yml -
+.github/workflows/description.yml -
+.github/workflows/release.yml -
+.github/quick.sh
 .gitattributes
-.gitignore
-docs/
-.github/ISSUE_TEMPLATE/
-.github/pull_request_template.md
-.github/workflows/agreement.yml
-.github/workflows/description.yml
-.github/workflows/release.yml
-installer/
 web/
 brand/logo.
 brand/theme.css
 brand/typography
-src/labs/hyperv/       hyper-v
-src/labs/kvm/          kvm cml cml-machine
-src/labs/proxmox/      proxmox
-src/labs/container/    podman docker
-src/labs/cml/          cml cml-machine
-src/labs/aws/          cloud
-src/labs/oci/          cloud
-src/aws/               cloud
-src/oci/               cloud
-guest/proxmox.sh       proxmox
-guest/simulator.       cml cml-machine
-guest/aws.py           cloud
-guest/oci.py           cloud
+src/labs/hyperv/         hyper-v
+src/labs/kvm/            kvm cml cml-machine
+src/labs/proxmox/        proxmox
+src/labs/container/      podman docker
+src/labs/cml/            cml cml-machine
+src/labs/aws/            cloud
+src/labs/oci/            cloud
+src/aws/                 cloud
+src/oci/                 cloud
+guest/proxmox.sh         proxmox
+guest/simulator.         cml cml-machine
+guest/aws.py             cloud
+guest/oci.py             cloud
 tests/
-tests/common/          hyper-v kvm proxmox cloud podman docker cml cml-machine
-tests/common/server.rs proxmox
-tests/common/cloud.rs  cloud
-tests/common/oracle.rs cloud
-tests/real.rs          hyper-v kvm
-tests/proxmox.rs       proxmox
-tests/containers.rs    podman docker
-tests/cml.rs           cml cml-machine
-tests/aws.rs           cloud
-tests/cloud.rs         cloud
-tests/oracle.rs        cloud
-mocks/servers/proxmox/ proxmox
-mocks/servers/cloud/   cloud
-mocks/servers/cml/     cml cml-machine
+tests/common/            hyper-v kvm proxmox cloud podman docker cml cml-machine
+tests/common/battery.rs  hyper-v kvm proxmox cloud
+tests/common/computer.rs hyper-v kvm
+tests/common/server.rs   proxmox
+tests/common/cloud.rs    cloud
+tests/common/oracle.rs   cloud
+tests/common/machines.rs cml
+tests/common/windows.rs
+tests/common/system.ks
+tests/real.rs            hyper-v kvm
+tests/proxmox.rs         proxmox
+tests/containers.rs      podman docker
+tests/cml.rs             cml cml-machine
+tests/aws.rs             cloud
+tests/cloud.rs           cloud
+tests/oracle.rs          cloud
+mocks/.github/           -
+mocks/index.json
+mocks/certifications/
+mocks/servers/proxmox/   proxmox
+mocks/servers/cloud/     cloud
+mocks/servers/cml/       cml cml-machine
 '
+# A certification changes the tests that name it.
+for folder in "$mocks"/certifications/*/; do
+    id=$(basename "$folder")
+    named=
+    while read -r file tests; do
+        ! grep --quiet "\"${id}[\"/]" "$platform/tests/$file" || named+=" $tests"
+    done << 'END'
+common/battery.rs hyper-v kvm proxmox cloud
+containers.rs podman docker
+cml.rs cml cml-machine
+cloud.rs cloud
+oracle.rs cloud
+END
+    owners+="mocks/certifications/$id/$named"$'\n'
+done
 
 files=$(git -C "$platform" ls-tree -r HEAD; git -C "$mocks" ls-tree -r HEAD | sed 's|\t|\tmocks/|')
 
@@ -90,19 +157,14 @@ files=$(git -C "$platform" ls-tree -r HEAD; git -C "$mocks" ls-tree -r HEAD | se
 content() {
     awk -F '\t' -v test="$1" '
         NR == FNR { if ($0) { split($0, word, " "); owners[word[1]] = $0 " " } next }
-        $2 ~ /(\.md|LICENSE)$/ { next }
+        # What the certifications have written is only for the quick ones.
+        $2 ~ /(\.md|LICENSE)$/ && (test != "quick" || $2 !~ /^mocks\/certifications\//) { next }
         {
             best = ""
             for (start in owners)
                 if (index($2, start) == 1 && length(start) > length(best)) best = start
-            if (best == "" || index(owners[best], " " test " ")) print
+            if (best == "" || index(owners[best], " " test " ") || (test == "quick" && index(owners[best], " - ") == 0)) print
         }' <(echo "$owners") <(echo "$files") | sha256sum | cut -c 1-16
-}
-
-# A fork can also leave files here, and they do not count.
-has_passed() {
-    [[ $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1" --jq '.artifacts[]
-        | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id).id') ]]
 }
 
 fail() {
@@ -110,23 +172,57 @@ fail() {
     exit 1
 }
 if [[ ${ONLY:-} ]]; then
-    jobs | grep "^$ONLY " > /dev/null || fail "There is no test $ONLY: $(jobs | cut -d ' ' -f 1 | sort -u | xargs)"
+    grep --quiet "^$ONLY " <<< "$jobs" || fail "There is no test $ONLY: $(cut -d ' ' -f 1 <<< "$jobs" | sort -u | xargs)"
 fi
 if [[ ${NAME:-} ]]; then
     [[ ${ONLY:-} && $NAME =~ ^[a-z0-9_]+$ ]] || fail 'A name needs its test, and only has letters, digits and _'
 fi
 
-while read -r test os part; do
-    [[ ! ${ONLY:-} || $test == "$ONLY" ]] || continue
-    functions=$(filter "$part")
-    mark="passed-$test-$os-$part-$(content "$test")"
+for name in ${groups[*]}; do
+    grep --quiet "^fn $name()" "$platform/tests/common/battery.rs" "$platform/tests/cml.rs" || fail "There is no function $name"
+done
+
+declare -A contents
+wanted=()
+while read -r test os part threads when; do
+    [[ $test && (! ${ONLY:-} || $test == "$ONLY") ]] || continue
     if [[ ${NAME:-} ]]; then
-        [[ $part == killed || $part == all ]] || continue
-        part=$NAME functions=$NAME mark=
-    elif [[ ${ALL:-} != true ]] && has_passed "$mark"; then
+        # Only once, in the first system.
+        wanted=("$test $os $NAME 1 -")
+        break
+    fi
+    [[ ! $when || ${NIGHT:-} == true || ${ALL:-} == true ]] || continue
+    # The program is the same one for both, and they are apart only to know sooner which one fails.
+    of=${test/#lint/quick}
+    [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
+    wanted+=("$test $os $part $threads passed-$test-$os-$part-${contents[$of]}")
+done <<< "$jobs"
+
+# Those that have passed. A fork can also leave files here, and they do not count.
+passed=
+if [[ ${ALL:-} != true ]]; then
+    passed=$(printf '%s\n' "${wanted[@]}" | cut -d ' ' -f 5 | { grep passed || true; } |
+        xargs --no-run-if-empty --max-procs 8 -I {} gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name={}" --jq '.artifacts[]
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id).name')
+fi
+
+pending=$(for one in "${wanted[@]}"; do
+    read -r test os part threads mark <<< "$one"
+    if grep --quiet --line-regexp --fixed-strings -- "$mark" <<< "$passed"; then
         echo "$test, $os, $part: it has passed with the same content" >&2
         continue
     fi
-    jq --null-input --compact-output '$ARGS.named' \
-        --arg test "$test" --arg os "$os" --arg part "$part" --arg functions "$functions" --arg mark "$mark"
-done < <(jobs) | jq --slurp --compact-output .
+    functions=${NAME:-$(filter "$test" "$os" "$part")}
+    jq --null-input --compact-output '$ARGS.named' --arg test "$test" --arg os "$os" --arg part "$part" \
+        --arg threads "$threads" --arg functions "$functions" --arg mark "${mark#-}"
+done | jq --slurp --compact-output .)
+
+jq --raw-output '
+    def of($tests): map(select(.test | IN($tests[])));
+    . as $all | ($all - of(["lint", "quick"])) as $labs |
+    "lint=\(of(["lint"]))",
+    "quick=\(of(["quick"]))",
+    "labs=\($labs)",
+    # Where the programs are compiled: in the oldest system that runs them.
+    "programs=\($all - of(["lint"]) | map(if .os | startswith("windows") then "windows-2025" else "ubuntu-24.04" end) | unique)",
+    "server=\(any($labs[]; .test == "proxmox"))"' <<< "$pending"

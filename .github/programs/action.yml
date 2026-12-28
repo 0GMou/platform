@@ -1,0 +1,13 @@
+name: Programs
+description: Brings the tests that another job has compiled with programs.sh, to the same place in which it did.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: programs-${{ runner.os }}
+        path: ${{ runner.temp }}/programs
+    - shell: bash
+      working-directory: platform
+      run: zstd --decompress --long=27 --stdout "$RUNNER_TEMP/programs/programs.tar.zst" | tar --extract

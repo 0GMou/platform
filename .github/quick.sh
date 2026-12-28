@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs the quick tests that programs.sh has compiled, several programs at the same time. What each one says is
+# shown when it ends.
+set -euo pipefail
+tests=$PWD/target/tests
+said=$(mktemp -d)
+# The ones that take longest go first, so that none of them is left alone at the end.
+first=(test-labs test-damage test-exams)
+together=${TOGETHER:-4}
+
+run() {
+    local name=$1 folder start=$SECONDS state=ok
+    folder=$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' "$tests/folders")
+    (cd "$folder" && "$tests/$name") > "$said/$name" 2>&1 || state=FAILED
+    # Each one in a single writing, so that they are not mixed.
+    printf '%s\n' "::group::$state: $name, $((SECONDS - start)) s
+$(< "$said/$name")
+::endgroup::"
+    [[ $state == ok ]] || touch "$said/failed-$name"
+}
+
+mapfile -t names < <(printf '%s\n' "${first[@]}"; cut -f 1 "$tests/folders" | grep --invert-match --line-regexp --fixed-strings "$(printf '%s\n' "${first[@]}")")
+for name in "${names[@]}"; do
+    while (($(jobs -pr | wc -l) >= together)); do
+        wait -n || true
+    done
+    run "$name" &
+done
+wait
+failed=$(find "$said" -name 'failed-*' -printf '%f\n' | sed 's/^failed-//' | sort | xargs)
+if [[ $failed ]]; then
+    echo "::error::Failed: $failed"
+    exit 1
+fi
+echo "${#names[@]} programs have passed"
