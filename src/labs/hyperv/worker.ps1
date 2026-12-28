@@ -149,9 +149,10 @@ $orders = @{
         }
         if ($order.seed) { Add-VMDvdDrive -VM $machine -Path $order.seed }
         if ($order.by_network) {
-            # Its networks go after the disk.
+            # Its networks go after the disk. Until it has a system, only its firmware can say something in
+            # its serial port, which is all that the learner sees.
             $devices = @(Get-VMHardDiskDrive -VM $machine | Where-Object Path -eq $disk) + @(Get-VMNetworkAdapter -VM $machine)
-            Set-VMFirmware -VM $machine -BootOrder $devices
+            Set-VMFirmware -VM $machine -BootOrder $devices -ConsoleMode COM1
         }
         $machine.Id.ToString()
     }
