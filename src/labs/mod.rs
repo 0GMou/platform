@@ -104,7 +104,8 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 24] = [
+pub const STAGES: [&str; 25] = [
+    "cancel",
     "wait",
     "verify",
     "download",
@@ -131,6 +132,9 @@ pub const STAGES: [&str; 24] = [
     "simulator",
 ];
 
+/// The parts in which something that was cancelled is undone. They go on until the end.
+pub const UNDOING: [&str; 3] = ["release", "restore", "delete"];
+
 /// An operation with a lab while it runs.
 pub struct Work<'a> {
     pub app: &'a App,
@@ -143,6 +147,11 @@ pub struct Work<'a> {
 }
 
 impl Work<'_> {
+    /// The same for what has to be done in any case, also when the learner has cancelled the rest.
+    pub fn undoing(&self) -> Work<'_> {
+        Work { place: "", ..*self }
+    }
+
     /// Fails when the learner has cancelled it.
     pub fn check(&self) -> Result<()> {
         self.app.check_cancelled(self.place)

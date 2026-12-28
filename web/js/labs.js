@@ -59,7 +59,8 @@ export function working(view, canCancel = true) {
     event.target.disabled = true;
     quietly(() => post("cancel", { place: view.place }));
   };
-  return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && button(t("cancel"), cancel));
+  const stop = () => button(t("cancel"), cancel, "", { disabled: view.stage?.cancelled });
+  return h("div", { class: "row over working" }, stage(view.place, view.stage), canCancel && stop());
 }
 
 export function lastProblem(view) {

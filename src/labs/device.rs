@@ -96,7 +96,7 @@ enum Wait {
 }
 
 pub struct Console<'a> {
-    stream: Box<dyn Stream>,
+    stream: Box<dyn Stream + 'a>,
     shell: &'a Shell,
     screen: Screen,
     /// Those that have already been seen. A new one is only believed after a silence, because it could
@@ -123,7 +123,7 @@ pub struct Console<'a> {
 
 impl<'a> Console<'a> {
     /// The stream must give up each reading after `SILENCE`.
-    pub fn new(stream: Box<dyn Stream>, shell: &'a Shell) -> Self {
+    pub fn new(stream: Box<dyn Stream + 'a>, shell: &'a Shell) -> Self {
         let expression = |written: &str| Regex::new(written).expect("it is written here");
         Console {
             stream,

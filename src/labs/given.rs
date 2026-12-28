@@ -182,9 +182,9 @@ impl App {
         lab.holds = false;
         lab.save(&self.paths)?;
         work.stage("release");
-        // The learner can have cancelled the creation, and this has to be done in any case.
-        let apart = Work { place: "", ..*work };
-        let work = &apart;
+        // What a machine was doing when the learner cancelled it goes on in it, and gets in the way.
+        let is_halfway = !lab.complete && work.check().is_err();
+        let work = &work.undoing();
         let start = Instant::now();
         let left = || {
             let left = RELEASE_LIMIT.saturating_sub(start.elapsed());
@@ -198,6 +198,9 @@ impl App {
             lab.offline = false;
         }
         self.start_machines(&lab, work)?;
+        if is_halfway {
+            self.restart_machines(&lab, work)?;
+        }
         let provider = self.provider_of(&lab)?;
         let folder = lab.folder(&self.paths);
         let steps = &lab.content["lab"]["release"];

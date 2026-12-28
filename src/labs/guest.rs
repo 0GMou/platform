@@ -2,6 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -40,11 +41,38 @@ const ENTER_LIMIT: Duration = Duration::from_secs(60);
 /// What `boot` says of a device, which does not tell one start from another.
 const ON: &str = "on";
 
+#[derive(Clone, Copy)]
 pub struct Guest<'a> {
     provider: &'a dyn Provider,
     lab: &'a Lab,
     machine: &'a Machine,
     folder: &'a Path,
+    /// What it is asked for, if it is of no use anymore once that is cancelled.
+    work: Option<&'a Work<'a>>,
+}
+
+/// The console of a device until the learner cancels what is being done in it.
+struct Attended<'a> {
+    stream: console::Console,
+    guest: Guest<'a>,
+}
+
+impl Read for Attended<'_> {
+    fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        let stopped = |error: Error| io::Error::other(error.to_string());
+        self.guest.check().map_err(stopped)?;
+        self.stream.read(piece)
+    }
+}
+
+impl Write for Attended<'_> {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.stream.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// Reads until a moment. The connection only limits how long each piece takes, and a machine that says
@@ -76,7 +104,21 @@ impl<'a> Guest<'a> {
             lab,
             machine,
             folder,
+            work: None,
         }
+    }
+
+    /// The same, but whatever it is asked is left halfway as soon as the learner cancels a work. It is
+    /// for what is undone then: the machine can go on with it for a while.
+    pub fn during(self, work: &'a Work<'a>) -> Self {
+        Guest {
+            work: Some(work),
+            ..self
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        self.work.map_or(Ok(()), Work::check)
     }
 
     /// Whether no program of the application can be in it, so it is only reached by its console.
@@ -100,7 +142,10 @@ impl<'a> Guest<'a> {
     ) -> Result<T> {
         let name = &self.machine.name;
         let stream = console::take(self.provider, self.folder, name, device::SILENCE)?;
+        let guest = *self;
+        let stream = Attended { stream, guest };
         let done = work(&mut Console::new(Box::new(stream), shell));
+        self.check()?;
         let id = &self.machine.id;
         done.map_err(|error| {
             let named = Error::new(error.code, format!("{id}: {}", error.detail));
@@ -159,13 +204,24 @@ impl<'a> Guest<'a> {
         let message = [line.as_bytes(), b"\n", content].concat();
         let sent = stream.write_all(&message).and_then(|()| stream.flush());
         sent.map_err(|error| self.silent(&error))?;
-        let mut answer = String::new();
         let stream = Until {
             stream,
             end: Instant::now() + limit,
         };
-        let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
-        read.map_err(|error| self.silent(&error))?;
+        // Nothing can cut a reading that waits, so it stays behind if nobody wants its answer anymore.
+        let (sender, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let mut answer = String::new();
+            let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
+            let _ = sender.send(read.map(|_| answer));
+        });
+        let answer = loop {
+            match answer.recv_timeout(PAUSE) {
+                Ok(read) => break read.map_err(|error| self.silent(&error))?,
+                Err(RecvTimeoutError::Timeout) => self.check()?,
+                Err(error) => return Err(self.silent(&error)),
+            }
+        };
         serde_json::from_str(&answer).map_err(|error| self.silent(&error))
     }
 
@@ -240,6 +296,7 @@ impl<'a> Guest<'a> {
             true => self.shell()?.start,
             false => limit,
         };
+        let asked = self.during(work);
         let mut looked = start;
         let mut pressed = start;
         let can_be_in_menu = self.is_windows() && self.provider.has_nosy_firmware();
@@ -258,7 +315,8 @@ impl<'a> Guest<'a> {
                     self.provider.start(&[name], !self.lab.offline)?;
                 }
             }
-            match self.boot() {
+            match asked.boot() {
+                Err(error) if error.code == Code::Cancelled => return Err(error),
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
                 Err(error) if start.elapsed() > limit => return Err(error),
                 Ok(_) if start.elapsed() > limit => {

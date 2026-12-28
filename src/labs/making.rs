@@ -302,7 +302,7 @@ impl App {
             if machine.is_empty {
                 continue;
             }
-            let guest = Guest::new(provider, lab, machine, &folder);
+            let guest = Guest::new(provider, lab, machine, &folder).during(work);
             if let Err(error) = guest.wait_for(work, None, limit) {
                 if error.code == Code::NoAnswer && guest.first_start().is_some() {
                     // Only to know what happened to it.
@@ -343,7 +343,8 @@ impl App {
             lab.save(&self.paths)?;
             self.wake_all(lab, work)?;
             for machine in lab.machines.iter().filter(|own| own.internet.is_some()) {
-                Guest::new(provider, lab, machine, &folder).wait_internet()?;
+                let guest = Guest::new(provider, lab, machine, &folder);
+                guest.during(work).wait_internet()?;
             }
         }
         work.stage("prepare");
@@ -423,7 +424,7 @@ impl App {
                 continue;
             }
             let machine = lab.machine(&step["machine"])?;
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder).during(work);
             let step = self.filled_step(lab, step, &values)?;
             guest.step(&step, &values, &given)?;
             if step["restart"] == true {

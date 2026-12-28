@@ -20,7 +20,7 @@ use crate::connections::Connections;
 use crate::embedded::{BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::environments::Environments;
-use crate::labs::{Turns, given, lab, own};
+use crate::labs::{Turns, UNDOING, given, lab, own};
 use crate::library::{self, Content, Library, Record};
 use crate::paths::{DATA, Paths, now};
 use crate::store::{Store, VERSION};
@@ -97,6 +97,9 @@ const NO_CONNECTIONS: &str = "no-connections";
 /// What the learner does is not being copied.
 const NO_COPY: &str = "no-copy";
 pub const WARNINGS: [&str; 3] = [RECOVERED, NO_CONNECTIONS, NO_COPY];
+
+/// Stage of an operation that has been asked to stop.
+const CANCEL: &str = "cancel";
 
 /// Something that is happening.
 #[derive(Default)]
@@ -195,11 +198,13 @@ impl App {
         if let Some(operation) = self.busy.lock().unwrap().get_mut(what) {
             operation.cancelled = true;
         }
+        self.set_stage(what, CANCEL, None);
     }
 
     pub(crate) fn cancel_all(&self) {
-        for operation in self.busy.lock().unwrap().values_mut() {
-            operation.cancelled = true;
+        let busy: Vec<_> = self.busy.lock().unwrap().keys().cloned().collect();
+        for what in busy {
+            self.cancel(&what);
         }
     }
 
@@ -212,16 +217,29 @@ impl App {
 
     pub(crate) fn stage(&self, what: &str) -> Value {
         let busy = self.busy.lock().unwrap();
-        let stage = busy
-            .get(what)
-            .and_then(|operation| operation.stage.as_ref());
-        json!(stage.map(|(name, percent)| json!({ "name": name, "percent": percent })))
+        let view = busy.get(what).and_then(|operation| {
+            let (name, percent) = operation.stage.as_ref()?;
+            Some(json!({ "name": name, "percent": percent, "cancelled": operation.cancelled }))
+        });
+        json!(view)
     }
 
     pub(crate) fn set_stage(&self, what: &str, name: &str, percent: Option<u64>) {
         let stage = Some((name.to_string(), percent));
+        let is_undoing = |name: &str| UNDOING.contains(&name);
         match self.busy.lock().unwrap().get_mut(what) {
-            Some(operation) if operation.stage != stage => operation.stage = stage,
+            Some(operation) if operation.stage != stage => {
+                let now = operation.stage.as_ref().map_or("", |(now, _)| now);
+                // Of one that has been cancelled, only that it stops and what is undone are of interest.
+                let is_shown = match name {
+                    CANCEL => now != CANCEL && !is_undoing(now),
+                    _ => !operation.cancelled || is_undoing(name),
+                };
+                if !is_shown {
+                    return;
+                }
+                operation.stage = stage;
+            }
             _ => return,
         }
         self.events

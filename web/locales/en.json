@@ -376,6 +376,7 @@
   "settings.labs.save": "Otherwise they are saved, free up their memory and pick up where they left off when you come back. Labs in the cloud are always turned off.",
   "settings.reserve": "Memory to keep free",
   "stage.again": "A machine did not answer in time. The lab is being made again from the beginning",
+  "stage.cancel": "Cancelling, and tidying up what was halfway",
   "stage.check": "Checking",
   "stage.configure": "Waiting for everything to be ready",
   "stage.create": "Creating the lab",

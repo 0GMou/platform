@@ -262,7 +262,7 @@ impl App {
                 question["address"] = json!(machine.address_from(from));
                 machine = from;
             }
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder).during(work);
             let limit = Duration::from_secs(check["retry-seconds"].as_u64().unwrap_or(0));
             let start = Instant::now();
             let name_machines = |reason: &mut Value| {

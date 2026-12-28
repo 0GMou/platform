@@ -40,6 +40,8 @@ impl App {
         let result = self
             .make_clean(lab, id, &start, &mut found, work)
             .and_then(|failure| check(lab, &mut found, failure));
+        work.stage("restore");
+        let work = &work.undoing();
         // In an exam, each exercise goes back to its own point.
         let goes_on = lab.exam.as_ref().is_none_or(|sitting| sitting.shared);
         let restored = self.go_back(lab, &left).and_then(|()| {

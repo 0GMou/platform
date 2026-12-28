@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use platform::app::App;
@@ -342,6 +342,8 @@ pub struct State {
     pub screens: Vec<String>,
     /// The commands with this fail, and repeat what the learner gave to them.
     pub fails: Option<String>,
+    /// This command does not end by itself while its machine is on.
+    pub stuck: Option<String>,
     /// Each command, with what the learner gave to it.
     pub given: Vec<(String, Value)>,
     /// Seconds that the last of them had to end.
@@ -989,6 +991,21 @@ pub struct Line {
     pub answer: Option<Cursor<Vec<u8>>>,
 }
 
+impl Line {
+    fn get_stuck(&self) {
+        let starts = || {
+            let state = self.fake.state();
+            let made = state.machines.get(&self.machine);
+            made.filter(|made| made.power == Power::On)
+                .map(|made| made.starts)
+        };
+        let (before, begun) = (starts(), Instant::now());
+        while starts() == before && begun.elapsed() < Duration::from_secs(90) {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 impl Write for Line {
     fn write(&mut self, content: &[u8]) -> io::Result<usize> {
         self.asked.write(content)
@@ -1022,6 +1039,11 @@ impl Read for Line {
                 let mut state = self.fake.state();
                 state.given.push((command.to_string(), own.clone()));
                 state.last_limit = request["timeout"].as_u64().unwrap_or_default();
+                if state.stuck.as_deref() == Some(command) {
+                    drop(state);
+                    self.get_stuck();
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
                 if state
                     .fails
                     .as_ref()

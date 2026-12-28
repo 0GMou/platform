@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -1571,6 +1572,109 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     app.install(key).unwrap();
     wait(app);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
+}
+
+/// Cancels what a machine is doing in a command that does not end, and returns how the exercise is left.
+fn cancel_in(bench: &Bench, command: &str, ask: impl FnOnce()) -> Value {
+    let times = |bench: &Bench| {
+        let given = bench.fake.state().given.clone();
+        given.iter().filter(|(own, _)| own == command).count()
+    };
+    let before = times(bench);
+    bench.fake.state().stuck = Some(command.into());
+    ask();
+    while times(bench) == before {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let look = || {
+        let view = bench.app.exercise(&bench.key, "copy-notice", "es");
+        view.unwrap()
+    };
+    let start = Instant::now();
+    bench.app.cancel(look()["place"].as_str().unwrap());
+    let seen = look();
+    if seen["busy"] == true {
+        assert_eq!(seen["stage"]["cancelled"], true);
+        let name = seen["stage"]["name"].as_str().unwrap();
+        assert!(["cancel", "release", "delete", "restore"].contains(&name));
+    }
+    let view = bench.exercise("copy-notice");
+    assert!(start.elapsed() < Duration::from_secs(45));
+    bench.fake.state().stuck = None;
+    view
+}
+
+#[test]
+fn cancelling_does_not_wait_for_what_a_machine_is_doing() {
+    let bench = bench_with_data("cancel-creation", "");
+    bench
+        .app
+        .give_data(&bench.key, "activation-key", "KEY-1")
+        .unwrap();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = starts.clone();
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        counted.fetch_add(usize::from(what == "start"), Ordering::Relaxed);
+    }));
+    let view = cancel_in(&bench, "registration-tool", || {
+        bench.ask("copy-notice", None);
+    });
+    assert!(view["problem"].is_null(), "{view}");
+    let given = bench.fake.state().given.clone();
+    assert_eq!(given.last().unwrap().0, "registration-tool --remove");
+    // What was halfway does not get in the way of giving back what there was: the three have started again.
+    assert_eq!(starts.load(Ordering::Relaxed), 2 * (3 + 3));
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn an_exercise_that_is_cancelled_halfway_leaves_its_lab_as_it_was() {
+    let exercise = "certifications/small-network/exercises/copy-notice.toml";
+    let steps = r#"
+[[prepare]]
+machine = "web"
+run = "registration-tool --lend"
+
+[[apply]]
+machine = "web"
+run = "registration-tool --apply"
+
+[[solve]]"#;
+    let bench = bench_with(
+        "cancel-exercise",
+        "small-network",
+        &[(exercise, "\n[[solve]]", steps)],
+    );
+    bench.open("copy-notice");
+    let lab = bench.lab();
+    let attempt = |view: &Value| view["attempt"]["id"].as_i64();
+    let is_on = || {
+        let state = bench.fake.state();
+        state.machines.values().all(|made| made.power == Power::On)
+    };
+
+    // While it is corrected, what the learner has made comes back.
+    let command = "mkdir -p /srv/web && echo 'Notice' > /srv/web/notice.txt";
+    bench.fake.learner_in("-web", command);
+    let open = attempt(&bench.exercise("copy-notice")).unwrap();
+    let view = cancel_in(&bench, "registration-tool --apply", || {
+        bench.app.grade(&lab).unwrap();
+    });
+    assert!(view["problem"].is_null() && attempt(&view) == Some(open));
+    let written = |bench: &Bench| {
+        let mut state = bench.fake.state();
+        let files = &state.machine("-web").inside.files;
+        files.contains_key("/srv/web/notice.txt")
+    };
+    assert!(written(&bench) && is_on());
+
+    let view = cancel_in(&bench, "registration-tool --lend", || {
+        bench.ask("copy-notice", None);
+    });
+    assert!(view["problem"].is_null() && view["attempt"].is_null());
+    assert!(bench.lab() == lab && !written(&bench));
+    bench.open("copy-notice");
+    assert!(bench.lab() == lab && is_on());
 }
 
 #[test]

@@ -376,6 +376,7 @@
   "settings.labs.save": "Si no, se guardan y dejan de consumir memoria, y al volver siguen donde estaban. Los de la nube siempre se apagan.",
   "settings.reserve": "Memoria siempre libre",
   "stage.again": "Una máquina no ha respondido a tiempo. El laboratorio se hace otra vez desde el principio",
+  "stage.cancel": "Cancelando y recogiendo lo que estaba a medias",
   "stage.check": "Corrigiendo",
   "stage.configure": "Esperando a que todo esté listo",
   "stage.create": "Creando el laboratorio",
