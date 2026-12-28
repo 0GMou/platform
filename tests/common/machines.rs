@@ -308,6 +308,8 @@ pub struct State {
     pub is_old: bool,
     /// They are containers, and not whole computers.
     pub is_container: bool,
+    /// Going back to a point stops what was running, as in a container or in a cloud.
+    pub is_forgetful: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
     /// That program is not even installed.
@@ -581,7 +583,8 @@ impl Provider for Fake {
     }
 
     fn keeps_memory(&self) -> bool {
-        self.state().account.is_none()
+        let state = self.state();
+        state.account.is_none() && !state.is_forgetful
     }
 
     fn is_paid(&self) -> bool {

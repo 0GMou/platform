@@ -268,6 +268,10 @@ impl Provider for Containers {
         Kind::Container
     }
 
+    fn keeps_memory(&self) -> bool {
+        false
+    }
+
     fn check(&self) -> Result<()> {
         // It could have been closed since the last time.
         *self

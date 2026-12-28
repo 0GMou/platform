@@ -720,6 +720,41 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
 }
 
 #[test]
+fn only_the_clean_machines_go_back_where_that_stops_what_is_running() {
+    let clean = "clean = [\"beacon\"]\n";
+    let graded = |name: &str, changes: &[(&str, &str, &str)]| {
+        let bench = bench_with(name, "lighthouse", changes);
+        bench.fake.state().is_forgetful = true;
+        let view = bench.open("automate-beacon");
+        assert_eq!(view["lab"]["keeps-work"], false);
+        // How many points each machine has had, also those that are no longer there.
+        let had = |machine: &str| {
+            let state = bench.fake.state();
+            let names = state.sizes.keys().map(|(name, _)| name);
+            names.filter(|name| name.ends_with(machine)).count()
+        };
+        let before = (had("-control"), had("-beacon"));
+        let attempt = bench.grade("automate-beacon");
+        assert_eq!(attempt["points"], 1.0, "{attempt}");
+        let after = (had("-control"), had("-beacon"));
+        let lab = bench.app.lab(&bench.lab()).unwrap();
+        assert!(lab.unsettled.is_none());
+        let team = lab.values["tower"]["team"].clone();
+        let mut state = bench.fake.state();
+        for name in ["-control", "-beacon"] {
+            assert_eq!(state.machine(name).power, Power::On);
+        }
+        let is_applied = state.machine("-beacon").inside.groups.contains(&team);
+        (after.0 - before.0, after.1 - before.1, is_applied)
+    };
+    let applied = (AUTOMATE, APPLIED, "groupadd {{var.team}}");
+    assert_eq!(graded("clean-running", &[applied]), (0, 1, false));
+    // Without any, nothing goes back and what was applied stays.
+    let without = [applied, (AUTOMATE, clean, "")];
+    assert_eq!(graded("apply-running", &without), (0, 0, true));
+}
+
+#[test]
 fn a_file_copied_as_the_learner_belongs_to_them() {
     let scenario = "certifications/lighthouse/scenarios/tower.toml";
     let copied = "to = \"/srv/setup/signatures.txt\"";

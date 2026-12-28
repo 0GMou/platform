@@ -103,7 +103,7 @@ function doing(item, key, start, certification) {
   const { attempt, lab } = item;
   const write = (answer) => keep(`attempts/${attempt.id}/answers`, () => ({ answer: answer() }));
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt), write: !attempt.finished && write }), works(attempt)),
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt, lab), write: !attempt.finished && write }), works(attempt)),
     side: [own(item, key, start), course(item, key), toUse(lab), trial(certification, item)],
   };
 }
@@ -167,8 +167,8 @@ function helpOf({ space, machines }) {
   return space ? "exercise.help.account" : "exercise.help";
 }
 
-function notes(attempt) {
-  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt))].filter(Boolean);
+function notes(attempt, lab) {
+  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt, lab?.["keeps-work"]))].filter(Boolean);
   return parts.length > 0 && h("div", { class: "note stack last" }, parts);
 }
 

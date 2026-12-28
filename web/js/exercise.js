@@ -34,9 +34,13 @@ export function breaches(list) {
   return h("div", { class: "message bad stack tight" }, list.map(one));
 }
 
-// What happens with the machines when it is checked.
-export function treated({ reboot, clean = [], applies }) {
-  const texts = [clean.length ? t("exercise.clean", { names: clean.join(", "), count: clean.length }) : applies && t("exercise.apply"), reboot && t("exercise.reboots")];
+// What happens with the machines when it is checked. Where going back stops what is running, only those
+// that have to be clean do it.
+export function treated({ reboot, clean = [], applies }, keepsWork = true) {
+  const names = { names: clean.join(", "), count: clean.length };
+  const cleaned = () => (keepsWork ? t("exercise.clean", names) : t("exercise.clean-only", names));
+  const applied = () => (keepsWork ? t("exercise.apply") : t("exercise.apply-only"));
+  const texts = [clean.length ? cleaned() : applies && applied(), reboot && t("exercise.reboots")];
   return texts.filter(Boolean).map((text) => h("p", { class: "small soft" }, text));
 }
 

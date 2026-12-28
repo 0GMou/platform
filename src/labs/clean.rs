@@ -19,10 +19,20 @@ pub fn is_needed(exercise: &Value) -> bool {
         .any(|key| !list(&exercise[*key]).is_empty())
 }
 
+/// The machines that an exercise asks to be as it gave them.
+fn clean_machines<'a>(lab: &'a Lab, id: &str) -> impl Iterator<Item = &'a Machine> {
+    let clean = &lab.exercise(id)["clean"];
+    let is_clean = |machine: &&Machine| strings(clean).any(|id| id == machine.id);
+    lab.machines.iter().filter(is_clean)
+}
+
 impl App {
     /// Does some work with the machines of an exercise as they have to be checked, and gives them back to
     /// the learner. The work receives what could not be applied. `silent` are the machines that do not
     /// answer, before and after.
+    ///
+    /// Where going back stops what is running, only the clean machines do it, because it has already
+    /// stopped in them. What is applied in the others stays.
     pub(super) fn in_clean<T>(
         &self,
         lab: &mut Lab,
@@ -33,13 +43,25 @@ impl App {
     ) -> Result<T> {
         let start = lab.current.as_ref().map(|current| current.start.clone());
         let start = start.ok_or_else(|| Error::new(Code::NotFound, id))?;
-        let left = self.add_lab_point(lab, None, work)?;
-        lab.unsettled = Some(left.clone());
-        lab.save(&self.paths)?;
+        let clean = clean_machines(lab, id).map(|machine| machine.name.clone());
+        let clean: Vec<_> = clean.collect();
+        let left = match self.provider_of(lab)?.keeps_work() {
+            true => Some(self.add_lab_point(lab, None, work)?),
+            false if clean.is_empty() => None,
+            false => Some(self.add_point_of(lab, &clean, None, false, work)?),
+        };
+        if left.is_some() {
+            lab.unsettled = left.clone();
+            lab.save(&self.paths)?;
+        }
         let mut found = silent.clone();
         let result = self
             .make_clean(lab, id, &start, &mut found, work)
             .and_then(|failure| check(lab, &mut found, failure));
+        let Some(left) = left else {
+            *silent = found;
+            return result;
+        };
         // In an exam, each exercise goes back to its own point.
         let goes_on = lab.exam.as_ref().is_none_or(|sitting| sitting.shared);
         let restored = self.go_back(lab, &left).and_then(|()| {
@@ -64,9 +86,7 @@ impl App {
         work: &Work,
     ) -> Result<Option<Value>> {
         let exercise = lab.exercise(id).clone();
-        let clean: BTreeSet<_> = strings(&exercise["clean"]).collect();
-        let is_clean = |machine: &&Machine| clean.contains(machine.id.as_str());
-        let machines: Vec<_> = lab.machines.iter().filter(is_clean).collect();
+        let machines: Vec<_> = clean_machines(lab, id).collect();
         let provider = self.provider_of(lab)?;
         if !machines.is_empty() {
             work.stage("restore");
@@ -81,6 +101,7 @@ impl App {
             }
             if lab.exam.is_none() {
                 // The point is from before what the exercise prepares. That of an exam is from after.
+                let clean: BTreeSet<_> = strings(&exercise["clean"]).collect();
                 let steps = list(&exercise["prepare"]).iter();
                 let steps: Vec<_> = steps
                     .filter(|step| step["machine"].as_str().is_none_or(|id| clean.contains(id)))
