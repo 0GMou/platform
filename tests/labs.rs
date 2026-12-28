@@ -1524,16 +1524,18 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
 
 #[test]
 fn it_is_said_before_starting_that_a_router_does_not_write_down_its_programs() {
-    let bench = bench_with_routers("unwritten", &[]);
+    let exercise = "certifications/many-disks/exercises/reach-router.toml";
+    let limit = "[[tool-limits]]\nprogram = \"vi\"\n\n[[solve]]";
+    let bench = bench_with_routers("unwritten", &[(exercise, "[[solve]]", limit)]);
     let said = |view: &Value| (view["records"].clone(), view["unrecorded"].clone());
-    // It cannot use `vi`, and nobody would know.
-    let alone = (json!(false), json!(["gate"]));
-    assert_eq!(said(&bench.exercise("clear-note")), alone);
-    let view = bench.open("clear-note");
-    assert_eq!(said(&view["attempt"]), alone);
+    // The server next to it does write them down.
+    let limited = (json!(true), json!(["wrt"]));
+    assert_eq!(said(&bench.exercise("reach-router")), limited);
+    let view = bench.open("reach-router");
+    assert_eq!(said(&view["attempt"]), limited);
     // Nothing is said of one that asks for nothing about them.
-    let other = (json!(false), json!([]));
-    assert_eq!(said(&bench.exercise("reach-router")), other);
+    let free = (json!(false), json!([]));
+    assert_eq!(said(&bench.exercise("join-cable")), free);
 }
 
 #[test]
@@ -1588,13 +1590,11 @@ fn a_router_is_only_told_what_the_author_wrote() {
     given.unwrap();
     bench.open("clear-note");
     // It has no variables where what the learner gave could be.
-    let typed = bench.fake.state().typed.clone();
-    let written = [
-        "uci set system.@system[0].notes='Obras en el muelle'",
-        "uci commit system",
-        "echo $LEARNER_ACTIVATION_KEY",
-    ];
-    assert_eq!(typed, written);
+    let content = bench.app.content(&bench.key, "es").unwrap();
+    let step = &content.resolved["exercises"]["clear-note"]["prepare"][0];
+    let written: Vec<_> = step["run"].as_str().unwrap().lines().collect();
+    assert!(written.contains(&"echo $LEARNER_ACTIVATION_KEY"));
+    assert_eq!(bench.fake.state().typed, written);
 }
 
 #[test]
