@@ -178,6 +178,7 @@ if [[ ${NAME:-} ]]; then
     [[ ${ONLY:-} && $NAME =~ ^[a-z0-9_]+$ ]] || fail 'A name needs its test, and only has letters, digits and _'
 fi
 
+# shellcheck disable=SC2048
 for name in ${groups[*]}; do
     grep --quiet "^fn $name()" "$platform/tests/common/battery.rs" "$platform/tests/cml.rs" || fail "There is no function $name"
 done
@@ -217,12 +218,15 @@ pending=$(for one in "${wanted[@]}"; do
         --arg threads "$threads" --arg functions "$functions" --arg mark "${mark#-}"
 done | jq --slurp --compact-output .)
 
+# What system.yml does in each system. The programs are compiled in the oldest one that runs them.
 jq --raw-output '
-    def of($tests): map(select(.test | IN($tests[])));
-    . as $all | ($all - of(["lint", "quick"])) as $labs |
-    "lint=\(of(["lint"]))",
-    "quick=\(of(["quick"]))",
-    "labs=\($labs)",
-    # Where the programs are compiled: in the oldest system that runs them.
-    "programs=\($all - of(["lint"]) | map(if .os | startswith("windows") then "windows-2025" else "ubuntu-24.04" end) | unique)",
-    "server=\(any($labs[]; .test == "proxmox"))"' <<< "$pending"
+    def system($name; $compiler):
+        map(select(.os | startswith($name))) | {
+            lint: map(select(.test == "lint"))[0],
+            quick: map(select(.test == "quick"))[0],
+            labs: map(select(.test | IN("lint", "quick") | not)),
+            programs: (if any(.[]; .test != "lint") then $compiler else null end),
+            server: any(.[]; .test == "proxmox")
+        };
+    "linux=\(system("ubuntu"; "ubuntu-24.04"))",
+    "windows=\(system("windows"; "windows-2025"))"' <<< "$pending"
