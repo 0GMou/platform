@@ -40,7 +40,14 @@ impl App {
             })
         });
         let open = exam::open(&self.store)?;
-        let is_own = |open: &exam::Open| open.certification == key && open.exam == id;
+        let own = open
+            .as_ref()
+            .filter(|open| open.certification == key && open.exam == id);
+        // Once it is prepared, it is known whether a task has come out.
+        let has_machines = match own {
+            Some(open) => self.has_tasks(open.id)?,
+            None => !exercises.is_empty(),
+        };
         let mut attempts = exam::history(&self.store, key)?;
         attempts.retain(|attempt| attempt["exam"] == id);
         let records = !list(&declared["tool-limits"]).is_empty()
@@ -51,7 +58,7 @@ impl App {
         for (name, value) in [
             ("id", json!(id)),
             ("certification", resolved["certification"]["title"].clone()),
-            ("rules", exam::rules(declared, key)),
+            ("rules", exam::rules(declared, key, has_machines)),
             ("sections", sections.collect()),
             ("records", json!(records)),
             (
@@ -65,12 +72,17 @@ impl App {
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)?),
             ("open", json!(open.as_ref().map(|open| open.id))),
-            ("own", json!(open.as_ref().is_some_and(is_own))),
+            ("own", json!(own.is_some())),
             ("attempts", json!(attempts)),
         ] {
             view[name] = value;
         }
         Ok(view)
+    }
+
+    fn has_tasks(&self, attempt: i64) -> Result<bool> {
+        let content = exam::read(&self.store, attempt)?.content;
+        Ok(exam::exercises(&content).next().is_some())
     }
 
     fn all_machines(&self) -> Result<Inventory> {

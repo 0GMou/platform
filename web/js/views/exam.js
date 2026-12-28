@@ -55,8 +55,10 @@ export async function show({ key, exam: id }) {
 
 // The whole computer is only left without internet if the learner accepts it when they begin.
 function offline({ rules, "can-cut": canCut }) {
-  if (rules.internet !== "computer-offline") return rules.internet;
-  return canCut ? "choice" : "lab-offline";
+  const { internet, machines } = rules;
+  if (internet !== "computer-offline") return internet;
+  if (canCut) return machines ? "choice" : "choice.alone";
+  return machines ? "lab-offline" : "not-cut";
 }
 
 // What a part has, and what it asks for.
@@ -80,7 +82,7 @@ function preparing(item) {
 
 function conditions(rules) {
   const most = rules["max-restores"];
-  const yes = (name) => rules[name] && t("yes");
+  const { machines } = rules;
   return [
     [t("exam.navigation"), t(`exam.navigation.${rules.navigation}`)],
     [t("exam.internet"), t(`exam.internet.${rules.internet}`)],
@@ -88,9 +90,9 @@ function conditions(rules) {
     rules.pass.minimum !== 0 && [t("exam.scale"), t("exam.scale.range", rules.pass)],
     rules.penalty != null && [t("exam.penalty"), rules.penalty ? penalty(rules) : t("exam.penalty.no")],
     [t("exam.pause"), t(rules.pausable ? "exam.pause.yes" : "exam.pause.no")],
-    yes("shared-machines") && [t("exam.shared"), t("exam.shared.yes")],
-    yes("reboot") && [t("exam.reboot"), t("exam.reboot.yes")],
-    most != null && [t("exam.restores"), t("exam.restores.most", { count: most })],
+    machines && rules["shared-machines"] && [t("exam.shared"), t("exam.shared.yes")],
+    machines && rules.reboot && [t("exam.reboot"), t("exam.reboot.yes")],
+    machines && most != null && [t("exam.restores"), t("exam.restores.most", { count: most })],
     rules.sources.length > 0 && [t("about.sources"), rules.sources.map(source)],
   ];
 }
@@ -131,7 +133,8 @@ function begin(item, key) {
 // Everything is made. The clock begins when the learner says so.
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
-  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: t("exam.cut.help") });
+  const without = t(rules.machines ? "exam.cut.machines" : "exam.cut.nothing");
+  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: `${t("exam.cut.help")} ${without}` });
   const cuts = () => asks && canCut && whole.control.checked;
   const extras = [0, 25, 50, 100].map((extra) => h("option", { value: `${extra}` }, extra ? t("exam.extra.more", { extra }) : t("exam.extra.none")));
   const extra = h("select", { id: "extra-time", "data-kept": "" }, extras);
@@ -152,7 +155,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
     asks &&
       (canCut
         ? h("div", { class: "lines" }, whole)
-        : h("p", { class: "message" }, t("exam.cut.impossible"))),
+        : h("p", { class: "message" }, t(rules.machines ? "exam.cut.impossible" : "exam.cut.impossible.alone"))),
     lines([line({ title: h("label", { for: "extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
@@ -296,9 +299,7 @@ function leaving(problem, act) {
 
 function internet({ id, cut, rules }) {
   if (rules.internet === "allowed") return null;
-  if (!cut.accepted || cut.on) {
-    return facts([[t("exam.internet"), t(cut.accepted ? "exam.internet.computer-offline" : "exam.internet.lab-offline")]]);
-  }
+  if (!cut.accepted || cut.on) return facts([[t("exam.internet"), t(`exam.internet.${rules.internet}`)]]);
   const again = () =>
     run(async () => {
       await post(`attempts/${id}/cut`);
@@ -388,7 +389,7 @@ function restore({ restores, rules, busy }, act) {
 }
 
 function paused(attempt) {
-  const { id, left, busy } = attempt;
+  const { id, left, rules, busy } = attempt;
   const act = (path) => async () => {
     await post(`attempts/${id}/${path}`);
     await draw();
@@ -399,7 +400,7 @@ function paused(attempt) {
     content: card(
       { title: t("exam.paused"), image: "exam" },
       h("span", { class: "clock" }, time(left)),
-      h("p", { class: "soft" }, t("exam.paused.help")),
+      h("p", { class: "soft" }, t(rules.machines ? "exam.paused.machines" : "exam.paused.help")),
       button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }),
       button(t("exam.finish"), finish, "", { disabled: busy }),
     ),

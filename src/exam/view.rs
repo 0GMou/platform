@@ -16,8 +16,8 @@ use crate::store::Store;
 /// What is said of a task whose machines are not ready yet.
 const HEADING: [&str; 4] = ["kind", "id", "title", "section"];
 
-/// What the learner knows of an exam before and during it.
-pub fn rules(exam: &Value, certification: &str) -> Value {
+/// What the learner knows of an exam before and during it. Without machines, nothing is said of them.
+pub fn rules(exam: &Value, certification: &str, has_machines: bool) -> Value {
     let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
     let mut rules = json!({ "instructions": html(&exam["instructions"]) });
     for name in [
@@ -48,7 +48,20 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
     });
     rules["allowed-material"] = material.collect();
     rules["sources"] = json!(list(&exam["sources"]));
+    rules["machines"] = json!(has_machines);
+    if rules["internet"] == "lab-offline" {
+        rules["internet"] = json!(offline(has_machines));
+    }
     rules
+}
+
+/// What is left without internet when the whole computer is not.
+fn offline(has_machines: bool) -> &'static str {
+    if has_machines {
+        "lab-offline"
+    } else {
+        "not-cut"
+    }
 }
 
 /// What the page shows. During the exam it has nothing that gives an answer away, or that says that
@@ -56,15 +69,16 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let state = &attempt.state;
-    let mut rules = rules(&attempt.content, &attempt.certification);
+    let has_machines = exercises(&attempt.content).next().is_some();
+    let mut rules = rules(&attempt.content, &attempt.certification, has_machines);
     let has_begun = ![Phase::Preparing, Phase::Ready].contains(&state.phase);
     if has_begun && state.phase != Phase::Done {
         // Only the allowed material can be consulted while it lasts.
         rules["sources"] = json!([]);
     }
     if has_begun && !state.whole_computer && rules["internet"] == "computer-offline" {
-        // The learner has not accepted it, so only the machines are without it.
-        rules["internet"] = json!("lab-offline");
+        // The learner has not accepted it.
+        rules["internet"] = json!(offline(has_machines));
     }
     let mut view = json!({
         "id": id,

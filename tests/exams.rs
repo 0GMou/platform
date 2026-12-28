@@ -1175,9 +1175,21 @@ fn an_exam_says_how_many_questions_a_case_can_bring() {
     let part = |exam: &str| {
         let view = bench.app.exam(&bench.key, exam, "es").unwrap();
         let part = &view["sections"][0];
-        (part["items"].as_u64().unwrap(), part["most"].as_u64().unwrap())
+        (
+            part["items"].as_u64().unwrap(),
+            part["most"].as_u64().unwrap(),
+        )
     };
     // Two things, and one of them can be a case of three questions.
     assert_eq!(part("case"), (2, 4));
     assert_eq!((part("mixed"), part("scale")), ((5, 5), (9, 9)));
+}
+
+#[test]
+fn an_exam_without_machines_does_not_speak_of_them() {
+    let sitting = sit("exam-silent", "paper-exams", "silent", &[]);
+    let before = sitting.app().exam(&sitting.bench.key, "silent", "es");
+    assert_eq!(before.unwrap()["rules"]["machines"], false);
+    // Without accepting the cut, there is nothing without internet.
+    assert_eq!(sitting.begin()["rules"]["internet"], "not-cut");
 }
