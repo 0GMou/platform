@@ -33,10 +33,10 @@ pub fn rules(exam: &Value, certification: &str, has_machines: bool) -> Value {
         "max-restores",
         "shared-machines",
         "penalty",
-        "tool-limits",
     ] {
         rules[name] = exam[name].clone();
     }
+    rules["tool-limits"] = json!(limits_of("exam", list(&exam["tool-limits"])));
     let material = list(&exam["allowed-material"]).iter().map(|material| {
         json!({
             "id": material["id"],
@@ -53,6 +53,24 @@ pub fn rules(exam: &Value, certification: &str, has_machines: bool) -> Value {
         rules["internet"] = json!(offline(has_machines));
     }
     rules
+}
+
+/// Limits of programs with what they take away: the points of a `task`, or those of the whole `exam`.
+fn limits_of(what: &str, limits: &[Value]) -> Vec<Value> {
+    let mut limits = limits.to_vec();
+    for limit in &mut limits {
+        limit["of"] = json!(what);
+    }
+    limits
+}
+
+/// Whether nobody can break a limit without having broken another one that takes as much away.
+fn covers(limit: &Value, other: &Value) -> bool {
+    let most = |limit: &Value| limit["max-machines"].as_u64().unwrap_or(0);
+    let fails = |limit: &Value| limit["on-breach"] == "fail";
+    limit["program"] == other["program"]
+        && most(limit) <= most(other)
+        && (fails(limit) || !fails(other))
 }
 
 /// What is left without internet when the whole computer is not.
@@ -194,7 +212,7 @@ impl Attempt {
                     "clean": exercise["clean"],
                     "applies": crate::labs::clean::is_needed(exercise),
                     "grading": exercise["grading"],
-                    "tool-limits": exercise["tool-limits"],
+                    "tool-limits": self.limits(exercise),
                     "given": self.state.answers.get(&position),
                     "objectives": objectives_view(exercise, &Value::Null, &self.certification),
                 })
@@ -205,12 +223,27 @@ impl Attempt {
         view
     }
 
+    /// The limits of a task in this exam, which can be stricter than its own.
+    fn limits(&self, exercise: &Value) -> Vec<Value> {
+        let whole = limits_of("exam", list(&self.content["tool-limits"]));
+        let mut limits = Vec::new();
+        for own in limits_of("task", list(&exercise["tool-limits"])) {
+            let same = whole
+                .iter()
+                .find(|limit| limit["program"] == own["program"]);
+            let is_own = same.is_none_or(|same| !covers(same, &own));
+            limits.extend(is_own.then(|| own.clone()));
+            limits.extend(same.filter(|same| !covers(&own, same) || !is_own).cloned());
+        }
+        limits
+    }
+
     /// The result, with as much detail as the exam wants.
     fn result(&self) -> Value {
         let feedback = self.content["feedback"].as_str().unwrap_or_default();
         let score = &self.state.score;
         let mut view = json!({
-            "breaches": self.breaches(),
+            "breaches": limits_of("exam", &self.breaches()),
             "works": self.works(),
             "locked": self.locked(),
         });

@@ -17,20 +17,22 @@ export function statement(attempt, { title = t("exercise.statement"), side, more
   );
 }
 
-// Programs that cannot be used, or not in all the machines.
+// Programs that cannot be used, or not in all the machines. In a mock exam, `of` is what they leave with
+// nothing: a task or all of it.
 export function limits(item) {
   const list = item["tool-limits"] ?? [];
   if (!list.length) return null;
-  const one = ({ program, "max-machines": most, "on-breach": breach }) => {
+  const one = ({ program, "max-machines": most, "on-breach": breach, of }) => {
     const text = most ? t("limit.most", { program, count: most }) : t("limit.none", { program });
-    return h("li", {}, text, " ", h("span", { class: "soft" }, t(`limit.${most ? "more." : ""}${breach}`)));
+    const cost = `limit.${most ? "more." : ""}${breach}${of && breach === "fail" ? `.${of}` : ""}`;
+    return h("li", {}, text, " ", h("span", { class: "soft" }, t(cost)));
   };
   return h("ul", { class: "plain small" }, list.map(one));
 }
 
 export function breaches(list) {
-  const one = ({ program, machines, "max-machines": most, "on-breach": breach }) =>
-    h("p", {}, t(most ? "limit.broken" : "limit.used", { program, machines: machines.map((name) => name.split("/").pop()).join(", ") }), breach === "fail" && [" ", t("limit.failed")]);
+  const one = ({ program, machines, "max-machines": most, "on-breach": breach, of }) =>
+    h("p", {}, t(most ? "limit.broken" : "limit.used", { program, machines: machines.map((name) => name.split("/").pop()).join(", ") }), breach === "fail" && [" ", t(of === "exam" ? "limit.failed.exam" : "limit.failed")]);
   return h("div", { class: "message bad stack tight" }, list.map(one));
 }
 

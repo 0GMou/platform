@@ -1193,3 +1193,50 @@ fn an_exam_without_machines_does_not_speak_of_them() {
     // Without accepting the cut, there is nothing without internet.
     assert_eq!(sitting.begin()["rules"]["internet"], "not-cut");
 }
+
+#[test]
+fn a_task_says_what_happens_in_this_exam_with_a_program() {
+    let limit = |more: &str| format!("[[tool-limits]]\nprogram = \"tmux\"\n{more}\n");
+    let own = |more: &str| {
+        (
+            "certifications/single-server/exercises/create-group.toml",
+            "[[objectives]]",
+            limit(more) + "\n[[objectives]]",
+        )
+    };
+    let exam = |more: &str| (ACCOUNTS, "[[sections]]", limit(more) + "\n[[sections]]");
+    let warns = "on-breach = \"warn\"";
+    // The strictest of the two is the one that counts, and it says of what.
+    for (name, changes, is_whole) in [
+        ("exam-limit", [exam(""), own(warns)], true),
+        ("exam-limit-own", [exam(warns), own("")], false),
+    ] {
+        let changes = changes
+            .each_ref()
+            .map(|(file, from, to)| (*file, *from, to.as_str()));
+        let sitting = sit(name, "single-server", "accounts", &changes);
+        let view = sitting.begin();
+        let limits = view["item"]["tool-limits"].as_array().unwrap();
+        assert_eq!(limits.len(), 1, "{limits:?}");
+        assert_eq!(
+            (&limits[0]["on-breach"], &limits[0]["of"]),
+            (
+                &json!("fail"),
+                &json!(if is_whole { "exam" } else { "task" })
+            ),
+            "{name}"
+        );
+        // Both tasks are right, and the program has been used in the first one.
+        let [number, team, user] = ["number", "team", "user"].map(|name| sitting.value(name));
+        let fake = &sitting.bench.fake;
+        fake.learner(&format!("groupadd {team}"));
+        fake.learner("tmux");
+        sitting.visit(1);
+        fake.learner(&format!("useradd -m -u {number} -G {team} {user}"));
+        let result = sitting.finish();
+        let has_points = |value: &Value| value.as_f64().unwrap() > 0.0;
+        assert_eq!(has_points(&result["score"]), !is_whole, "{result}");
+        let points = &result["items"][0]["points"];
+        assert_eq!(has_points(points), is_whole, "{result}");
+    }
+}
