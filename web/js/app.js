@@ -320,7 +320,7 @@ function listen() {
   events.onopen = () => {
     clearTimeout(ending);
     // Something may have changed without connection, also between the first reading and this one.
-    ["library", "labs", "exam", "activity"].forEach(changed);
+    Object.keys(LOOKS).forEach(changed);
     failures = 0;
   };
   events.onerror = () => {
