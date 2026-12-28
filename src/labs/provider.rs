@@ -347,6 +347,10 @@ pub trait Provider: Send + Sync {
     fn reach_port(&self, _machine: &str, _port: u64) -> Option<Command> {
         None
     }
+    /// Fails if that command could not work in this machine, because of what its image has.
+    fn refuse_without_ports(&self, _machine: &str) -> Result<()> {
+        Ok(())
+    }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
     fn has_console(&self) -> bool {
         false

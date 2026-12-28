@@ -58,20 +58,53 @@ echo \"$kind $(stat $follow -c '%a %u %g' \"$1\")\"
 readlink \"$1\" || echo
 if [ -n \"$2\" ] && [ -f \"$1\" ]; then head -c \"$2\" \"$1\"; fi";
 
+/// Finds what can talk to a port in a small image, which does not usually have bash. Some versions of `nc`
+/// go on when the other side ends, and that of busybox does not, so it goes first.
+macro_rules! nc {
+    () => {
+        "if busybox --list 2> /dev/null | grep -qx nc; then nc='busybox nc'
+else nc=$(command -v nc) || { echo 'the image has neither bash nor nc' >&2; exit 1; }; fi
+"
+    };
+}
+
 /// Refused, without a way to it or without an answer: for whoever tries, it is closed.
-const REACH: &str = "\
+const REACH: &str = concat!(
+    "\
 if command -v bash > /dev/null; then
   timeout 3 bash -c 'exec 3<> \"/dev/tcp/$0/$1\"' \"$1\" \"$2\" 2> /dev/null && echo open || echo closed
-elif command -v nc > /dev/null; then
-  nc -z -w 3 \"$1\" \"$2\" 2> /dev/null && echo open || echo closed
-else echo 'the image has neither bash nor nc' >&2; exit 1; fi";
+  exit
+fi
+",
+    nc!(),
+    "$nc -z -w 3 \"$1\" \"$2\" 2> /dev/null && echo open || echo closed"
+);
 
-/// Joins whoever enters with a port. When one of them ends, the other has nothing to wait for.
-pub const JOIN: &str = "\
+/// Joins whoever enters with a port. When one of them ends, the other has nothing to wait for. Without a
+/// port, it only says whether it could.
+pub const JOIN: &str = concat!(
+    "\
+if command -v bash > /dev/null; then
+  [ -n \"$1\" ] || exit 0
+  exec bash -c '
 exec 3<> \"/dev/tcp/127.0.0.1/$0\" || exit 1
 { cat <&3; kill $$; } &
 cat >&3
-kill $!";
+kill $!' \"$1\"
+fi
+",
+    nc!(),
+    "[ -z \"$1\" ] || exec $nc 127.0.0.1 \"$1\""
+);
+
+/// Fails if nothing in the image can take the learner to a port.
+pub fn refuse_without_ports(engine: Engine, machine: &str) -> Result<()> {
+    let found = exec(engine, machine, &[], &[JOIN], &[], PATIENCE);
+    found.map(drop).map_err(|error| match error.code {
+        Code::StepFailed => Error::new(Code::NoPages, error.detail),
+        _ => error,
+    })
+}
 
 fn folder() -> String {
     let name = BRAND["identifier"].as_str().unwrap_or_default();
@@ -378,6 +411,33 @@ mod tests {
         assert_eq!(accounts.user("luis"), json!({ "exists": false }));
         assert_eq!(Accounts::name(&accounts.users, "1001"), "ana");
         assert_eq!(Accounts::name(&accounts.users, "77"), "77");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_port_is_reached_with_what_the_image_has() {
+        let run = |image: &str, script: &str, arguments: &[&str]| {
+            let script = format!(
+                "PATH=\ngrep() {{ while read -r line; do [ \"$line\" != nc ] || return 0; done; return 1; }}\n\
+                 {image}\n{script}"
+            );
+            let mut command = std::process::Command::new("/bin/sh");
+            let said = command.args(["-c", &script, "sh"]).args(arguments);
+            let said = said.output().unwrap();
+            (said.status.success(), text(&said.stdout).trim().to_string())
+        };
+        let nothing = "";
+        let small = "busybox() { [ \"$1\" != --list ] || { echo ls; echo nc; }; }";
+        let other = "nc() { false; }";
+        for (image, can, answer) in [
+            (nothing, false, ""),
+            (small, true, "open"),
+            (other, true, "closed"),
+        ] {
+            assert_eq!(run(image, JOIN, &[]).0, can, "{image}");
+            let reached = run(image, REACH, &["10.0.0.1", "80"]);
+            assert_eq!(reached, (can, answer.to_string()), "{image}");
+        }
     }
 
     #[test]

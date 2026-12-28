@@ -201,6 +201,7 @@ function pressPower(lab, { id }) {
 
 // The buttons that open the pages of a machine.
 function pages(lab, machine) {
+  if (machine["by-console"]) return machine.pages.map(({ title }) => h("span", { class: "small soft" }, t("labs.page.console", { title })));
   const open = (page) => () => visit(() => post(`labs/${lab.id}/machines/${machine.id}/pages/${page.id}`));
   return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small all", { disabled: !isOn(machine) }));
 }

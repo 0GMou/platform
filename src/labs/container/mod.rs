@@ -615,9 +615,13 @@ impl Provider for Containers {
     fn reach_port(&self, machine: &str, port: u64) -> Option<Command> {
         let mut command = Command::new(self.engine().ok()?.program());
         command
-            .args(["exec", "-i", machine, "bash", "-c", inside::JOIN])
+            .args(["exec", "-i", machine, "sh", "-c", inside::JOIN, "sh"])
             .arg(port.to_string());
         Some(command)
+    }
+
+    fn refuse_without_ports(&self, machine: &str) -> Result<()> {
+        inside::refuse_without_ports(self.engine()?, machine)
     }
 }
 

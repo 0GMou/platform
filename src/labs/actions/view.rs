@@ -83,8 +83,9 @@ impl App {
                 || has_console
                 || crate::labs::seed::declared(lab, machine)["learner-access"] == false;
             let own = provider.and_then(|provider| provider.access(&machine.name));
-            let command = own.unwrap_or_else(|| match is_by_console(lab, machine) {
-                // Nobody can enter in it by the network until the learner configures it.
+            // Nobody can enter in it by the network until the learner configures it.
+            let is_by_console = own.is_none() && is_by_console(lab, machine);
+            let command = own.unwrap_or_else(|| match is_by_console {
                 true => {
                     let root = self.paths.root();
                     console::command(&package::program(), root, &lab.environment, &machine.name)
@@ -114,6 +115,7 @@ impl App {
                 "password": if hidden { &None } else { &machine.password },
                 "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
                 "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
+                "by-console": is_by_console,
                 "console": console,
             })
         });

@@ -2040,7 +2040,11 @@ checks = [{ kind = "port", machine = "blank", from = "storage", port = 22 }]
 #[test]
 fn a_linux_that_nobody_prepares_is_entered_by_its_console() {
     let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
-    let changes = [(IMAGE, "initialization = \"cloud-init\"", bare)];
+    let page = "disk-gib = 8\npages = [{ id = \"panel\", title = \"Panel\", port = 80 }]";
+    let changes = [
+        (IMAGE, "initialization = \"cloud-init\"", bare),
+        (SERVER, "disk-gib = 8", page),
+    ];
     let bench = bench_with("plain", "single-server", &changes);
     let (fake, app) = (&bench.fake, &bench.app);
     assert_eq!(bench.exercise("create-user")["problems"], json!([]));
@@ -2051,6 +2055,13 @@ fn a_linux_that_nobody_prepares_is_entered_by_its_console() {
         (&shown["user"], &shown["password"]),
         (&json!("root"), &json!(""))
     );
+    // Its page cannot be reached from here, and that is said before trying.
+    assert_eq!(
+        (&shown["by-console"], &shown["pages"][0]["id"]),
+        (&json!(true), &json!("panel"))
+    );
+    let refused = app.open_page(&bench.lab(), "server", "panel").unwrap_err();
+    assert_eq!(refused.code, Code::InvalidRequest);
     // The application has left the console as it was, for whoever comes next.
     assert_eq!(fake.state().machine("").user, None);
     let lab = app.lab(&bench.lab()).unwrap();
