@@ -115,7 +115,7 @@ impl App {
                 "password": if hidden { &None } else { &machine.password },
                 "screen": !hidden && provider.is_some_and(|provider| windows::has_screen(lab, machine, provider)),
                 "pages": if hidden { json!([]) } else { pages::of(lab, machine) },
-                "by-console": is_by_console,
+                "reach": if hidden || !is_by_console { Value::Null } else { pages::reach(lab, machine) },
                 "console": console,
             })
         });
@@ -260,6 +260,7 @@ impl App {
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
         let place_of_lab = place_of_lab.first().copied();
         let needs = lab::minimum(declared_lab);
+        let record = support::record(declared, declared_lab, &resolved["images"], false);
         let download = self.missing_download(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());
         let of_learner = |amount: u64| if is_rented { 0 } else { amount };
@@ -273,6 +274,8 @@ impl App {
             ("certification", resolved["certification"]["title"].clone()),
             ("scenario", scenarios["title"].clone()),
             ("problems", json!(problems)),
+            ("records", json!(record.is_on)),
+            ("unrecorded", json!(record.without)),
             (
                 "needs",
                 json!({

@@ -11,7 +11,7 @@ use super::in_each;
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam;
-use crate::labs::guest::{Guest, is_forgetful, is_nested};
+use crate::labs::guest::{Guest, is_forgetful, is_nested, is_unattended};
 use crate::labs::lab::{Lab, Machine};
 use crate::labs::provider::{Found, Power};
 use crate::labs::{Silent, Work, seed, windows};
@@ -416,7 +416,7 @@ impl App {
         let machines = lab.machines.iter();
         let machines: Vec<_> = machines.filter(|machine| is_included(machine)).collect();
         for machine in &machines {
-            if machine.is_empty {
+            if is_unattended(lab, machine) {
                 let _ = provider.press_button(&machine.name);
                 continue;
             }

@@ -12,6 +12,7 @@ use crate::engine::{checks, procedure};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
 use crate::labs::lab::Lab;
+use crate::labs::support::record;
 use crate::paths::now;
 use crate::store::Store;
 
@@ -22,6 +23,8 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
     let mut content = lab.exercise(id).clone();
     content["introduction"] = lab.content["scenario"]["introduction"].clone();
     checks::fill(&mut content, &lab.lookup(&lab.values_for(Some(id))));
+    let record = record(&content, &lab.content["lab"], &lab.content["images"], false);
+    (content["records"], content["unrecorded"]) = (json!(record.is_on), json!(record.without));
     content["lab"] = json!(lab.id);
     content["values"] = json!(lab.values);
     content["drawn"] = json!(lab.drawn);
@@ -227,13 +230,17 @@ pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) ->
         let result = &result["objectives"][position];
         let advice = objective["advice"].as_str();
         let advice = advice.filter(|_| result["achieved"] == false);
+        let is_recorded = !procedure::looks_in(objective, |id| {
+            strings(&exercise["unrecorded"]).any(|one| one == id)
+        });
+        // In a machine of an old version, some cannot be graded.
+        let is_known = is_recorded && !(is_graded && result.is_null());
         json!({
             "id": objective["id"],
             "title": objective["title"],
             "points": objective["points"],
             "asks": checks::asks(objective),
-            // In a machine of an old version, some cannot be graded.
-            "supported": checks::is_supported(objective) && !(is_graded && result.is_null()),
+            "supported": checks::is_supported(objective) && is_known,
             "result": result,
             "advice": advice.map(|text| render(text, certification)),
         })
@@ -322,7 +329,9 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "given": content["given"],
         "objectives": objectives_view(content, &attempt.result, &attempt.certification),
         "tool-limits": content["tool-limits"],
-        "records": procedure::is_needed(content),
+        // Those of an old version did not say it.
+        "records": content["records"].as_bool().unwrap_or_else(|| procedure::is_needed(content)),
+        "unrecorded": list(&content["unrecorded"]),
         "breaches": attempt.result["breaches"],
         "works": works.collect::<Vec<_>>(),
         "hints": hints.iter().take(seen).map(&html).collect::<Vec<_>>(),
@@ -364,6 +373,19 @@ pub fn is_one(store: &Store, id: i64) -> Result<bool> {
 mod tests {
     use super::*;
     use crate::store::VERSION;
+
+    #[test]
+    fn what_nobody_writes_down_is_said_from_the_beginning() {
+        let objective =
+            |machine: &str| json!({ "checks": [{ "kind": "procedure", "machine": machine }] });
+        let exercise = json!({
+            "objectives": [objective("gate"), objective("desk")],
+            "unrecorded": ["gate"],
+        });
+        let view = objectives_view(&exercise, &Value::Null, "c");
+        let supported: Vec<_> = list(&view).iter().map(|one| &one["supported"]).collect();
+        assert_eq!(supported, [&json!(false), &json!(true)]);
+    }
 
     #[test]
     fn what_could_not_be_graded_is_not_passed() {

@@ -3,7 +3,7 @@
 use serde_json::Value;
 use standard::certification::{list, strings};
 
-use super::device::{self, Shell};
+use super::device;
 use super::environments::Environments;
 use super::provider::{Channel, Kind, Provider};
 use super::ranges::Asked;
@@ -11,7 +11,7 @@ use super::{given, images, lab, plain, windows};
 use crate::engine::{checks, procedure, variables};
 
 /// Every reason, with the name it has in the texts of the interface.
-pub const REASONS: [&str; 23] = [
+pub const REASONS: [&str; 24] = [
     "environment",
     "permissions",
     "cloud",
@@ -34,6 +34,7 @@ pub const REASONS: [&str; 23] = [
     "ranges",
     "kept-address",
     "ipv6",
+    "cable",
     "exam",
 ];
 
@@ -46,8 +47,8 @@ pub fn problems(
     let problems = environments
         .iter()
         .map(|provider| problems_in(resolved, exercise, provider, environments));
-    // Of the environment in which less is missing.
-    let least = problems.min_by_key(Vec::len);
+    // Of the environment in which less is missing. One that has the images says more of the exercise.
+    let least = problems.min_by_key(|problems| (problems.len(), problems.contains(&"image")));
     least.unwrap_or_else(|| vec!["environment"])
 }
 
@@ -135,14 +136,12 @@ fn problems_as_is(
         image.map_or(&Value::Null, |image| &resolved["images"][image])
     };
     // Its image does not say how to talk with it, so only the learner does.
-    let is_mute = |id: &Value| device::is_device(image_of(id)) && !Shell::is_in(image_of(id));
-    let steps = [lab, scenario, exercise].map(|part| list(&part["prepare"]));
-    let mut steps = steps.into_iter().flatten();
+    let is_mute = |id: &Value| images::is_mute(image_of(id));
+    let steps = [lab, scenario, exercise].map(|part| &part["prepare"]);
+    let steps = steps.into_iter().chain([&lab["release"]]);
+    let is_told = steps.flat_map(list).any(|step| is_mute(&step["machine"]));
     let is_lacking = own.iter().any(|image| lacks(image));
-    add(
-        "image",
-        is_lacking || steps.any(|step| is_mute(&step["machine"])),
-    );
+    add("image", is_told || is_lacking);
     add("own-image", own.iter().any(|image| lacks_own(image)));
     let mut asked = given::asked(resolved, lab);
     add("learner-data", asked.any(|datum| datum["given"] != true));
@@ -160,13 +159,12 @@ fn problems_as_is(
     };
     add(size, !provider.admits(&needs));
     let mut objectives = list(&exercise["objectives"]).iter();
-    let can_ask = |check: &Value| {
-        // Nothing in a device records what the learner does.
-        let is_recorded = !device::is_device(image_of(&check["machine"]));
-        (check["kind"] != "procedure" || is_recorded) && !is_mute(checks::asked(check))
-    };
+    let without = record(exercise, lab, &resolved["images"], false).without;
     let can_check = |objective: &Value| {
-        checks::is_supported(objective) && list(&objective["checks"]).iter().all(can_ask)
+        let mut checks = list(&objective["checks"]).iter();
+        checks::is_supported(objective)
+            && !procedure::looks_in(objective, |id| without.contains(&id))
+            && !checks.any(|check| is_mute(checks::asked(check)))
     };
     add("checks", !objectives.any(can_check));
     add("container", is_container && needs_computer(lab, exercise));
@@ -181,10 +179,18 @@ fn problems_as_is(
     add("network-start", has_empty && !provider.has_network_start());
     // Those environments decide the address of every card.
     let gives_addresses = is_container || provider.channel() == Channel::Entrance;
-    let mut networks = list(&lab["networks"]).iter();
+    let networks = list(&lab["networks"]).iter();
+    let mut links = networks.filter(|network| network["kind"] == "link");
+    add("link", gives_addresses && links.clone().next().is_some());
+    let ends = |link: &Value| {
+        let cards = machines
+            .iter()
+            .flat_map(|machine| list(&machine["interfaces"]));
+        cards.filter(|card| card["network"] == link["id"]).count()
+    };
     add(
-        "link",
-        gives_addresses && networks.any(|network| network["kind"] == "link"),
+        "cable",
+        provider.has_cables() && links.any(|link| ends(link) > 2),
     );
     let networks = networks_of(resolved, lab);
     let mut ranges = networks.iter().flat_map(|network| &network.ranges);
@@ -218,6 +224,38 @@ fn networks_of(resolved: &Value, lab: &Value) -> Vec<Asked> {
     networks.collect()
 }
 
+/// What can be known of the programs that the learner uses in an exercise.
+pub struct Record<'a> {
+    /// Whether some machine writes them down for it.
+    pub is_on: bool,
+    /// The devices in which it would need to know them. Nothing in them writes them down.
+    pub without: Vec<&'a str>,
+}
+
+/// `is_limited` says whether the programs of its exam have limits, besides those of the exercise.
+pub fn record<'a>(
+    exercise: &Value,
+    lab: &'a Value,
+    images: &Value,
+    is_limited: bool,
+) -> Record<'a> {
+    let is_limited = is_limited || !list(&exercise["tool-limits"]).is_empty();
+    let image = |machine: &Value| &images[machine["image"].as_str().unwrap_or_default()];
+    let is_device = |machine: &&Value| device::is_device(image(machine));
+    let machines = list(&lab["machines"]).iter();
+    let machines = machines.filter(|machine| machine["empty"] != true);
+    let (devices, systems): (Vec<_>, Vec<_>) = machines.partition(is_device);
+    let is_asked = |id: &str| {
+        let mut objectives = list(&exercise["objectives"]).iter();
+        is_limited || objectives.any(|objective| procedure::looks_in(objective, |one| one == id))
+    };
+    let devices = devices.into_iter().filter_map(|one| one["id"].as_str());
+    Record {
+        is_on: !systems.is_empty() && (is_limited || procedure::is_needed(exercise)),
+        without: devices.filter(|id| is_asked(id)).collect(),
+    }
+}
+
 /// Whether something of an exercise only exists in a whole computer: its services, its disks, or the
 /// record of its programs.
 fn needs_computer(lab: &Value, exercise: &Value) -> bool {
@@ -247,4 +285,38 @@ fn has_level(level: Option<&str>) -> bool {
 #[cfg(not(target_arch = "x86_64"))]
 fn has_level(level: Option<&str>) -> bool {
     level.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn what_a_device_does_not_write_down_is_known_before() {
+        let images = json!({ "debian": { "os": "linux" }, "wrt": { "os": "other", "shell": {} } });
+        let machine = |id: &str, image: &str| json!({ "id": id, "image": image });
+        let both = json!({ "machines": [machine("desk", "debian"), machine("gate", "wrt")] });
+        let alone = json!({ "machines": [machine("gate", "wrt")] });
+        let asks = |machine: &str| json!({ "objectives": [{ "checks": [{ "kind": "procedure", "machine": machine }] }] });
+        let limited = json!({ "tool-limits": [{ "program": "vi" }] });
+        let nothing =
+            json!({ "objectives": [{ "checks": [{ "kind": "command", "machine": "gate" }] }] });
+        for (exercise, lab, is_limited, is_on, without) in [
+            (&limited, &both, false, true, &["gate"][..]),
+            (&limited, &alone, false, false, &["gate"]),
+            (&asks("gate"), &both, false, true, &["gate"]),
+            (&asks("desk"), &both, false, true, &[]),
+            (&nothing, &both, false, false, &[]),
+            (&nothing, &both, true, true, &["gate"]),
+        ] {
+            let record = record(exercise, lab, &images, is_limited);
+            assert_eq!(
+                (record.is_on, &*record.without),
+                (is_on, without),
+                "{exercise}"
+            );
+        }
+    }
 }

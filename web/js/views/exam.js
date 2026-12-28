@@ -6,7 +6,7 @@ import { draw, go, state } from "../app.js";
 import { clock, time } from "../clock.js";
 import { nameOf } from "../costs.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
-import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, works } from "../exercise.js";
+import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, unrecorded, works } from "../exercise.js";
 import { bytes, date, number, percent, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
@@ -46,6 +46,7 @@ export async function show({ key, exam: id }) {
         { title: t("exam.rules"), image: "about", size: "wide" },
         facts(conditions({ ...rules, internet: offline(item) }), "twice"),
         limits(rules),
+        unrecorded(item),
         item.floats && h("p", { class: "small soft" }, t("exam.floating")),
       ),
     ],

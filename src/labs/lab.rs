@@ -12,6 +12,7 @@ use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
 use super::consent::Offer;
+use super::guest::is_unattended;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
 use crate::embedded::BRAND;
@@ -383,7 +384,8 @@ impl Lab {
 
     /// Its machines in which the application can enter.
     pub fn systems(&self) -> impl Iterator<Item = &Machine> {
-        self.machines.iter().filter(|machine| !machine.is_empty)
+        let machines = self.machines.iter();
+        machines.filter(|machine| !is_unattended(self, machine))
     }
 
     /// One of its machines, by its identifier in the certification.

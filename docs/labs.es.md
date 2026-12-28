@@ -65,7 +65,7 @@ Si la certificación pide internet, sus máquinas salen sin ver nada más, salvo
 
 **Una máquina tiene otras dentro.** En KVM y Proxmox no se puede guardar lo que tenía en marcha. Al guardar el laboratorio o crear un punto, esa máquina se apaga, y después arranca de nuevo. Lo que hay en su disco sigue ahí.
 
-**Se comprueba qué programas usas.** Solo en algunos ejercicios, y avisándote antes. Las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él.
+**Se comprueba qué programas usas.** Solo en algunos ejercicios, y avisándote antes. Las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él. Un equipo de red no apunta nada: el ejercicio lo dice antes de empezar, y ahí no cuenta lo que pide sobre los programas.
 
 <br>
 

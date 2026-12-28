@@ -13,7 +13,7 @@ use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Firmware, Found, Key, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, agent, console, container, plain, windows};
+use super::{AGENT_PORT, Work, agent, console, container, images, plain, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
@@ -266,6 +266,12 @@ impl<'a> Guest<'a> {
 
     /// Identifier of the current start, which changes every time the machine starts.
     pub fn boot(&self) -> Result<String> {
+        self.boot_before(Instant::now() + PATIENCE)
+    }
+
+    /// The same without waiting for a device beyond a moment. How long the others have to answer does
+    /// not depend on their images.
+    fn boot_before(&self, end: Instant) -> Result<String> {
         if self.is_mute() {
             return match self.has_power(Power::On)? {
                 true => Ok(ON.to_string()),
@@ -273,7 +279,9 @@ impl<'a> Guest<'a> {
             };
         }
         if self.is_device() {
-            let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
+            let greeted = self.with_console(&self.shell()?, |console| {
+                console.greet(end.saturating_duration_since(Instant::now()))
+            });
             return match greeted {
                 // It answers, although nobody else can enter in it.
                 Err(error) if error.code != Code::Locked => Err(error),
@@ -358,7 +366,7 @@ impl<'a> Guest<'a> {
                     self.provider.start(&[name], !self.lab.offline)?;
                 }
             }
-            match asked.boot() {
+            match asked.boot_before((start + limit).min(Instant::now() + PATIENCE)) {
                 Err(error) if error.code == Code::Cancelled => return Err(error),
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
                 Err(error) if start.elapsed() > limit => return Err(error),
@@ -386,8 +394,11 @@ impl<'a> Guest<'a> {
         self.wait_for(work, None, limit)
     }
 
-    /// Writes down what the machine said in the start before this one.
+    /// Writes down what the machine said in the start before this one. A device does not remember it.
     pub fn log_last_start(&self, work: &Work) {
+        if self.is_device() {
+            return;
+        }
         let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
         let request = json!({ "do": "run", "command": command, "timeout": 30 });
         match self.ask(&request, &[]) {
@@ -865,7 +876,12 @@ pub fn is_by_console(lab: &Lab, machine: &Machine) -> bool {
 
 /// Whether its image does not say how to talk with it. Only the learner knows how it is inside.
 pub fn is_mute(lab: &Lab, machine: &Machine) -> bool {
-    is_device(lab, machine) && !Shell::is_in(image(lab, machine))
+    images::is_mute(image(lab, machine))
+}
+
+/// Whether nobody but the learner talks with a machine.
+pub fn is_unattended(lab: &Lab, machine: &Machine) -> bool {
+    machine.is_empty || is_mute(lab, machine)
 }
 
 /// How the disk of a machine starts. An empty one admits any system.

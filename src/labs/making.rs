@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::network;
 
-use super::guest::{Guest, START_LIMIT, firmware, is_device, is_nested};
+use super::guest::{Guest, START_LIMIT, firmware, is_device, is_nested, is_unattended};
 use super::kept::Kept;
 use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Kind, NewCard, NewMachine, Provider};
@@ -320,7 +320,7 @@ impl App {
         let mut secrets: BTreeMap<_, _> = secrets.collect();
         for index in 0..lab.machines.len() {
             let machine = &lab.machines[index];
-            if machine.is_empty {
+            if is_unattended(lab, machine) {
                 continue;
             }
             let guest = Guest::new(provider, lab, machine, &folder).during(work);
@@ -329,7 +329,8 @@ impl App {
                 false => Ok(()),
             };
             if let Err(error) = prepared.and_then(|()| guest.wait_for(work, None, limit)) {
-                if error.code == Code::NoAnswer && guest.first_start().is_some() {
+                let remembers = guest.first_start().is_some() && !guest.is_device();
+                if error.code == Code::NoAnswer && remembers {
                     // Only to know what happened to it.
                     match guest.turn_again(work, limit / 2) {
                         Ok(()) => guest.log_last_start(work),

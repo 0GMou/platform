@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, WRITTEN, bench, bench_with, reopen,
-    reopen_with,
+    APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench, bench_with,
+    bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -1009,6 +1009,21 @@ fn only_a_network_that_asks_for_it_has_internet() {
 }
 
 #[test]
+fn a_router_has_no_more_time_to_start_than_its_image_says() {
+    let hurried = (ROUTER, "start-seconds = 180", "start-seconds = 1");
+    let bench = bench_with_routers("hurried-router", &[hurried]);
+    bench.fake.state().routers = Some(Duration::from_secs(4));
+    bench.ask("clear-note", None);
+    let problem = bench.exercise("clear-note")["problem"].clone();
+    assert_eq!(problem["error"], "no-answer");
+    bench.assert_nothing_left();
+    // One that starts in time is waited for.
+    bench.fake.state().routers = Some(Duration::from_millis(200));
+    let view = bench.open("clear-note");
+    assert_eq!(view["lab"]["machines"][0]["power"], "on");
+}
+
+#[test]
 fn a_link_joins_machines_and_gives_them_no_address() {
     let card = "interfaces = [{ network = \"office\", address = \"10.30.0.10\" }]";
     let cards = "interfaces = [{ network = \"cable\" }, { network = \"office\", address = \"10.30.0.10\" }]\n\n[[networks]]\nid = \"cable\"\nkind = \"link\"";
@@ -1805,6 +1820,130 @@ run = "registration-tool --apply"
     assert!(bench.lab() == lab && !written(&bench));
     bench.open("copy-notice");
     assert!(bench.lab() == lab && is_on());
+}
+
+#[test]
+fn it_is_said_before_starting_that_a_router_does_not_write_down_its_programs() {
+    let exercise = "certifications/many-disks/exercises/reach-router.toml";
+    let limit = "[[tool-limits]]\nprogram = \"vi\"\n\n[[solve]]";
+    let bench = bench_with_routers("unwritten", &[(exercise, "[[solve]]", limit)]);
+    let said = |view: &Value| (view["records"].clone(), view["unrecorded"].clone());
+    // The server next to it does write them down.
+    let limited = (json!(true), json!(["wrt"]));
+    assert_eq!(said(&bench.exercise("reach-router")), limited);
+    let view = bench.open("reach-router");
+    assert_eq!(said(&view["attempt"]), limited);
+    // Nothing is said of one that asks for nothing about them.
+    let free = (json!(false), json!([]));
+    assert_eq!(said(&bench.exercise("close-router")), free);
+}
+
+#[test]
+fn the_page_of_a_router_opens_through_a_neighbour() {
+    let bench = bench_with_routers("router-page", &[]);
+    let view = bench.open("reach-router");
+    let router = &view["lab"]["machines"][0];
+    assert_eq!(router["pages"][0]["id"], "luci");
+    let neighbour = json!({ "machine": "desk", "address": "10.82.0.1" });
+    assert_eq!(router["reach"], neighbour);
+    assert!(view["lab"]["machines"][1]["reach"].is_null());
+    let opened = bench.app.open_page(&bench.lab(), "wrt", "luci").unwrap();
+    assert!(opened["address"].as_str().unwrap().starts_with("http://"));
+}
+
+#[test]
+fn the_page_of_a_router_without_neighbours_says_that_it_cannot_be_opened() {
+    let closed = (
+        "certifications/many-disks/labs/gateway.toml",
+        "interfaces = [{ network = \"cable\" }, { network = \"office\" }]",
+        "interfaces = [{ network = \"cable\" }, { network = \"office\" }]\nlearner-access = false",
+    );
+    let bench = bench_with_routers("lone-page", &[closed]);
+    let view = bench.open("reach-router");
+    let router = &view["lab"]["machines"][0];
+    assert_eq!(router["reach"], json!({ "machine": null, "address": null }));
+    let opened = bench.app.open_page(&bench.lab(), "wrt", "luci");
+    assert_eq!(opened.unwrap_err().code, Code::InvalidRequest);
+}
+
+#[test]
+fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
+    let silent = "certifications/many-disks/images/openwrt-silent.toml";
+    let source = "https://downloads.openwrt.org";
+    let limit = "[[tool-limits]]\nprogram = \"vi\"\n\n[[objectives]]\nid = \"desk\"";
+    let bench = bench_with_routers(
+        "silent-router",
+        &[
+            (silent, source, "https://127.0.0.1:1"),
+            (
+                "certifications/many-disks/exercises/silent-neighbour.toml",
+                "[[objectives]]\nid = \"desk\"",
+                limit,
+            ),
+        ],
+    );
+    let (fake, app) = (&bench.fake, &bench.app);
+    bench.place_image_of(&bench.key, "openwrt-silent");
+    // Nobody waits for it, however long it takes.
+    fake.state().routers = Some(Duration::from_secs(3600));
+    let before = bench.exercise("silent-neighbour");
+    assert_eq!(before["problems"], json!([]));
+    assert_eq!(before["unrecorded"], json!(["mute"]));
+    let view = bench.open("silent-neighbour");
+    let mute = &view["lab"]["machines"][0];
+    assert_eq!(
+        (&mute["id"], &mute["power"]),
+        (&json!("mute"), &json!("on"))
+    );
+    assert!(mute["access"].as_str().unwrap().contains(" --console "));
+
+    // The other one is graded.
+    let graded = bench.grade("silent-neighbour");
+    assert_eq!(graded["problem"], Value::Null);
+    let id = bench.lab();
+    let pressed = fake.state().machine("-mute").pressed;
+    app.change_power(&id, "off").unwrap();
+    wait(app);
+    assert_eq!(fake.state().machine("-mute").pressed, pressed + 1);
+    app.change_power(&id, "on").unwrap();
+    wait(app);
+    app.save_point(&id, "Antes de seguir").unwrap();
+    wait(app);
+    assert_eq!(app.lab(&id).unwrap().points.len(), 2);
+    assert_eq!(fake.state().typed, Vec::<String>::new());
+    app.delete_lab(&id).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_router_is_only_told_what_the_author_wrote() {
+    let about = "certifications/many-disks/certification.toml";
+    let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";
+    let lab = "certifications/many-disks/labs/lone.toml";
+    let exercise = "certifications/many-disks/exercises/clear-note.toml";
+    let bench = bench_with_routers(
+        "told-router",
+        &[
+            (about, "[[blocks]]", datum),
+            (
+                lab,
+                "title =",
+                "learner-data = [\"activation-key\"]\ntitle =",
+            ),
+            (exercise, "sync\n", "echo $LEARNER_ACTIVATION_KEY\n"),
+        ],
+    );
+    let given = bench
+        .app
+        .give_data(&bench.key, "activation-key", "KEY-1234");
+    given.unwrap();
+    bench.open("clear-note");
+    // It has no variables where what the learner gave could be.
+    let content = bench.app.content(&bench.key, "es").unwrap();
+    let step = &content.resolved["exercises"]["clear-note"]["prepare"][0];
+    let written: Vec<_> = step["run"].as_str().unwrap().lines().collect();
+    assert!(written.contains(&"echo $LEARNER_ACTIVATION_KEY"));
+    assert_eq!(bench.fake.state().typed, written);
 }
 
 #[test]

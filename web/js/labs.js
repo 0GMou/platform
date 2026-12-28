@@ -199,11 +199,19 @@ function pressPower(lab, { id }) {
   return tool("close", t("labs.console.power", { name: id }), press, { disabled: lab.busy });
 }
 
-// The buttons that open the pages of a machine.
+// The buttons that open the pages of a machine. Those of a network device go through another machine.
 function pages(lab, machine) {
-  if (machine["by-console"]) return machine.pages.map(({ title }) => h("span", { class: "small soft" }, t("labs.page.console", { title })));
-  const open = (page) => () => visit(() => post(`labs/${lab.id}/machines/${machine.id}/pages/${page.id}`));
-  return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small all", { disabled: !isOn(machine) }));
+  const { id, reach } = machine;
+  const open = (page) => () => visit(() => post(`labs/${lab.id}/machines/${id}/pages/${page.id}`));
+  const isReached = !reach || lab.machines.some((other) => other.id === reach.machine && isOn(other));
+  return machine.pages.map((page) => button(t("labs.page", { title: page.title }), open(page), "small all", { disabled: !isOn(machine) || !isReached }));
+}
+
+// Through which machine they go, or why they cannot be opened.
+function route({ id, reach }) {
+  if (!reach) return null;
+  const { machine, address } = reach;
+  return machine ? t("labs.page.through", { name: id, machine, address }) : t("labs.page.unreachable", { name: id });
 }
 
 // The machines with how to enter, for the screens where they are used.
@@ -228,6 +236,7 @@ function inMachines(lab, more) {
     canEnter && h("p", { class: "note thin small soft" }, t(lab.machines.some(({ screen }) => screen) ? "labs.enter.help" : "labs.copy.help")),
     hasConsole && h("p", { class: "note thin small soft" }, t("labs.console.help")),
     machines(lab, enter),
+    lab.machines.map(route).filter(Boolean).map((text) => h("p", { class: "note thin small soft" }, text)),
     passwords(lab),
     controls(lab, ...more),
   );
@@ -271,12 +280,13 @@ export function whole(machine, lab) {
   // Every machine has the same lines, so that nothing is moved when they are turned on or off.
   const way = machine.access ? "labs.access" : "labs.access.none";
   const enter = isOpen(machine) ? command(machine) : h("p", { class: "command closed small soft" }, t(machine.access ? "labs.access.off" : "labs.closed"));
+  const through = route(machine);
   return card(
     { title: machine.id, image: "labs", side: state },
     h("p", { class: "small soft" }, about.filter(Boolean).join(" · ")),
     addresses.length > 0 && facts(addresses),
     machine.console && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(machine.empty ? "labs.console.empty" : "labs.console")), command({ access: machine.console }, pressPower(lab, machine))),
-    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && pages(lab, machine), hasUser(machine) && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
+    !machine.console && machines.some(({ access }) => access) && h("div", { class: "stack enter last" }, h("p", { class: "small soft" }, t(way)), enter, isOpen(machine) && [pages(lab, machine), through && h("p", { class: "small soft" }, through)], hasUser(machine) && credentials(machine), machine.screen && button(t("labs.screen"), () => show(lab, machine), "", { disabled: !isOn(machine) })),
   );
 }
 

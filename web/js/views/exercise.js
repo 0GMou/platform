@@ -6,7 +6,7 @@ import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
 import { button, card, facts, h, line, lines, tag } from "../dom.js";
 import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, works } from "../exercise.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, unrecorded, works } from "../exercise.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
@@ -87,6 +87,7 @@ async function before(item, key, start, certification, cost) {
         { title: t("lab.title"), image: "labs" },
         !plan?.again && h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
         !lab?.complete && facts(costs),
+        unrecorded(item),
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),

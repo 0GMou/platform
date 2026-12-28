@@ -379,6 +379,10 @@ pub trait Provider: Send + Sync {
     fn refuse_without_ports(&self, _machine: &str) -> Result<()> {
         Ok(())
     }
+    /// Whether each of its links is a cable, which only has two ends.
+    fn has_cables(&self) -> bool {
+        false
+    }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
     fn has_console(&self) -> bool {
         false

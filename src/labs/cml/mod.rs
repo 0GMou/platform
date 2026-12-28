@@ -700,6 +700,10 @@ impl Provider for Cml {
         machine.to_string()
     }
 
+    fn has_cables(&self) -> bool {
+        true
+    }
+
     fn has_console(&self) -> bool {
         true
     }
@@ -730,6 +734,9 @@ impl Provider for Cml {
 
 #[cfg(test)]
 mod tests {
+    use super::super::environments::Environments;
+    use super::super::proxmox::{self, Proxmox};
+    use super::super::support;
     use super::*;
     use crate::system::keys::KeyStore;
 
@@ -751,6 +758,57 @@ mod tests {
         fn remove(&self, _: &str) -> Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_cable_that_joins_more_than_two_devices_is_known_before() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let connections = Arc::new(Connections::new(&paths, Box::new(Nowhere)));
+        for name in [NAME, proxmox::NAME] {
+            let settings = json!({ "address": "https://127.0.0.1:1" });
+            connections
+                .save(name, settings, &Secret::new("a password"))
+                .unwrap();
+        }
+        // The first one lacks the images, and that is not what the learner has to know.
+        let environments = Environments::new(vec![
+            Arc::new(Proxmox::new(&paths, connections.clone())),
+            Arc::new(Cml::new(&paths, connections, Vec::new())),
+        ]);
+        let machine = |networks: &[&str]| {
+            let cards = networks.iter().map(|network| json!({ "network": network }));
+            json!({ "image": "computer", "interfaces": cards.collect::<Vec<_>>() })
+        };
+        let problems = |kind: &str, machines: Value| {
+            let resolved = json!({
+                "scenarios": { "table": { "lab": "table" } },
+                "labs": { "table": {
+                    "networks": [{ "id": "table", "kind": kind }, { "id": "loose", "kind": kind }],
+                    "machines": machines,
+                } },
+                "images": { "computer": {
+                    "os": "other",
+                    "architecture": "x86-64",
+                    "shell": { "prompt": "[$] $" },
+                    "sources": [{ "kind": "simulator", "service": "cml", "node": "alpine" }],
+                } },
+            });
+            let objective = json!({ "checks": [{ "kind": "command" }] });
+            let exercise = json!({ "scenario": "table", "objectives": [objective] });
+            support::problems(&resolved, &exercise, &environments)
+        };
+        let two = json!([machine(&["table"]), machine(&["table", "loose"])]);
+        let three = json!([
+            machine(&["table"]),
+            machine(&["table"]),
+            machine(&["table"])
+        ]);
+        assert_eq!(problems("link", two), Vec::<&str>::new());
+        assert_eq!(problems("link", three.clone()), ["cable"]);
+        // The networks with addresses have a switch.
+        assert_eq!(problems("ip", three), Vec::<&str>::new());
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

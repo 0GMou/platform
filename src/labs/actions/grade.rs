@@ -146,12 +146,12 @@ impl App {
                 .flat_map(|check| [&check["machine"], &check["from"]])
                 .find_map(|machine| silent.get_key_value(machine.as_str()?));
             // What the learner did was not recorded when the exercise began, or nobody can ask it.
-            let is_unknown = list(&objective["checks"]).iter().any(|check| {
-                let machine = check["machine"].as_str().unwrap_or_default();
+            let is_mute = |check: &Value| {
                 let asked = lab.machine(checks::asked(check));
-                (check["kind"] == "procedure" && unable.contains(machine))
-                    || asked.is_ok_and(|asked| is_mute(lab, asked))
-            });
+                asked.is_ok_and(|asked| is_mute(lab, asked))
+            };
+            let is_unknown = procedure::looks_in(objective, |id| unable.contains(id))
+                || list(&objective["checks"]).iter().any(is_mute);
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
                 _ if failure.is_some() => Some(failure.clone().into_iter().collect()),
