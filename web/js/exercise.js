@@ -3,7 +3,7 @@
 import { post } from "./api.js";
 import { clock } from "./clock.js";
 import { button, card, h, lamp, lines, rich, ring, tag, toggle } from "./dom.js";
-import { date, number, percent, t } from "./i18n.js";
+import { against, date, percent, t } from "./i18n.js";
 import { fold, quietly } from "./ui.js";
 
 // `title` and `side` tell it from others, when there are several. `more` goes after it.
@@ -53,7 +53,7 @@ export function score({ points, maximum, graded, finished }) {
     h(
       "div",
       { class: "stack tight grow" },
-      h("strong", {}, `${number(points)} ${t("test.points", { count: maximum })}`),
+      h("strong", {}, `${against(points, maximum)} ${t("test.points", { count: maximum })}`),
       h("span", { class: "small soft" }, t("exercise.graded", { date: date(graded ?? finished) })),
     ),
   );

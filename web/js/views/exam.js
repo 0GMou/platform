@@ -7,7 +7,7 @@ import { clock, time } from "../clock.js";
 import { nameOf } from "../costs.js";
 import { bar, button, card, facts, h, icon, line, lines, meter, rich, ring, tag, toggle } from "../dom.js";
 import { breaches, limits, objectives, paper, recorded, repeating, statement as task, treated, works } from "../exercise.js";
-import { bytes, date, number, percent, t } from "../i18n.js";
+import { against, bytes, date, number, percent, percentage, t } from "../i18n.js";
 import { lastProblem, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
@@ -64,7 +64,7 @@ function about({ items, minutes, minimum, "break-minutes": rest }) {
   return [
     t("exam.items", { count: items }),
     minutes && t("minutes", { count: minutes }),
-    minimum && t("exam.part.minimum", { minimum: number(minimum) }),
+    minimum && t("exam.part.minimum", { minimum: number(minimum, 10) }),
     rest && t("exam.part.break", { time: t("minutes", { count: rest }) }),
   ]
     .filter(Boolean)
@@ -161,11 +161,11 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
 
 function past({ attempts }) {
   if (!attempts.length) return null;
-  const one = ({ id, finished, points, maximum, passed }) =>
+  const one = ({ id, finished, points, maximum, mark, passed }) =>
     line({
       href: `/attempts/${id}`,
       title: date(finished),
-      side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: number(points), maximum: number(maximum) }), passed ? "good" : "bad"),
+      side: points === null ? tag(t("exam.handed")) : tag(t("progress.score", { points: against(points, mark), maximum }), passed ? "good" : "bad"),
     });
   return card({ title: t("exam.past"), image: "progress", flush: true }, lines(attempts.map(one)));
 }
@@ -459,7 +459,7 @@ function done(attempt) {
     });
   const { items = [], blocks = [], sections = [], syllabus = [] } = result;
   const asked = card({ title: t("exam.rules"), image: "about", size: "wide" }, facts([...conditions(rules), attempt.extra > 0 && [t("exam.extra"), t("exam.extra.more", { extra: attempt.extra })]], "twice"));
-  const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1), minimum: percent(minimum, 1) }), share, 1);
+  const parts = ({ title, share, minimum }) => meter(title, t("exam.section.score", { share: percent(share, 1, minimum), minimum: percentage(minimum) }), share, 1);
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
   const corrections = [...works({ id: attempt.id, works: result.works }), ...items.map((item, index) => corrected(item, index, items.length, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(title, percent(share, 1), share, 1)));
@@ -483,14 +483,15 @@ function done(attempt) {
 // The scale does not always begin at zero, and then nothing right is not zero either.
 function score(pass, value, passed) {
   const { minimum, maximum } = pass;
+  const points = against(value, pass.score);
   return h(
     "div",
     { class: "row score" },
-    ring(value - minimum, maximum - minimum, number(value), !passed),
+    ring(value - minimum, maximum - minimum, points, !passed),
     h(
       "div",
       { class: "stack tight grow" },
-      h("strong", {}, t("progress.score", { points: number(value), maximum: number(maximum) })),
+      h("strong", {}, t("progress.score", { points, maximum })),
       h("span", { class: "small soft" }, passMark(pass)),
       minimum !== 0 && h("span", { class: "small soft" }, t("exam.scale.range", pass)),
     ),
@@ -507,7 +508,7 @@ function corrected(item, index, total, attempt) {
     );
   }
   const { points, maximum } = item;
-  const worth = item.ungraded ? t("exam.ungraded") : maximum ? t("question.points", { points, maximum }) : t("question.no-points");
+  const worth = item.ungraded ? t("exam.ungraded") : maximum ? t("question.points", { points: against(points, maximum), maximum }) : t("question.no-points");
   return fold(
     `corrected ${attempt.id} ${index}`,
     { class: "card flush wide", open: points < maximum },

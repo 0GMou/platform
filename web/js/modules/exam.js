@@ -1,10 +1,10 @@
 import { card, line, lines, tag } from "../dom.js";
-import { t } from "../i18n.js";
+import { number, t } from "../i18n.js";
 
 export const name = "exam";
 
 export function passMark({ score, maximum, official }) {
-  return t(official ? "exam.pass" : "exam.pass-estimated", { score, maximum });
+  return t(official ? "exam.pass" : "exam.pass-estimated", { score: number(score, 10), maximum });
 }
 
 export function show(certification) {

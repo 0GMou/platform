@@ -2,7 +2,7 @@
 
 import { get } from "../api.js";
 import { card, h, line, lines, table, tag } from "../dom.js";
-import { date, number, t } from "../i18n.js";
+import { against, date, t } from "../i18n.js";
 import { empty, origin } from "../ui.js";
 import { wholeOf } from "./certification.js";
 
@@ -38,10 +38,10 @@ function all(items) {
 }
 
 // Some exams do not say the score.
-function scoreOf({ finished, points, maximum, passed = points >= maximum }) {
+function scoreOf({ finished, points, maximum, mark = maximum, passed = points >= maximum }) {
   if (!finished) return tag(t("progress.open"), "notice");
   if (points === null) return tag(t("exam.handed"));
-  return tag(t("progress.score", { points: number(points), maximum: number(maximum) }), passed ? "good" : "");
+  return tag(t("progress.score", { points: against(points, mark), maximum }), passed ? "good" : "");
 }
 
 function row(attempt) {

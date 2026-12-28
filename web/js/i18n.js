@@ -48,9 +48,26 @@ export function money(value) {
   return new Intl.NumberFormat(language, format).format(value);
 }
 
-export function percent(done, total) {
+// A score as it compares with a mark: one that does not reach it is never rounded up to it.
+export function against(value, mark) {
+  return number(value, decimals(value, [mark], 2));
+}
+
+// Nor is something seen as complete, or as enough, when it is not.
+export function percent(done, total, enough = 1) {
   const value = total ? done / total : 0;
-  return new Intl.NumberFormat(language, { style: "percent" }).format(value);
+  return percentage(value, decimals(value, [1, enough], 2) - 2);
+}
+
+// A percentage that somebody has written, from 0 to 1.
+export function percentage(value, digits = 10) {
+  return new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: digits }).format(value);
+}
+
+function decimals(value, marks, digits) {
+  const isTold = (mark) => Number(value.toFixed(digits)) >= mark === value >= mark;
+  while (digits < 12 && !marks.every(isTold)) digits += 1;
+  return digits;
 }
 
 export function date(seconds) {

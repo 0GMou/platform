@@ -584,6 +584,8 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     assert!(score["score"].as_f64().unwrap() > 60.0, "{score}");
     let history = exam::history(&app.store, &bench.key).unwrap();
     assert!(history[0]["points"].is_null() && history[0]["passed"].is_null());
+    // To write the score so that it is never seen as the mark without reaching it.
+    assert_eq!(history[0]["mark"], 66);
     // Nor does the record, which the learner can read.
     let done = activity::list(&app.store).unwrap();
     let graded = done.iter().find(|task| task["kind"] == "exam-grade");

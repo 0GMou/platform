@@ -1,7 +1,7 @@
 // How each kind of question is answered, and how its correction is seen.
 
 import { h, icon, lamp, plain, rich, tag } from "./dom.js";
-import { exact, percent, t } from "./i18n.js";
+import { against, exact, percent, t } from "./i18n.js";
 
 export function resultOf(item) {
   const { fraction } = item.result;
@@ -29,7 +29,7 @@ export const penalty = (item) => t("question.penalty", { part: percent(item.pena
 export function feedback(item) {
   const { right, explanation } = item.result;
   const { points, maximum } = item.result;
-  const worth = maximum ? t("question.points", { points, maximum }) : t("question.no-points");
+  const worth = maximum ? t("question.points", { points: against(points, maximum), maximum }) : t("question.no-points");
   const answers = { text: () => right.join(", "), number: () => [exact(right), item.unit].filter(Boolean).join(" ") }[item.kind];
   const accepted = answers && resultOf(item) !== "passed";
   return h(
