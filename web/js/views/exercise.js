@@ -73,6 +73,7 @@ async function before(item, key, start, certification, cost) {
     ...room(needs),
   ];
   const warnings = [
+    item.elsewhere && t("exercise.elsewhere", { name: nameOf(item.elsewhere) }),
     plan?.apply.length > 0 && t("exercise.applies", { names: plan.apply.join(", ") }),
     plan?.abandons && t("exercise.abandons", { name: plan.abandons }),
     plan?.again && t("exercise.starts-over"),

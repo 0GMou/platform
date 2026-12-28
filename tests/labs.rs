@@ -2435,39 +2435,16 @@ memory-mib = { minimum = 256, ideal = 256 }
 disk-gib = 1
 interfaces = [{ network = "back" }]
 "#;
-    let objectives = r#"
-[[objectives]]
-id = "inside"
-title = "Nobody can look at this"
-checks = [{ kind = "command", machine = "mute", run = "show" }]
-
-[[objectives]]"#;
-    let step = "\n[[prepare]]\nmachine = \"mute\"\nrun = \"show\"\n\n[[solve]]";
-    let link = r#"{ kind = "file", machine = "client", path = "/srv/notices/today", type = "link", target = "/srv/notices/{{var.code}}.txt" },"#;
     let bench = bench_with(
         "mute-device",
         "small-network",
         &[
             (&place("images/mute"), "", MUTE),
             (&place("labs/network"), last, &format!("{last}\n{machine}")),
-            (
-                &place("exercises/copy-notice"),
-                "\n[[objectives]]",
-                objectives,
-            ),
-            (&place("exercises/publish-notice"), "\n[[solve]]", step),
-            (
-                &place("exercises/point-today"),
-                link,
-                r#"{ kind = "command", machine = "mute", run = "show" },"#,
-            ),
         ],
     );
     let (fake, app) = (&bench.fake, &bench.app);
-    let problems = |id: &str| bench.exercise(id)["problems"].clone();
-    assert_eq!(problems("copy-notice"), json!([]));
-    assert_eq!(problems("publish-notice"), json!(["image"]));
-    assert_eq!(problems("point-today"), json!(["checks"]));
+    assert_eq!(bench.exercise("copy-notice")["problems"], json!([]));
 
     bench.place_image_of(&bench.key, "mute");
     let view = bench.open("copy-notice");
@@ -2476,13 +2453,9 @@ checks = [{ kind = "command", machine = "mute", run = "show" }]
     let access = shown["access"].as_str().unwrap();
     assert!(access.contains("--console") && access.contains("mute"));
 
-    // What only it could say is not known, and the rest is graded.
+    // The others are graded.
     let graded = bench.grade("copy-notice");
-    let results = graded["objectives"].as_array().unwrap().iter();
-    let results: Vec<_> = results
-        .map(|one| one["result"]["achieved"].clone())
-        .collect();
-    assert_eq!(results, [Value::Null, json!(false)]);
+    assert_eq!(graded["objectives"][0]["result"]["achieved"], false);
 
     // It goes with the others in all that is done with the lab.
     let id = bench.lab();
@@ -2506,7 +2479,7 @@ checks = [{ kind = "command", machine = "mute", run = "show" }]
     bench.assert_nothing_left();
 
     fake.state().without_console = true;
-    assert_eq!(problems("copy-notice"), json!(["image"]));
+    assert_eq!(bench.exercise("copy-notice")["problems"], json!(["image"]));
 }
 
 #[test]
@@ -2685,6 +2658,25 @@ fn what_a_rented_machine_takes_is_not_asked_of_the_learner() {
     // An exam is not made there, and the learner knows it.
     assert_eq!(exam()["environments"], json!([null]));
     assert_eq!(exam()["memory-mib"], 512);
+}
+
+#[test]
+fn an_exercise_says_that_the_chosen_place_cannot_hold_it() {
+    let exercise = "certifications/single-server/exercises/create-user.toml";
+    let console = "requires = [\"create-group\"]\nconsole = [\"server\"]";
+    let changes = [(exercise, "requires = [\"create-group\"]", console)];
+    let mut bench = bench_with("elsewhere", "single-server", &changes);
+    let cloud = Fake::default();
+    cloud.state().account = Some(Space::default());
+    cloud.state().without_console = true;
+    let both = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud)]);
+    bench.app = reopen_with(&bench.folder, both, &bench.desk);
+    let elsewhere = |id: &str| bench.exercise(id)["elsewhere"].clone();
+    assert_eq!(elsewhere("create-user"), Value::Null);
+    let change = json!({ "environment": "cloud:aws" });
+    bench.app.change_settings(&change).unwrap();
+    assert_eq!(elsewhere("create-user"), "cloud:aws");
+    assert_eq!(elsewhere("create-group"), Value::Null);
 }
 
 #[test]

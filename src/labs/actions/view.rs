@@ -280,6 +280,10 @@ impl App {
         let preferred = &self.settings()?["environment"];
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
         let place_of_lab = place_of_lab.first().copied();
+        // The one that the learner chose, if the lab cannot be made there.
+        let elsewhere = place_of_lab
+            .filter(|first| !preferred.is_null() && *preferred != first.name())
+            .map(|_| preferred.clone());
         let needs = lab::minimum(
             declared_lab,
             place_of_lab.is_none_or(Provider::keeps_memory),
@@ -317,6 +321,7 @@ impl App {
             ),
             // Only if it is another computer, which is where the learner would not expect it.
             ("environment", json!(place_of_lab.map(|first| first.name()))),
+            ("elsewhere", json!(elsewhere)),
             ("account", json!(lab::cloud(declared_lab))),
             ("plan", plan),
             (

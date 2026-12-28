@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::engine::procedure::Usage;
 use crate::engine::{checks, procedure};
 use crate::error::{Code, Result};
-use crate::labs::guest::{Guest, is_device, is_mute};
+use crate::labs::guest::{Guest, is_device};
 use crate::labs::lab::{Current, Lab, Machine};
 use crate::labs::{Silent, Work, clean};
 use crate::paths::now;
@@ -145,13 +145,8 @@ impl App {
                 .iter()
                 .flat_map(|check| [&check["machine"], &check["from"]])
                 .find_map(|machine| silent.get_key_value(machine.as_str()?));
-            // What the learner did was not recorded when the exercise began, or nobody can ask it.
-            let is_mute = |check: &Value| {
-                let asked = lab.machine(checks::asked(check));
-                asked.is_ok_and(|asked| is_mute(lab, asked))
-            };
-            let is_unknown = procedure::looks_in(objective, |id| unable.contains(id))
-                || list(&objective["checks"]).iter().any(is_mute);
+            // What the learner did was not recorded when the exercise began.
+            let is_unknown = procedure::looks_in(objective, |id| unable.contains(id));
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
                 _ if failure.is_some() => Some(failure.clone().into_iter().collect()),

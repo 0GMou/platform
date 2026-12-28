@@ -3,7 +3,7 @@
 import { post } from "./api.js";
 import { clock } from "./clock.js";
 import { button, card, h, lamp, lines, rich, ring, said, tag, toggle } from "./dom.js";
-import { against, apart, date, percent, t, written } from "./i18n.js";
+import { against, apart, date, has, percent, t, written } from "./i18n.js";
 import { fold, quietly } from "./ui.js";
 
 // `title` and `side` tell it from others, when there are several. `more` goes after it.
@@ -140,7 +140,11 @@ const UNKNOWN = { password: "reason.other-password", "in-order": "reason.other-o
 
 // Why an objective is not achieved. It can give the solution away, so it is closed at first.
 function reasons(list, key) {
-  const text = (value) => (value === "true" ? t("yes") : value === "false" ? t("no") : value);
+  const text = (property, value) => {
+    if (["true", "false"].includes(value)) return t(value === "true" ? "yes" : "no");
+    const known = `reason.${property}.${value}`;
+    return property === "type" && has(known) ? t(known) : value;
+  };
   const heading = (property, found) => {
     if (TECHNICAL.has(property)) return `${t("technical-detail")}:`;
     if (property === FORBIDDEN) return t("reason.used-this");
@@ -153,8 +157,8 @@ function reasons(list, key) {
       "div",
       { class: "stack tight reason" },
       h("p", {}, h("strong", {}, title), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
-      expected && !isLate && h("p", { class: "small" }, t(property === FORBIDDEN ? "reason.forbidden" : "reason.expected"), " ", h("code", {}, text(expected))),
-      !ALONE.has(property) && (found || !isLate) && h("p", { class: "small" }, heading(property, found), " ", found ? h("code", {}, text(found)) : t(UNKNOWN[property] ?? "reason.nothing")),
+      expected && !isLate && h("p", { class: "small" }, t(property === FORBIDDEN ? "reason.forbidden" : "reason.expected"), " ", h("code", {}, text(property, expected))),
+      !ALONE.has(property) && (found || !isLate) && h("p", { class: "small" }, heading(property, found), " ", found ? h("code", {}, text(property, found)) : t(UNKNOWN[property] ?? "reason.nothing")),
     );
   });
   return fold(key, {}, t("exercise.why"), rows);
