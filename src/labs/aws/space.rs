@@ -192,16 +192,59 @@ fn named(properties: &Value, name: &str) -> Value {
     whole.properties
 }
 
-fn delete(cloud: &Aws, resource: &Resource) -> Result<()> {
-    let asked = json!({ "TypeName": resource.kind, "Identifier": resource.id });
-    let event = match cloud.tell(RESOURCES, "DeleteResource", &asked) {
-        Err(error) if is_missing(&error) => return Ok(()),
-        answer => answer?["ProgressEvent"].take(),
+/// The deletion of something that has already been asked for.
+struct Deletion {
+    event: Value,
+    start: Instant,
+}
+
+/// Asks for the deletion of something, or looks at how the one asked for goes. The answer is whether it
+/// is gone.
+fn delete(cloud: &Aws, resource: &Resource, asked: &mut Option<Deletion>) -> Result<bool> {
+    let (event, start) = match asked.take() {
+        Some(deletion) => (progress(cloud, &deletion.event)?, deletion.start),
+        None => {
+            let asked = json!({ "TypeName": resource.kind, "Identifier": resource.id });
+            match cloud.tell(RESOURCES, "DeleteResource", &asked) {
+                Err(error) if is_missing(&error) => return Ok(true),
+                answer => (answer?["ProgressEvent"].take(), Instant::now()),
+            }
+        }
     };
-    let event = finish(cloud, event)?;
+    if is_running(&event) && start.elapsed() <= REQUEST_LIMIT {
+        *asked = Some(Deletion { event, start });
+        return Ok(false);
+    }
     match event["OperationStatus"] == "SUCCESS" || event["ErrorCode"] == "NotFound" {
-        true => Ok(()),
+        true => Ok(true),
         false => Err(failure(&event, &resource.kind, &resource.id)),
+    }
+}
+
+/// Goes on with all of them at once until each one is done. One can be waiting for another one that comes
+/// later, and the cloud takes minutes to give up.
+fn together<T, P>(
+    items: &[T],
+    pause: Duration,
+    mut advance: impl FnMut(&T, &mut Option<P>) -> Result<bool>,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut left: Vec<_> = items.iter().map(|item| (item, None)).collect();
+    loop {
+        let mut problem = None;
+        left.retain_mut(|(item, asked)| {
+            let done = advance(item, asked);
+            let is_left = !matches!(done, Ok(true));
+            problem = done.err().or(problem.take());
+            is_left
+        });
+        match problem {
+            Some(error) if start.elapsed() > DELETE_LIMIT || error.code != Code::Cloud => {
+                return Err(error);
+            }
+            _ if left.is_empty() => return Ok(()),
+            _ => thread::sleep(pause),
+        }
     }
 }
 
@@ -213,16 +256,23 @@ fn failure(event: &Value, kind: &str, name: &str) -> Error {
 /// Waits until something that was asked for ends, well or badly. Returns the last that is known of it.
 fn finish(cloud: &Aws, mut event: Value) -> Result<Value> {
     let start = Instant::now();
-    loop {
-        let status = event["OperationStatus"].as_str().unwrap_or_default();
-        if !["PENDING", "IN_PROGRESS"].contains(&status) || start.elapsed() > REQUEST_LIMIT {
-            return Ok(event);
-        }
+    while is_running(&event) && start.elapsed() <= REQUEST_LIMIT {
         thread::sleep(PAUSE);
-        let asked = json!({ "RequestToken": event["RequestToken"] });
-        let mut answer = cloud.tell(RESOURCES, "GetResourceRequestStatus", &asked)?;
-        event = answer["ProgressEvent"].take();
+        event = progress(cloud, &event)?;
     }
+    Ok(event)
+}
+
+fn is_running(event: &Value) -> bool {
+    let status = event["OperationStatus"].as_str().unwrap_or_default();
+    ["PENDING", "IN_PROGRESS"].contains(&status)
+}
+
+/// How something that was asked for goes now.
+fn progress(cloud: &Aws, event: &Value) -> Result<Value> {
+    let asked = json!({ "RequestToken": event["RequestToken"] });
+    let mut answer = cloud.tell(RESOURCES, "GetResourceRequestStatus", &asked)?;
+    Ok(answer["ProgressEvent"].take())
 }
 
 /// Asks for something with a key that can be new, until the cloud knows it everywhere.
@@ -424,26 +474,9 @@ impl Account for Amazon {
 
     fn remove(&self, resources: &[Resource]) -> Result<()> {
         let cloud = self.cloud()?;
-        let mut left: Vec<_> = resources.iter().collect();
-        let start = Instant::now();
-        while !left.is_empty() {
-            let mut problem = None;
-            // One can be waiting for another one that comes later.
-            left.retain(|resource| {
-                let done = delete(&cloud, resource);
-                let is_left = done.is_err();
-                problem = done.err().or(problem.take());
-                is_left
-            });
-            match problem {
-                Some(error) if start.elapsed() > DELETE_LIMIT || error.code != Code::Cloud => {
-                    return Err(error);
-                }
-                Some(_) => thread::sleep(PAUSE),
-                None => {}
-            }
-        }
-        Ok(())
+        together(resources, PAUSE, |resource, asked| {
+            delete(&cloud, resource, asked)
+        })
     }
 }
 
@@ -468,6 +501,41 @@ fn portal(session: &Value, region: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_deleted_does_not_wait_for_what_it_holds() {
+        // The cloud does not end with a network while it has a part, and the part needs a second try.
+        let (mut parts, mut tries) = (vec!["part"], 0);
+        let mut looks = 0;
+        let done = together(&["network", "part"], Duration::ZERO, |item, asked| {
+            looks += 1;
+            assert!(looks < 10, "it waits for the network");
+            if *item == "network" {
+                *asked = Some(());
+                return Ok(parts.is_empty());
+            }
+            tries += 1;
+            if tries == 1 {
+                return Err(Error::new(Code::Cloud, "in use"));
+            }
+            parts.clear();
+            Ok(true)
+        });
+        done.unwrap();
+        assert_eq!(tries, 2);
+        // What cannot be solved by waiting is said at once, once all of them have been asked for.
+        let mut asked = Vec::new();
+        let denied = together(
+            &["one", "two"],
+            Duration::ZERO,
+            |item, _: &mut Option<()>| {
+                asked.push(*item);
+                Err(Error::new(Code::NoCloudPermission, *item))
+            },
+        );
+        assert_eq!(denied.unwrap_err().code, Code::NoCloudPermission);
+        assert_eq!(asked, ["one", "two"]);
+    }
 
     #[test]
     fn the_key_of_a_lab_only_changes_what_it_needs() {

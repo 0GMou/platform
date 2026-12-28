@@ -456,15 +456,21 @@ impl App {
         };
         let prefix = lab.prefix();
         let remove = || -> Result<()> {
-            // The machines are deleted although the account cannot be reached.
-            let space = self.remove_space(lab);
-            for machine in &lab.machines {
-                provider.remove_machine(&machine.name, &folder)?;
-            }
+            // Nobody can make anything else in the account from here on.
+            let sealed = self.seal_space(lab);
+            let mut names: Vec<_> = lab.machines.iter().map(|one| one.name.clone()).collect();
             // Only if it was being installed when it was interrupted.
             if !lab.complete {
-                provider.remove_machine(&unattended::name(lab), &folder)?;
+                names.push(unattended::name(lab));
             }
+            let mut machines = names
+                .iter()
+                .map(|name| provider.remove_machine(name, &folder));
+            let machines = machines.try_for_each(|removed| removed);
+            // The account can take minutes, and the machines of a cloud cost money until they are deleted.
+            // Each part is deleted although the other one cannot be.
+            let space = sealed.and_then(|()| self.remove_space(lab));
+            machines?;
             for network in &lab.networks {
                 provider.remove_network(&network.name)?;
             }
