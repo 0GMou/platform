@@ -3,7 +3,7 @@
 import { post } from "./api.js";
 import { button, facts, h, icon, line, lines, tool } from "./dom.js";
 import { date, money, t } from "./i18n.js";
-import { attempt, confirm, problem, quietly, toast, visit } from "./ui.js";
+import { attempt, confirm, copy, problem, quietly, visit } from "./ui.js";
 
 export const nameOf = (environment) => t(`environment.${environment}`);
 
@@ -66,18 +66,17 @@ export const isPaid = (lab) => Boolean(lab.cost || lab.space?.own.length || lab.
 // The key only lasts for a while, so it is asked for each time.
 export function entrance(lab) {
   const open = () => visit(() => post(`labs/${lab.id}/entry`));
-  const copy = async (system) => {
+  const take = async (system) => {
     const { variables } = await post(`labs/${lab.id}/entry`);
     const one = ([name, value]) => (system === "windows" ? `$env:${name}="${value}"` : `export ${name}="${value}"`);
-    await navigator.clipboard.writeText(Object.entries(variables).map(one).join("\n"));
-    toast(t("account.copied"));
+    await copy(Object.entries(variables).map(one).join("\n"), t("account.copied"));
   };
   const own = navigator.userAgent.includes("Windows") ? "windows" : "linux";
   // It is also used from the machines of the lab, which can have another system.
   const systems = [...new Set([own, ...lab.machines.map(({ system }) => system)])].filter((system) => ["windows", "linux"].includes(system));
   const nameIn = (system) => t(systems.length > 1 ? `account.copy.${system}` : "account.copy");
   const extra = { disabled: lab.busy || !lab.complete };
-  return h("div", { class: "buttons" }, button(t("account.open"), open, "main", extra), systems.map((system) => button(nameIn(system), () => quietly(() => copy(system)), "", extra)));
+  return h("div", { class: "buttons" }, button(t("account.open"), open, "main", extra), systems.map((system) => button(nameIn(system), () => quietly(() => take(system)), "", extra)));
 }
 
 const claim = (lab, resources, own) => attempt(() => post(`labs/${lab.id}/resources`, { resources, own }));

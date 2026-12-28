@@ -5,7 +5,7 @@ import { state } from "../app.js";
 import { button, card, facts, h, icon, line, lines, rich, said, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
 import { date, money, t } from "../i18n.js";
-import { confirm, dialog, fold, quietly, toast } from "../ui.js";
+import { confirm, copy, dialog, fold, quietly } from "../ui.js";
 
 export async function show() {
   const [all, data] = await Promise.all([get("connections"), get("learner-data")]);
@@ -96,12 +96,7 @@ function lost(name, found) {
 
 // What is copied can depend on what is written when it is copied.
 export function copying(text, content, look = "") {
-  const copy = () =>
-    quietly(async () => {
-      await navigator.clipboard.writeText(typeof content === "function" ? content() : content);
-      toast(t("labs.copied"));
-    });
-  return button(text, copy, look);
+  return button(text, () => copy(typeof content === "function" ? content() : content), look);
 }
 
 // What a certification asks for, because only the learner has it.

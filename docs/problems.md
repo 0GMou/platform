@@ -45,7 +45,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 
 | What happens | What to do |
 | --- | --- |
-| **I cannot copy the command** | If the browser does not allow it, the command stays selected: press `Ctrl+C` |
+| **I cannot copy the command** | If the browser does not allow it, the page shows it already selected: press `Ctrl+C` |
 | **The OpenSSH client is missing** | Install it. On Windows it is in **Settings**, **Optional features** |
 | **A machine is not responding** | In the lab, choose **Restart**. If that is not enough, go back to a point or **Start again** |
 | **A machine is missing** | Someone deleted it from outside. Delete the lab and start again |

@@ -133,6 +133,19 @@ export function empty(image, text, ...actions) {
   return h("div", { class: "card empty long" }, icon(image), h("p", {}, text), actions);
 }
 
+// Copies a text. Some browsers do not let a page do it. Then it is shown, already selected, to copy it by
+// hand.
+export async function copy(text, done = t("labs.copied")) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    const shown = h("pre", { class: "log" }, text);
+    dialog(t("copy"), [h("p", {}, t("labs.not-copied")), shown], (close) => [button(t("understood"), close, "main")]);
+    getSelection().selectAllChildren(shown);
+  }
+}
+
 // Opens in another tab the address that a request gives.
 export function visit(ask) {
   return quietly(async () => {

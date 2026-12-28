@@ -45,7 +45,7 @@ Has abierto la página desde un marcador o una pestaña antigua. Inicia la aplic
 
 | Qué ocurre | Qué hacer |
 | --- | --- |
-| **No puedo copiar la orden** | Si el navegador no deja, la orden queda seleccionada: pulsa `Ctrl+C` |
+| **No puedo copiar la orden** | Si el navegador no deja, la página la muestra ya seleccionada: pulsa `Ctrl+C` |
 | **Falta el cliente OpenSSH** | Instálalo. En Windows está en **Configuración**, **Características opcionales** |
 | **Una máquina no responde** | En el laboratorio, elige **Reiniciar**. Si no basta, vuelve a un punto o **Empezar de nuevo** |
 | **Falta una máquina** | Alguien la ha borrado por fuera. Borra el laboratorio y empieza de nuevo |
