@@ -10,6 +10,7 @@ use std::slice;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LocalFree, WAIT_OBJECT_0};
+use windows_sys::Win32::Globalization::MultiByteToWideChar;
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -56,6 +57,18 @@ pub unsafe fn read(text: *const u16) -> String {
         slice::from_raw_parts(text, size)
     };
     String::from_utf16_lossy(text)
+}
+
+/// A text whose letters are those of a code page.
+pub fn paged(content: &[u8], page: u32) -> io::Result<String> {
+    // None of them takes less than a byte.
+    let mut text = vec![0; content.len()];
+    let size = content.len() as i32;
+    // SAFETY: both places have the size that is given with them.
+    let size =
+        unsafe { MultiByteToWideChar(page, 0, content.as_ptr(), size, text.as_mut_ptr(), size) };
+    checked(size)?;
+    Ok(String::from_utf16_lossy(&text[..size as usize]))
 }
 
 /// For whoever says with a number that is not zero whether it has worked.
