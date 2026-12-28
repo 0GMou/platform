@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
-use standard::catalog::{CATALOG, CERTIFICATIONS, needs};
+use standard::catalog::{CATALOG, CERTIFICATIONS, needs, translations};
 use standard::certification::{self, Certification};
 use standard::diagnostic::{Diagnostic, Language};
 use standard::resolution::resolve;
@@ -82,12 +82,7 @@ fn problem(found: &Diagnostic) -> Value {
 fn entry(certification: &Certification, folder: &str) -> Option<Value> {
     let resolved = resolve(certification, None);
     let mut entry = needs(&resolved);
-    let translations = certification.translations.keys().map(|language| {
-        let card = &resolve(certification, Some(language))["certification"];
-        let texts = json!({ "title": card["title"], "description": card["description"] });
-        (language.clone(), texts)
-    });
-    entry["translations"] = Value::Object(translations.collect());
+    entry["translations"] = translations(certification);
     for name in [
         "id",
         "standard",
