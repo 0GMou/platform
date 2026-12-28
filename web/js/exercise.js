@@ -152,7 +152,9 @@ function reasons(list, key) {
   };
   const rows = list.map(({ property, expected, found, subject, machine, from }) => {
     const isLate = LATE.has(property);
-    const title = t(`reason.${property}`, isLate ? { count: Number(expected) } : {});
+    // Those of a cloud are called as it calls them.
+    const isKnown = isLate || has(`reason.${property}`);
+    const title = isKnown ? t(`reason.${property}`, isLate ? { count: Number(expected) } : {}) : t("reason.property", { name: property });
     return h(
       "div",
       { class: "stack tight reason" },

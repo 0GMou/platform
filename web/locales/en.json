@@ -374,6 +374,7 @@
   "reason.written": "Your answer is not right",
   "reason.locked": "It has a password that is not the one of the exercise, and nothing else could be checked",
   "reason.reboot": "The machine did not start up again",
+  "reason.property": "Property {name}",
   "reason.running": "Running",
   "reason.script": "Check",
   "reason.silent": "The check does not say what is wrong, only its exit code",

@@ -374,6 +374,7 @@
   "reason.written": "Tu respuesta no es correcta",
   "reason.locked": "Tiene una contraseña que no es la que pide el ejercicio, y no se ha podido mirar nada más",
   "reason.reboot": "La máquina no ha vuelto a arrancar",
+  "reason.property": "Propiedad {name}",
   "reason.running": "En marcha",
   "reason.script": "Comprobación",
   "reason.silent": "La comprobación no dice qué falla, solo su código de salida",
