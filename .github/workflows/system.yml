@@ -77,16 +77,24 @@ jobs:
           path: ${{ runner.temp }}/programs.tar.zst
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          # As long as a part can be repeated without compiling them again.
+          retention-days: 14
           overwrite: true
+      # The examples of the documentation of the code are not in any program.
+      - run: cargo test --workspace --locked --doc
       # Only the dependencies are kept for the next time.
       - run: rm -rf target/tests && cargo clean --workspace
 
   # All the tests without real machines.
   quick:
     needs: programs
-    if: fromJSON(inputs.plan).quick
-    runs-on: ${{ fromJSON(inputs.plan).quick.os }}
+    if: fromJSON(inputs.plan).quick[0]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.plan).quick }}
+    name: quick (${{ matrix.os }}, ${{ matrix.part }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,14 +107,14 @@ jobs:
           ref: ${{ inputs.mocks }}
           path: mocks
       - uses: ./platform/.github/programs
-      - run: .github/quick.sh
+      - run: .github/quick.sh ${{ matrix.part }}
       # These two change the computer, so nothing else runs meanwhile. They need an administrator, as the one of
       # these computers is, and in Linux nobody can answer the question of the system.
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && startsWith(matrix.part, '1of')
         run: |
           target/tests/test-cut --ignored
           target/tests/lib-platform the_system_keeps_a_key --ignored
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && startsWith(matrix.part, '1of')
         run: |
           mkdir "$RUNNER_TEMP/ask"
           printf '#!/bin/sh\nexec sudo --non-interactive "$@"\n' > "$RUNNER_TEMP/ask/pkexec"
@@ -114,7 +122,7 @@ jobs:
           PATH="$RUNNER_TEMP/ask:$PATH" target/tests/test-cut --ignored
       - uses: ./platform/.github/passed
         with:
-          mark: ${{ fromJSON(inputs.plan).quick.mark }}
+          mark: ${{ matrix.mark }}
 
   # The image of the server of Proxmox VE, which takes minutes to make, once for all the parts that use it.
   server:

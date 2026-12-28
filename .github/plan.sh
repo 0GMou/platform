@@ -28,8 +28,9 @@ declare -A groups=(
 jobs='
 lint ubuntu-26.04 all 1
 lint windows-2025 all 1
-quick ubuntu-26.04 all 1
-quick windows-2025 all 1
+quick ubuntu-26.04 1of1 8
+quick windows-2025 1of2 8
+quick windows-2025 2of2 8
 hyper-v windows-2022 again 1
 hyper-v windows-2022 stops 1
 hyper-v windows-2022 back 2
@@ -67,7 +68,7 @@ docker ubuntu-24.04 all 4 night
 filter() {
     local test=$1 os=$2 part=$3 other name
     case $part in
-        all) ;;
+        all | *of*) ;;
         rest)
             while read -r other; do
                 for name in $(filter "$test" "$os" "$other"); do
@@ -88,6 +89,9 @@ docs/ -
 installer/ -
 .github/ISSUE_TEMPLATE/ -
 .github/pull_request_template.md -
+.github/plan.sh -
+.github/passed/ -
+.github/workflows/ci.yml -
 .github/workflows/advisories.yml -
 .github/workflows/agreement.yml -
 .github/workflows/description.yml -
@@ -189,14 +193,15 @@ while read -r test os part threads when; do
     [[ $test && (! ${ONLY:-} || $test == "$ONLY") ]] || continue
     if [[ ${NAME:-} ]]; then
         # Only once, in the first system.
-        wanted=("$test $os $NAME 1 -")
+        wanted=("$test $os $NAME 1 - $NAME")
         break
     fi
     [[ ! $when || ${NIGHT:-} == true || ${ALL:-} == true ]] || continue
-    # The program is the same one for both, and they are apart only to know sooner which one fails.
     of=${test/#lint/quick}
     [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
-    wanted+=("$test $os $part $threads passed-$test-$os-$part-${contents[$of]}")
+    functions=$(filter "$test" "$os" "$part")
+    mark=$(sha256sum <<< "${contents[$of]} $threads $functions" | cut -c 1-16)
+    wanted+=("$test $os $part $threads passed-$test-$os-$part-$mark $functions")
 done <<< "$jobs"
 
 # Those that have passed. A fork can also leave files here, and they do not count.
@@ -208,12 +213,11 @@ if [[ ${ALL:-} != true ]]; then
 fi
 
 pending=$(for one in "${wanted[@]}"; do
-    read -r test os part threads mark <<< "$one"
+    read -r test os part threads mark functions <<< "$one"
     if grep --quiet --line-regexp --fixed-strings -- "$mark" <<< "$passed"; then
         echo "$test, $os, $part: it has passed with the same content" >&2
         continue
     fi
-    functions=${NAME:-$(filter "$test" "$os" "$part")}
     jq --null-input --compact-output '$ARGS.named' --arg test "$test" --arg os "$os" --arg part "$part" \
         --arg threads "$threads" --arg functions "$functions" --arg mark "${mark#-}"
 done | jq --slurp --compact-output .)
@@ -223,7 +227,7 @@ jq --raw-output '
     def system($name; $compiler):
         map(select(.os | startswith($name))) | {
             lint: map(select(.test == "lint"))[0],
-            quick: map(select(.test == "quick"))[0],
+            quick: map(select(.test == "quick")),
             labs: map(select(.test | IN("lint", "quick") | not)),
             programs: (if any(.[]; .test != "lint") then $compiler else null end),
             server: any(.[]; .test == "proxmox")

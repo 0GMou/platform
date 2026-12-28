@@ -6,7 +6,7 @@ mod common;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fs, thread};
 
@@ -351,6 +351,12 @@ title = "The word is written"
 checks = [{ kind = "file", machine = "server", path = "/srv/word", contains = "applied" }]
 "#;
 
+/// All of them have the same networks, which only fit once in a computer.
+fn turn() -> impl Drop {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
 fn pair(name: &str, internet: &str) -> Bench {
     let lab = LAB.replace("INTERNET", internet);
     let files = [
@@ -371,6 +377,7 @@ fn tries(address: &str, port: u16) -> String {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn containers_see_each_other_and_nothing_else() {
+    let _turn = turn();
     let bench = pair("container-pair", "");
     let view = bench.open("look");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
@@ -409,6 +416,7 @@ fn containers_see_each_other_and_nothing_else() {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
+    let _turn = turn();
     let bench = pair("container-clean", "");
     let view = bench.open("apply");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
@@ -440,6 +448,7 @@ fn own_addresses() -> Vec<String> {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn a_container_only_gets_the_internet() {
+    let _turn = turn();
     let bench = pair("container-internet", "internet = true");
     let user = Command::new("id").arg("-u").output();
     let is_administrator = user.is_ok_and(|user| user.stdout == b"0\n");
