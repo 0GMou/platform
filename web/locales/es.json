@@ -913,7 +913,7 @@
   "stage.release": "Devolviendo lo que el laboratorio tiene fuera de este equipo",
   "stage.wait": "Esperando a que otro laboratorio termine de preparar una imagen del sistema",
   "unsupported.learner-data": "Necesita un dato que solo tienes tú, como la clave de una suscripción.",
-  "error.invalid-data": "El dato no tiene la forma que espera la certificación.",
+  "error.invalid-data": "El dato no tiene la forma que pide la certificación. Compáralo con sus instrucciones.",
   "error.no-data": "Falta un dato que tienes que dar tú. Está en «Servidores y nube».",
   "error.not-released": "El laboratorio se ha borrado, pero no se pudo devolver lo que tenía fuera, como un registro en tu cuenta. Quítalo tú en la página del fabricante. El motivo está en la actividad.",
   "data.write": "Dar el dato",

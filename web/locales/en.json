@@ -913,7 +913,7 @@
   "stage.release": "Releasing what the lab uses outside this computer",
   "stage.wait": "Waiting for another lab to finish preparing a system image",
   "unsupported.learner-data": "It needs something only you have, such as a subscription key.",
-  "error.invalid-data": "What you entered is not in the form the certification expects.",
+  "error.invalid-data": "What you entered is not in the form the certification asks for. Compare it with its instructions.",
   "error.no-data": "Something you need to provide is missing. You can add it in “Servers and cloud”.",
   "error.not-released": "The lab has been deleted, but something it used outside, such as a registration in your account, could not be released. Remove it yourself on the vendor’s site. The reason is in “Activity”.",
   "data.write": "Provide it",

@@ -106,20 +106,26 @@ export function copying(text, content, look = "") {
 
 // What a certification asks for, because only the learner has it.
 function datum(one) {
-  const { title, instructions, url, given, certification, language } = one;
+  const { title, given, certification, language } = one;
   const address = `learner-data/${certification}/${one.id}`;
   const forget = () => confirm(t("data.forget"), t("data.forget.question", { name: title }), t("data.forget"), () => remove(address), "danger");
   return card(
     { title: said(title, language), image: "connections", side: given ? tag(t("data.given"), "good") : tag(t("data.none"), "notice") },
     facts([[t("own.for"), said(one["certification-title"], language)]]),
-    rich(instructions, language),
-    url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+    help(one),
     h("div", { class: "buttons last" }, button(t(given ? "data.change" : "data.write"), () => write(one, address), given ? "" : "main"), given && button(t("data.forget"), forget, "danger")),
   );
 }
 
+// How the datum is, and where the learner gets it.
+const help = ({ instructions, url, language }) => [
+  rich(instructions, language),
+  url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+];
+
 // What it says when it fails stays in the dialog.
-function write({ title, secret }, address) {
+function write(one, address) {
+  const { title, secret } = one;
   const input = h("input", { class: "input", id: "datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
   const failure = h("p", { class: "message bad", role: "alert", hidden: true });
   const send = async (close) => {
@@ -136,8 +142,8 @@ function write({ title, secret }, address) {
     event.preventDefault();
     send(() => input.closest("dialog").close());
   };
-  const field = h("div", { class: "field" }, h("label", { for: input.id }, title), input);
-  const content = h("form", { class: "stack", onsubmit }, field, failure, h("p", { class: "small soft" }, t("data.kept")));
+  const field = h("div", { class: "field" }, h("label", { for: input.id }, said(title, one.language)), input);
+  const content = h("form", { class: "stack", onsubmit }, help(one), field, failure, h("p", { class: "small soft" }, t("data.kept")));
   dialog(t("data.write"), content, (close) => [button(t("cancel"), close), button(t("data.write"), () => send(close), "main")]);
 }
 
