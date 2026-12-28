@@ -323,12 +323,19 @@ impl App {
     /// Catalogs with the state of each certification.
     pub fn catalogs(&self, language: &str) -> Result<Value> {
         let mut result = Vec::new();
+        let records = library::records(&self.store)?;
+        let chosen = |key: &str| {
+            let record = records.iter().find(|record| record.key == key);
+            record.and_then(|record| record.language.as_deref())
+        };
         for catalog in catalog::list(&self.store)? {
             let index = catalog::saved(&self.paths, &catalog);
             let entries = index.iter().flat_map(|index| &index.entries);
-            let cards: Vec<_> = entries
-                .map(|entry| self.card(&catalog.key, entry, language))
-                .collect();
+            let cards = entries.map(|entry| {
+                let language = chosen(&entry.key).unwrap_or(language);
+                self.card(&catalog.key, entry, language)
+            });
+            let cards: Vec<_> = cards.collect();
             let is_partial = index
                 .as_ref()
                 .is_some_and(|index| !index.unreadable.is_empty());

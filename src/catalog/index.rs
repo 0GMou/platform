@@ -8,6 +8,7 @@ use standard::folder;
 use standard::{SUPPORTED_STANDARD, Support, support};
 
 use crate::error::{Code, Error, Result};
+use crate::language::closest;
 use crate::paths::key;
 
 /// Most that a certification can take, without its system images.
@@ -227,9 +228,12 @@ fn parts(version: &str) -> Vec<u64> {
     numbers.unwrap_or_default()
 }
 
-/// Card texts in the closest language: `translations` of the index, or the original.
-pub fn card_texts(card: &Value, language: &str) -> Value {
-    let translated = &card["translations"][language];
+/// Texts of a card in the language in which its certification would be read.
+pub fn card_texts(card: &Value, wanted: &str) -> Value {
+    let original = card["language"].as_str();
+    let translations = card["translations"].as_object().into_iter().flatten();
+    let languages = original.into_iter().chain(translations.map(|(name, _)| name.as_str()));
+    let translated = &card["translations"][closest(wanted, languages)];
     let text = |name: &str| translated.get(name).unwrap_or(&card[name]).clone();
     json!({ "title": text("title"), "description": text("description") })
 }
@@ -311,6 +315,23 @@ mod tests {
         let entry = &index.unwrap().entries[0];
         assert!(entry.card["title"] == "One" && entry.card.get("modules").is_none());
         assert_eq!(entry.check().unwrap_err().code, Code::IncompatibleStandard);
+    }
+
+    #[test]
+    fn a_card_is_read_in_the_same_language_as_its_certification() {
+        let translated = |title: &str| json!({ "title": title, "description": title });
+        let card = json!({
+            "title": "O barco", "description": "O barco", "language": "pt-BR",
+            "translations": { "es-419": translated("El barco"), "fr": translated("Le bateau") },
+        });
+        for (wanted, title) in [
+            ("es", "El barco"),
+            ("fr-CA", "Le bateau"),
+            ("pt", "O barco"),
+            ("de", "O barco"),
+        ] {
+            assert_eq!(card_texts(&card, wanted)["title"], title, "{wanted}");
+        }
     }
 
     #[test]
