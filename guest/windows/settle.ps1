@@ -1,6 +1,9 @@
 # Waits until the first start has ended and leaves the machine as the certification describes it.
 $ErrorActionPreference = 'Stop'
 $settings = ConvertFrom-Json $env:SETTINGS
+# What the first start could not leave ready would only be seen when the learner tries to enter.
+$failure = "$env:ProgramData\$($settings.folder)\start.log"
+if (Test-Path $failure) { throw (Get-Content $failure -Raw) }
 $state = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State'
 while ((Get-ItemProperty $state).ImageState -ne 'IMAGE_STATE_COMPLETE' -or (Get-ItemProperty 'HKLM:\SYSTEM\Setup').OOBEInProgress) { Start-Sleep 1 }
 while (-not (Get-LocalUser $settings.learner -ErrorAction SilentlyContinue)) { Start-Sleep 1 }

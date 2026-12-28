@@ -1600,6 +1600,25 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
 }
 
 #[test]
+fn a_machine_with_windows_that_nobody_enters_does_not_receive_the_server() {
+    let closed = (
+        "certifications/windows-office/labs/domain.toml",
+        "id = \"dc1\"\n",
+        "id = \"dc1\"\nlearner-access = false\n",
+    );
+    let bench = bench_with_windows("windows-closed", &[closed]);
+    bench.open("create-account");
+    let lab = bench.app.lab(&bench.lab()).unwrap();
+    // It would look for its keys, which are not there, and its first start would stop halfway.
+    for (machine, enters) in lab.machines.iter().zip([false, true]) {
+        let programs = platform::labs::windows::programs(&lab, machine, Some(b"ssh"));
+        let names: Vec<_> = programs.iter().map(|(name, _)| *name).collect();
+        assert!(names.contains(&"agent.exe"));
+        assert_eq!(names.contains(&"ssh.zip"), enters, "{}", machine.id);
+    }
+}
+
+#[test]
 fn a_lab_with_windows_is_prepared_each_time() {
     let lab = "certifications/windows-office/labs/server.toml";
     let step = "[[prepare]]\nrun = \"groupadd keepers\"\n\n[[machines]]";
