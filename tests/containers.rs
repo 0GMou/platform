@@ -288,6 +288,13 @@ mode = "755"
 [[prepare]]
 machine = "server"
 run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && nohup listen > /dev/null 2>&1 &"
+
+[[prepare]]
+machine = "server"
+file = "files/listen.pl"
+to = "/srv/special"
+owner = "ana"
+mode = "6750"
 "#;
 
 /// There are few programs in the image, and this is one of them.
@@ -311,6 +318,7 @@ checks = [
   { kind = "user", machine = "server", name = "ana", uid = 3001, groups = ["crew"] },
   { kind = "group", machine = "server", name = "crew", gid = 3000 },
   { kind = "group", machine = "server", name = "other", exists = false },
+  { kind = "file", machine = "server", path = "/srv/special", owner = "ana", mode = "6750" },
   { kind = "port", machine = "server", port = 7000, open = true },
   { kind = "port", machine = "server", port = 7001, open = false },
   { kind = "port", machine = "server", port = 7000, open = true, from = "client" },

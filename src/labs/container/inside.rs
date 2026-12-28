@@ -39,12 +39,13 @@ echo \"$code $(($(wc -c < \"$folder/start\")))\"
 cat \"$folder/start\"
 head -c \"$size\" \"$folder/errors\"";
 
+/// A new owner takes away the special permissions, so they go at the end.
 const WRITE: &str = "\
 set -e
 mkdir -p \"$(dirname \"$1\")\"
 cat > \"$1\"
-if [ -n \"$2\" ]; then chmod \"$2\" \"$1\"; fi
-if [ -n \"$3\" ]; then chown \"$3:$(id -g \"$3\")\" \"$1\"; fi";
+if [ -n \"$3\" ]; then chown \"$3:$(id -g \"$3\")\" \"$1\"; fi
+if [ -n \"$2\" ]; then chmod \"$2\" \"$1\"; fi";
 
 /// The state goes in a line, then where it goes if it is a link, and then its content.
 const FILE: &str = "\

@@ -142,13 +142,14 @@ pub fn write(request: &Value, content: &[u8]) -> Result<Value> {
         .truncate(!is_part)
         .open(path)?;
     file.write_all(content)?;
-    if let Some(mode) = request["mode"].as_str().filter(|mode| !mode.is_empty()) {
-        let mode = u32::from_str_radix(mode, 8)?;
-        fs::set_permissions(path, Permissions::from_mode(mode))?;
-    }
     if let Some(owner) = request["owner"].as_str().filter(|owner| !owner.is_empty()) {
         let user = User::find(owner)?.ok_or_else(|| format!("without the user {owner}"))?;
         chown(path, Some(user.uid), Some(user.gid))?;
+    }
+    // At the end, because a new owner takes away the special ones.
+    if let Some(mode) = request["mode"].as_str().filter(|mode| !mode.is_empty()) {
+        let mode = u32::from_str_radix(mode, 8)?;
+        fs::set_permissions(path, Permissions::from_mode(mode))?;
     }
     Ok(json!({}))
 }
@@ -222,4 +223,21 @@ pub fn reach(request: &Value) -> Result<Value> {
     let mut places = places;
     places.dedup();
     Ok(json!({ "open": places.iter().any(is_open) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::temporary;
+    use super::*;
+
+    #[test]
+    fn the_special_permissions_go_on_with_an_owner() {
+        let own = said("id", &["-un"]).unwrap();
+        let path = temporary().unwrap();
+        let request = json!({ "path": path, "mode": "6750", "owner": own });
+        write(&request, b"#!/bin/sh\n").unwrap();
+        let facts = file(&request).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(facts["mode"], "6750");
+    }
 }
