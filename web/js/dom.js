@@ -107,11 +107,27 @@ export const isPicture = (html) => rich(html).querySelector(PICTURES) !== null;
 const KEPT = "[data-kept][id]";
 const WRITTEN = ":is(input:not([type=checkbox], [type=radio], [type=file]), textarea)[id]";
 
+// What an element is called each time that it is drawn. The `name` of some fields is another one each time.
+const nameOf = (one) => one.id || one.getAttribute("href") || [one.getAttribute("value"), one.getAttribute("aria-label"), one.textContent].join("\n");
+
+// How to find something of an element once it is drawn again. Of those that are called the same, it is the
+// one in the same place. With one more or one less nobody knows which one it was, and pressing another one
+// could do something else.
+function finder(element, one) {
+  const name = nameOf(one);
+  const alike = () => [...element.querySelectorAll(one.localName)].filter((other) => nameOf(other) === name);
+  const before = alike();
+  return () => {
+    const after = alike();
+    return after.length === before.length ? after[before.indexOf(one)] : undefined;
+  };
+}
+
 // Draws again the inside of an element, without losing the place of the keyboard nor what is written in
 // its fields.
 export function redraw(element, ...children) {
-  const name = (one) => one.id || one.getAttribute("href") || one.textContent;
-  const active = element.contains(document.activeElement) && document.activeElement;
+  const active = document.activeElement;
+  const find = active !== element && element.contains(active) && finder(element, active);
   const written = [...element.querySelectorAll(WRITTEN)].filter((one) => one.value !== one.defaultValue);
   const kept = [...element.querySelectorAll(KEPT)].map(({ id, value, checked }) => ({ id, value, checked }));
   element.replaceChildren(...children.flat(Infinity).filter(Boolean));
@@ -123,12 +139,11 @@ export function redraw(element, ...children) {
     const same = document.getElementById(id);
     if (same?.matches(WRITTEN)) same.value = value;
   }
-  if (!active || active === element) return;
-  const others = [...element.querySelectorAll(active.tagName)];
-  const same = others.find((other) => name(other) === name(active));
-  // What is gone leaves the keyboard at the beginning of the screen, and not at that of the page.
-  if (same) same.focus({ preventScroll: true });
-  else if (element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
+  if (!find) return;
+  find()?.focus({ preventScroll: true });
+  // What is gone, or cannot be pressed now, leaves the keyboard at the beginning of the screen, and not at
+  // that of the page.
+  if (!element.contains(document.activeElement) && element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
 }
 
 const CIRCLE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18";
