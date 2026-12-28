@@ -124,15 +124,20 @@ fn used(name: &str) -> Bench {
     bench
 }
 
+/// A copy of the data of an application that goes on. Nobody writes meanwhile, because what is being
+/// written cannot be read in Windows.
+fn still(bench: &Bench) -> PathBuf {
+    let folder = bench.folder.join("still");
+    let store = bench.app.store.lock();
+    let _ = store.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    copy(&bench.folder.join("app"), &folder);
+    folder
+}
+
 #[test]
 fn any_damaged_file() {
     let bench = used("damage-files");
-    let origin = bench.folder.join("app");
-    let _ = bench
-        .app
-        .store
-        .lock()
-        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    let origin = still(&bench);
     let mut all = Vec::new();
     files(&origin, &mut all);
     let mut all: Vec<_> = all
@@ -292,11 +297,7 @@ fn any_copy_of_the_data() {
     let wrong = Mutex::new(BTreeMap::new());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let refused = std::sync::atomic::AtomicUsize::new(0);
-    let content = bench.folder.join("app");
-    let _ = app
-        .store
-        .lock()
-        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    let content = still(&bench);
     std::thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {

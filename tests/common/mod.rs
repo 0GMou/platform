@@ -104,6 +104,13 @@ impl Catalog {
         self.publish(&file, version.unwrap(), "version = \"99.0.0\"");
     }
 
+    /// How many certifications it has.
+    pub fn amount(&self) -> usize {
+        let index = fs::read(self.folder.join(INDEX)).unwrap();
+        let index: serde_json::Value = serde_json::from_slice(&index).unwrap();
+        index["certifications"].as_array().unwrap().len()
+    }
+
     pub fn change(&self, file: &str, from: &str, to: &str) {
         let path = self.folder.join(file);
         // One that does not exist yet begins empty.
