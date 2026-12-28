@@ -7,6 +7,7 @@ import { bytes, t } from "../i18n.js";
 import { lastProblem, usage, working } from "../labs.js";
 import { confirm, empty } from "../ui.js";
 import { latelyInLabs } from "./activity.js";
+import { provider } from "./catalog.js";
 
 export async function show() {
   const [all, own, tasks] = await Promise.all([get("labs"), get("own-images"), get("activity")]);
@@ -31,17 +32,33 @@ function one(image) {
   );
 }
 
+const DISKS = { linux: "own.kinds", windows: "own.windows-disk", other: "own.other-disk" };
+
+const isInstaller = ({ format }) => format === "iso";
+
+// One of the files that can be given for an image: where it is, what to do with it and where it serves.
+function option(one, language) {
+  const { format, providers, url, instructions, admitted } = one;
+  return h(
+    "div",
+    { class: "way stack tight" },
+    h("p", {}, h("strong", {}, t(isInstaller(one) ? "own.installer" : "own.installed", { format })), " · ", providers.map(provider).join(", ")),
+    rich(instructions, language),
+    url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+    admitted.length > 0 && h("p", { class: "soft" }, t("own.admitted", { names: admitted.join(", ") })),
+  );
+}
+
 // What an image of a certification is made from: a download, or a disk of the learner.
 function source(image) {
-  const { own, needed, admitted, installs, url, instructions, os, language } = image;
+  const { own, needed, options, installs, os, language } = image;
   const address = `own-images/${image.certification}/${image.id}`;
   const help = h(
     "div",
     { class: "stack tight small" },
-    instructions && rich(instructions, language),
-    url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
-    h("p", { class: "soft" }, os === "windows" && installs ? t("own.windows") : [t(os === "windows" ? "own.windows-disk" : "own.kinds"), " ", t(installs ? "own.iso" : "own.no-iso")]),
-    admitted.length > 0 && h("p", { class: "soft" }, t("own.admitted", { names: admitted.join(", ") })),
+    options.length > 1 && h("p", {}, t("own.any")),
+    options.map((one) => option(one, language)),
+    h("p", { class: "soft" }, os === "windows" && options.length > 0 && options.every(isInstaller) ? t("own.windows") : [t(DISKS[os]), " ", t(installs ? "own.iso" : "own.no-iso")]),
   );
   const choose = () => chooseDisk(t("own.choose"), help, (path) => put(address, { path }));
   const leave = () => confirm(t("own.leave"), t(needed ? "own.leave.needed" : "own.leave.question"), t("own.leave"), () => remove(address));

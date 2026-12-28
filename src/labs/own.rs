@@ -171,25 +171,29 @@ impl App {
                 if !images::can_prepare(image) {
                     continue;
                 }
-                let given = list(&image["sources"])
-                    .iter()
-                    .filter(|source| source["kind"] == "learner");
-                let installs = installation(image).is_some();
+                let sources = list(&image["sources"]).iter();
                 // Without answers, an installer is of no use.
-                let source = given
-                    .clone()
-                    .find(|source| source["format"] != INSTALLER || installs);
-                let has_disk = list(&image["sources"])
-                    .iter()
-                    .any(|source| source["kind"] == "disk");
-                if source.is_none() && !has_disk {
+                let given = sources.clone().filter(|source| {
+                    source["kind"] == "learner"
+                        && (source["format"] != INSTALLER || source["installation"].is_object())
+                });
+                let options = given.map(|source| {
+                    let instructions = source["instructions"].as_str().unwrap_or_default();
+                    let admitted = list(&source["admitted"]).iter();
+                    json!({
+                        "format": source["format"],
+                        "providers": source["providers"],
+                        "url": source["url"],
+                        "instructions": markdown::render(instructions, &record.key),
+                        "admitted": admitted.map(|file| file["name"].clone()).collect::<Vec<_>>(),
+                    })
+                });
+                let options: Vec<_> = options.collect();
+                let has_disk = sources.clone().any(|source| source["kind"] == "disk");
+                if options.is_empty() && !has_disk {
                     continue;
                 }
                 let own = choices.iter().find(|choice| choice.image == *id);
-                let instructions = source.and_then(|source| source["instructions"].as_str());
-                let names = given
-                    .flat_map(|source| list(&source["admitted"]))
-                    .map(|file| file["name"].clone());
                 let mut view = self.operation(&place(&record.key, id), &Inventory::default());
                 for (name, value) in [
                     ("certification", json!(record.key)),
@@ -204,13 +208,9 @@ impl App {
                     ("ready", json!(self.is_ready(image))),
                     // Without it, there is no lab.
                     ("needed", json!(!has_disk)),
-                    ("url", json!(source.map(|source| &source["url"]))),
-                    (
-                        "instructions",
-                        json!(instructions.map(|text| markdown::render(text, &record.key))),
-                    ),
-                    ("admitted", names.collect()),
-                    ("installs", json!(installs)),
+                    // Any of them is enough.
+                    ("options", json!(options)),
+                    ("installs", json!(installation(image).is_some())),
                     (
                         "own",
                         json!(own.map(|own| json!({

@@ -140,6 +140,37 @@ fn what_is_said_before_starting_is_what_starting_asks_for() {
     assert_eq!(needs["first-disk-mib"], needs["disk-mib"]);
 }
 
+#[test]
+fn each_way_of_giving_an_image_is_shown() {
+    let (app, catalog, _) = start("options");
+    let options = |id: &str, image: &str| {
+        let key = catalog.key(id);
+        bring(&app, &key);
+        let all = app.own_images("es").unwrap();
+        let mut all = all.as_array().unwrap().iter();
+        let is_it = |one: &&Value| one["certification"] == *key && one["id"] == image;
+        all.find(is_it).unwrap()["options"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let disks = options("mixed-office", "server-disk");
+    let where_each = disks.iter().map(|one| (&one["format"], &one["providers"]));
+    let expected = [
+        (&json!("vhdx"), &json!(["hyper-v", "kvm"])),
+        (&json!("qcow2"), &json!(["proxmox"])),
+    ];
+    assert_eq!(where_each.collect::<Vec<_>>(), expected);
+    assert_ne!(disks[0]["instructions"], disks[1]["instructions"]);
+    // The files that are admitted are only those of each one.
+    let hat = options("own-system", "own-hat");
+    let admitted = hat
+        .iter()
+        .map(|one| one["admitted"].as_array().unwrap().len());
+    assert_eq!(admitted.collect::<Vec<_>>(), [2, 1]);
+    assert!(hat.iter().all(|one| one["url"].is_string()));
+}
+
 /// The code of the page, by file.
 fn scripts() -> impl Iterator<Item = (&'static str, &'static str)> {
     let scripts = FILES.iter().filter(|(name, _)| name.ends_with(".js"));

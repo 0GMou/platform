@@ -202,7 +202,7 @@ const mebibytes = (value) => bytes(value * 1024 * 1024);
 // Names of the environments, which are the same in every language.
 const PROVIDERS = { "hyper-v": "Hyper-V", kvm: "KVM", proxmox: "Proxmox", "simulator:cml": "Cisco Modeling Labs" };
 
-function provider(name) {
+export function provider(name) {
   if (name.startsWith("cloud:")) return t("lab.cloud", { service: name.slice(6) });
   return PROVIDERS[name] ?? t(`lab.${name}`);
 }
