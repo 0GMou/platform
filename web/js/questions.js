@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { h, icon, lamp, plain, rich, tag } from "./dom.js";
+import { EMPTY, h, icon, lamp, plain, rich, tag } from "./dom.js";
 import { against, exact, percent, t } from "./i18n.js";
 
 export function resultOf(item) {
@@ -231,9 +231,9 @@ function gap({ id, choices }, position, item, result) {
   const given = item.given?.[id] ?? "";
   if (choices) {
     const list = choices.map((choice) => h("option", { value: choice, selected: choice === given }, choice));
-    return h("select", { class: "gap", name: id, "aria-label": name }, h("option", { value: "" }, "…"), list);
+    return h("select", { class: "gap", name: id, "aria-label": name }, h("option", { value: "" }, EMPTY), list);
   }
-  const input = field({ class: "gap", name: id }, name);
+  const input = field({ class: "gap", name: id, placeholder: EMPTY }, name);
   input.value = given;
   return input;
 }
