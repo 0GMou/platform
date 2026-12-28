@@ -497,6 +497,7 @@
   "exam.internet.allowed": "Permitido",
   "exam.internet.lab-offline": "Las máquinas no tienen internet",
   "exam.internet.computer-offline": "Cortado en todo el equipo",
+  "exam.internet.choice": "Las máquinas no tienen internet, y al empezar decides si se corta en todo el equipo",
   "exam.feedback": "Resultado",
   "exam.feedback.none": "No se muestra, como en el examen real",
   "exam.feedback.result": "Solo la nota",

@@ -44,13 +44,19 @@ export async function show({ key, exam: id }) {
       material(rules),
       card(
         { title: t("exam.rules"), image: "about", size: "wide" },
-        facts(conditions(rules), "twice"),
+        facts(conditions({ ...rules, internet: offline(item) }), "twice"),
         limits(rules),
         item.floats && h("p", { class: "small soft" }, t("exam.floating")),
       ),
     ],
     side: [begin(item, key), past(item)],
   };
+}
+
+// The whole computer is only left without internet if the learner accepts it when they begin.
+function offline({ rules, "can-cut": canCut }) {
+  if (rules.internet !== "computer-offline") return rules.internet;
+  return canCut ? "choice" : "lab-offline";
 }
 
 // What a part has, and what it asks for.

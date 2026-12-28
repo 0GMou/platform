@@ -55,6 +55,12 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let state = &attempt.state;
+    let mut rules = rules(&attempt.content, &attempt.certification);
+    let has_begun = ![Phase::Preparing, Phase::Ready].contains(&state.phase);
+    if has_begun && !state.whole_computer && rules["internet"] == "computer-offline" {
+        // The learner has not accepted it, so only the machines are without it.
+        rules["internet"] = json!("lab-offline");
+    }
     let mut view = json!({
         "id": id,
         "kind": KIND,
@@ -65,7 +71,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "started": attempt.started,
         "finished": attempt.finished,
         "phase": state.phase,
-        "rules": rules(&attempt.content, &attempt.certification),
+        "rules": rules,
         "total": attempt.items().len(),
         "deadline": state.deadline,
         "left": state.left,

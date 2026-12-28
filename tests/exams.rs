@@ -524,6 +524,7 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     app.begin_exam(sitting.id, true, 0).unwrap();
     let view = sitting.running();
     assert!(bench.desk.is_cut.load(Ordering::Relaxed));
+    assert_eq!(view["rules"]["internet"], "computer-offline");
     assert_eq!(
         view["cut"],
         json!({ "possible": true, "accepted": true, "on": true })
@@ -597,7 +598,9 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
 fn the_time_of_a_written_work_begins_when_it_can_be_seen() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\"]");
     let sitting = sit("exam-work", "small-network", "network", &[tasks]);
-    sitting.begin();
+    // Without accepting the cut, the conditions do not say that there is one.
+    assert_eq!(sitting.view()["rules"]["internet"], "computer-offline");
+    assert_eq!(sitting.begin()["rules"]["internet"], "lab-offline");
     let bench = &sitting.bench;
     sitting.app().stop_labs().unwrap();
     wait_until(|| !sitting.app().has_exam_running());
