@@ -171,8 +171,16 @@ impl<'a> Guest<'a> {
 
     /// Identifier of the current start, which changes every time the machine starts.
     pub fn boot(&self) -> Result<String> {
+        self.boot_before(Instant::now() + PATIENCE)
+    }
+
+    /// The same without waiting for a device beyond a moment. How long the others have to answer does
+    /// not depend on their images.
+    fn boot_before(&self, end: Instant) -> Result<String> {
         if self.is_device() {
-            let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
+            let greeted = self.with_console(&self.shell()?, |console| {
+                console.greet(end.saturating_duration_since(Instant::now()))
+            });
             return match greeted {
                 // It answers, although nobody else can enter in it.
                 Err(error) if error.code != Code::Locked => Err(error),
@@ -258,7 +266,7 @@ impl<'a> Guest<'a> {
                     self.provider.start(&[name], !self.lab.offline)?;
                 }
             }
-            match self.boot() {
+            match self.boot_before((start + limit).min(Instant::now() + PATIENCE)) {
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
                 Err(error) if start.elapsed() > limit => return Err(error),
                 Ok(_) if start.elapsed() > limit => {
@@ -278,8 +286,11 @@ impl<'a> Guest<'a> {
         self.wait_for(work, None, limit)
     }
 
-    /// Writes down what the machine said in the start before this one.
+    /// Writes down what the machine said in the start before this one. A device does not remember it.
     pub fn log_last_start(&self, work: &Work) {
+        if self.is_device() {
+            return;
+        }
         let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
         let request = json!({ "do": "run", "command": command, "timeout": 30 });
         match self.ask(&request, &[]) {

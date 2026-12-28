@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use platform::app::App;
@@ -252,6 +252,8 @@ pub struct Made {
     /// Nothing answers inside until it is turned off and on.
     pub is_mute: bool,
     pub starts: u64,
+    /// When the last of them began.
+    pub started: Instant,
     pub inside: Inside,
     /// What was inside in each point, and whether it was off.
     pub points: BTreeMap<String, (Inside, bool)>,
@@ -271,6 +273,7 @@ impl Made {
             hangs: 0,
             is_mute: false,
             starts: 0,
+            started: Instant::now(),
             inside: Inside::default(),
             points: BTreeMap::new(),
         }
@@ -278,6 +281,7 @@ impl Made {
 
     fn begin(&mut self) {
         self.starts += 1;
+        self.started = Instant::now();
         self.is_mute = self.hangs > 0 || self.inside.is_broken();
         self.hangs = self.hangs.saturating_sub(1);
     }
@@ -295,6 +299,10 @@ pub struct State {
     pub mute: u64,
     pub without_internet: bool,
     pub without_console: bool,
+    /// The machines that receive nothing of the application are routers, which take this long to start.
+    pub routers: Option<Duration>,
+    /// What has been written in the consoles of the routers.
+    pub typed: Vec<String>,
     pub without_network_start: bool,
     /// It goes on saying that a machine that turned itself off is on.
     pub without_own_stop: bool,
@@ -668,7 +676,8 @@ impl Provider for Fake {
             true => assert!(machine.seed.is_none() && machine.internet.is_none()),
             false => assert!(is_file(machine.base)),
         }
-        assert!(state.is_container || machine.by_network || is_file(machine.seed));
+        let is_router = machine.seed.is_none() && state.routers.is_some();
+        assert!(state.is_container || machine.by_network || is_router || is_file(machine.seed));
         for card in &machine.cards {
             assert!(state.networks.contains(card.network));
         }
@@ -742,6 +751,19 @@ impl Provider for Fake {
 
     fn console(&self, machine: &str, _: Duration) -> Result<Box<dyn Stream>> {
         let mut state = self.state();
+        if let Some(start) = state.routers {
+            let made = &state.machines[machine];
+            return match made.power {
+                Power::On => Ok(Box::new(Cable {
+                    fake: self.clone(),
+                    ready: made.started + start,
+                    is_ready: Instant::now() >= made.started + start,
+                    said: Vec::new(),
+                    line: Vec::new(),
+                })),
+                _ => Err(Error::new(Code::NoAnswer, machine)),
+            };
+        }
         let Some(said) = state.said.clone() else {
             return Ok(Box::new(io::empty()));
         };
@@ -960,6 +982,61 @@ impl Provider for Fake {
     }
 }
 
+/// What a router says when it waits for a command.
+const PROMPT: &[u8] = b"root@OpenWrt:~# ";
+
+/// The console of a router, which repeats what it reads and does nothing with it.
+struct Cable {
+    fake: Fake,
+    ready: Instant,
+    is_ready: bool,
+    said: Vec<u8>,
+    line: Vec<u8>,
+}
+
+impl Write for Cable {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        // Nobody reads it while it starts.
+        for byte in content.iter().filter(|_| self.is_ready) {
+            match byte {
+                b'\r' | 0x03 => {
+                    let line = String::from_utf8(std::mem::take(&mut self.line)).unwrap();
+                    if *byte == b'\r' && !line.is_empty() {
+                        self.fake.state().typed.push(line);
+                    }
+                    self.said.extend([b"\r\n", PROMPT].concat());
+                }
+                _ => {
+                    self.line.push(*byte);
+                    self.said.push(*byte);
+                }
+            }
+        }
+        Ok(content.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Cable {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        if !self.is_ready && Instant::now() >= self.ready {
+            self.is_ready = true;
+            self.said.extend(PROMPT);
+        }
+        if self.said.is_empty() {
+            thread::sleep(Duration::from_millis(20));
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let size = target.len().min(self.said.len());
+        target[..size].copy_from_slice(&self.said[..size]);
+        self.said.drain(..size);
+        Ok(size)
+    }
+}
+
 /// A connection with the agent of a machine.
 pub struct Line {
     pub fake: Fake,
@@ -1145,10 +1222,25 @@ pub const WRITTEN: (&str, &str, &str) = (
     "group = \"{{var.team}}\" } }]\naccepted = [\"{{var.team}} team\", \"the {{var.team}}\"]",
 );
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
+pub const ROUTER: &str = "certifications/many-disks/images/openwrt.toml";
 
 /// With that of a single server.
 pub fn bench(name: &str) -> Bench {
     bench_with(name, "single-server", &[])
+}
+
+/// With one whose labs have routers, some of them next to a server.
+pub fn bench_with_routers(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
+    // Nothing is downloaded in the tests.
+    let source = (
+        ROUTER,
+        "https://downloads.openwrt.org",
+        "https://127.0.0.1:1",
+    );
+    let bench = bench_with(name, "many-disks", &[&[source], changes].concat());
+    bench.fake.state().routers = Some(Duration::ZERO);
+    bench.place_image_of(&bench.key, "openwrt");
+    bench
 }
 
 /// `changes` are texts of the files of the catalog, with what replaces them.

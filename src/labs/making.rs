@@ -302,7 +302,8 @@ impl App {
             }
             let guest = Guest::new(provider, lab, machine, &folder);
             if let Err(error) = guest.wait_for(work, None, limit) {
-                if error.code == Code::NoAnswer && guest.first_start().is_some() {
+                let remembers = guest.first_start().is_some() && !guest.is_device();
+                if error.code == Code::NoAnswer && remembers {
                     // Only to know what happened to it.
                     match guest.turn_again(work, limit / 2) {
                         Ok(()) => guest.log_last_start(work),

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, SERVER, START, Space, WRITTEN, bench, bench_with, reopen,
-    reopen_with,
+    APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench, bench_with,
+    bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
 use platform::activity;
@@ -868,6 +868,21 @@ fn only_a_network_that_asks_for_it_has_internet() {
     let view = bench.open("create-user");
     assert_eq!(view["lab"]["machines"][0]["internet"], true);
     assert!(bench.fake.state().machine("").has_internet);
+}
+
+#[test]
+fn a_router_has_no_more_time_to_start_than_its_image_says() {
+    let hurried = (ROUTER, "start-seconds = 180", "start-seconds = 1");
+    let bench = bench_with_routers("hurried-router", &[hurried]);
+    bench.fake.state().routers = Some(Duration::from_secs(4));
+    bench.ask("clear-note", None);
+    let problem = bench.exercise("clear-note")["problem"].clone();
+    assert_eq!(problem["error"], "no-answer");
+    bench.assert_nothing_left();
+    // One that starts in time is waited for.
+    bench.fake.state().routers = Some(Duration::from_millis(200));
+    let view = bench.open("clear-note");
+    assert_eq!(view["lab"]["machines"][0]["power"], "on");
 }
 
 #[test]
