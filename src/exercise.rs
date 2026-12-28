@@ -10,6 +10,7 @@ use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
 use crate::attempts::{self, New};
+use crate::engine::variables::fill_with;
 use crate::engine::{checks, procedure, texts};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
@@ -54,18 +55,21 @@ pub fn asks(
     certification: &str,
 ) -> Value {
     let mut content = json!({ "introduction": introduction, "statement": declared["statement"] });
+    let mut limits = declared["tool-limits"].clone();
     let is_whole = Cell::new(true);
-    texts::fill(&mut content, &texts::OF_EXERCISE, &|placeholder| {
+    let value = |placeholder: Placeholder| {
         known(placeholder).or_else(|| {
             is_whole.set(false);
             Some(UNKNOWN.to_string())
         })
-    });
+    };
+    texts::fill(&mut content, &texts::OF_EXERCISE, &value);
+    fill_with(&mut limits, &value);
     let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
     json!({
         "introduction": html(&content["introduction"]),
         "statement": html(&content["statement"]),
-        "tool-limits": declared["tool-limits"],
+        "tool-limits": limits,
         "whole": is_whole.get(),
     })
 }
@@ -415,6 +419,23 @@ mod tests {
         let view = objectives_view(&exercise, &Value::Null, "c");
         let supported: Vec<_> = list(&view).iter().map(|one| &one["supported"]).collect();
         assert_eq!(supported, [&json!(false), &json!(true)]);
+    }
+
+    #[test]
+    fn what_cannot_be_used_is_named_before_it_begins() {
+        let exercise = json!({
+            "statement": "Add `{{var.guest}}`.",
+            "tool-limits": [{ "program": "{{var.editor}}", "on-breach": "fail" }],
+        });
+        let program = |known: &dyn Fn(Placeholder) -> Option<String>| {
+            let view = asks(&exercise, &Value::Null, &known, "c");
+            (
+                view["tool-limits"][0]["program"].clone(),
+                view["whole"] == true,
+            )
+        };
+        assert_eq!(program(&|_| Some("nano".into())), (json!("nano"), true));
+        assert_eq!(program(&|_| None), (json!(UNKNOWN), false));
     }
 
     #[test]
