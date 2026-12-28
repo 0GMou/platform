@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use markdown::{asset, render};
+use markdown::{asset, render, render_with_gaps};
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Map, Value, json};
 use standard::certification::{list, strings};
@@ -254,7 +254,11 @@ pub struct Closed<'a> {
 pub fn question_view(question: &Value, certification: &str, closed: Option<Closed>) -> Value {
     let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
     let mut view = questions::visible(question);
-    view["text"] = html(&view["text"]);
+    let text = question["text"].as_str().unwrap_or_default();
+    view["text"] = json!(match view["gaps"].is_array() {
+        true => render_with_gaps(text, certification),
+        false => render(text, certification),
+    });
     for list in ["options", "pairs"] {
         let items = view.get_mut(list).and_then(Value::as_array_mut);
         for item in items.into_iter().flatten() {

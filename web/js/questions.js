@@ -220,23 +220,14 @@ function number(item, result) {
   return { element, value: () => input.value };
 }
 
-const GAP = /\{\{gap\.([^{}]*)\}\}/;
-
-// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file.
+// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file. The application
+// marks them, because the value of a variable can be written as one of them.
 function gaps(item, result) {
   const element = rich(item.text, item.language);
   element.classList.add("statement", "gaps");
   const known = new Map(item.gaps.map((gap) => [gap.id, gap]));
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const texts = [];
-  while (walker.nextNode()) texts.push(walker.currentNode);
-  let position = 0;
-  for (const node of texts) {
-    // The odd parts are the names of the gaps.
-    const parts = node.data.split(new RegExp(GAP, "g"));
-    if (parts.length === 1) continue;
-    node.replaceWith(...parts.map((part, index) => (index % 2 && known.has(part) ? gap(known.get(part), ++position, item, result) : part)));
-  }
+  const marks = [...element.querySelectorAll("[data-gap]")].filter((mark) => known.has(mark.dataset.gap));
+  marks.forEach((mark, index) => mark.replaceWith(gap(known.get(mark.dataset.gap), index + 1, item, result)));
   const fields = () => [...element.querySelectorAll("[name]")].filter((one) => one.value !== "");
   return { element, value: () => Object.fromEntries(fields().map((one) => [one.name, one.value])) };
 }

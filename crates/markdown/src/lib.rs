@@ -2,7 +2,7 @@
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Parser, Tag, TagEnd, html};
 use standard::folder::{self, Asset};
-use standard::text::{Headings, OPTIONS};
+use standard::text::{Headings, OPTIONS, gaps};
 
 /// Where the characters of a literal text begin, in a part of Unicode without any meaning. Each one is as
 /// far from there as its own from the beginning.
@@ -32,14 +32,12 @@ pub fn revealed(text: &str) -> String {
     written.map(show).collect()
 }
 
-/// Once its Markdown is known, what is inside a text can be read as it is.
+/// Once its Markdown is known, what is inside a text can be read as it is. Its HTML is a text too.
 fn reveal(event: Event) -> Event {
     let text = |text: CowStr| CowStr::from(revealed(&text));
     match event {
-        Event::Text(own) => Event::Text(text(own)),
+        Event::Text(own) | Event::Html(own) | Event::InlineHtml(own) => Event::Text(text(own)),
         Event::Code(own) => Event::Code(text(own)),
-        Event::Html(own) => Event::Html(text(own)),
-        Event::InlineHtml(own) => Event::InlineHtml(text(own)),
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(own))) => {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(text(own))))
         }
@@ -69,16 +67,51 @@ fn reveal(event: Event) -> Event {
     }
 }
 
+/// Takes out the gaps that are written in a text or in a piece of code, before anyone can read a value as
+/// one of them.
+fn mark_gaps(event: Event) -> Vec<Event> {
+    let (text, is_code) = match event {
+        Event::Text(text) => (text, false),
+        Event::Code(text) => (text, true),
+        other => return vec![reveal(other)],
+    };
+    let piece = |text: &str| Event::Text(revealed(text).into());
+    let code = |tag: &str| is_code.then(|| Event::InlineHtml(tag.to_string().into()));
+    let mut events = Vec::from_iter(code("<code>"));
+    let mut rest = &*text;
+    for id in gaps(&text) {
+        let gap = format!("{{{{gap.{id}}}}}");
+        let (before, after) = rest.split_once(&gap).unwrap_or((rest, ""));
+        let mark = format!("<span data-gap=\"{}\">{}</span>", escape(id), escape(&gap));
+        events.extend([piece(before), Event::InlineHtml(mark.into())]);
+        rest = after;
+    }
+    events.push(piece(rest));
+    events.extend(code("</code>"));
+    events
+}
+
 /// `certification` is the key used in the addresses of its lessons and files.
 pub fn render(text: &str, certification: &str) -> String {
-    let mut events: Vec<_> = Parser::new_ext(text, OPTIONS).map(reveal).collect();
+    draw(
+        Parser::new_ext(text, OPTIONS).map(reveal).collect(),
+        certification,
+    )
+}
+
+/// The same, with a mark where each gap of a question is, for the page to put its field there.
+pub fn render_with_gaps(text: &str, certification: &str) -> String {
+    let events = Parser::new_ext(text, OPTIONS).flat_map(mark_gaps);
+    draw(events.collect(), certification)
+}
+
+fn draw(mut events: Vec<Event>, certification: &str) -> String {
     // By what is written in them, as the standard does, and not by what is going to be seen.
     name_headings(&mut events);
     let mut events = events.into_iter();
     let mut seen = Vec::new();
     while let Some(event) = events.next() {
         seen.push(match event {
-            Event::Html(html) | Event::InlineHtml(html) => Event::Text(html),
             Event::Start(Tag::Link { dest_url, .. }) => link(&dest_url, certification),
             Event::Start(Tag::Image {
                 dest_url, title, ..
@@ -123,7 +156,7 @@ fn description<'a>(events: &mut impl Iterator<Item = Event<'a>>) -> String {
         match event {
             Event::Start(Tag::Image { .. }) => open += 1,
             Event::End(TagEnd::Image) => open -= 1,
-            Event::Text(own) | Event::Code(own) | Event::InlineHtml(own) => text.push_str(&own),
+            Event::Text(own) | Event::Code(own) => text.push_str(&own),
             Event::SoftBreak | Event::HardBreak => text.push(' '),
             _ => {}
         }
@@ -351,6 +384,36 @@ mod tests {
             let name = format!("aria-label=\"{expected}\"></video> end</p>");
             assert!(video.contains(&name), "{video}");
         }
+    }
+
+    #[test]
+    fn only_what_the_author_writes_is_a_gap() {
+        let own = |text: &str| render_with_gaps(&text.replace("VALUE", &literal("{{gap.a}}")), "k");
+        let mark = "<span data-gap=\"a\">{{gap.a}}</span>";
+        for (text, expected) in [
+            (
+                "VALUE {{gap.a}}.",
+                format!("<p>{{{{gap.a}}}} {mark}.</p>\n"),
+            ),
+            (
+                "**{{gap.a}}** `x VALUE {{gap.a}}`",
+                format!("<p><strong>{mark}</strong> <code>x {{{{gap.a}}}} {mark}</code></p>\n"),
+            ),
+            (
+                "```\n<a>={{gap.a}}\nVALUE\n```",
+                format!("<pre><code>&lt;a&gt;={mark}\n{{{{gap.a}}}}\n</code></pre>\n"),
+            ),
+            (
+                "<b>{{gap.\"a}}",
+                "<p>&lt;b&gt;<span data-gap=\"&quot;a\">{{gap.&quot;a}}</span></p>\n".to_string(),
+            ),
+        ] {
+            assert_eq!(own(text), expected);
+        }
+        // There is no place for a field in them.
+        let output = own("[a](https://a.example/{{gap.a}}) ![b {{gap.a}}](assets/b.svg)");
+        assert!(!output.contains("data-gap"), "{output}");
+        assert_eq!(render("{{gap.a}}", "k"), "<p>{{gap.a}}</p>\n");
     }
 
     #[test]
