@@ -154,9 +154,11 @@ impl App {
                 _ if is_unknown || !checks::is_supported(objective) => None,
                 _ if failure.is_some() => Some(failure.clone().into_iter().collect()),
                 Some((machine, error)) => {
+                    // What the environment says of it is for the activity, and not for the learner.
+                    work.log(&error.to_string());
                     let mut reason = match error.code {
                         Code::Locked => reason("locked", ""),
-                        _ => reason("reboot", &error.detail),
+                        _ => reason("reboot", ""),
                     };
                     if lab.machines.len() > 1 {
                         reason["machine"] = json!(machine);

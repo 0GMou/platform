@@ -417,6 +417,7 @@ fn a_password_of_the_learner_does_not_stop_an_exam() {
         bench.learner_of(lab, "r1", &format!("{ADDRESS}{secret}"));
         false
     });
+    assert_eq!(result["locked"][0]["machines"], json!(["r1"]));
     // What can be looked at counts, and the rest does not.
     let share = result["blocks"][0]["share"].as_f64().unwrap();
     assert!(share > 0.0 && share < 0.5, "{result:#}");
@@ -442,7 +443,20 @@ fn sit(name: &str, work: impl Fn(&Bench, &str) -> bool) -> Value {
     let mut stops = true;
     for position in 0..2 {
         if position > 0 {
-            app.visit_exam(id, position).unwrap();
+            app.visit_exam(id, position, false).unwrap();
+            if !stops {
+                // They stay there, and know which one it is.
+                bench.wait();
+                let view = app.exam_attempt(id).unwrap();
+                assert_eq!(view["problem"]["error"], "locked");
+                let facts = json!({ "machines": ["r1"], "position": position });
+                assert_eq!(view["problem"]["facts"], facts);
+                assert_eq!(
+                    (&view["position"], &view["task"]),
+                    (&json!(0), &json!("join-routers"))
+                );
+                app.visit_exam(id, position, true).unwrap();
+            }
         }
         let view = view("running");
         // Only the routers are done as they are asked.

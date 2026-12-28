@@ -101,8 +101,13 @@ impl<'a> Guest<'a> {
         let name = &self.machine.name;
         let stream = console::take(self.provider, self.folder, name, device::SILENCE)?;
         let done = work(&mut Console::new(Box::new(stream), shell));
+        let id = &self.machine.id;
         done.map_err(|error| {
-            Error::new(error.code, format!("{}: {}", self.machine.id, error.detail))
+            let named = Error::new(error.code, format!("{id}: {}", error.detail));
+            match error.code {
+                Code::Locked => named.with(json!({ "machines": [id] })),
+                _ => named,
+            }
         })
     }
 

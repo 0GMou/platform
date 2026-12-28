@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::thread;
 
+use serde_json::json;
+
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exercise;
@@ -35,6 +37,19 @@ impl App {
         title: Option<String>,
         work: &Work,
     ) -> Result<String> {
+        // What a learner has closed does not stop their exam.
+        let tolerates = lab.exam.is_some() && lab.current.is_some();
+        self.add_point(lab, title, tolerates, work)
+    }
+
+    /// `tolerates` lets a machine be in which nobody else can enter, and writes down which one it is.
+    pub(in crate::labs) fn add_point(
+        &self,
+        lab: &mut Lab,
+        title: Option<String>,
+        tolerates: bool,
+        work: &Work,
+    ) -> Result<String> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let mut on = self.machines_on(lab)?;
@@ -48,7 +63,6 @@ impl App {
             self.turn_on(lab, work)?;
             on = self.machines_on(lab)?;
         }
-        let is_leaving = lab.exam.is_some() && lab.current.is_some();
         work.stage("point");
         if lab.exam.is_some() {
             self.hold_access(lab, &on)?;
@@ -57,9 +71,7 @@ impl App {
         for machine in &on {
             // One that does not answer can also be saved as it is.
             match Guest::new(provider, lab, machine, &folder).sync() {
-                // The learner of an exam can always leave their task. What they have closed cannot be
-                // graded.
-                Err(error) if error.code == Code::Locked && is_leaving => {
+                Err(error) if error.code == Code::Locked => {
                     work.log(&error.to_string());
                     locked.push(machine.id.clone());
                 }
@@ -67,6 +79,13 @@ impl App {
                 Err(error) => work.log(&error.to_string()),
                 Ok(()) => {}
             }
+        }
+        if !locked.is_empty() && !tolerates {
+            if lab.exam.is_some() {
+                self.give_access(lab, &on)?;
+            }
+            let machines = json!({ "machines": locked });
+            return Err(Error::new(Code::Locked, locked.join(", ")).with(machines));
         }
         let id = unique();
         lab.points.push(Point {

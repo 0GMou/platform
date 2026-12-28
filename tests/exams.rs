@@ -68,7 +68,7 @@ impl Sitting {
     }
 
     fn visit(&self, position: usize) -> Value {
-        self.app().visit_exam(self.id, position).unwrap();
+        self.app().visit_exam(self.id, position, false).unwrap();
         self.running()
     }
 
@@ -340,7 +340,7 @@ fn each_section_has_its_time_and_its_rest() {
         items.map(|item| item["open"] == true).collect::<Vec<_>>()
     };
     assert_eq!(can_go(&view), [true, true, false]);
-    assert!(app.visit_exam(id, 2).is_err());
+    assert!(app.visit_exam(id, 2, false).is_err());
     app.mark_exam(id, 0, true).unwrap();
     assert_eq!(sitting.view()["items"][0]["marked"], true);
     let team = sitting.value("team");
@@ -356,7 +356,7 @@ fn each_section_has_its_time_and_its_rest() {
     assert!(view["item"].is_null() && view["lab"].is_null() && view["deadline"].is_null());
     assert_eq!(view["next"], "Last");
     assert!((170..=180).contains(&left(&view, "rested")));
-    assert!(app.visit_exam(id, 1).is_err() && app.pause_exam(id).is_err());
+    assert!(app.visit_exam(id, 1, false).is_err() && app.pause_exam(id).is_err());
 
     // What was left of the first section is lost, but not what was left of the exam.
     app.end_rest(id).unwrap();
@@ -366,7 +366,7 @@ fn each_section_has_its_time_and_its_rest() {
     assert!((22 * 60..=22 * 60 + 30).contains(&time), "{time}");
     assert_eq!(view["rules"]["allowed-material"][0]["id"], "help");
     assert_eq!(can_go(&view), [false, true, true]);
-    assert!(app.visit_exam(id, 0).is_err());
+    assert!(app.visit_exam(id, 0, false).is_err());
     sitting.visit(2);
     let result = sitting.finish();
     assert_eq!(result["items"][0]["points"], 1.0);
@@ -469,7 +469,7 @@ fn an_exam_of_questions_only_goes_forward() {
         sitting.answer(position, answer);
         assert_eq!(&sitting.view()["item"]["given"], answer);
     }
-    assert!(app.visit_exam(sitting.id, 0).is_err());
+    assert!(app.visit_exam(sitting.id, 0, false).is_err());
     assert!(app.answer_exam(sitting.id, 0, &json!("x")).is_err());
     let result = sitting.finish();
     let score = result["score"].as_f64().unwrap();
@@ -705,7 +705,7 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
         // The machine takes a while to answer.
         bench.fake.state().silent = true;
         match restart {
-            false => app.visit_exam(sitting.id, 1).unwrap(),
+            false => app.visit_exam(sitting.id, 1, false).unwrap(),
             true => app.restart_task(sitting.id).unwrap(),
         }
         wait_until(|| look()["held"] == true);
@@ -726,7 +726,9 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
         assert_eq!(view["lab"]["busy"], true);
         // There is nothing to gain meanwhile.
         assert!(view["item"]["title"].is_string() && view["item"]["statement"].is_null());
-        assert!(app.visit_exam(sitting.id, 0).is_err() && app.pause_exam(sitting.id).is_err());
+        assert!(
+            app.visit_exam(sitting.id, 0, false).is_err() && app.pause_exam(sitting.id).is_err()
+        );
         bench.fake.state().silent = false;
         let view = sitting.running();
         let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
@@ -738,7 +740,7 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
 
     // Closing the application is not a way of stopping the clock, and neither is killing it.
     bench.fake.state().silent = true;
-    app.visit_exam(sitting.id, 2).unwrap();
+    app.visit_exam(sitting.id, 2, false).unwrap();
     wait_until(|| look()["held"] == true);
     app.stop_labs().unwrap();
     bench.fake.state().silent = false;
@@ -771,7 +773,7 @@ fn no_machine_stays_open_while_another_one_is_waited_for() {
         client.points.values_mut().for_each(|point| point.1 = true);
         client.hangs = 1;
     }
-    sitting.app().visit_exam(sitting.id, 1).unwrap();
+    sitting.app().visit_exam(sitting.id, 1, false).unwrap();
     wait_until(is_closed);
     // It was already frozen like that, so it is not open either when it goes on.
     let points = fake.state().machine("-web").points.clone();
@@ -832,7 +834,7 @@ fn a_task_that_was_going_back_when_the_application_was_killed_ends_before_anyone
     // What is done from then on stays, also after going to other tasks.
     bench.fake.learner(&format!("groupadd {team}"));
     for position in [1, 0] {
-        app.visit_exam(sitting.id, position).unwrap();
+        app.visit_exam(sitting.id, position, false).unwrap();
         wait(&app);
     }
     app.hand_in(sitting.id).unwrap();
@@ -1012,4 +1014,38 @@ fn a_page_can_do_a_whole_exam() {
     let next = ask("POST", &exam, json!({ "attempt": id }))["id"].clone();
     assert_eq!(exams(&bench.app)["open"], next);
     ask("DELETE", &format!("api/attempts/{next}"), json!({}));
+}
+
+#[test]
+fn a_machine_with_an_unknown_password_is_warned_and_does_not_stop_the_exam() {
+    let sitting = sit("exam-locked", "single-server", "accounts", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    let is_locked = |is_locked| fake.state().machine("").inside.is_locked = is_locked;
+    let task = sitting.begin()["task"].clone();
+    is_locked(true);
+
+    // They stay there, and know which one it is.
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    let view = sitting.view();
+    assert_eq!(view["problem"]["error"], "locked");
+    let facts = &view["problem"]["facts"];
+    let machine = view["lab"]["machines"][0]["id"].clone();
+    assert_eq!(facts, &json!({ "machines": [machine], "position": 1 }));
+    assert_eq!((&view["position"], &view["task"]), (&json!(0), &task));
+    assert_ne!(view["items"][1]["visited"], true);
+
+    // They take it away, or go on as they are.
+    is_locked(false);
+    assert_eq!(sitting.visit(1)["position"], 1);
+    sitting.visit(0);
+    is_locked(true);
+    app.visit_exam(sitting.id, 1, true).unwrap();
+    assert_eq!(sitting.running()["position"], 1);
+
+    let result = sitting.finish();
+    let title = &sitting.content()["items"][0]["exercise"]["title"];
+    assert_eq!(
+        result["locked"],
+        json!([{ "title": title, "machines": [] }])
+    );
 }

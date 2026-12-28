@@ -40,6 +40,8 @@ pub struct Inside {
     /// When its system says that it stops working, if it is not when they all do.
     pub end: Option<i64>,
     pub passwords: BTreeMap<String, String>,
+    /// The learner has put a password that nobody else knows.
+    pub is_locked: bool,
 }
 
 impl Inside {
@@ -857,6 +859,8 @@ impl Provider for Fake {
             self.alter("restore_point", machine, |made| {
                 let (inside, is_off) = made.points[point].clone();
                 made.inside = inside;
+                // What nobody could read is as it was before.
+                made.inside.is_locked = false;
                 made.power = if is_off { Power::Off } else { Power::Saved };
                 // It was answering when the point was made.
                 made.is_mute = false;
@@ -903,6 +907,7 @@ impl Provider for Fake {
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         assert!(found.is_none_or(|(_, made)| !made.is_empty));
         match found {
+            Some((_, made)) if made.inside.is_locked => Err(Error::new(Code::Locked, id)),
             Some((name, made)) if !state.silent && !made.is_mute => Ok(Box::new(Line {
                 fake: self.clone(),
                 machine: name.clone(),

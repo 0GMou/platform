@@ -1758,7 +1758,7 @@ impl Exam {
 
     fn visit(&self, position: usize) -> Value {
         self.bench.say(&format!("visit {position}"));
-        self.bench.app.visit_exam(self.id, position).unwrap();
+        self.bench.app.visit_exam(self.id, position, false).unwrap();
         let view = self.look();
         self.bench.say("there");
         view
@@ -1883,7 +1883,7 @@ fn an_exam_of_several_machines_is_graded_after_a_restart() {
     let copy = format!("sudo mkdir -p /srv/web && {read} | sudo tee /srv/web/notice.txt");
     assert_ne!(bench.learner_in(&view, 1, &copy), "");
     // While the clock is stopped, nobody can work in the machines.
-    bench.app.visit_exam(exam.id, 1).unwrap();
+    bench.app.visit_exam(exam.id, 1, false).unwrap();
     let is_held = || bench.app.exam_attempt(exam.id).unwrap()["held"] == true;
     while !is_held() {
         assert!(bench.app.is_busy());

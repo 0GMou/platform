@@ -254,7 +254,7 @@ function running(attempt) {
       value: signature([lab]),
       read: async () => signature((await get("labs")).labs.filter((other) => other.id === lab.id)),
     },
-    notice: [!busy && lastProblem(attempt), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
+    notice: [!busy && lastProblem(attempt), !busy && leaving(attempt.problem, act), isLost && h("div", {}, button(t("exam.open-again"), visit(position), "main"))],
     content: (attempt.held ? waiting : isTask ? inExercise : inQuestion)(attempt, steps),
     side: [
       card(
@@ -269,6 +269,13 @@ function running(attempt) {
       (limits(rules) || !(isOpen || material(rules))) && card({ title: t("exam.rules"), image: "about" }, facts(conditions(rules)), limits(rules)),
     ],
   };
+}
+
+// A machine with a password of the learner cannot be graded. They can still take it away, or go on.
+function leaving(problem, act) {
+  if (problem?.error !== "locked" || problem.facts?.position == null) return null;
+  const { position } = problem.facts;
+  return h("div", { class: "message notice stack tight" }, h("p", {}, t("exam.locked.help")), h("div", {}, button(t("exam.locked.go"), () => run(act("visit", { position, insists: true })))));
 }
 
 function internet({ id, cut, rules }) {
@@ -446,7 +453,7 @@ function done(attempt) {
   const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
   return {
-    notice: result.breaches.length > 0 && breaches(result.breaches),
+    notice: [result.breaches.length > 0 && breaches(result.breaches), result.locked.map(({ title, machines }) => h("p", { class: "message notice" }, machines.length > 0 ? t("exam.locked.machines", { title, machines: machines.join(", ") }) : t("exam.locked", { title })))],
     content: isLong ? h("div", { class: "stack long" }, corrections) : [corrections, byMinimum, byParts, byPoints, asked],
     side: [
       card(

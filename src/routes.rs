@@ -380,7 +380,10 @@ impl Server {
                 app.begin_exam(id, body["whole-computer"] == true, extra)?;
             }
             ("POST", ["cut"]) => app.cut_again(id)?,
-            ("POST", ["visit"]) => app.visit_exam(id, position(&body()?)?)?,
+            ("POST", ["visit"]) => {
+                let body = body()?;
+                app.visit_exam(id, position(&body)?, body["insists"] == true)?;
+            }
             ("POST", ["answers"]) => {
                 let body = body()?;
                 app.answer_exam(id, position(&body)?, &body["answer"])?;

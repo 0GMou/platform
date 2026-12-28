@@ -115,6 +115,9 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
   );
 }
 
+// Those that say everything on their own.
+const ALONE = new Set(["locked", "reboot"]);
+
 // Why an objective is not achieved. It can give the solution away, so it is closed at first.
 function reasons(list, key) {
   const text = (value) => (value === "true" ? t("yes") : value === "false" ? t("no") : value);
@@ -124,7 +127,7 @@ function reasons(list, key) {
       { class: "stack tight reason" },
       h("p", {}, h("strong", {}, t(`reason.${property}`)), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
       expected && h("p", { class: "small" }, t("reason.expected"), " ", h("code", {}, text(expected))),
-      property !== "locked" && h("p", { class: "small" }, t("reason.found"), " ", found ? h("code", {}, text(found)) : t("reason.nothing")),
+      !ALONE.has(property) && h("p", { class: "small" }, t("reason.found"), " ", found ? h("code", {}, text(found)) : t("reason.nothing")),
     ),
   );
   return fold(key, {}, t("exercise.why"), rows);

@@ -90,7 +90,7 @@ impl App {
     /// Freezes the labs, takes the learner out of them and grades each exercise as it was left. What
     /// is already graded stays, so it can go on where it stopped.
     fn grade_exam(&self, id: i64, work: &Work) -> Result<()> {
-        self.leave_task(id, None, work)?;
+        self.leave_task(id, None, true, work)?;
         let attempt = exam::read(&self.store, id)?;
         let reboot = attempt.content["reboot"] == true;
         let limits = &attempt.content["tool-limits"];

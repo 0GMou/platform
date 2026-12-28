@@ -1,5 +1,7 @@
 //! What the page shows of a mock exam, in each moment of it.
 
+use std::collections::BTreeSet;
+
 use markdown::render;
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -185,6 +187,7 @@ impl Attempt {
         let mut view = json!({
             "breaches": self.breaches(),
             "works": self.works(),
+            "locked": self.locked(),
         });
         view["partial"] = json!(self.is_partial());
         if feedback == "none" {
@@ -220,6 +223,26 @@ impl Attempt {
             view["items"] = items.collect();
         }
         view
+    }
+
+    /// Exercises in which a password of the learner did not let anyone look at a machine. They are told
+    /// it however little the exam says, because what they did there could be right.
+    fn locked(&self) -> Vec<Value> {
+        let mut all = Vec::new();
+        for (position, graded) in &self.state.results {
+            let reasons = list(&graded.result["objectives"])
+                .iter()
+                .flat_map(|objective| list(&objective["reasons"]))
+                .filter(|reason| reason["property"] == "locked");
+            // One that is alone is not named.
+            let machines: BTreeSet<_> = reasons.map(|reason| reason["machine"].as_str()).collect();
+            if !machines.is_empty() {
+                let title = &self.items()[*position]["exercise"]["title"];
+                let machines: Vec<_> = machines.into_iter().flatten().collect();
+                all.push(json!({ "title": title, "machines": machines }));
+            }
+        }
+        all
     }
 
     fn corrected(&self, position: usize) -> Value {

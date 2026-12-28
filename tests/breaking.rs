@@ -181,7 +181,7 @@ fn end_exam(app: &Arc<App>, id: i64, moment: &Moment) {
     }
     if phase != "grading" {
         for position in (0..view["total"].as_u64().unwrap() as usize).rev() {
-            app.visit_exam(id, position).unwrap();
+            app.visit_exam(id, position, false).unwrap();
             wait(app);
             let view = app.exam_attempt(id).unwrap();
             assert!(view["problem"].is_null(), "{}", view["problem"]);
@@ -266,7 +266,7 @@ fn sit(name: &str, certification: &str, exam: &str, changes: &[(&str, &str, &str
     }
     for position in [1, 0, 2] {
         camera.step(app, &format!("visit {position}"));
-        app.visit_exam(id, position).unwrap();
+        app.visit_exam(id, position, false).unwrap();
     }
     camera.step(app, "restart");
     app.restart_task(id).unwrap();

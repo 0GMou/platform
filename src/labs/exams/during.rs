@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::MOST_EXTRA;
 use crate::app::App;
@@ -56,7 +56,7 @@ impl App {
         };
         let app = self.clone();
         let asked = self.operate_exam("exam-task", &attempt, move |own, work| {
-            let opened = own.open_task(id, &first, work);
+            let opened = own.open_task(id, &first, true, work);
             if opened.is_err() {
                 app.restore_internet();
             }
@@ -115,7 +115,8 @@ impl App {
     }
 
     /// Goes to another item. If it is an exercise, its lab takes the place of the previous one.
-    pub fn visit_exam(self: &Arc<Self>, id: i64, position: usize) -> Result<()> {
+    /// `insists` leaves a machine that has an unknown password, although it cannot be graded.
+    pub fn visit_exam(self: &Arc<Self>, id: i64, position: usize, insists: bool) -> Result<()> {
         let attempt = exam::read(&self.store, id)?;
         attempt.check_running()?;
         if attempt.crosses(position) {
@@ -148,10 +149,33 @@ impl App {
             return Err(Error::new(Code::Busy, place));
         }
         visit(&app)?;
-        self.operate_exam("exam-task", &attempt, move |app, work| match &task {
-            Some(task) => app.without_clock(id, || app.open_task(id, task, work)),
+        let (place, visited) = (attempt.state.place, attempt.state.visited.clone());
+        self.operate_exam("exam-task", &attempt, move |app, work| {
+            let go = || {
+                let gone = match &task {
+                    Some(task) => app.open_task(id, task, insists, work),
+                    None => app.leave_task(id, None, insists, work),
+                };
+                let Err(error) = gone else {
+                    return Ok(());
+                };
+                if error.code != Code::Locked {
+                    return Err(error);
+                }
+                // The learner can still take the password away.
+                exam::change(&app.store, id, |attempt| {
+                    attempt.state.place = place;
+                    attempt.state.visited = visited;
+                    Ok(())
+                })?;
+                let machines = error.facts["machines"].clone();
+                Err(error.with(json!({ "machines": machines, "position": position })))
+            };
             // The learner goes on with a question meanwhile.
-            None => app.leave_task(id, None, work),
+            match task.is_some() {
+                true => app.without_clock(id, go),
+                false => go(),
+            }
         })
     }
 
@@ -188,8 +212,8 @@ impl App {
             return Ok(());
         }
         self.operate_exam("exam-task", &attempt, move |app, work| match &task {
-            Some(task) => app.without_clock(id, || app.open_task(id, task, work)),
-            None => app.leave_task(id, None, work),
+            Some(task) => app.without_clock(id, || app.open_task(id, task, true, work)),
+            None => app.leave_task(id, None, true, work),
         })
     }
 
@@ -203,7 +227,13 @@ impl App {
 
     /// Keeps how the learner leaves the current exercise. Its lab is only turned off if the next one
     /// is in another lab.
-    pub(super) fn leave_task(&self, id: i64, next: Option<&str>, work: &Work) -> Result<()> {
+    pub(super) fn leave_task(
+        &self,
+        id: i64,
+        next: Option<&str>,
+        insists: bool,
+        work: &Work,
+    ) -> Result<()> {
         for mut lab in self.exam_labs(id)? {
             self.settle_lab(&mut lab)?;
             let Some(current) = lab.current.clone() else {
@@ -217,7 +247,7 @@ impl App {
             if has_next && is_shared {
                 continue;
             }
-            let end = self.add_lab_point(&mut lab, None, work)?;
+            let end = self.add_point(&mut lab, None, insists, work)?;
             for task in &mut lab.sitting()?.tasks {
                 if is_shared || task.exercise == current.exercise {
                     task.end = Some(end.clone());
@@ -235,8 +265,8 @@ impl App {
     }
 
     /// Leaves an exercise as the learner left it, or ready to begin.
-    fn open_task(&self, id: i64, exercise: &str, work: &Work) -> Result<()> {
-        self.leave_task(id, Some(exercise), work)?;
+    fn open_task(&self, id: i64, exercise: &str, insists: bool, work: &Work) -> Result<()> {
+        self.leave_task(id, Some(exercise), insists, work)?;
         let (mut lab, task) = self.task(id, exercise)?;
         if let Some(current) = &mut lab.current {
             current.exercise = task.exercise;
