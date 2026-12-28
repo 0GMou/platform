@@ -371,17 +371,17 @@ mod tests {
     #[test]
     fn what_does_not_end_in_time_says_only_that() {
         let facts = json!({ "code": null, "output": "half\n", "errors": "" });
-        let expected = Reason {
+        let expected = [Reason {
             property: "timeout-seconds".into(),
             expected: "5".into(),
             found: "half".into(),
-        };
+        }];
         let command = json!({
             "kind": "command", "exit-code": 0, "output-equals": "whole", "timeout-seconds": 5,
         });
         let script = json!({ "kind": "script", "timeout-seconds": 5 });
         for check in [command, script] {
-            assert_eq!(judge(&check, &facts), [expected.clone()]);
+            assert_eq!(judge(&check, &facts), expected);
         }
     }
 
