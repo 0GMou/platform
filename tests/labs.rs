@@ -720,6 +720,33 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
 }
 
 #[test]
+fn a_file_copied_as_the_learner_belongs_to_them() {
+    let scenario = "certifications/lighthouse/scenarios/tower.toml";
+    let copied = "to = \"/srv/setup/signatures.txt\"";
+    let copy = |path: &str, more: &str| {
+        let step = "[[prepare]]\nmachine = \"control\"\nfile = \"files/signatures.txt\"";
+        format!("{step}\nto = \"{path}\"\n{more}\n")
+    };
+    let steps = [
+        copied.to_string(),
+        copy("/srv/own", "as-learner = true"),
+        copy("/srv/other", "as-learner = true\nowner = \"daemon\""),
+    ];
+    let bench = bench_with(
+        "copied",
+        "lighthouse",
+        &[(scenario, copied, &steps.join("\n"))],
+    );
+    bench.open("automate-beacon");
+    let lab = bench.app.lab(&bench.lab()).unwrap();
+    let mut state = bench.fake.state();
+    let owners = &state.machine("-control").inside.owners;
+    assert_eq!(owners["/srv/setup/signatures.txt"], Value::Null);
+    assert_eq!(owners["/srv/own"], lab.machines[0].learner);
+    assert_eq!(owners["/srv/other"], "daemon");
+}
+
+#[test]
 fn the_activity_does_not_say_the_values_of_an_exercise() {
     let bench = bench("quiet");
     bench.open("create-user");

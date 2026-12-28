@@ -654,7 +654,13 @@ impl<'a> Guest<'a> {
                 fill_with(&mut written, &self.lab.lookup(values));
                 content = written.as_str().unwrap_or_default().into();
             }
-            let request = json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": step["owner"] });
+            // The administrator writes it anyway, because it can be where the learner cannot.
+            let owner = match step["as-learner"] == true && step["owner"].is_null() {
+                true => &json!(self.machine.learner),
+                false => &step["owner"],
+            };
+            let request =
+                json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": owner });
             return self.ask(&request, &content).map(drop);
         }
         let facts = self.run(step, values, given)?;

@@ -28,6 +28,7 @@ use windows_sys::Win32::System::Services::{
 };
 
 use super::native::{self, checked, registry, right, wide};
+use super::tool;
 use crate::Result;
 use crate::agent::{number, text};
 
@@ -36,9 +37,17 @@ const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn write(request: &Value, content: &[u8]) -> Result<Value> {
-    let path = Path::new(text(request, "path")?);
+    let place = text(request, "path")?;
+    let path = Path::new(place);
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     fs::write(path, content)?;
+    if let Some(owner) = request["owner"].as_str().filter(|owner| !owner.is_empty()) {
+        // Here the owner of a file cannot write in it just because of that.
+        let everything = format!("{owner}:F");
+        for right in [["/setowner", owner], ["/grant", &everything]] {
+            tool("icacls.exe", &[&[place], &right[..]].concat())?;
+        }
+    }
     Ok(json!({}))
 }
 
@@ -274,6 +283,8 @@ pub fn reach(request: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     #[test]
@@ -294,6 +305,23 @@ mod tests {
             assert_eq!(read(content, 1252).unwrap(), text);
         }
         assert_eq!(read(b"\xe9", 1251).unwrap(), "\u{439}");
+    }
+
+    #[test]
+    fn a_file_is_of_the_owner_that_is_asked_for() {
+        let path = std::env::temp_dir().join(native::random().unwrap());
+        let owner = std::env::var("USERNAME").unwrap();
+        let mut request = json!({ "path": path, "owner": owner });
+        write(&request, b"one").unwrap();
+        let rights = Command::new("icacls").arg(&path).output().unwrap().stdout;
+        request["owner"] = json!("nobody-has-this-name");
+        let refused = write(&request, b"one").is_err();
+        fs::remove_file(&path).unwrap();
+        // The rights that it has from its folder are said in another way.
+        let rights = String::from_utf8_lossy(&rights).to_lowercase();
+        let own = format!("{}:(f)", owner.to_lowercase());
+        assert!(rights.contains(&own), "{rights}");
+        assert!(refused);
     }
 
     #[test]

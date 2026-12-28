@@ -4,7 +4,6 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::Duration;
@@ -19,7 +18,7 @@ use windows_sys::Win32::System::EventLog::{
 };
 
 use super::native::{self, checked, registry, wide};
-use super::system_folder;
+use super::tool;
 use crate::Result;
 
 const PROGRAMS: &str = "Security";
@@ -118,19 +117,6 @@ impl Record {
             Some(json!({ "program": name, "arguments": arguments }))
         });
         Ok(used.collect())
-    }
-}
-
-fn tool(program: &str, arguments: &[&str]) -> Result<()> {
-    let ended = Command::new(system_folder()?.join(program))
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    match ended.success() {
-        true => Ok(()),
-        false => Err(format!("{program}: {ended}").into()),
     }
 }
 

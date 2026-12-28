@@ -33,6 +33,8 @@ pub struct Inside {
     pub services: BTreeSet<String>,
     /// Owner, group and permissions of each folder.
     pub folders: BTreeMap<String, [String; 3]>,
+    /// To whom each file that has been copied to it has been given.
+    pub owners: BTreeMap<String, Value>,
     /// Programs that the learner has used, with their arguments. Without it, they are not recorded.
     pub record: Option<Vec<[String; 2]>>,
     /// The learner cannot enter anymore.
@@ -183,7 +185,11 @@ impl Inside {
                 json!({})
             }
             "clock" | "sync" => json!({}),
-            "write" => json!({}),
+            "write" => {
+                let owner = request["owner"].clone();
+                self.owners.insert(text("path").into(), owner);
+                json!({})
+            }
             "record" => {
                 self.record = (request["on"] == true).then(Vec::new);
                 json!({})
