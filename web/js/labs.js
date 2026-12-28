@@ -87,7 +87,7 @@ export function lastProblem(view) {
   const amount = (name) => (error === "not-enough-processors" ? number(facts[name]) : bytes(facts[name] * MIB));
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
-  const message = [reasonOf(error, facts), facts?.["not-released"] && t("error.not-released"), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), lacks && t("labs.missing", { needed: amount("needed"), free: amount("free") })];
+  const message = [reasonOf(error, facts), facts?.["not-released"] && t("error.not-released"), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), lacks && t(facts.promised ? "labs.missing.promised" : "labs.missing", { needed: amount("needed"), free: amount("free"), promised: facts.promised && amount("promised") })];
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }

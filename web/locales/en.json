@@ -317,6 +317,7 @@
   "labs.internet": "with internet",
   "labs.memory": "{amount} of memory",
   "labs.missing": "It needs {needed} and only {free} is available.",
+  "labs.missing.promised": "It needs {needed} and there are {free}, apart from the {promised} that the labs you already have can still take.",
   "labs.free.processors": "It needs {needed} processors, and only {free} of the {all} in your free tier are available. A lab that is off keeps its processors until you delete it.",
   "labs.free.memory": "It needs {needed} GB of memory, and only {free} of the {all} GB in your free tier are available. A lab that is off keeps its memory until you delete it.",
   "labs.free.disk": "It needs {needed} GB of disk space, and only {free} of the {all} GB in your free tier are available. A lab that is off keeps its disks until you delete it.",

@@ -317,6 +317,7 @@
   "labs.internet": "con internet",
   "labs.memory": "{amount} de memoria",
   "labs.missing": "Hacen falta {needed} y hay {free}.",
+  "labs.missing.promised": "Hacen falta {needed} y hay {free}, sin contar los {promised} que todavía pueden ocupar los laboratorios que ya tienes.",
   "labs.free.processors": "Pide {needed} procesadores y quedan {free} de los {all} gratuitos. Un laboratorio apagado conserva los suyos hasta que lo borras.",
   "labs.free.memory": "Pide {needed} GB de memoria y quedan {free} de los {all} gratuitos. Un laboratorio apagado conserva la suya hasta que lo borras.",
   "labs.free.disk": "Pide {needed} GB de disco y quedan {free} de los {all} gratuitos. Un laboratorio apagado conserva sus discos hasta que lo borras.",

@@ -127,11 +127,16 @@ impl App {
         self.check_memory(provider, least.memory_mib)?;
         let check = |code, needed, free| room::check_in(provider, code, needed, free);
         check(Code::NotEnoughProcessors, least.processors, free.processors)?;
-        check(
-            Code::NotEnoughDisk,
-            least.disk_mib + of_images,
-            free.disk_mib.saturating_sub(self.promised_disk(provider)?),
-        )?;
+        let promised = self.promised_disk(provider)?;
+        let spare = free.disk_mib.saturating_sub(promised);
+        check(Code::NotEnoughDisk, least.disk_mib + of_images, spare).map_err(|error| {
+            // The learner sees more in their disk.
+            let mut facts = error.facts.clone();
+            if promised > 0 {
+                facts["promised"] = json!(promised);
+            }
+            error.with(facts)
+        })?;
 
         let mut values = values.unwrap_or_default();
         if let Some((_, kept)) = &kept {

@@ -2766,6 +2766,7 @@ fn what_a_lab_takes_in_another_computer_is_known() {
     let problem = bench.exercise("mount-disk")["problem"].clone();
     assert_eq!(problem["error"], "not-enough-disk");
     assert_eq!(problem["facts"]["environment"], "proxmox");
+    assert_eq!(problem["facts"]["promised"], 512);
     server.state().disk_mib = Some(10 * 1024);
     start().unwrap();
     wait(&bench.app);
