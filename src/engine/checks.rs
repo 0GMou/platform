@@ -88,11 +88,10 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
     match check["kind"].as_str().unwrap_or_default() {
         "command" => {
             let output = facts["output"].as_str().unwrap_or_default();
-            expect(
-                "exit-code",
-                facts["code"] == check["exit-code"],
-                &facts["code"],
-            );
+            // Windows gives with a sign what many write without it.
+            let code = |code: &Value| code.as_i64().map(|code| code as u32);
+            let is_right = code(&facts["code"]) == code(&check["exit-code"]);
+            expect("exit-code", is_right, &facts["code"]);
             for name in ["output-equals", "output-contains", "output-matches"] {
                 if let Some(expected) = declared(name) {
                     let expected = plain(expected);
@@ -347,6 +346,15 @@ mod tests {
         );
         assert_eq!(judge(&check, &facts("no notice"))[0].found, "no notice");
         assert!(judge(&check, &json!({ "code": 0 })).is_empty());
+    }
+
+    #[test]
+    fn an_exit_code_is_the_same_with_and_without_sign() {
+        let check = |code: i64| json!({ "kind": "command", "exit-code": code });
+        let ends = |code: i64| json!({ "code": code, "output": "" });
+        assert!(wrong(check(4_294_967_295), ends(-1)).is_empty());
+        assert!(wrong(check(-1), ends(-1)).is_empty());
+        assert_eq!(wrong(check(4_294_967_295), ends(1)), ["exit-code"]);
     }
 
     #[test]
