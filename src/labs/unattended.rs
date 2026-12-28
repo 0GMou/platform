@@ -337,10 +337,12 @@ impl State {
                     self.has_begun = true;
                     return work.progress(done, total);
                 }
-                if self.last.len() == LAST_LINES {
-                    self.last.pop_front();
+                if !is_detail(line) {
+                    if self.last.len() == LAST_LINES {
+                        self.last.pop_front();
+                    }
+                    self.last.push_back(line.to_string());
                 }
-                self.last.push_back(line.to_string());
             }
         }
         self.lines += 1;
@@ -348,6 +350,12 @@ impl State {
             work.log(line);
         }
     }
+}
+
+/// Whether the installer writes a line only for who looks for a mistake in it, after the time.
+fn is_detail(line: &str) -> bool {
+    let kind = line.split_whitespace().nth(1);
+    kind.is_some_and(|kind| ["DBG", "INF"].contains(&kind))
 }
 
 /// How many packages are installed, when the installer says it. It counts its own tasks in the same way.
@@ -416,6 +424,8 @@ mod tests {
         assert_eq!(packages(&lines[1]), Some((3, 12)));
         assert_eq!(packages("Task started: Installation queue (1/43)"), None);
         assert_eq!(packages("Installing one (more)"), None);
+        assert!(is_detail("21:21:54,411 INF core.util: Reporting"));
+        assert!(!is_detail("21:21:54,411 ERR kickstart: Error") && !is_detail("Error"));
         for waiting in ["Starting", "Starting.", "Starting automated.. ..."] {
             assert_eq!(
                 without_dots(&format!("{waiting}...")),
