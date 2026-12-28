@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -24,7 +25,8 @@ use crate::install;
 use crate::library::Content;
 use crate::paths::{now, random_bytes, write_private, write_synced};
 
-/// First position that the application gives to a machine in a network.
+/// First position that the application gives to a machine in a network. Those before it are the last ones
+/// that it gives, because an environment can keep them for itself.
 const FIRST_ADDRESS: u128 = 10;
 /// How long it goes on deleting, and how long it waits before looking again for what could appear.
 const DELETE_LIMIT: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(3));
@@ -560,11 +562,18 @@ pub(super) fn complete_values(
 
 /// The address that a certification gives to a machine. The standard already asks for one of its network,
 /// but those installed before could have any text, and it goes in orders that run in this computer.
-fn address_in(network: network::Network, address: &str) -> Result<String> {
-    match network.admits(address) {
-        true => Ok(address.to_string()),
-        false => Err(Error::new(Code::InvalidCertification, address)),
-    }
+fn address_in(network: network::Network, address: &str) -> Result<IpAddr> {
+    let own = address.parse().ok().filter(|_| network.admits(address));
+    own.ok_or_else(|| Error::new(Code::InvalidCertification, address))
+}
+
+/// An address of a network that nobody has.
+fn free_address(network: network::Network, taken: &BTreeSet<IpAddr>) -> Option<IpAddr> {
+    let last = network.last_host();
+    let first = FIRST_ADDRESS.min(last).max(1);
+    let positions = (first..=last).chain((1..first).rev());
+    let mut addresses = positions.map(|position| network.address(position));
+    addresses.find(|address| !taken.contains(address))
 }
 
 fn describe_machines(
@@ -580,10 +589,10 @@ fn describe_machines(
     let fixed = |machine: &Value| {
         list(&machine["interfaces"])
             .iter()
-            .filter_map(|card| card["address"].as_str().map(str::to_string))
+            .filter_map(|card| card["address"].as_str()?.parse().ok())
             .collect::<Vec<_>>()
     };
-    let mut taken: BTreeSet<String> = machines.iter().flat_map(fixed).collect();
+    let mut taken: BTreeSet<IpAddr> = machines.iter().flat_map(fixed).collect();
     let is_connected = |machine: &Value| {
         list(&machine["interfaces"]).iter().any(|card| {
             let mut networks = list(&declared["networks"]).iter();
@@ -615,12 +624,9 @@ fn describe_machines(
             let network = network::Network::parse(range).ok_or_else(wrong)?;
             let address = match card["address"].as_str() {
                 Some(address) => address_in(network, address)?,
-                None => (FIRST_ADDRESS.min(network.last_host())..=network.last_host())
-                    .map(|position| network.address(position).to_string())
-                    .find(|address| !taken.contains(address))
-                    .ok_or_else(wrong)?,
+                None => free_address(network, &taken).ok_or_else(wrong)?,
             };
-            taken.insert(address.clone());
+            taken.insert(address);
             let size = range.split('/').next_back().unwrap_or_default();
             own.address = format!("{address}/{size}");
             cards.push(own);
@@ -682,10 +688,57 @@ pub(super) fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> Resul
 mod tests {
     use super::*;
 
+    /// The addresses of some machines in one network. Those without a text receive one.
+    fn addresses(range: &str, declared: &[&str]) -> Result<Vec<String>> {
+        let machines = declared.iter().enumerate().map(|(index, address)| {
+            let mut card = json!({ "network": "net" });
+            if !address.is_empty() {
+                card["address"] = json!(address);
+            }
+            json!({ "id": format!("m{index}"), "interfaces": [card] })
+        });
+        let networks = json!([{ "id": "net", "cidr": range }]);
+        let lab = Lab {
+            content: json!({
+                "lab": { "networks": networks, "machines": machines.collect::<Vec<_>>() },
+            }),
+            ..Lab::default()
+        };
+        let described = describe_machines(&lab, 1, false, str::to_string)?;
+        let address = |machine: Machine| machine.cards[0].address.clone();
+        Ok(described.into_iter().map(address).collect())
+    }
+
+    #[test]
+    fn every_address_of_a_small_network_can_be_given() {
+        let given = addresses("10.0.0.8/29", &["", "10.0.0.13", "", "", "", ""]).unwrap();
+        let hosts: BTreeSet<_> = given.iter().map(|one| lab::host(one)).collect();
+        assert_eq!(hosts.len(), 6, "{given:?}");
+        let network = network::Network::parse("10.0.0.8/29").unwrap();
+        assert!(hosts.iter().all(|host| network.admits(host)), "{given:?}");
+
+        let pair = addresses("10.0.0.0/30", &["", ""]).unwrap();
+        assert_eq!(pair, ["10.0.0.2/30", "10.0.0.1/30"]);
+        let given = addresses("10.0.0.0/24", &["", ""]).unwrap();
+        assert_eq!(given, ["10.0.0.10/24", "10.0.0.11/24"]);
+
+        for (range, count) in [("10.0.0.0/30", 3), ("10.0.0.0/31", 1)] {
+            let error = addresses(range, &vec![""; count]).unwrap_err();
+            assert_eq!(error.code, Code::InvalidCertification, "{range}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_the_same_however_it_is_written() {
+        let given = addresses("fd00:44::/64", &["fd00:0044:0::000a", ""]).unwrap();
+        assert_eq!(given, ["fd00:44::a/64", "fd00:44::b/64"]);
+    }
+
     #[test]
     fn an_address_can_only_be_one_of_its_network() {
         let network = network::Network::parse("10.0.0.0/24").unwrap();
-        assert_eq!(address_in(network, "10.0.0.5").unwrap(), "10.0.0.5");
+        let own = address_in(network, "10.0.0.5").unwrap();
+        assert_eq!(own.to_string(), "10.0.0.5");
         for address in [
             "10.0.0.5; true",
             "10.0.0.5/24",
