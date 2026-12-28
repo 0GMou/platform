@@ -246,7 +246,7 @@ fn bring(
         work.log(text("path"));
         let file = File::open(text("path")).map_err(|error| changed(error.to_string()))?;
         save(|| Ok(file), source, &packed, work).map_err(|error| match error.code {
-            Code::InvalidImage | Code::TooLarge => changed(error.detail),
+            Code::InvalidImage => changed(error.detail),
             _ => error,
         })?;
     } else {
@@ -374,7 +374,10 @@ fn save<T: Read>(
         heard = Instant::now();
         done += chunk.len() as u64;
         if done > limit {
-            return Err(Error::new(Code::TooLarge, format!("more than {limit} B")));
+            return Err(Error::new(
+                Code::InvalidImage,
+                format!("more than {limit} B"),
+            ));
         }
         match is_long {
             true => long.update(&chunk),
@@ -518,7 +521,7 @@ mod tests {
         assert_eq!(fs::read(folder.join("download")).unwrap(), content);
         let wrong = bring(short.replace(['1', '2'], "3"), 3);
         assert_eq!(wrong.unwrap_err().code, Code::InvalidImage);
-        assert_eq!(bring(short, 0).unwrap_err().code, Code::TooLarge);
+        assert_eq!(bring(short, 0).unwrap_err().code, Code::InvalidImage);
         drop(app);
         let _ = remove_folder(&folder);
     }
