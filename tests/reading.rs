@@ -5,6 +5,7 @@ mod common;
 
 use std::sync::Arc;
 
+use common::machines::bench_with;
 use common::{Catalog, open, start, wait, workspace};
 use platform::app::App;
 use platform::embedded::FILES;
@@ -82,6 +83,18 @@ fn the_record_names_a_certification_as_the_learner_reads_it() {
     assert_eq!(last(), (json!("remove"), title.clone()));
     // What was done in it is seen with the same name.
     assert_eq!(library::record(&app.store, &key).unwrap().title, title);
+}
+
+#[test]
+fn only_windows_is_said_to_turn_itself_off() {
+    let bench = bench_with("one-day", "rough-sea", &[]);
+    bench.place_image_of(&bench.key, "one-day-debian");
+    bench.open("one-day-bread");
+    let lab = bench.labs()[0].clone();
+    let day = 24 * 60 * 60;
+    let created = lab["created"].as_i64().unwrap();
+    assert_eq!(lab["expires"], created + day);
+    assert_eq!(lab["turns-off"], false);
 }
 
 /// The code of the page, by file.

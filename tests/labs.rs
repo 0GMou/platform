@@ -1260,6 +1260,7 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
     assert_eq!(machines[0]["screen"], true);
     let lab = bench.labs()[0].clone();
     assert_eq!(lab["expires"], 2_000_000_000);
+    assert_eq!(lab["turns-off"], true);
 
     let id = bench.lab();
     bench.app.show_screen(&id, "desk").unwrap();

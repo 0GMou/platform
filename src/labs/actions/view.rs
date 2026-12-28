@@ -136,7 +136,9 @@ impl App {
             ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
             ("version", json!(lab.version)),
             ("created", json!(lab.created)),
-            ("expires", json!(expiry(lab))),
+            ("expires", json!(expiry(lab).map(|(date, _)| date))),
+            // One with Windows turns itself off. Another one can go on, although nobody promises it.
+            ("turns-off", json!(expiry(lab).is_some_and(|(_, is_windows)| is_windows))),
             ("complete", json!(lab.complete)),
             ("machines", machines.collect()),
             ("networks", json!(networks)),
@@ -435,14 +437,15 @@ impl App {
     }
 }
 
-/// When the first system that has an end stops working. Those with Windows say it themselves.
-pub(super) fn expiry(lab: &Lab) -> Option<i64> {
+/// When the first system that has an end stops working, and whether it is one with Windows, which say it
+/// themselves.
+pub(super) fn expiry(lab: &Lab) -> Option<(i64, bool)> {
     const DAY: i64 = 24 * 60 * 60;
     let images = lab.content["images"].as_object()?.values();
     let declared = images
         .filter(|image| !windows::is_system(image))
         .filter_map(|image| image["license"]["expires-days"].as_i64())
-        .map(|days| lab.created + days * DAY);
+        .map(|days| (lab.created + days * DAY, false));
     let said = lab.machines.iter().filter_map(|machine| machine.expires);
-    declared.chain(said).min()
+    declared.chain(said.map(|date| (date, true))).min()
 }

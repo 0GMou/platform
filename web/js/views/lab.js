@@ -46,7 +46,7 @@ function about(lab) {
       lab.machines.length > 0 && [t("lab.memory"), bytes(memoryOf(lab))],
       lab.size != null && [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],
-      lab.expires && [t("labs.expires"), lab.expires * 1000 > Date.now() ? date(lab.expires) : t("labs.expired")],
+      lab.expires && [t("labs.expires"), lab.expires * 1000 > Date.now() ? date(lab.expires) : t(lab["turns-off"] ? "labs.expired.windows" : "labs.expired")],
       lab.current && [t("next.exercise"), said(lab.current.title, lab.language)],
     ]),
     costs(lab),
