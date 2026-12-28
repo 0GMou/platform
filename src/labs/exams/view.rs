@@ -1,6 +1,7 @@
 //! What the interface shows of an exam that has been started.
 
 use serde_json::{Value, json};
+use standard::certification::list;
 
 use crate::app::App;
 use crate::error::Result;
@@ -48,12 +49,18 @@ impl App {
         let exercise = current.and_then(|lab| Some(lab.current.as_ref()?.exercise.clone()));
         view["task"] = json!(exercise);
         view["lab"] = json!(current.map(|lab| {
-            let mut lab = self.lab_view(lab, &found);
-            let machines = lab["machines"].as_array_mut().into_iter().flatten();
-            for machine in machines.filter(|_| is_held) {
-                machine["power"] = json!(Power::Moving.name());
+            let mut shown = self.lab_view(lab, &found);
+            let task = lab.current.as_ref().map(|current| &current.exercise);
+            let own = task.map_or(&Value::Null, |task| &lab.exercise(task)["console"]);
+            for machine in shown["machines"].as_array_mut().into_iter().flatten() {
+                if is_held {
+                    machine["power"] = json!(Power::Moving.name());
+                }
+                // The tasks that share the machines also share this way in.
+                let is_own = machine["empty"] == true || list(own).contains(&machine["id"]);
+                machine["console-of-another"] = json!(machine["console"].is_string() && !is_own);
             }
-            lab
+            shown
         }));
         view["cut"] = json!({
             "possible": self.can_cut(Some(id))?,

@@ -1240,3 +1240,16 @@ fn a_task_says_what_happens_in_this_exam_with_a_program() {
         assert_eq!(has_points(points), is_whole, "{result}");
     }
 }
+
+#[test]
+fn a_task_says_why_it_only_has_the_console_of_another_one() {
+    let sitting = sit("exam-console-shared", START, "shared", &[]);
+    let view = sitting.begin();
+    for position in 0..view["total"].as_u64().unwrap() as usize {
+        let view = sitting.visit(position);
+        let machine = &view["lab"]["machines"][0];
+        assert!(machine["console"].is_string());
+        let is_of_another = view["task"] == "leave-notice";
+        assert_eq!(machine["console-of-another"], is_of_another, "{machine}");
+    }
+}

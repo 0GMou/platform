@@ -211,7 +211,9 @@ export function toUse(lab, ...more) {
 
 function inMachines(lab, more) {
   const canEnter = lab.machines.some(({ access }) => access);
-  const hasConsole = lab.machines.some((machine) => machine.console);
+  const consoles = lab.machines.filter((machine) => machine.console);
+  // In a mock exam, another task can be the one that needs it.
+  const isOfAnother = consoles.every((machine) => machine["console-of-another"]);
   const enter = (machine) => {
     const { id, access, power, screen } = machine;
     const disabled = !isOn(machine);
@@ -224,7 +226,7 @@ function inMachines(lab, more) {
   return card(
     { title: t("lab.machines"), image: "labs", side: !lab.exam && h("a", { href: `/labs/${lab.id}` }, t("lab.title")), flush: true },
     canEnter && h("p", { class: "note thin small soft" }, t(lab.machines.some(({ screen }) => screen) ? "labs.enter.help" : "labs.copy.help")),
-    hasConsole && h("p", { class: "note thin small soft" }, t("labs.console.help")),
+    consoles.length > 0 && h("p", { class: "note thin small soft" }, t(isOfAnother ? "labs.console.shared" : "labs.console.help")),
     machines(lab, enter),
     passwords(lab),
     controls(lab, ...more),

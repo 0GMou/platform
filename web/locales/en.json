@@ -889,6 +889,7 @@
   "labs.console.empty": "Nothing is installed on it, and it boots from the network. To watch it, open a terminal on this computer and run:",
   "labs.console.copy": "Copy the console command for {name}",
   "labs.console.help": "Copy the console command and paste it into a terminal. Then turn the machine off and on to watch it boot.",
+  "labs.console.shared": "You only have the console, because another task of this exam needs it and both use the same machines. Copy it and paste it into a terminal.",
   "labs.console.power": "Turn {name} off and on",
   "activity.machine-restart": "Turn a machine in {subject} off and on",
   "unsupported.console": "It needs a machine’s console, which is only available on this computer or on a server with virtual machines.",
