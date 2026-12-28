@@ -5,10 +5,10 @@ import { button, h, icon, tool } from "./dom.js";
 import { language, t } from "./i18n.js";
 
 export function dialog(title, content, actions) {
-  const element = h("dialog", { "aria-labelledby": "dialog-title" });
+  const element = h("dialog", { "aria-labelledby": "ui:dialog-title" });
   const close = () => element.close();
   element.append(
-    h("div", { class: "content stack" }, h("h2", { id: "dialog-title" }, title), content),
+    h("div", { class: "content stack" }, h("h2", { id: "ui:dialog-title" }, title), content),
     h("div", { class: "row actions" }, actions(close)),
   );
   element.addEventListener("close", () => element.remove());

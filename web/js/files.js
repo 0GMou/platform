@@ -13,7 +13,7 @@ export const chooseFolder = (kind, title, help, use) => choose({ title, help, us
 
 function choose({ title, help, use, kind, texts }) {
   const [path, none, accept] = texts;
-  const input = h("input", { class: "input", id: "disk-path", type: "text", autocomplete: "off", spellcheck: "false" });
+  const input = h("input", { class: "input", id: "ui:disk-path", type: "text", autocomplete: "off", spellcheck: "false" });
   const failure = h("p", { class: "message bad", role: "alert", hidden: true });
   const list = h("div", { class: "files" });
 
@@ -55,7 +55,7 @@ function choose({ title, help, use, kind, texts }) {
     event.preventDefault();
     send(() => input.closest("dialog").close());
   };
-  const content = h("form", { class: "stack", onsubmit }, help, h("label", { for: "disk-path" }, t(path)), input, failure, list);
+  const content = h("form", { class: "stack", onsubmit }, help, h("label", { for: "ui:disk-path" }, t(path)), input, failure, list);
   dialog(title, content, (close) => [button(t("cancel"), close), button(t(accept), () => send(close), "main")]);
   open(null);
 }

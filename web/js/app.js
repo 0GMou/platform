@@ -120,11 +120,14 @@ async function paint(turn) {
     if (read) main.querySelector(".side").scrollTop = read;
     return;
   }
-  const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  const target = document.getElementById(nameIn(location));
   if (target) target.scrollIntoView();
   else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
 }
+
+// The heading that an address names.
+const nameIn = ({ hash }) => decodeURIComponent(hash.slice(1));
 
 // What has to be known in any screen, for as long as it is so.
 const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`warning.${name}`));
@@ -132,7 +135,7 @@ const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`war
 // Where the learner is. The text of some screens already begins with its own title.
 function heading({ title, titled, language, trail = [] }) {
   const steps = titled ? trail.slice(0, -1) : trail;
-  const name = titled ? h("p", { id: "place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "place" }, language ? said(title, language) : title);
+  const name = titled ? h("p", { id: "ui:place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "ui:place" }, language ? said(title, language) : title);
   const links = steps.map(([step, address], index) => [index > 0 && icon("go"), h("a", { href: address }, step)]);
   return h("div", { class: "grow heading" }, links.length > 0 && h("div", { class: "trail" }, links), name);
 }
@@ -170,7 +173,14 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest?.("a[href]");
   const special = event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
   if (!link || special || link.target || link.hasAttribute("download") || link.origin !== location.origin) return;
-  if (link.pathname === location.pathname && link.hash) return;
+  if (link.pathname === location.pathname && link.hash) {
+    // Two texts of a screen can have the same heading, and the browser only looks at the first one.
+    const own = link.closest(".text")?.querySelector(`#${CSS.escape(nameIn(link))}`);
+    if (!own || own === document.getElementById(own.id)) return;
+    event.preventDefault();
+    own.scrollIntoView();
+    return;
+  }
   event.preventDefault();
   go(link.pathname + link.hash);
 });

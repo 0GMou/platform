@@ -50,6 +50,11 @@ fn texts(language: &str) -> BTreeMap<String, String> {
     serde_json::from_slice(content).unwrap()
 }
 
+fn scripts() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let scripts = FILES.iter().filter(|(name, _)| name.ends_with(".js"));
+    scripts.map(|(name, content)| (*name, std::str::from_utf8(content).unwrap()))
+}
+
 /// Names of the texts, without the ending of the plurals.
 fn names(texts: &BTreeMap<String, String>) -> BTreeSet<&str> {
     let endings = [".zero", ".one", ".two", ".few", ".many", ".other"];
@@ -117,9 +122,7 @@ fn every_text_that_is_used_exists() {
             "{reason}"
         );
     }
-    let scripts = FILES.iter().filter(|(name, _)| name.ends_with(".js"));
-    for (file, content) in scripts {
-        let content = std::str::from_utf8(content).unwrap();
+    for (file, content) in scripts() {
         for (at, _) in content.match_indices("t(\"") {
             // Other functions also end in `t`.
             if content[..at].ends_with(|c: char| c.is_alphanumeric()) {
@@ -127,6 +130,25 @@ fn every_text_that_is_used_exists() {
             }
             let name = content[at + 3..].split('"').next().unwrap();
             assert!(names.contains(name), "{file}: {name}");
+        }
+    }
+}
+
+/// The headings of a text are in the page too, called by their words, and never have a colon. If a piece of
+/// the page had the same name, a link to the heading would lead to that piece.
+#[test]
+fn no_piece_of_the_page_is_called_as_a_heading() {
+    // That of an attempt is not the name of an element.
+    let is_element = |line: &&str| !line.contains("objectives(");
+    for (file, content) in scripts() {
+        for line in content.lines().filter(is_element) {
+            for name in line.split("id: ").skip(1) {
+                let written = name.strip_prefix(['"', '`']);
+                assert!(
+                    written.is_none_or(|name| name.starts_with("ui:")),
+                    "{file}: {line}"
+                );
+            }
         }
     }
 }

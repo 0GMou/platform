@@ -20,9 +20,9 @@ const ADMINISTRATION = ["administration", [["catalog", "/catalog"], ["settings",
 
 // The groups stay when the menu is drawn again, and with them how far they have been moved.
 const [brand, groups, foot] = ["brand", "groups", "foot"].map((name) => h("div", { class: name }));
-const menu = h("nav", { class: "menu", id: "menu" }, brand, groups, foot);
+const menu = h("nav", { class: "menu", id: "ui:menu" }, brand, groups, foot);
 const top = h("header", { class: "top" });
-export const main = h("main", { id: "content", tabindex: "-1", "aria-labelledby": "place" });
+export const main = h("main", { id: "ui:content", tabindex: "-1", "aria-labelledby": "ui:place" });
 export const shell = h("div", { class: "shell" }, menu, h("div", { class: "work" }, top, main));
 
 // What the menu and the bar tell, wherever the learner is.
@@ -58,10 +58,10 @@ export function currentOf(certifications) {
 export function drawShell() {
   document.documentElement.style.colorScheme = state.settings.theme;
   menu.setAttribute("aria-label", t("menu"));
-  redraw(brand, h("a", { class: "button skip", href: "#content" }, t("menu.skip")), h("a", { class: "home", href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
+  redraw(brand, h("a", { class: "button skip", href: "#ui:content" }, t("menu.skip")), h("a", { class: "home", href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
   redraw(groups, GROUPS.map(group));
   redraw(foot, group(ADMINISTRATION), h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close")));
-  redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "menu", "aria-expanded": `${isOpen()}` }), place.heading, happening(), theme());
+  redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "ui:menu", "aria-expanded": `${isOpen()}` }), place.heading, happening(), theme());
 }
 
 function group([name, items]) {
@@ -103,7 +103,7 @@ function chooser(current) {
   if (items.length < 2) return h("p", { class: "name" }, said(current.title, current.language));
   const onchange = (event) => go(`/certifications/${event.target.value}`);
   const options = items.map((item) => h("option", { value: item.key, selected: item === current, ...written(item.language) }, item.title));
-  return h("select", { id: "certification", "aria-label": t("menu.library"), onchange }, options);
+  return h("select", { id: "ui:certification", "aria-label": t("menu.library"), onchange }, options);
 }
 
 function closeApplication() {
@@ -147,7 +147,7 @@ function theme() {
     remember("theme", other);
     drawShell();
   };
-  return tool(other, t(`theme.use-${other}`), change, { id: "theme" });
+  return tool(other, t(`theme.use-${other}`), change, { id: "ui:theme" });
 }
 
 // In a narrow window the menu opens over the screen.

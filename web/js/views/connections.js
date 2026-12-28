@@ -71,8 +71,8 @@ function limit() {
   const amounts = [...new Set([2, 5, 10, 20, 50, current])].filter(Boolean).sort((one, other) => one - other);
   const option = (amount) => h("option", { value: `${amount}`, selected: amount === current }, amount ? money(amount) : t("connection.limit.none"));
   const onchange = (event) => quietly(() => patch("settings", { "cloud-limit": Number(event.target.value) }));
-  const select = h("select", { id: "cloud-limit", onchange }, [...amounts, 0].map(option));
-  return lines([line({ title: h("label", { for: "cloud-limit" }, t("connection.limit")), text: t("connection.limit.help"), side: select })]);
+  const select = h("select", { id: "ui:cloud-limit", onchange }, [...amounts, 0].map(option));
+  return lines([line({ title: h("label", { for: "ui:cloud-limit" }, t("connection.limit")), text: t("connection.limit.help"), side: select })]);
 }
 
 // What Amazon gives for free. An account from before it does not say anything.
@@ -121,7 +121,7 @@ const help = ({ instructions, url, language }) => [
 // What it says when it fails stays in the dialog.
 function write(one, address) {
   const { title, secret } = one;
-  const input = h("input", { class: "input", id: "datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
+  const input = h("input", { class: "input", id: "ui:datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
   const failure = h("p", { class: "message bad", role: "alert", hidden: true });
   const send = async (close) => {
     failure.hidden = true;
@@ -146,9 +146,9 @@ function preferred(connected) {
   const current = state.settings.environment;
   const options = [["", t("connections.automatic")], ...connected.map(({ name }) => [name, nameOf(name)])];
   const onchange = (event) => quietly(() => patch("settings", { environment: event.target.value || null }));
-  const select = h("select", { id: "environment", onchange }, options.map(([value, text]) => h("option", { value, selected: value === (current ?? "") }, text)));
+  const select = h("select", { id: "ui:environment", onchange }, options.map(([value, text]) => h("option", { value, selected: value === (current ?? "") }, text)));
   return card(
     { title: t("connections.preferred"), image: "settings", flush: true },
-    lines([line({ title: h("label", { for: "environment" }, t("connections.where")), text: t("connections.preferred.help"), side: select })]),
+    lines([line({ title: h("label", { for: "ui:environment" }, t("connections.where")), text: t("connections.preferred.help"), side: select })]),
   );
 }

@@ -29,12 +29,12 @@ function general() {
     h("option", { value: "", selected: !current }, t("settings.language.browser")),
     state.languages.map((tag) => h("option", { value: tag, selected: tag === current }, languageName(tag))),
   ];
-  const select = h("select", { id: "language", onchange: (event) => change("language", event.target.value || null) }, options);
+  const select = h("select", { id: "ui:language", onchange: (event) => change("language", event.target.value || null) }, options);
   const themes = ["dark", "light"].map((name) => [name, t(`theme.${name}`)]);
   return card(
     { title: t("settings.general"), image: "settings", flush: true },
     lines([
-      choice("language", t("settings.language"), select, t("settings.language.help")),
+      choice("ui:language", t("settings.language"), select, t("settings.language.help")),
       line({ title: t("settings.theme"), side: segments(t("settings.theme"), themes, state.settings.theme, (value) => change("theme", value)) }),
       updates(),
     ]),
@@ -43,7 +43,7 @@ function general() {
 
 function updates() {
   return toggle({
-    id: "automatic-updates",
+    id: "ui:automatic-updates",
     title: t("settings.updates.automatic"),
     text: t("settings.updates.help"),
     checked: state.settings["automatic-updates"],
@@ -53,7 +53,7 @@ function updates() {
 
 function labs() {
   const keep = toggle({
-    id: "labs-on-close",
+    id: "ui:labs-on-close",
     title: t("settings.labs.keep"),
     text: t("settings.labs.save"),
     checked: state.settings["labs-on-close"] === "keep",
@@ -61,7 +61,7 @@ function labs() {
   });
   return card(
     { title: t("menu.labs"), image: "labs", flush: true },
-    lines([keep, choice("reserve", t("settings.reserve"), reserve(), t("settings.reserve.help"))]),
+    lines([keep, choice("ui:reserve", t("settings.reserve"), reserve(), t("settings.reserve.help"))]),
   );
 }
 
@@ -70,7 +70,7 @@ function reserve() {
   const amounts = [...new Set([1024, 2048, 4096, 8192, current])].sort((one, other) => one - other);
   const option = (amount) => h("option", { value: `${amount}`, selected: amount === current }, bytes(amount * 1024 * 1024));
   const onchange = (event) => change("memory-reserve-mib", Number(event.target.value));
-  return h("select", { id: "reserve", onchange }, amounts.map(option));
+  return h("select", { id: "ui:reserve", onchange }, amounts.map(option));
 }
 
 function backups(copies) {

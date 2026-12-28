@@ -133,10 +133,10 @@ function begin(item, key) {
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
   const without = t(rules.machines ? "exam.cut.machines" : "exam.cut.nothing");
-  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: `${t("exam.cut.help")} ${without}` });
+  const whole = toggle({ id: "ui:whole-computer", "data-kept": "", title: t("exam.cut"), text: `${t("exam.cut.help")} ${without}` });
   const cuts = () => asks && canCut && whole.control.checked;
   const extras = [0, 25, 50, 100].map((extra) => h("option", { value: `${extra}` }, extra ? t("exam.extra.more", { extra }) : t("exam.extra.none")));
-  const extra = h("select", { id: "extra-time", "data-kept": "" }, extras);
+  const extra = h("select", { id: "ui:extra-time", "data-kept": "" }, extras);
   const begin = async () => {
     await post(`attempts/${open}/start`, { "whole-computer": cuts(), extra: Number(extra.value) });
     await go(`/attempts/${open}`);
@@ -155,7 +155,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
       (canCut
         ? h("div", { class: "lines" }, whole)
         : h("p", { class: "message" }, t(rules.machines ? "exam.cut.impossible" : "exam.cut.impossible.alone"))),
-    lines([line({ title: h("label", { for: "extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
+    lines([line({ title: h("label", { for: "ui:extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
   ];
@@ -259,7 +259,7 @@ function running(attempt) {
   const ways = [
     free && attempt.items[position - 1]?.open && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
     !isLast && button(t(endsPart ? "exam.part.end" : "question.next"), visit(position + 1), "main", { disabled: busy }),
-    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { id: "mark", disabled: attempt.held }),
+    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { id: "ui:mark", disabled: attempt.held }),
     isOpen && restore(attempt, act),
   ].filter(Boolean);
   const steps = ways.length > 0 && h("div", { class: "row last" }, ways);

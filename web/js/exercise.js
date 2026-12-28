@@ -93,7 +93,7 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
   // The page can be drawn again while it is being written, and its name keeps it.
   const field = ({ id, title: name }, position) => {
     const value = attempt.given?.[id] ?? "";
-    const properties = { type: "text", class: "input", id: `answer-${attempt.id}-${position}`, dir: "auto", autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
+    const properties = { type: "text", class: "input", id: `ui:answer-${attempt.id}-${position}`, dir: "auto", autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
     const element = h("input", { ...properties, value, disabled: !write, oninput: write && (() => write(answers)) });
     fields.push([id, element]);
     return element;

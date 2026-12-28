@@ -90,7 +90,7 @@ function question(attempt) {
     draw({ moved: true });
   };
   // Each one takes the place of the one before, also for the keyboard.
-  const id = "go-on";
+  const id = "ui:go-on";
   const main = attempt.finished
     ? button(t("test.see-result"), see, "main", { id })
     : item.result

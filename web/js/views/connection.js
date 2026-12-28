@@ -80,7 +80,7 @@ function home({ name, home: view }) {
 
 function steps({ name, texts }) {
   // The permissions are only for the region that is written in the form.
-  const permissions = (id) => () => texts[id].replaceAll("{region}", document.getElementById("connection-region")?.value.trim());
+  const permissions = (id) => () => texts[id].replaceAll("{region}", document.getElementById("ui:connection-region")?.value.trim());
   const step = (id, index) =>
     h("li", {}, h("p", {}, t(`connection.${name}.step-${index + 1}`, { name: texts.place })), texts[id] && copying(t("copy"), permissions(id), "small"));
   const [text, href] = PLACES[name] ?? [];
@@ -99,14 +99,14 @@ function form({ name, settings }) {
     const input = h(id === "answer" ? "textarea" : "input", {
       class: "input",
       rows: id === "answer" ? 7 : null,
-      id: `connection-${id}`,
+      id: `ui:connection-${id}`,
       name: id,
       type: isSecret ? "password" : "text",
       value: isSecret ? "" : (known[id] ?? ""),
       required: true,
       autocomplete: "off",
       spellcheck: "false",
-      list: id === "region" ? "regions" : null,
+      list: id === "region" ? "ui:regions" : null,
     });
     return h("div", { class: "field" }, h("label", { for: input.id }, t(`connection.${name}.${id}`)), input);
   };
@@ -153,7 +153,7 @@ function form({ name, settings }) {
       "form",
       { class: "stack", onsubmit },
       FIELDS[name].map(field),
-      name === AMAZON && h("datalist", { id: "regions" }, REGIONS.map((region) => h("option", { value: region }))),
+      name === AMAZON && h("datalist", { id: "ui:regions" }, REGIONS.map((region) => h("option", { value: region }))),
       h("p", { class: "small soft" }, t("connection.kept")),
       problem,
       wait,

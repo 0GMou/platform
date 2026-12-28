@@ -361,7 +361,7 @@ export function points(lab, size) {
 }
 
 function askPoint(lab) {
-  const input = h("input", { class: "input", id: "point-title", type: "text", maxlength: "80", autocomplete: "off" });
+  const input = h("input", { class: "input", id: "ui:point-title", type: "text", maxlength: "80", autocomplete: "off" });
   const send = () => {
     if (!input.value.trim()) return input.focus();
     input.closest("dialog").close();
@@ -371,7 +371,7 @@ function askPoint(lab) {
     event.preventDefault();
     send();
   };
-  const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "point-title" }, t("points.name")), input);
+  const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "ui:point-title" }, t("points.name")), input);
   dialog(t("points.add"), content, (close) => [button(t("cancel"), close), button(t("points.add"), send, "main")]);
 }
 
