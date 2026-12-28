@@ -311,6 +311,11 @@ impl Provider for Proxmox {
         Self::run_all(&server, &machines, STOP, &[])
     }
 
+    /// QEMU does not promise that a processor goes on well where it was if it had machines inside.
+    fn keeps_nested(&self) -> bool {
+        false
+    }
+
     fn has_network_start(&self) -> bool {
         true
     }

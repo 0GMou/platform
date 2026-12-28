@@ -845,6 +845,11 @@ pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
     device::is_device(image(lab, machine))
 }
 
+/// Whether it can have other machines inside.
+pub fn is_nested(lab: &Lab, machine: &Machine) -> bool {
+    super::seed::declared(lab, machine)["nested-virtualization"] == true
+}
+
 /// Whether the learner only has the console of a machine to enter in it, if it is not a container.
 pub fn is_by_console(lab: &Lab, machine: &Machine) -> bool {
     is_device(lab, machine) || plain::is(lab, machine)

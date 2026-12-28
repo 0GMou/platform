@@ -98,12 +98,17 @@ impl App {
             locked,
         });
         lab.save(&self.paths)?;
+        let has_stopped = self.stop_nested(lab)?;
         // The point is also worth it with all the memory that they have.
         let tight = self.tighten(lab).unwrap_or_default();
         let added = provider.add_point(&lab.names(), &id);
         if !was_off && let Err(error) = self.loosen(lab, &tight) {
             work.log(&error.to_string());
         }
+        let is_back = match has_stopped {
+            true => self.turn_on(lab, work),
+            false => Ok(()),
+        };
         if let Err(error) = added {
             self.tidy_points(lab)?;
             return Err(error);
@@ -121,7 +126,7 @@ impl App {
             point.pending = false;
         }
         lab.save(&self.paths)?;
-        Ok(id)
+        is_back.map(|()| id)
     }
 
     /// The point to which an exercise goes back.

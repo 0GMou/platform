@@ -379,6 +379,10 @@ pub trait Provider: Send + Sync {
     fn keeps_memory(&self) -> bool {
         true
     }
+    /// Whether that is also so for a machine that has others inside. Otherwise it is turned off first.
+    fn keeps_nested(&self) -> bool {
+        true
+    }
     /// Whether an exam can leave a machine and come back to it. Without its memory, it has to be enough
     /// with what it has kept.
     fn keeps_work(&self) -> bool {

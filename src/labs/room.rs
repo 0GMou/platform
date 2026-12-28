@@ -8,7 +8,7 @@ use std::{slice, thread};
 use serde_json::{Value, json};
 
 use super::cloud::{SETTLING, insist_for};
-use super::guest::Guest;
+use super::guest::{Guest, is_nested};
 use super::lab::{self, Lab, Machine, mark, minimum};
 use super::provider::{Found, Power, Provider};
 use super::{Work, seed, windows};
@@ -58,8 +58,7 @@ fn sum(amount: i64, more: u64) -> u64 {
 /// Whether the memory of a machine cannot change while it is on: one that has machines inside, or whose
 /// system does not give it back.
 fn is_fixed(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
-    seed::declared(lab, machine)["nested-virtualization"] == true
-        || (windows::is(lab, machine) && !provider.resizes_windows())
+    is_nested(lab, machine) || (windows::is(lab, machine) && !provider.resizes_windows())
 }
 
 /// Shares an amount in proportion to the most that each one takes, without passing it.

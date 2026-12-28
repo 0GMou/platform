@@ -63,6 +63,8 @@ If the certification asks for internet, its machines go out without seeing anyth
 
 **You enter by the console.** Network devices, and Linux systems that nobody prepares, have no other way in. The page gives you the same command and, for a Linux system, the user and the password that it comes with.
 
+**A machine has others inside.** In KVM and Proxmox, what it had running cannot be saved. When you save the lab or create a point, that machine turns off, and then it starts again. What is in its disk is still there.
+
 **The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down the ones you run, with everything you type after their name. That record does not leave the lab and is deleted with it.
 
 <br>

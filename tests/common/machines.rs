@@ -253,6 +253,8 @@ pub struct Made {
     pub is_plain: bool,
     /// Who is in its console.
     pub user: Option<String>,
+    /// It can have others inside.
+    pub is_nested: bool,
     /// How many times its button has been pressed.
     pub pressed: u64,
     pub is_offline: bool,
@@ -279,6 +281,7 @@ impl Made {
             is_device: false,
             is_plain: false,
             user: None,
+            is_nested: false,
             pressed: 0,
             is_offline: false,
             hangs: 0,
@@ -598,6 +601,10 @@ impl Provider for Fake {
         self.state().account.is_none()
     }
 
+    fn keeps_nested(&self) -> bool {
+        self.state().server.is_none()
+    }
+
     fn is_paid(&self) -> bool {
         self.state().account.is_some()
     }
@@ -717,6 +724,7 @@ impl Provider for Fake {
         made.has_internet = machine.internet.is_some();
         made.is_empty = machine.by_network;
         made.is_device = is_device;
+        made.is_nested = machine.nested;
         // The name of the disc says who has to read it.
         let seed = machine.seed.map(|seed| fs::read(seed).unwrap());
         made.is_plain = seed.is_some_and(|disc| disc[16 * 2048 + 40..].starts_with(b"setup"));
@@ -875,8 +883,12 @@ impl Provider for Fake {
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
+        let keeps_nested = self.keeps_nested();
         for machine in machines {
-            self.alter("save", machine, |made| made.power = Power::Saved)?;
+            self.alter("save", machine, |made| {
+                assert!(keeps_nested || !made.is_nested);
+                made.power = Power::Saved;
+            })?;
         }
         Ok(())
     }
@@ -912,6 +924,7 @@ impl Provider for Fake {
         let eaten = std::mem::take(&mut state.eaten_mib);
         state.memory_mib = state.memory_mib.map(|memory| memory - eaten);
         drop(state);
+        let keeps_nested = self.keeps_nested();
         for machine in machines {
             let mut state = self.state();
             if let Some(made) = state.machines.get(*machine) {
@@ -922,6 +935,7 @@ impl Provider for Fake {
             drop(state);
             self.alter("add_point", machine, |made| {
                 let is_off = made.power == Power::Off;
+                assert!(keeps_nested || !made.is_nested || is_off);
                 made.points
                     .insert(point.into(), (made.inside.clone(), is_off));
             })?;

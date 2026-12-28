@@ -850,6 +850,49 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
 }
 
 #[test]
+fn a_machine_with_others_inside_is_turned_off_where_its_memory_cannot_be_kept() {
+    let lab = "certifications/small-network/labs/network.toml";
+    let nested = "id = \"client\"\nnested-virtualization = true";
+    let changes = [(lab, "id = \"client\"", nested)];
+    let bench = bench_with("nested", "small-network", &changes);
+    let (fake, app) = (&bench.fake, &bench.app);
+    let powers = || -> Vec<Value> {
+        let labs = bench.labs();
+        let machines = labs[0]["machines"].as_array().unwrap().iter();
+        machines.map(|machine| machine["power"].clone()).collect()
+    };
+    // The one that has nothing inside is as it was, and the point does not leave the other one off.
+    fake.state().server = Some(1);
+    bench.place_image();
+    bench.open("copy-notice");
+    assert_eq!(powers(), ["on", "on", "on"]);
+    let id = bench.lab();
+    app.save_point(&id, "Mine").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["on", "on", "on"]);
+    app.change_power(&id, "saved").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["off", "saved", "saved"]);
+    app.change_power(&id, "on").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["on", "on", "on"]);
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    app.restore_point(&id, point.as_str().unwrap()).unwrap();
+    wait(app);
+    assert_eq!(powers(), ["on", "on", "on"]);
+    assert_eq!(bench.labs()[0]["problem"], Value::Null);
+
+    // Hyper-V can keep it.
+    app.delete_lab(&id).unwrap();
+    bench.assert_nothing_left();
+    fake.state().server = None;
+    bench.open("copy-notice");
+    app.change_power(&bench.lab(), "saved").unwrap();
+    wait(app);
+    assert_eq!(powers(), ["saved", "saved", "saved"]);
+}
+
+#[test]
 fn a_huge_ideal_memory_leaves_the_computer_comfortable() {
     let change = ("ideal = 1024", "ideal = 1048576");
     let bench = bench_with("huge", "single-server", &[(SERVER, change.0, change.1)]);

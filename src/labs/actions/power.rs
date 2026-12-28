@@ -11,7 +11,7 @@ use super::in_each;
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam;
-use crate::labs::guest::{Guest, is_forgetful};
+use crate::labs::guest::{Guest, is_forgetful, is_nested};
 use crate::labs::lab::{Lab, Machine};
 use crate::labs::provider::{Found, Power};
 use crate::labs::{Silent, Work, seed, windows};
@@ -386,10 +386,36 @@ impl App {
     }
 
     pub(in crate::labs) fn stop_machines(&self, lab: &Lab) -> Result<()> {
+        self.stop(lab, |_| true)
+    }
+
+    /// Turns off the machines whose memory cannot be kept, because of what they have inside. Returns
+    /// whether there was any.
+    pub(super) fn stop_nested(&self, lab: &Lab) -> Result<bool> {
+        if self.provider_of(lab)?.keeps_nested() {
+            return Ok(false);
+        }
+        let found = self.found(lab)?;
+        let is_on = |machine: &Machine| {
+            let is_it = |found: &Found| {
+                found.name == machine.name && matches!(found.power, Power::On | Power::Moving)
+            };
+            is_nested(lab, machine) && found.iter().any(is_it)
+        };
+        let has_any = lab.machines.iter().any(is_on);
+        if has_any {
+            self.stop(lab, is_on)?;
+        }
+        Ok(has_any)
+    }
+
+    fn stop(&self, lab: &Lab, is_included: impl Fn(&Machine) -> bool) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
-        for machine in &lab.machines {
+        let machines = lab.machines.iter();
+        let machines: Vec<_> = machines.filter(|machine| is_included(machine)).collect();
+        for machine in &machines {
             if machine.is_empty {
                 let _ = provider.press_button(&machine.name);
                 continue;
@@ -408,10 +434,10 @@ impl App {
         let start = Instant::now();
         loop {
             let found = self.found(lab)?;
-            let left: Vec<_> = found
-                .iter()
-                .filter(|machine| machine.power != Power::Off)
-                .collect();
+            let is_left = |found: &&Found| {
+                found.power != Power::Off && machines.iter().any(|one| one.name == found.name)
+            };
+            let left: Vec<_> = found.iter().filter(is_left).collect();
             if left.is_empty() {
                 return Ok(());
             }
@@ -433,6 +459,7 @@ impl App {
     pub(in crate::labs) fn save_machines(&self, lab: &Lab) -> Result<()> {
         // It can also be saved with all that it has.
         let _ = self.shrink_machines(lab);
+        self.stop_nested(lab)?;
         let found = self.found(lab)?;
         let is_on = |found: &&Found| matches!(found.power, Power::On | Power::Moving);
         let on: Vec<_> = found
