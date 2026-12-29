@@ -47,7 +47,8 @@ fn are_files_forbidden(user: HKEY) -> bool {
 /// A file knows where it is and an application control can trust it, so it is read as a text only if files
 /// are forbidden. What it writes is read as UTF-8, and what it shows of its progress is not an error. It
 /// runs in this scope, because the orders of the modules, as those of the network, only stop with an error
-/// if it is said here.
+/// if it is said here. One that could not even begin, as with a mistake in how it is written, has no code,
+/// and it would seem right.
 fn prepare(folder: &Path, content: &[u8], as_text: bool) -> Result<String> {
     let run = |path: &Path| match as_text {
         true => {
@@ -62,7 +63,7 @@ fn prepare(folder: &Path, content: &[u8], as_text: bool) -> Result<String> {
     let before = format!(
         "{MARK}[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; \
          $OutputEncoding = [Console]::OutputEncoding; $ProgressPreference = 'SilentlyContinue'; \
-         {}; exit $LASTEXITCODE\r\n",
+         {}; if (-not ($? -or $LASTEXITCODE)) {{ exit 1 }}; exit $LASTEXITCODE\r\n",
         run(&path)
     );
     fs::write(&first, before)?;
@@ -155,11 +156,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_script_runs_although_a_policy_forbids_the_files() {
+    fn a_script_ends_in_the_same_way_although_a_policy_forbids_the_files() {
         let folder = std::env::temp_dir().join(random().unwrap());
         fs::create_dir(&folder).unwrap();
         let script = "$name = 'año'\r\nWrite-Output \"$name $env:MARK\"\r\nexit 7\r\n";
-        let run = |as_text: bool, policy: &str| {
+        let run = |script: &str, as_text: bool, policy: &str| {
             let command = prepare(&folder, script.as_bytes(), as_text).unwrap();
             // It does the same as the one of the parameters when there is no other.
             let command = command.replace("Bypass", policy);
@@ -174,10 +175,16 @@ mod tests {
             (code, read(written).unwrap())
         };
         let right = (Some(7), "año one\n".to_string());
-        assert_eq!(run(false, "Bypass"), right);
-        assert_ne!(run(false, "AllSigned"), right);
+        assert_eq!(run(script, false, "Bypass"), right);
+        assert_ne!(run(script, false, "AllSigned"), right);
         for policy in ["Bypass", "AllSigned", "Restricted"] {
-            assert_eq!(run(true, policy), right, "{policy}");
+            assert_eq!(run(script, true, policy), right, "{policy}");
+        }
+        // Also what cannot begin, and what does not say how it ends.
+        for (script, code) in [("exit 0\r\nif (", 1), ("cmd /c exit 3", 3), ("[int]'x'", 0)] {
+            for as_text in [false, true] {
+                assert_eq!(run(script, as_text, "Bypass").0, Some(code), "{script}");
+            }
         }
         fs::remove_dir_all(&folder).unwrap();
     }
