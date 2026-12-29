@@ -38,6 +38,29 @@ pub trait KeyStore: Send + Sync {
 /// The one of the system.
 pub struct Own;
 
+/// One that keeps nothing, for the tests that do not need it.
+#[cfg(test)]
+pub struct Nowhere;
+
+#[cfg(test)]
+impl KeyStore for Nowhere {
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn read(&self, _: &str) -> Result<Option<Secret>> {
+        Ok(None)
+    }
+
+    fn write(&self, _: &str, _: &Secret) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
 fn application() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }

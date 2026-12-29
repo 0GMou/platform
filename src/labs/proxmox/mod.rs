@@ -59,6 +59,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(60);
 pub struct Proxmox {
     root: PathBuf,
     labs: PathBuf,
+    /// Tells this installation apart from the others that use the same server.
+    id: String,
     /// The application itself, which also takes the terminal of the learner to a machine.
     program: PathBuf,
     connections: Arc<Connections>,
@@ -149,6 +151,7 @@ impl Proxmox {
         Proxmox {
             root: paths.data.parent().unwrap_or(&paths.data).to_path_buf(),
             labs: paths.labs.clone(),
+            id: paths.id.clone(),
             program,
             connections,
             server: Entered::default(),
