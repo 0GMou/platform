@@ -563,7 +563,11 @@ impl Account for Fake {
         }
     }
 
-    fn open(&self, prefix: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
+    fn open(&self, prefix: &str, _: &[String], others: &[&(String, String)]) -> Result<()> {
+        // What works with a role is called like that.
+        if let Some((_, id)) = others.iter().find(|(_, id)| id.starts_with("role")) {
+            return Err(Error::new(Code::RolesInAccount, id));
+        }
         self.space(|space| {
             space.keys.insert(self.key(prefix), true);
         })

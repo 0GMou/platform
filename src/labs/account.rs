@@ -71,9 +71,8 @@ impl Space {
     /// Writes down whatever is new.
     fn take_in(&mut self, found: &[Resource], now: i64) {
         let found: BTreeSet<Name> = found.iter().map(name).collect();
-        self.own.retain(|name| found.contains(name));
-        self.unclear.retain(|name| found.contains(name));
-        self.deleted.retain(|name| found.contains(name));
+        self.taken.retain(|name| found.contains(name));
+        self.forget(|name| !found.contains(name));
         let is_closed = self.sealed.is_some() && !self.is_settling();
         let is_watched = (-SETBACK..=UNSEEN).contains(&(now - self.seen));
         for name in found {
@@ -90,6 +89,17 @@ impl Space {
         self.seen = now;
     }
 
+    /// Something else can have later the name of what is no longer there. The answer is whether there was any.
+    fn forget(&mut self, is_gone: impl Fn(&Name) -> bool) -> bool {
+        let mut had_any = false;
+        for names in [&mut self.own, &mut self.unclear, &mut self.deleted] {
+            let count = names.len();
+            names.retain(|name| !is_gone(name));
+            had_any |= names.len() < count;
+        }
+        had_any
+    }
+
     fn knows(&self, name: &Name) -> bool {
         let mut known = [&self.others, &self.taken].into_iter().chain(self.whole());
         known.any(|known| known.contains(name))
@@ -98,6 +108,12 @@ impl Space {
     /// Everything that is of the lab, or could be.
     fn whole(&self) -> [&BTreeSet<Name>; 3] {
         [&self.own, &self.unclear, &self.deleted]
+    }
+
+    /// What it did not make, or nobody knows yet.
+    fn not_own(&self) -> BTreeSet<Name> {
+        let sets = [&self.others, &self.taken, &self.unclear];
+        sets.into_iter().flatten().cloned().collect()
     }
 
     /// Whether something that was made with its key can still appear, although it is sealed.
@@ -218,10 +234,13 @@ impl App {
             return Ok(Vec::new());
         };
         let mut found = self.account(lab)?.list(&space.kinds)?;
-        for (_, other) in self.neighbours(lab, &space.kinds)? {
-            space
-                .taken
-                .extend(other.whole().into_iter().flatten().cloned());
+        let there: BTreeSet<_> = found.iter().map(name).collect();
+        for (other, mut known) in self.neighbours(lab, &space.kinds)? {
+            if known.forget(|name| space.kinds.contains(&name.0) && !there.contains(name)) {
+                self.write_space(&other, &known)?;
+            }
+            let whole = known.whole().into_iter().flatten();
+            space.taken.extend(whole.cloned());
         }
         space.take_in(&found, now());
         change(&mut space);
@@ -307,17 +326,17 @@ impl App {
             self.close_space(&other, true)?;
             self.settle_space(&other, &goes_on)?;
         }
-        let was_sealed = space.sealed.is_some();
-        if was_sealed {
-            self.look_at_space(lab, Space::open)?;
-        }
-        let space = self.space(lab)?.unwrap_or_default();
-        let others: Vec<_> = space.others.iter().chain(&space.unclear).collect();
+        let mut others = BTreeSet::new();
+        self.look_at_space(lab, |space| {
+            space.open();
+            others = space.not_own();
+        })?;
+        let others: Vec<_> = others.iter().collect();
         let opened = self
             .account(lab)?
             .open(&lab.prefix(), &space.kinds, &others);
         if let Err(error) = &opened
-            && (was_sealed || error.code == Code::RolesInAccount)
+            && (space.sealed.is_some() || error.code == Code::RolesInAccount)
         {
             // What the learner makes from here on is not of the lab.
             let _ = self.seal_space(lab);

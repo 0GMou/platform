@@ -2747,12 +2747,40 @@ fn what_a_lab_has_in_the_account_is_not_of_another_one() {
     assert_eq!(in_account(app, &second), (of_second.clone(), false));
     assert_eq!(there(), ["mine-1", "attic-6", "annex-8", "cellar-9"]);
 
-    // Entering is enough to open one again.
+    // The learner deletes in one what the other one had, and makes it again.
     let first = begin("create-network");
-    assert_eq!(in_account(app, &second), (of_second.clone(), true));
+    assert_eq!(in_account(app, &second), (of_second, true));
+    let look = || {
+        app.grade(&first).unwrap();
+        in_account(app, &first).0
+    };
+    let take = |name: &str| {
+        let mut state = cloud.state();
+        let all = &mut state.account.as_mut().unwrap().resources;
+        let place = all.iter().position(|(known, _)| known == name);
+        all.remove(place.unwrap())
+    };
+    let annex = take("annex");
+    assert_eq!(look(), ["warehouse-10"]);
+    let state = || cloud.state();
+    state().account.as_mut().unwrap().resources.push(annex);
+    assert_eq!(look(), ["annex-8", "warehouse-10"]);
+    assert_eq!(in_account(app, &second), (own(&["cellar-9"]), true));
+
+    // Whoever can change what works with a role acts as it, although it is of another lab.
+    make("role");
+    look();
+    let opened = app.open_exercise(&bench.key, "add-room", "es", None, true);
+    opened.unwrap();
+    let refused = bench.exercise("add-room")["problem"].clone();
+    assert_eq!(refused["error"], "roles-in-account");
+    assert_eq!((is_open(&first), is_open(&second)), (false, false));
+    take("role");
+
+    // Entering is enough to open one again.
     app.enter_space(&second).unwrap();
     assert_eq!((is_open(&first), is_open(&second)), (false, true));
-    assert_eq!(in_account(app, &second), (of_second, false));
+    assert!(!in_account(app, &second).1);
     assert!(in_account(app, &first).1);
 }
 
