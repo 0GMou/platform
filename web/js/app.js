@@ -334,9 +334,7 @@ async function start() {
   await useLanguage(state.settings.language, state.languages);
   drawShell();
   await draw();
-  look("library");
-  look("labs");
-  look("exam");
+  Object.keys(LOOKS).forEach(look);
 }
 
 document.body.append(shell);
