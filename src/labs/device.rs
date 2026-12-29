@@ -23,6 +23,9 @@ const NUDGE: Duration = Duration::from_secs(2);
 const ANSWER_NUDGE: Duration = Duration::from_secs(20);
 /// Times that it is asked for nothing before stopping what it does.
 const PATIENCE: u32 = 3;
+/// Sessions that the learner can have open, each one inside the last one. A console that goes on the same
+/// after closing so many never closes.
+const SESSIONS: usize = 8;
 /// Longest text that is kept of an answer.
 const LIMIT: usize = 4 * 1024 * 1024;
 
@@ -32,6 +35,10 @@ const INTERRUPT: &[u8] = b"\x03";
 /// What deletes a line that has not been sent yet. What the learner has left half written would be
 /// obeyed. Unlike the other, it does not disturb a start.
 const ERASE: &[u8] = b"\x15";
+/// What ends it when the line is empty, in those that say nothing if they do not know it.
+const LOG_OUT: &[u8] = b"\x04\r";
+/// What ends a session in almost any device. Each one is for those that do not know the last one.
+const WAYS_OUT: [&[u8]; 3] = [b"exit\r", b"quit\r", LOG_OUT];
 
 /// How to talk with the machines of an image.
 pub struct Shell {
@@ -174,6 +181,10 @@ impl<'a> Console<'a> {
         self.write(ENTER)?;
         self.is_nudged = true;
         self.reach_prompt(end)?;
+        self.leave_sessions(end)?;
+        (self.turn, self.has_said_user) = (0, false);
+        self.tell(ENTER)?;
+        self.reach_prompt(end)?;
         // What it asks from here is for a command.
         self.has_said_user = true;
         for command in &self.shell.begin {
@@ -201,6 +212,42 @@ impl<'a> Console<'a> {
         self.reach_prompt(Instant::now() + limit)?;
         self.is_nudged = true;
         Ok(())
+    }
+
+    /// Ends what the learner has open until the console is at its beginning. A session with another device
+    /// looks from here as one of its own.
+    fn leave_sessions(&mut self, end: Instant) -> Result<()> {
+        'ways: for way in WAYS_OUT {
+            for _ in 0..SESSIONS {
+                if self.end_session(way, end)? {
+                    return Ok(());
+                }
+                if self.is_wrong(&self.screen.text()) {
+                    continue 'ways;
+                }
+            }
+            if way != LOG_OUT {
+                return Ok(());
+            }
+        }
+        let detail = "it has a session open that cannot be closed";
+        Err(Error::new(Code::Locked, detail))
+    }
+
+    /// Whether the console is at its beginning after ending a session.
+    fn end_session(&mut self, way: &[u8], end: Instant) -> Result<bool> {
+        self.tell(way)?;
+        self.listen()?;
+        loop {
+            if self.waiting_expression.is_match(&self.screen.text()) {
+                return Ok(true);
+            }
+            match self.wait(end)? {
+                Wait::Command => return Ok(self.waiting_expression.is_match(&self.screen.text())),
+                Wait::User | Wait::Password => return Ok(true),
+                Wait::Answer(index) => self.answer_with(index)?,
+            }
+        }
     }
 
     fn is_wrong(&self, output: &str) -> bool {
@@ -242,14 +289,25 @@ impl<'a> Console<'a> {
         let _ = self.write(INTERRUPT);
     }
 
-    /// Writes a command and returns what the device says until it waits for the next one.
-    fn order(&mut self, command: &str, end: Instant) -> Result<String> {
+    /// Reads until it has nothing else to say.
+    fn listen(&mut self) -> Result<()> {
+        while self.read()? {}
+        Ok(())
+    }
+
+    /// Writes something, so that what comes next is its answer.
+    fn tell(&mut self, content: &[u8]) -> Result<()> {
         if self.is_nudged {
-            while self.read()? {}
+            self.listen()?;
             self.is_nudged = false;
         }
         self.clear();
-        self.write(command.as_bytes())?;
+        self.write(content)
+    }
+
+    /// Writes a command and returns what the device says until it waits for the next one.
+    fn order(&mut self, command: &str, end: Instant) -> Result<String> {
+        self.tell(command.as_bytes())?;
         self.write(ENTER)?;
         self.written = self.is_echoing.then(|| command.trim().to_string());
         let reached = self.reach_prompt(end);
@@ -306,10 +364,7 @@ impl<'a> Console<'a> {
                     self.asked += 1;
                     self.answer(&password)?;
                 }
-                Wait::Answer(index) => {
-                    let answer = self.shell.answers[index].1.clone();
-                    self.answer(&answer)?;
-                }
+                Wait::Answer(index) => self.answer_with(index)?,
             }
         }
     }
@@ -317,6 +372,12 @@ impl<'a> Console<'a> {
     fn credential(&self) -> Result<&[String; 2]> {
         let found = self.shell.credentials.get(self.turn);
         found.ok_or_else(|| Error::new(Code::Locked, "it does not admit the known passwords"))
+    }
+
+    /// Writes one of the answers of its image.
+    fn answer_with(&mut self, index: usize) -> Result<()> {
+        let answer = self.shell.answers[index].1.clone();
+        self.answer(&answer)
     }
 
     fn answer(&mut self, text: &str) -> Result<()> {
@@ -510,6 +571,18 @@ mod tests {
         failures: u32,
         /// It has already shown its prompt.
         is_quiet: bool,
+        /// Sessions that are open with others, each one inside the last one.
+        others: Vec<&'static str>,
+        /// What ends a session, and what is done when there is nothing else open.
+        way_out: (&'static str, End),
+        is_closed: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum End {
+        /// It waits for a key.
+        Close,
+        GoOn,
     }
 
     impl Switch {
@@ -521,12 +594,13 @@ mod tests {
         }
 
         fn show_prompt(&mut self) {
-            if std::mem::take(&mut self.is_quiet) {
+            if std::mem::take(&mut self.is_quiet) || self.is_closed {
                 return;
             }
+            let name = self.others.last().unwrap_or(&"S1");
             self.say(&match (self.asks, self.mode) {
                 (Some(question), _) => question.to_string(),
-                (None, Some(mode)) => format!("S1{mode}"),
+                (None, Some(mode)) => format!("{name}{mode}"),
                 (None, None) => "Username: ".to_string(),
             });
         }
@@ -543,10 +617,19 @@ mod tests {
                     self.say("^C\r\n");
                     self.show_prompt();
                 }
+                0x04 => {
+                    if self.way_out.0 == "^D" {
+                        self.end_session();
+                        self.show_prompt();
+                    }
+                }
                 b'\r' => {
                     let line = std::mem::take(&mut self.line);
                     self.say("\r\n");
-                    self.obey(&line);
+                    match std::mem::take(&mut self.is_closed) {
+                        true => self.mode = self.login.is_none().then_some(">"),
+                        false => self.obey(&line),
+                    }
                     self.show_prompt();
                 }
                 _ => {
@@ -555,6 +638,18 @@ mod tests {
                         self.say(&char::from(byte).to_string());
                     }
                 }
+            }
+        }
+
+        fn end_session(&mut self) {
+            if self.others.pop().is_some() {
+                self.say("\r\n[Connection to 10.0.0.2 closed by foreign host]\r\n");
+            } else if self.way_out.1 == End::GoOn {
+                self.say("\r\nLogoff\r\n\r\n");
+                self.mode = Some(">");
+            } else {
+                self.is_closed = true;
+                self.say("\r\nS1 con0 is now available\r\n\r\nPress RETURN to get started.\r\n");
             }
         }
 
@@ -583,6 +678,11 @@ mod tests {
                     self.asks = Some("Password: ");
                 }
                 (Some(">" | "#"), "disable") => self.mode = Some(">"),
+                (Some(">" | "#"), way) if way == self.way_out.0 => self.end_session(),
+                (Some(_), "show name") => {
+                    let name = self.others.last().unwrap_or(&"S1");
+                    self.say(&format!("{name}\r\n"));
+                }
                 (Some(">"), "enable") if self.secret.is_some() => self.asks = Some("Password: "),
                 (Some(">"), "enable") => self.mode = Some("#"),
                 (Some("#"), "enable" | "terminal length 0") => {}
@@ -637,6 +737,9 @@ mod tests {
             secret: None,
             failures: 0,
             is_quiet: false,
+            others: Vec::new(),
+            way_out: ("exit", End::Close),
+            is_closed: false,
         };
         change(&mut switch);
         thread::spawn(move || {
@@ -719,6 +822,32 @@ mod tests {
             switch.login = Some(["admin", "another"]);
         });
         let mut console = Console::new(unknown, &shell);
+        assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
+    }
+
+    #[test]
+    fn a_session_left_open_with_another_device_is_not_its_own() {
+        let shell = shell(&[]);
+        let ways = [
+            ("exit", End::Close),
+            ("exit", End::GoOn),
+            ("quit", End::Close),
+            ("^D", End::Close),
+        ];
+        for way in ways {
+            for others in [vec!["S2"], vec!["S2", "S1", "S2"]] {
+                let cable = switch(|switch| {
+                    (switch.others, switch.way_out, switch.mode) = (others, way, Some("#"));
+                });
+                let mut console = Console::new(cable, &shell);
+                console.enter(LIMIT).unwrap();
+                let facts = console.run("show name", LIMIT).unwrap();
+                assert_eq!(facts["output"], "S1\n", "{}", way.0);
+            }
+        }
+        // Nobody can know whose it is.
+        let strange = switch(|switch| switch.way_out = ("bye", End::Close));
+        let mut console = Console::new(strange, &shell);
         assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
     }
 

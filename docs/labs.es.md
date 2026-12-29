@@ -61,7 +61,7 @@ Si la certificación pide internet, sus máquinas salen sin ver nada más, salvo
 
 **Solo tienes la consola.** Algunos ejercicios dejan una máquina que no arranca o a la que nadie puede entrar. Entonces la página te da la orden de su consola: lo que mostraría su pantalla desde que se enciende, con el menú de arranque. Si no aparece nada, pulsa Intro. Se sale con `Ctrl+]`. Hay consola en Hyper-V, KVM y Proxmox.
 
-**Se entra por la consola.** Los equipos de red y los Linux que nadie prepara no tienen otra entrada. La página te da la misma orden y, si es un Linux, el usuario y la contraseña que trae.
+**Se entra por la consola.** Los equipos de red y los Linux que nadie prepara no tienen otra entrada. La página te da la misma orden y, si es un Linux, el usuario y la contraseña que trae. Antes de corregir, la aplicación cierra la sesión que tengas abierta en ella y entra con las contraseñas del ejercicio.
 
 **Una máquina tiene otras dentro.** En KVM y Proxmox no se puede guardar lo que tenía en marcha. Al guardar el laboratorio o crear un punto, esa máquina se apaga, y después arranca de nuevo. Lo que hay en su disco sigue ahí.
 

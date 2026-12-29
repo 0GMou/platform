@@ -861,6 +861,7 @@ impl Provider for Fake {
                     fake: self.clone(),
                     ready: made.started + start,
                     is_ready: Instant::now() >= made.started + start,
+                    is_closed: false,
                     said: Vec::new(),
                     line: Vec::new(),
                 })),
@@ -1163,12 +1164,15 @@ impl Read for Keyboard {
 
 /// What a router says when it waits for a command.
 const PROMPT: &[u8] = b"root@OpenWrt:~# ";
+const ACTIVATE: &[u8] = b"\r\n\r\nPlease press Enter to activate this console.\r\n";
 
 /// The console of a router, which repeats what it reads and does nothing with it.
 struct Cable {
     fake: Fake,
     ready: Instant,
     is_ready: bool,
+    /// It waits for a key, because its session has ended.
+    is_closed: bool,
     said: Vec<u8>,
     line: Vec<u8>,
 }
@@ -1181,11 +1185,17 @@ impl Write for Cable {
                 0x15 => self.line.clear(),
                 b'\r' | 0x03 => {
                     let line = String::from_utf8(std::mem::take(&mut self.line)).unwrap();
+                    self.is_closed = line == "exit";
+                    if self.is_closed {
+                        self.said.extend(ACTIVATE);
+                        continue;
+                    }
                     if *byte == b'\r' && !line.is_empty() {
                         self.fake.state().typed.push(line);
                     }
                     self.said.extend([b"\r\n", PROMPT].concat());
                 }
+                _ if self.is_closed => {}
                 _ => {
                     self.line.push(*byte);
                     self.said.push(*byte);

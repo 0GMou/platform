@@ -38,6 +38,8 @@ Exercises with Cisco devices run here because its license only allows its images
 When using it:
 
 - **Connecting:** through the console of each device, with a command for your terminal. While grading, the application uses that console, and then gives it back to you.
+- **Whatever you leave open is closed.** Before grading or saving, the application leaves with `exit` the sessions that you have open in the console, also with other devices by `telnet` or `ssh`, and enters again with the passwords of the exercise. Otherwise it could take the other device as this one. If you have set a password that is not the one of the exercise, it cannot enter, and tells you.
+- **Its own console only.** From a device you can reach the console of another one only through a console server, and there `exit` leaves you in the same place. If you use one, close that connection yourself before grading or saving.
 - **Saving or going back to a point:** each device starts with the configuration it had, because the simulator does not keep its memory.
 - **In a mock exam that restarts the machines:** only what you have saved in each device counts. If you leave a task and come back to it, what you had done is already saved.
 - **Limit of the free edition:** 5 devices on at once, counting yours.
