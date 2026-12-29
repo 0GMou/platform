@@ -24,6 +24,18 @@ const CENTRE: &str = "us-east-1";
 /// Names of the elements that are the parts of a list in the answers.
 const PARTS: [&str; 2] = ["item", "member"];
 
+/// What it says when it does not accept a key or its signature.
+const REFUSED: [&str; 8] = [
+    "AuthFailure",
+    "InvalidClientTokenId",
+    "SignatureDoesNotMatch",
+    "InvalidSignatureException",
+    "UnrecognizedClientException",
+    "InvalidAccessKeyId",
+    "ExpiredToken",
+    "IncompleteSignature",
+];
+
 /// Who asks.
 #[derive(Clone, Debug)]
 pub struct Key {
@@ -98,6 +110,13 @@ pub struct Aws {
     endpoint: Option<String>,
 }
 
+struct Answer {
+    status: u16,
+    text: String,
+    /// No signature is accepted then.
+    is_clock_wrong: bool,
+}
+
 impl fmt::Debug for Aws {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "Aws({})", self.region)
@@ -144,19 +163,19 @@ impl Aws {
         let body = form(own.iter().chain(fields));
         let kind = "application/x-www-form-urlencoded; charset=utf-8";
         self.insist(action, || {
-            let (status, text) = self.send(service, action, &[("content-type", kind)], &body)?;
-            let answer = xml::read(&text, &PARTS);
-            if status == 200 {
-                return answer.ok_or_else(|| wrong(action, status, "answer", &text));
+            let answer = self.send(service, action, &[("content-type", kind)], &body)?;
+            let content = xml::read(&answer.text, &PARTS);
+            if answer.status == 200 {
+                return content.ok_or_else(|| answer.wrong(action, "answer", &answer.text));
             }
-            let answer = answer.unwrap_or_default();
-            let error = match &answer["Errors"] {
+            let content = content.unwrap_or_default();
+            let error = match &content["Errors"] {
                 Value::Array(all) => all.first().cloned().unwrap_or_default(),
                 Value::Object(all) => all["Error"].clone(),
-                _ => answer["Error"].clone(),
+                _ => content["Error"].clone(),
             };
             let of = |name: &str| error[name].as_str().unwrap_or_default().to_string();
-            Err(wrong(action, status, &of("Code"), &of("Message")))
+            Err(answer.wrong(action, &of("Code"), &of("Message")))
         })
     }
 
@@ -174,20 +193,15 @@ impl Aws {
         let headers = [("content-type", kind), ("x-amz-target", target.as_str())];
         let body = content.to_string();
         self.insist(action, || {
-            let (status, text) = self.send(service, action, &headers, &body)?;
-            let answer: Value = serde_json::from_str(&text).unwrap_or_default();
-            if status == 200 {
-                return Ok(answer);
+            let answer = self.send(service, action, &headers, &body)?;
+            let content: Value = serde_json::from_str(&answer.text).unwrap_or_default();
+            if answer.status == 200 {
+                return Ok(content);
             }
-            let code = answer["__type"].as_str().or(answer["code"].as_str());
+            let code = content["__type"].as_str().or(content["code"].as_str());
             let code = code.unwrap_or_default().rsplit('#').next();
-            let text = answer["message"].as_str().or(answer["Message"].as_str());
-            Err(wrong(
-                action,
-                status,
-                code.unwrap_or_default(),
-                text.unwrap_or_default(),
-            ))
+            let text = content["message"].as_str().or(content["Message"].as_str());
+            Err(answer.wrong(action, code.unwrap_or_default(), text.unwrap_or_default()))
         })
     }
 
@@ -197,7 +211,7 @@ impl Aws {
         action: &str,
         headers: &[(&str, &str)],
         body: &str,
-    ) -> Result<(u16, String)> {
+    ) -> Result<Answer> {
         let (address, region) = self.address(service);
         let host = address.split("//").nth(1).unwrap_or_default();
         let time = moment::stamp(now());
@@ -224,9 +238,14 @@ impl Aws {
         let answer = request.header("Authorization", proof).send(body);
         let unreachable = |error| Error::new(Code::Unreachable, format!("{action}: {error}"));
         let mut answer = answer.map_err(unreachable)?;
+        let is_clock_wrong = client::is_clock_wrong(answer.headers());
         let text = answer.body_mut().with_config().limit(64 * 1024 * 1024);
         let text = text.read_to_string().map_err(unreachable)?;
-        Ok((answer.status().as_u16(), text))
+        Ok(Answer {
+            status: answer.status().as_u16(),
+            text,
+            is_clock_wrong,
+        })
     }
 
     /// Asks again when the cloud says that it was too much, that it failed by itself, or that it does
@@ -316,26 +335,26 @@ fn is_passing(error: &Error) -> bool {
     .contains(&code)
 }
 
-/// What the cloud refuses, with its own words. What there is on the way to it can also answer, and then
-/// there is only a status.
-fn wrong(action: &str, status: u16, code: &str, text: &str) -> Error {
-    let status = status.to_string();
-    let code = if code.is_empty() { &status } else { code };
-    let kind = match code {
-        "AuthFailure"
-        | "InvalidClientTokenId"
-        | "SignatureDoesNotMatch"
-        | "UnrecognizedClientException"
-        | "InvalidAccessKeyId"
-        | "ExpiredToken"
-        | "IncompleteSignature" => Code::NoCloudAccess,
-        "UnauthorizedOperation" | "AccessDenied" | "AccessDeniedException" => {
-            Code::NoCloudPermission
-        }
-        _ if code.ends_with("LimitExceeded") => Code::CloudLimit,
-        _ => Code::Cloud,
-    };
-    Error::new(kind, format!("{action}: {code}: {text}"))
+impl Answer {
+    /// What the cloud refuses, with its own words. What there is on the way to it can also answer, and then
+    /// there is only a status.
+    fn wrong(&self, action: &str, code: &str, text: &str) -> Error {
+        let status = self.status.to_string();
+        let code = if code.is_empty() { &status } else { code };
+        let is_refused = REFUSED.contains(&code);
+        let kind = match code {
+            _ if self.is_clock_wrong && (is_refused || code == "RequestExpired") => {
+                Code::WrongClock
+            }
+            _ if is_refused => Code::NoCloudAccess,
+            "UnauthorizedOperation" | "AccessDenied" | "AccessDeniedException" => {
+                Code::NoCloudPermission
+            }
+            _ if code.ends_with("LimitExceeded") => Code::CloudLimit,
+            _ => Code::Cloud,
+        };
+        Error::new(kind, format!("{action}: {code}: {text}"))
+    }
 }
 
 /// Whether what was asked about does not exist, which is what whoever deletes wants.
@@ -377,6 +396,11 @@ pub(crate) mod tests {
     /// A cloud that gives these answers, one to each question: the status and the text. It also
     /// gives what it has been asked.
     pub fn cloud(answers: &[(u16, &str)]) -> (Aws, Arc<Mutex<Vec<String>>>) {
+        cloud_at(now(), answers)
+    }
+
+    /// The same, with its own clock.
+    fn cloud_at(moment: i64, answers: &[(u16, &str)]) -> (Aws, Arc<Mutex<Vec<String>>>) {
         let answers = answers
             .iter()
             .map(|(status, text)| (*status, text.to_string()));
@@ -389,7 +413,7 @@ pub(crate) mod tests {
             asked.push(String::from_utf8(request.content.read(4096).unwrap()).unwrap());
             Response {
                 status,
-                ..Response::new("text/plain", text)
+                ..Response::new("text/plain", text).with("Date", moment::date(moment))
             }
         });
         let key = Key {
@@ -398,6 +422,34 @@ pub(crate) mod tests {
             session: None,
         };
         (Aws::new(key, "eu-west-1", Some(&address)), questions)
+    }
+
+    #[test]
+    fn a_wrong_clock_is_not_a_wrong_key() {
+        let refused = |late: i64, code: &str| {
+            let xml =
+                format!("<Response><Errors><Error><Code>{code}</Code></Error></Errors></Response>");
+            let json = format!("{{\"__type\":\"{code}\"}}");
+            let (aws, _) = cloud_at(now() + late, &[(400, &xml), (400, &json)]);
+            let asked = aws.machines("DescribeVpcs", &[]).unwrap_err();
+            let told = aws.tell(BALANCE, "Look", &json!({})).unwrap_err();
+            assert_eq!(asked.code, told.code);
+            told.code
+        };
+        for code in [
+            "AuthFailure",
+            "SignatureDoesNotMatch",
+            "InvalidSignatureException",
+        ] {
+            assert_eq!(refused(0, code), Code::NoCloudAccess);
+            assert_eq!(refused(-3600, code), Code::WrongClock);
+        }
+        assert_eq!(refused(3600, "RequestExpired"), Code::WrongClock);
+        // It is not to blame for the rest.
+        assert_eq!(
+            refused(3600, "UnauthorizedOperation"),
+            Code::NoCloudPermission
+        );
     }
 
     #[test]

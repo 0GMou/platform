@@ -100,6 +100,7 @@ codes! {
     // The certification asks for something that manages permissions, or that cannot be without them.
     RefusedKind "refused-kind" 409
     NoCloudAccess "no-cloud-access" 409
+    WrongClock "wrong-clock" 409
     NoCloudPermission "no-cloud-permission" 409
     NoCloudPlace "no-cloud-place" 409
     NoEnvironment "no-environment" 409

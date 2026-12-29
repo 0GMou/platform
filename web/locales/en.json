@@ -851,6 +851,7 @@
   "error.free-limit": "It does not fit in your account’s free tier. Nothing that costs money has been created.",
   "error.no-quota": "The quotas that make Oracle refuse anything that costs money are missing from your account, or belong to another version. Nothing has been created. Copy them from “Servers and cloud” into Oracle Cloud. If you have just done so, they can take ten minutes to take effect.",
   "error.old-answer": "Those details belong to another key. Add the public key shown now to Oracle Cloud, and paste the details that appear.",
+  "error.wrong-clock": "The clock of this computer is wrong, and the cloud only accepts what is signed at the right time. Set the date, the time and the time zone, and try again.",
   "error.no-cloud-access": "The cloud does not accept the key. If you have just created it, wait a few minutes and try again with the same one.",
   "error.no-cloud-permission": "The key is missing a permission in your account. Copy the permissions again from “Servers and cloud”. In Oracle Cloud, the user must also be in the group.",
   "error.no-cloud-place": "The labs’ compartment is not in the root compartment of your Oracle Cloud account.",

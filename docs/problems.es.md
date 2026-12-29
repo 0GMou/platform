@@ -70,6 +70,7 @@ Has abierto la página desde un marcador o una pestaña antigua. Inicia la aplic
 | **El servidor ha dejado una máquina bloqueada** | Pasa si el servidor se apaga mientras hace algo con ella. Copia la orden del detalle técnico y ejecútala en la consola del servidor |
 | **El certificado del servidor no es el que aceptaste** | Compara la huella otra vez. Si no la reconoces, no sigas |
 | **La nube no acepta la clave** | Si acabas de crearla, espera unos minutos y prueba con la misma |
+| **El reloj de este equipo no está en hora** | Pon bien la fecha, la hora y la zona horaria del sistema. A la clave no le pasa nada |
 | **Oracle no tiene ahora máquinas Arm libres** | Prueba más tarde. No depende de tu cuenta |
 | **No cabe en lo que tu cuenta tiene gratis** | Borra otro laboratorio: apagado sigue contando |
 | **El registro de lo que este laboratorio tiene en tu cuenta está dañado** | Borra el laboratorio: se borran sus máquinas y se cierra su clave. Después borra en la consola de la nube lo que creaste para él y elige **Olvidarlo sin borrarlo** |

@@ -12,7 +12,9 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
 use sha2::{Digest, Sha256};
+use signatures::moment;
 use ureq::Agent;
+use ureq::http::HeaderMap;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{
@@ -20,12 +22,17 @@ use ureq::unversioned::transport::{
     TcpConnector, Transport, TransportAdapter,
 };
 
+use crate::paths::now;
+
 pub mod behind;
 
 const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(10);
 /// It includes checking the certificate. Windows asks whether it has been revoked, and if nobody answers
 /// it goes on after 10 seconds.
 pub const PATIENCE_TO_TRUST: Duration = Duration::from_secs(30);
+
+/// How far two clocks can be for a cloud to accept a signature, in seconds.
+const CLOCK_LIMIT: u64 = 5 * 60;
 
 /// How a server proves which one it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,6 +343,13 @@ impl Transport for Secure {
     fn is_tls(&self) -> bool {
         true
     }
+}
+
+/// Whether the clock of this computer is wrong, by that of a server, which says its time in its answers.
+pub fn is_clock_wrong(headers: &HeaderMap) -> bool {
+    let written = headers.get("date").and_then(|date| date.to_str().ok());
+    let moment = written.and_then(moment::read);
+    moment.is_some_and(|moment| moment.abs_diff(now()) > CLOCK_LIMIT)
 }
 
 /// A server of this computer for the tests, which says what they want. Returns its address.
