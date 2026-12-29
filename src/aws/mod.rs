@@ -147,7 +147,7 @@ impl Aws {
             let (status, text) = self.send(service, action, &[("content-type", kind)], &body)?;
             let answer = xml::read(&text, &PARTS);
             if status == 200 {
-                return answer.ok_or_else(|| wrong(action, "answer", &text));
+                return answer.ok_or_else(|| wrong(action, status, "answer", &text));
             }
             let answer = answer.unwrap_or_default();
             let error = match &answer["Errors"] {
@@ -156,7 +156,7 @@ impl Aws {
                 _ => answer["Error"].clone(),
             };
             let of = |name: &str| error[name].as_str().unwrap_or_default().to_string();
-            Err(wrong(action, &of("Code"), &of("Message")))
+            Err(wrong(action, status, &of("Code"), &of("Message")))
         })
     }
 
@@ -184,6 +184,7 @@ impl Aws {
             let text = answer["message"].as_str().or(answer["Message"].as_str());
             Err(wrong(
                 action,
+                status,
                 code.unwrap_or_default(),
                 text.unwrap_or_default(),
             ))
@@ -305,12 +306,21 @@ fn is_passing(error: &Error) -> bool {
         "ServiceInternalErrorException",
         // Each disk admits one copy every few seconds.
         "SnapshotCreationPerVolumeRateExceeded",
+        // Without a code of the cloud.
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
     ]
     .contains(&code)
 }
 
-/// What the cloud refuses, with its own words.
-fn wrong(action: &str, code: &str, text: &str) -> Error {
+/// What the cloud refuses, with its own words. What there is on the way to it can also answer, and then
+/// there is only a status.
+fn wrong(action: &str, status: u16, code: &str, text: &str) -> Error {
+    let status = status.to_string();
+    let code = if code.is_empty() { &status } else { code };
     let kind = match code {
         "AuthFailure"
         | "InvalidClientTokenId"
@@ -354,4 +364,61 @@ pub fn tag<'a>(facts: &'a Value, name: &str) -> &'a str {
 pub fn inside(text: &Value) -> Value {
     let text = text.as_str().unwrap_or_default();
     serde_json::from_str(text).unwrap_or_else(|_| json!({}))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use web_server::Response;
+
+    use super::*;
+
+    /// A cloud that gives these answers, one to each question: the status and the text. It also
+    /// gives what it has been asked.
+    pub fn cloud(answers: &[(u16, &str)]) -> (Aws, Arc<Mutex<Vec<String>>>) {
+        let answers = answers
+            .iter()
+            .map(|(status, text)| (*status, text.to_string()));
+        let answers: Vec<_> = answers.collect();
+        let questions = Arc::new(Mutex::new(Vec::new()));
+        let asked = questions.clone();
+        let address = client::serve(move |request| {
+            let mut asked = asked.lock().unwrap();
+            let (status, text) = answers[asked.len()].clone();
+            asked.push(String::from_utf8(request.content.read(4096).unwrap()).unwrap());
+            Response {
+                status,
+                ..Response::new("text/plain", text)
+            }
+        });
+        let key = Key {
+            id: "one".into(),
+            secret: Secret::new("a secret"),
+            session: None,
+        };
+        (Aws::new(key, "eu-west-1", Some(&address)), questions)
+    }
+
+    #[test]
+    fn what_is_in_the_way_of_the_cloud_can_also_ask_for_patience() {
+        const DONE: (u16, &str) = (200, "<Answer><a>1</a></Answer>");
+        let html = "<html><body><h1>Service Unavailable</h1></body></html>";
+        let (aws, asked) = cloud(&[(503, html), (429, ""), DONE]);
+        assert_eq!(aws.machines("DescribeVpcs", &[]).unwrap()["a"], "1");
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        let (aws, _) = cloud(&[(502, ""), (200, "{\"a\":1}")]);
+        assert_eq!(aws.tell(BALANCE, "Look", &json!({})).unwrap()["a"], 1);
+        // What the cloud says decides, although it also says that it is its fault.
+        let full = "<Response><Errors><Error><Code>InsufficientInstanceCapacity</Code></Error></Errors></Response>";
+        let (aws, asked) = cloud(&[(500, full), DONE]);
+        assert_eq!(
+            aws.machines("RunInstances", &[]).unwrap_err().code,
+            Code::Cloud
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        let (aws, _) = cloud(&[(404, "")]);
+        let error = aws.machines("DescribeVpcs", &[]).unwrap_err();
+        assert_eq!(error.detail, "DescribeVpcs: 404: ");
+    }
 }
