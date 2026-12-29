@@ -18,7 +18,7 @@ use super::lab::Lab;
 use super::provider::{Installer, Key, Power, Provider};
 use super::{Work, computer, windows};
 use crate::error::{Code, Error, Result};
-use crate::paths::write_private;
+use crate::paths::{patiently, write_private};
 
 const MEMORY_MIB: u64 = 3072;
 const WINDOWS_MEMORY_MIB: u64 = 4096;
@@ -154,7 +154,10 @@ pub fn install(
                 can_fail = false;
                 work.log(&error.to_string());
                 provider.remove_machine(&name, &folder)?;
-                remove(&disk)?;
+                // The next one goes in its place.
+                if disk.exists() {
+                    patiently(|| fs::remove_file(&disk))?;
+                }
             }
             Err(error) => return Err(error),
         }
@@ -163,16 +166,9 @@ pub fn install(
     work.stage("import");
     let base = provider.import(&disk, target, &mut say)?;
     provider.remove_machine(&name, &folder)?;
-    remove(&disk)?;
-    remove(&seed)?;
+    work.discard(&disk);
+    work.discard(&seed);
     Ok(base)
-}
-
-fn remove(file: &Path) -> Result<()> {
-    if file.exists() {
-        fs::remove_file(file)?;
-    }
-    Ok(())
 }
 
 /// Waits until the machine turns itself off, and fails if it has not said that everything went well.

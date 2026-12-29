@@ -155,7 +155,7 @@ pub fn ensure(
             return Ok(ready);
         }
         // Someone has deleted it from there, or it is another server.
-        fs::remove_file(ready)?;
+        remove_disk(&ready)?;
     }
     let staging = paths.staging.join(unique());
     fs::create_dir_all(&staging)?;
@@ -283,12 +283,12 @@ fn bring(
             }
             if !is_wanted {
                 disk::convert(&unpacked, &disk, wanted, check)?;
-                fs::remove_file(unpacked)?;
+                work.discard(&unpacked);
             }
         }
         other => return Err(Error::new(Code::InvalidImage, other)),
     }
-    fs::remove_file(packed)?;
+    work.discard(&packed);
 
     work.stage("import");
     let mut say = |done, total| {

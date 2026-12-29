@@ -47,12 +47,13 @@ pub mod windows;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::{fs, io};
 
 use crate::activity::Task;
 use crate::app::App;
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
-use crate::paths::Paths;
+use crate::paths::{Paths, patiently};
 
 use turns::Turn;
 pub use turns::Turns;
@@ -182,6 +183,17 @@ impl Work<'_> {
 
     pub fn log(&self, line: &str) {
         self.task.log(line);
+    }
+
+    /// Deletes a file that is not needed anymore. It can be left behind, because its folder is deleted later,
+    /// and what has already been done is worth more.
+    fn discard(&self, file: &Path) {
+        match patiently(|| fs::remove_file(file)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                self.log(&format!("{}: {error}", file.display()));
+            }
+            _ => {}
+        }
     }
 
     /// How it ends for the learner, with what could not be given back.

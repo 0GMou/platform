@@ -359,7 +359,7 @@ impl App {
             let expires = guest.expiry()?;
             if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
-                fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
+                work.discard(&folder.join(format!("{}.iso", machine.id)));
             }
             lab.machines[index].expires = expires;
         }

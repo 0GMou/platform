@@ -1592,6 +1592,44 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     assert_eq!(bench.fake.state().answers.len(), 1);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_disc_that_another_program_has_does_not_undo_what_was_prepared() {
+    use std::collections::BTreeMap;
+    use std::os::windows::fs::OpenOptionsExt;
+    // The others can read it, but not delete it.
+    const FILE_SHARE_READ: u32 = 1;
+    let (bench, _) = bench_with_installer("held-discs");
+    bench.fake.state().said = Some("installation: begun\ninstallation: done\n".into());
+    // An antivirus looks at each new disc.
+    let held = Arc::new(Mutex::new(BTreeMap::new()));
+    let (antivirus, labs) = (held.clone(), bench.app.paths.labs.clone());
+    bench.fake.state().moment = Some(Arc::new(move |_| {
+        let folders = fs::read_dir(&labs).unwrap().flatten();
+        let files = folders.flat_map(|lab| fs::read_dir(lab.path()).unwrap().flatten());
+        for path in files.map(|file| file.path()) {
+            if path.extension().is_some_and(|kind| kind == "iso") {
+                antivirus
+                    .lock()
+                    .unwrap()
+                    .entry(path)
+                    .or_insert_with_key(|path| {
+                        let mut options = fs::File::options();
+                        options.read(true).share_mode(FILE_SHARE_READ);
+                        options.open(path).unwrap()
+                    });
+            }
+        }
+    }));
+    bench.open("create-user");
+    // That of its installation and that of the machine.
+    assert_eq!(held.lock().unwrap().len(), 2);
+    bench.fake.state().moment = None;
+    held.lock().unwrap().clear();
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+}
+
 #[test]
 fn a_lab_only_waits_for_whoever_prepares_its_own_image() {
     let (bench, _) = bench_with_installer("turns");
