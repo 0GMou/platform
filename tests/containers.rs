@@ -248,12 +248,12 @@ title = "Two containers"
 
 [[networks]]
 id = "front"
-cidr = "10.41.0.0/24"
+cidr = "FRONT.0.0/24"
 INTERNET
 
 [[networks]]
 id = "back"
-cidr = "10.42.0.0/24"
+cidr = "BACK.0.0/24"
 
 [[machines]]
 id = "client"
@@ -261,7 +261,7 @@ image = "debian-container"
 cpus = { minimum = 1, ideal = 1 }
 memory-mib = { minimum = 64, ideal = 128 }
 disk-gib = 1
-interfaces = [{ network = "front", address = "10.41.0.1" }]
+interfaces = [{ network = "front", address = "FRONT.0.1" }]
 
 [[machines]]
 id = "server"
@@ -270,8 +270,8 @@ cpus = { minimum = 1, ideal = 1 }
 memory-mib = { minimum = 64, ideal = 128 }
 disk-gib = 1
 interfaces = [
-  { network = "front", address = "10.41.0.20" },
-  { network = "back", address = "10.42.0.20" },
+  { network = "front", address = "FRONT.0.20" },
+  { network = "back", address = "BACK.0.20" },
 ]
 "#;
 
@@ -287,7 +287,7 @@ mode = "755"
 
 [[prepare]]
 machine = "server"
-run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && echo 'ana:one $1 two' | chpasswd && nohup listen > /dev/null 2>&1 &"
+run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && echo 'ana:one $1 two' | chpasswd && { nohup listen > /dev/null 2>&1 & }"
 
 [[prepare]]
 machine = "server"
@@ -351,8 +351,12 @@ title = "The word is written"
 checks = [{ kind = "file", machine = "server", path = "/srv/word", contains = "applied" }]
 "#;
 
-fn pair(name: &str, internet: &str) -> Bench {
+/// Each test has its own networks: with Docker, two labs cannot have the same addresses at once.
+fn pair(name: &str, networks: [&str; 2], internet: &str) -> Bench {
     let lab = LAB.replace("INTERNET", internet);
+    let lab = lab
+        .replace("FRONT", networks[0])
+        .replace("BACK", networks[1]);
     let files = [
         ("labs/pair.toml", lab.as_str()),
         ("scenarios/pair.toml", SCENARIO),
@@ -371,7 +375,7 @@ fn tries(address: &str, port: u16) -> String {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn containers_see_each_other_and_nothing_else() {
-    let bench = pair("container-pair", "");
+    let bench = pair("container-pair", ["10.41", "10.42"], "");
     let view = bench.open("look");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
     let graded = bench.grade("look");
@@ -409,7 +413,7 @@ fn containers_see_each_other_and_nothing_else() {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
-    let bench = pair("container-clean", "");
+    let bench = pair("container-clean", ["10.43", "10.44"], "");
     let view = bench.open("apply");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
     bench.learner(&view, 0, "nohup sleep 987 > /dev/null 2>&1 &");
@@ -422,6 +426,74 @@ fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
     assert_eq!(bench.learner(&view, 0, sleeping), "1");
     let kept = "cat ~/note; ls /srv/word 2> /dev/null";
     assert_eq!(bench.learner(&view, 1, kept), "mine");
+    bench.delete(&lab);
+}
+
+/// The smallest image, whose shell does not collect what others leave.
+const SMALL: &str = r#"
+title = "Alpine"
+os = "linux"
+architecture = "x86-64"
+
+[[sources]]
+kind = "container"
+reference = "docker.io/library/alpine:3.25.1@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1"
+size-mib = 4
+"#;
+
+const SMALL_LAB: &str = r#"
+title = "A small one"
+
+[[machines]]
+id = "small"
+image = "small-container"
+cpus = { minimum = 1, ideal = 1 }
+memory-mib = { minimum = 64, ideal = 128 }
+disk-gib = 1
+"#;
+
+const SMALL_SCENARIO: &str = r#"
+title = "A small one"
+lab = "small"
+"#;
+
+const ENDLESS: &str = r#"
+block = "container"
+title = "What never ends"
+scenario = "small"
+statement = "Create `/srv/end`."
+solution = "Run `touch /srv/end`."
+
+[[objectives]]
+id = "own"
+title = "With a session of its own"
+checks = [{ kind = "command", run = "[ -e /srv/end ] || setsid sleep 1000", timeout-seconds = 1 }]
+
+[[objectives]]
+id = "other"
+title = "As someone else"
+checks = [{ kind = "command", run = "[ -e /srv/end ] || su - student -c 'sleep 1000'", timeout-seconds = 1 }]
+"#;
+
+#[test]
+#[ignore = "needs Podman or Docker"]
+fn nothing_is_left_of_what_is_checked() {
+    let files = [
+        ("images/small-container.toml", SMALL),
+        ("labs/small.toml", SMALL_LAB),
+        ("scenarios/small.toml", SMALL_SCENARIO),
+        ("exercises/endless.toml", ENDLESS),
+    ];
+    let bench = bench("container-small", &files);
+    let view = bench.open("endless");
+    let lab = view["lab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(bench.grade("endless")["points"], 0.0);
+    bench.learner(&view, 0, "touch /srv/end");
+    let graded = bench.grade("endless");
+    assert_eq!(graded["points"], graded["maximum"], "{graded}");
+    // What `timeout` leaves there takes a second to end.
+    let dead = "sleep 3; cat /proc/[0-9]*/stat | grep -c ') Z '; pgrep sleep";
+    assert_eq!(bench.learner(&view, 0, dead), "0");
     bench.delete(&lab);
 }
 
@@ -440,7 +512,7 @@ fn own_addresses() -> Vec<String> {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn a_container_only_gets_the_internet() {
-    let bench = pair("container-internet", "internet = true");
+    let bench = pair("container-internet", ["10.45", "10.46"], "internet = true");
     let user = Command::new("id").arg("-u").output();
     let is_administrator = user.is_ok_and(|user| user.stdout == b"0\n");
     if bench.engine == "docker" || is_administrator {

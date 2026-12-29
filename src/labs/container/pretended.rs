@@ -19,6 +19,10 @@ pub struct Pretended {
     pub containers: BTreeMap<String, Made>,
     pub networks: BTreeSet<String>,
     pub images: BTreeSet<String>,
+    /// What its images start.
+    pub start: Vec<String>,
+    /// Whether it has the program that collects what ends in a container.
+    pub can_collect: bool,
     /// Processes whose network the application has left as it should be.
     pub arranged: BTreeSet<u64>,
     /// How many it has started.
@@ -33,6 +37,8 @@ pub struct Made {
     pub first_networks: BTreeSet<String>,
     /// Memory that its programs have taken.
     pub used_mib: u64,
+    /// Whether what ends in it is collected.
+    pub is_collected: bool,
 }
 
 thread_local! {
@@ -137,6 +143,10 @@ impl Pretended {
                 if processors > self.processors {
                     return Err(format!("only {} CPUs available", self.processors));
                 }
+                let is_collected = words.contains(&"--init");
+                if is_collected && !self.can_collect {
+                    return Err("container-init binary not found".into());
+                }
                 let networks = after("--network").map(|network| network.split(':').next().unwrap());
                 let made = Made {
                     status: "created",
@@ -144,6 +154,7 @@ impl Pretended {
                     networks: networks.map(str::to_string).collect(),
                     first_networks: BTreeSet::new(),
                     used_mib: 0,
+                    is_collected,
                 };
                 let name = after("--name").next().unwrap().to_string();
                 self.containers.insert(name, made);
@@ -157,6 +168,9 @@ impl Pretended {
             ["commit", _, _] => drop(self.images.insert(last)),
             ["rmi", _] if self.images.remove(&last) => {}
             ["image", "inspect", _] if self.images.contains(&last) => {}
+            ["image", "inspect", "--format", _, _] => {
+                return Ok(json!([null, self.start]).to_string());
+            }
             ["start", name] => {
                 self.processes += 1;
                 let (status, process) = match self.is_brief {

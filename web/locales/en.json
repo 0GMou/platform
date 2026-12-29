@@ -247,6 +247,7 @@
   "error.no-container-internet": "A container needs internet access. Without exposing your network, that is only possible on Linux with Podman and the “ip” and “nsenter” tools, and without running the application as root.",
   "error.no-pages": "The application cannot open the pages of this machine: it needs “bash” or “nc”, and its image has neither. Install one of them in it, or ask for the page from inside.",
   "error.no-containers": "Creating containers requires Podman or Docker, and neither is responding. On Linux, Docker only answers whoever is in the “docker” group.",
+  "error.closed-engine": "This lab was made with {name}, which is not responding now. Open it and try again.",
   "error.no-environment": "The lab was created in an environment that this computer does not have.",
   "error.hyper-v-not-prepared": "Hyper-V has not been set up: either Windows was not given permission, or your edition does not include it, as with Windows Home.",
   "error.no-hypervisor": "Hyper-V is not available on this computer.",

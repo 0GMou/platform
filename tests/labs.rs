@@ -1801,6 +1801,34 @@ fn a_disk_of_hyper_v_is_of_use_in_a_server_that_only_admits_those_of_qemu() {
     bench.assert_nothing_left();
 }
 
+/// What says which one it is also says where to delete it, so it goes first: a power cut can come between
+/// the two.
+#[test]
+fn an_image_is_not_ready_without_what_says_which_one_it_is() {
+    let bench = bench("unnamed-image");
+    let path = bench.folder.join("mine.raw");
+    fs::write(&path, small_disk(1)).unwrap();
+    let sum = codes::hexadecimal(&Sha256::digest(small_disk(1)));
+    let source = json!({ "checksum": format!("sha256:{sum}") });
+    let image = bench.app.paths.images.join(images::id(&source, "hyper-v"));
+    let details = image.with_extension("json");
+    fs::create_dir(&details).unwrap();
+    let path = path.to_str().unwrap();
+    bench.app.choose_image(&bench.key, "debian", path).unwrap();
+    wait(&bench.app);
+    bench.ask("create-user", None);
+    let refused = bench.exercise("create-user");
+    assert_eq!(refused["problem"]["error"], "files");
+    assert!(!image.with_extension("base").exists());
+
+    fs::remove_dir(&details).unwrap();
+    bench.open("create-user");
+    let images = bench.app.labs().unwrap()["images"].clone();
+    let mut images = images.as_array().unwrap().iter();
+    let title = &images.find(|image| image["used"] == true).unwrap()["title"];
+    assert!(title.as_str().unwrap().ends_with(" · mine.raw"), "{title}");
+}
+
 #[test]
 fn only_the_files_that_the_certification_admits_are_used() {
     let admitted = codes::hexadecimal(&Sha256::digest(small_disk(1)));
