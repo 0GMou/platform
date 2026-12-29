@@ -27,9 +27,8 @@ function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $
 # What the orders for machines say of the state and the memory of one can be from five seconds before, if another
 # program has changed them. Here that is another PowerShell, which does what takes long. Its service says them as
 # they are, and does with that what it is told.
-function Get-State($machine) {
-    (Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''')).EnabledState
-}
+function Get-System($machine) { Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''') }
+function Get-State($machine) { (Get-System $machine).EnabledState }
 # Where the memory of a machine goes when it is saved, and what that file was when there was nothing in it.
 function Get-MemoryFile($machine) { $machine.Path + '\Virtual Machines\' + $machine.Id + '.VMRS' }
 function Get-EmptyMemory($machine) { $machine.Path + '\' + $machine.Name + '.VMRS' }
@@ -107,6 +106,13 @@ function Assert-Disk {
             }
         }
     }
+}
+# Hyper-V stops a machine when what it writes does not fit, and it does not go on until there is room.
+function Assert-Room($machine) {
+    $system = Get-System $machine
+    if ($system.EnabledState -ne $states.paused -or $system.HealthState -eq $healthy) { return }
+    Get-VMHardDiskDrive -VM $machine | Assert-Disk
+    throw 'NoRoom: ' + $machine.Name + ': ' + $system.StatusDescriptions
 }
 # The copy does not depend on any other disk, and nothing changes it.
 function Copy-Disk($path, $target) {
@@ -333,12 +339,21 @@ $orders = @{
                 Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
             }
         }
-        foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.paused) { Resume-VM -VM $machine } }
+        foreach ($machine in $machines) {
+            if ((Get-State $machine) -ne $states.paused) { continue }
+            try { Resume-VM -VM $machine } catch {
+                $failure = $_
+                Assert-Room $machine
+                throw $failure
+            }
+        }
     }
+    'check-disk' = { foreach ($machine in @(Find-Machines)) { Assert-Room $machine } }
     'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
     save = {
-        # Frozen all at once, none notices that another one is no longer there.
         $machines = @(Find-Machines | Where-Object { (Get-State $_) -in $states.on, $states.paused })
+        foreach ($machine in $machines) { Assert-Room $machine }
+        # Frozen all at once, none notices that another one is no longer there.
         foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.on) { Suspend-VM -VM $machine } }
         foreach ($machine in $machines) { Save-VM -VM $machine }
     }
@@ -355,6 +370,7 @@ $orders = @{
     'add-point' = {
         $machines = @(Find-Machines)
         $running = @($machines | Where-Object { (Get-State $_) -eq $states.on })
+        foreach ($machine in $machines) { Assert-Room $machine }
         try {
             foreach ($machine in $running) { Suspend-VM -VM $machine }
             foreach ($machine in $machines) { Checkpoint-VM -VM $machine -SnapshotName $order.point }

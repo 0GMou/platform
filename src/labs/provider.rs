@@ -323,6 +323,11 @@ pub trait Provider: Send + Sync {
     /// Turns on several machines at once. Those that are saved or frozen go on where they were. Without
     /// `internet`, what was cut stays cut.
     fn start(&self, machines: &[&str], internet: bool) -> Result<()>;
+    /// Fails if a machine has been stopped because there is no room for what it writes. It does not go on
+    /// until there is.
+    fn check_disk(&self, _machine: &str) -> Result<()> {
+        Ok(())
+    }
     /// Takes the internet away from some machines that are on.
     fn cut_internet(&self, machines: &[&str]) -> Result<()>;
     /// Keeps the memory of the machines on the disk and turns them off, all in the same moment.
