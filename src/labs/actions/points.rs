@@ -162,13 +162,7 @@ impl App {
         let point = point.to_string();
         self.operate_lab("point-restore", id, move |app, lab, work| {
             work.stage("restore");
-            let left = lab.current.clone();
             app.go_back(lab, &point)?;
-            if let Some(left) = left
-                && lab.current.as_ref().map(|current| &current.attempt) != Some(&left.attempt)
-            {
-                exercise::leave(&app.store, &left.attempt)?;
-            }
             app.tidy_points(lab)?;
             app.turn_on(lab, work)
         })
@@ -199,24 +193,37 @@ impl App {
         self.provider_of(lab)?.restore_point(&names, id)?;
         self.empty_space(lab)?;
         lab.done = point.done;
-        lab.current = point.current;
+        let left = std::mem::replace(&mut lab.current, point.current);
         if lab.cloud().is_some() {
             // Nothing is left in the account of what was already done.
             lab.done.clear();
             lab.current = None;
             lab.bare = true;
         }
-        if let Some(current) = lab.current.clone()
-            && !lab.done.contains(&current.exercise)
-            && lab.exam.is_none()
-        {
-            // The attempt of then could have ended. It continues in another one.
-            let attempt = exercise::go_on(&self.store, lab, &current, &point.given)?;
-            lab.current = Some(Current { attempt, ..current });
+        if lab.exam.is_none() {
+            self.change_attempt(lab, left, &point.given)?;
         }
         lab.unsettled = None;
         lab.returning = false;
         lab.save(&self.paths)
+    }
+
+    /// Leaves the attempt that was open, and goes on with that of the exercise to which a lab has gone back.
+    fn change_attempt(&self, lab: &mut Lab, left: Option<Current>, given: &Value) -> Result<()> {
+        let current = lab.current.clone();
+        if let Some(left) = left
+            && current.as_ref().map(|current| &current.attempt) != Some(&left.attempt)
+        {
+            exercise::leave(&self.store, &left.attempt)?;
+        }
+        if let Some(current) = current
+            && !lab.done.contains(&current.exercise)
+        {
+            // It could have ended since then. It continues in another one.
+            let attempt = exercise::go_on(&self.store, lab, &current, given)?;
+            lab.current = Some(Current { attempt, ..current });
+        }
+        Ok(())
     }
 
     /// Ends what stopped halfway: going back, or making a point.

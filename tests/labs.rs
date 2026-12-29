@@ -2805,7 +2805,8 @@ fn go_back_alone(bench: &Bench) {
     let lab = bench.lab();
     let record = bench.folder.join("app/labs").join(&lab).join("lab.json");
     let mut content: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
-    let point = content["points"].as_array().unwrap().last().unwrap()["id"].clone();
+    let mut points = content["points"].as_array().unwrap().iter().rev();
+    let point = points.find(|point| point["title"].is_string()).unwrap()["id"].clone();
     content["unsettled"] = point.clone();
     content["returning"] = json!(true);
     fs::write(&record, content.to_string()).unwrap();
@@ -2813,6 +2814,24 @@ fn go_back_alone(bench: &Bench) {
     let made = state.machine("");
     made.inside = made.points[point.as_str().unwrap()].0.clone();
     made.power = Power::On;
+}
+
+#[test]
+fn going_back_alone_closes_the_attempt_that_is_left() {
+    let bench = bench("went-back-from");
+    bench.open("create-group");
+    bench.app.save_point(&bench.lab(), "Before").unwrap();
+    wait(&bench.app);
+    let left = bench.open("create-user")["attempt"]["id"].as_i64().unwrap();
+    assert!(bench.grade("create-user")["finished"].is_null());
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    assert_eq!(
+        bench.exercise("create-group")["attempt"]["title"],
+        "Crear un grupo"
+    );
+    let left = exercise::view(&bench.app.store, left).unwrap();
+    assert!(left["title"] == "Crear un usuario" && left["finished"].is_i64());
 }
 
 #[test]
