@@ -4,6 +4,7 @@
 mod access;
 mod channel;
 mod facts;
+mod logon;
 mod native;
 pub mod record;
 mod run;

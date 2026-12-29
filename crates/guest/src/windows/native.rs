@@ -17,10 +17,7 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
-use windows_sys::Win32::Security::{
-    LOGON32_LOGON_NETWORK_CLEARTEXT, LOGON32_PROVIDER_DEFAULT, LogonUserW, PSID,
-    SECURITY_ATTRIBUTES,
-};
+use windows_sys::Win32::Security::{PSID, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::JobObjects::{
@@ -38,6 +35,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::{LoadUserProfileW, PROFILEINFOW, UnloadUserProfile};
 
+use super::logon;
 use crate::Result;
 
 /// As Windows wants a text: wide, and with its end.
@@ -297,25 +295,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// With its password, so that it can also go to other machines. It has no window.
     pub fn open(name: &str, password: &str) -> io::Result<Self> {
-        let enter = |domain: *const u16| {
-            let mut token = null_mut();
-            // SAFETY: the texts live until the call ends, and the token belongs to nobody else.
-            unsafe {
-                checked(LogonUserW(
-                    wide(name).as_ptr(),
-                    domain,
-                    wide(password).as_ptr(),
-                    LOGON32_LOGON_NETWORK_CLEARTEXT,
-                    LOGON32_PROVIDER_DEFAULT,
-                    &raw mut token,
-                ))?;
-                io::Result::Ok(OwnedHandle::from_raw_handle(token))
-            }
-        };
-        // The users of this machine first, and then those of its domain.
-        let token = enter(wide(".").as_ptr()).or_else(|_| enter(null()))?;
+        let token = logon::enter(name, password)?;
         let mut user = wide(name);
         // SAFETY: a structure of numbers and places can be empty, and the name lives until the call ends.
         let profile = unsafe {

@@ -63,6 +63,8 @@ Si la certificación pide internet, sus máquinas salen sin ver nada más, salvo
 
 **Se entra por la consola.** Los equipos de red y los Linux que nadie prepara no tienen otra entrada. La página te da la misma orden y, si es un Linux, el usuario y la contraseña que trae.
 
+**Cambias tu contraseña en Windows.** Lo que se comprueba con tu usuario sigue funcionando, salvo lo que necesita esa contraseña: llegar a otras máquinas en tu nombre o abrir lo que Windows protege con ella. Si tu cuenta acaba bloqueada o deshabilitada, no se puede comprobar nada con tu usuario hasta que la dejes como estaba.
+
 **Una máquina tiene otras dentro.** En KVM y Proxmox no se puede guardar lo que tenía en marcha. Al guardar el laboratorio o crear un punto, esa máquina se apaga, y después arranca de nuevo. Lo que hay en su disco sigue ahí.
 
 **Se comprueba qué programas usas.** Solo en algunos ejercicios, y avisándote antes. Las máquinas apuntan los que ejecutas, con todo lo que escribes detrás de su nombre. Ese registro no sale del laboratorio y se borra con él. Un equipo de red no apunta nada: el ejercicio lo dice antes de empezar, y ahí no cuenta lo que pide sobre los programas.

@@ -104,6 +104,10 @@ $found = Ask @{ do = 'script'; timeout = 60 } "`$ErrorActionPreference = 'Stop';
 Expect 'a script stops with the errors of the modules too' ($found.code -eq 1 -and $found.output -notlike '*after*')
 $found = Ask @{ do = 'script'; timeout = 60; environment = @{ WHO = 'x y' } } 'Write-Output $env:WHO; exit 3'
 Expect 'a script receives its values' ($found.code -eq 3 -and $found.output.Trim() -eq 'x y')
+$policies = New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell' -Force
+Set-ItemProperty $policies.PSPath EnableScripts 0
+Expect 'a policy that forbids the scripts does not end the checks' ((Ask @{ do = 'run'; command = '6 * 7'; timeout = 60 }).output.Trim() -eq '42')
+Remove-ItemProperty $policies.PSPath EnableScripts
 $start = Get-Date
 $found = Ask @{ do = 'run'; command = 'Start-Sleep 60'; timeout = 3 }
 Expect 'what takes too long is ended' (((Get-Date) - $start).TotalSeconds -lt 20)
@@ -135,9 +139,11 @@ function Ask-System($requests) {
 }
 $found = @(Ask-System @(
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = $password },
+    @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = 'another one' },
     @{ do = 'record'; on = $true }))
 Expect 'it runs as the learner' ($found[0].output -match '\\learner\s+C:\\Users\\learner')
-Expect 'the programs are recorded' (-not $found[1].error)
+Expect 'it does although their password has changed' ($found[1].output -match '\\learner\s+C:\\Users\\learner')
+Expect 'the programs are recorded' (-not $found[2].error)
 
 $ssh = "$folder\ssh\ssh.exe"
 $options = '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-p', '1022'
