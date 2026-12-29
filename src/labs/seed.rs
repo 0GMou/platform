@@ -34,33 +34,42 @@ pub fn folder() -> String {
     format!("/usr/local/lib/{}", name())
 }
 
+/// Socket by which the learner enters, and file that says who will open it again.
+fn door() -> (String, String) {
+    let name = name();
+    (format!("{name}-access.socket"), format!("/run/{name}-held"))
+}
+
 /// Command that ends the sessions of the learner, and does not let new ones begin even if the machine
 /// starts again.
 pub fn close_access() -> String {
-    let name = name();
+    let ((socket, held), name) = (door(), name());
     format!(
-        "systemctl disable --now {name}-access.socket && systemctl stop '{name}-access@*.service'"
+        "rm -f {held}; systemctl disable --now {socket} && systemctl stop '{name}-access@*.service'"
     )
 }
 
 /// Command that does not let the learner enter for a moment, nor stay if they already have. If nobody
-/// opens it again, it does it by itself, unless it has been closed for good.
+/// opens it again, it does it by itself, unless it has been closed for good or held again: a machine
+/// that is saved meanwhile goes on waiting when it continues.
 pub fn hold_access() -> String {
-    let name = name();
-    let socket = format!("{name}-access.socket");
+    let ((socket, held), name) = (door(), name());
     format!(
         "systemctl stop {socket}; systemctl stop '{name}-access@*.service'; \
-         (sleep 60; systemctl --quiet is-enabled {socket} && systemctl start {socket}) > /dev/null 2>&1 &"
+         mark=$(cat /proc/sys/kernel/random/uuid); echo $mark > {held}; \
+         (sleep 60; grep -qx $mark {held} && systemctl start {socket}) > /dev/null 2>&1 &"
     )
 }
 
-/// Command that undoes it.
+/// Command that undoes it, also when it was closed for good.
 pub fn open_access() -> String {
-    format!("systemctl enable --now {}-access.socket", name())
+    let (socket, held) = door();
+    format!("systemctl enable --now {socket} && rm -f {held}")
 }
 
 pub fn give_access() -> String {
-    format!("systemctl start {}-access.socket", name())
+    let (socket, held) = door();
+    format!("systemctl start {socket} && rm -f {held}")
 }
 
 /// What the program of a machine asks for before obeying.
