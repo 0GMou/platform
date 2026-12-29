@@ -958,6 +958,13 @@ mod tests {
         assert_eq!(bench.powers(&mark()), all.map(|name| on(name)));
         assert!(containers.access(&name).unwrap().starts_with("docker "));
         assert!(containers.access(&other).unwrap().starts_with("podman "));
+        // What the first one still had to make, too.
+        let late = bench.name(&first, "late");
+        containers.create_network(&late, "10.0.2.0/24").unwrap();
+        pretended::with(Engine::Docker, |docker| {
+            assert!(docker.networks.contains(&late));
+        });
+        containers.remove_network(&late).unwrap();
         containers.restore_point(&[&name], "start").unwrap();
         containers.start(&[&name], false).unwrap();
 
