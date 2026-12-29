@@ -1,17 +1,25 @@
 name: Release
 
-# Publishing a release on GitHub adds the programs to it. Running it by hand only builds them.
+# Publishing a release on GitHub adds the programs to it. The other times they are only built and tried: when what
+# they are made with changes, and each night, because nothing else builds them as they are published.
 on:
   release:
     types: [published]
+  pull_request:
+    paths: [installer/**, brand/**, Cargo.lock, rust-toolchain.toml, .github/workflows/release.yml]
+  schedule:
+    - cron: "53 2 * * *"
   workflow_dispatch:
     inputs:
       mocks:
-        description: Branch of mocks, when it changes at the same time as this one
-        default: main
+        description: Branch of mocks. Without it, the one with the same name as this one, or main
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -69,14 +77,22 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         env:
-          MOCKS: ${{ inputs.mocks || 'main' }}
+          ASKED: ${{ inputs.mocks }}
+          HEAD: ${{ github.head_ref || github.ref_name }}
+          BASE: ${{ github.base_ref }}
         run: |
           installer\windows\msi.ps1 package ${{ matrix.package }}
           # Two of the same version, but Windows sees another one: it is how the installer is tried on itself.
           installer\windows\msi.ps1 package another.msi
           installer\windows\test.ps1 ${{ matrix.package }} another.msi
           installer\windows\store.ps1 package platform-windows-store.msix
-          git clone --quiet --depth 1 --branch $env:MOCKS https://github.com/0GMou/mocks "$env:RUNNER_TEMP\mocks"
+          $mocks = 'https://github.com/0GMou/mocks'
+          $branch = $env:ASKED
+          foreach ($one in $env:HEAD, $env:BASE, 'main') {
+              if (-not $branch -and $one -and (git ls-remote $mocks "refs/heads/$one")) { $branch = $one }
+          }
+          git clone --quiet --depth 1 --branch $branch $mocks "$env:RUNNER_TEMP\mocks"
+          if ($LASTEXITCODE) { throw "mocks does not have $branch" }
           installer\windows\test-store.ps1 platform-windows-store.msix "$env:RUNNER_TEMP\mocks"
       - if: runner.os == 'Linux'
         run: |

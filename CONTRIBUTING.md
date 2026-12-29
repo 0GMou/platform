@@ -35,7 +35,7 @@ The tests need a test catalog, which is another repository, and say where to dow
 
 `.github/workflows/ci.yml` runs the same in Linux and in Windows, and neither waits for the other: `system.yml` has what each one does. The tests are compiled once, and then the quick ones and those with real machines run at the same time, shared out among many computers. Those with real machines also wait for the format and for `clippy`, and they do not run for a pull request from another repository.
 
-What has passed does not run again until something that can change its result does, in any branch and for two weeks: `.github/plan.sh` says what belongs to each part, and in how many parts each test is. After a failure that has nothing to do with the code, "Re-run failed jobs" repeats only that part. Each night it also runs what is not worth its time in each change, such as KVM in an older Ubuntu, or what the authors say that solves each exercise of mocks.
+What has passed does not run again until something that can change its result does, in any branch and for two weeks: `.github/plan.sh` says what belongs to each part, and in how many parts each test is. After a failure that has nothing to do with the code, "Re-run failed jobs" repeats only that part. Each night it also runs what is not worth its time in each change, such as KVM in an older Ubuntu, or what the authors say that solves each exercise of mocks. `release.yml` builds the installers and tries them, also when they or the dependencies change.
 
 To look into a failure with real machines, one test of `plan.sh` can run alone, or only one of its functions:
 

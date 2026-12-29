@@ -101,10 +101,19 @@ grub-mkimage -O x86_64-efi -p / -c net.cfg -o net.efi $modules
 cat > /usr/local/sbin/net-server <<'END'
 #!/usr/bin/python3
 """Gives an address to one machine, and the files with which it is installed."""
-import os, socket, struct, threading
+import os, socket, struct, threading, time
 own, address, hardware = (os.environ[name] for name in ("OWN", "ADDRESS", "HARDWARE"))
-card = next(name for name in os.listdir("/sys/class/net")
-            if own + "/" in os.popen(f"ip -br address show {name}").read())
+
+
+def find_card():
+    names = os.listdir("/sys/class/net")
+    return next((name for name in names if own + "/" in os.popen(f"ip -br address show {name}").read()), None)
+
+
+# When the machine starts, its address may not be there yet.
+while not (card := find_card()):
+    print("without its address", flush=True)
+    time.sleep(1)
 
 
 def give_addresses():
