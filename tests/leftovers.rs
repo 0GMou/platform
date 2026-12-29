@@ -254,8 +254,12 @@ fn forget(cloud: &str) {
 #[ignore = "needs a real account"]
 fn nothing_is_left_in_amazon() {
     let others = accounts::labs_of_others();
-    if let Some(account) = accounts::real(aws::NAME) {
-        let cloud = account.aws();
+    let account = accounts::real(aws::NAME);
+    let clouds = account.iter().flat_map(|account| {
+        let regions = accounts::regions(account).into_iter();
+        regions.map(|region| account.in_region(&region).aws())
+    });
+    for cloud in clouds {
         clean(
             || in_amazon(&cloud, &others),
             |one| delete_in_amazon(&cloud, one),

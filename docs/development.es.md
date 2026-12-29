@@ -55,5 +55,6 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 Las cuatro pruebas de AWS y Oracle Cloud también se ejecutan contra cuentas reales, que es lo único que demuestra que la nube admite lo que se le pide. `REAL_ACCOUNTS` es la carpeta de datos de una aplicación conectada a ellas, abierta con `--folder`, y entonces no hacen falta ni `MOTO` ni `ORACLE`:
 
 - Crean máquinas que gastan el saldo de la cuenta. Solo una prueba a la vez crea cosas, lo que crea se borra al final, y `leftovers` borra lo que haya dejado una prueba parada a medias.
+- `REAL_REGIONS` dice en qué regiones de AWS, separadas por comas, cuando no es la de la conexión. Cada una tiene sus propios límites de máquinas, redes y direcciones, así que caben a la vez pruebas en regiones distintas, cada una con su `TEST_FOLDER`. Las pruebas usan la primera, y `leftovers` las limpia todas.
 - Lo que no se le puede pedir a una nube real, como un error suyo, no se prueba, y la prueba lo dice.
 - Las pruebas que cortan la conexión necesitan `HTTPS_PROXY=http://127.0.0.1:<puerto libre>`. Esa dirección la atiende la propia prueba, y solo se corta su conexión.
