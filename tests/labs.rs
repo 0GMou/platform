@@ -1580,7 +1580,7 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
 
     let path = bench.folder.join("mine.raw");
     let choose = || app.choose_image(key, "debian", path.to_str().unwrap());
-    assert_eq!(choose().unwrap_err().code, Code::Files);
+    assert_eq!(choose().unwrap_err().code, Code::NoPath);
     let mut installer = small_disk(0);
     installer[32769..32774].copy_from_slice(b"CD001");
     fs::write(&path, installer).unwrap();
@@ -1589,7 +1589,7 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
         app.choose_image(key, "debian", "mine.raw")
             .unwrap_err()
             .code,
-        Code::NotFound
+        Code::NoPath
     );
 
     fs::write(&path, small_disk(1)).unwrap();

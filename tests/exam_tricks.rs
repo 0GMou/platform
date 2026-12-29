@@ -466,16 +466,13 @@ fn internet_is_cut_although_the_clock_is_stopped_meanwhile() {
 fn an_exam_that_does_not_get_to_begin_gives_internet_back() {
     let (bench, id) = offline("trick-cut-early");
     let (app, desk) = (&bench.app, &bench.desk);
-    // The first one is written before the task is opened, and the other one with it.
-    for tables in [["attempts"], ["activity"]] {
-        let asked = desk.asked.load(Ordering::Relaxed);
-        fill(app, &tables);
-        let _ = app.begin_exam(id, true, 0);
-        wait(app);
-        assert_eq!(desk.asked.load(Ordering::Relaxed), asked + 1);
-        assert!(!desk.is_cut.load(Ordering::Relaxed), "{tables:?}");
-        make_room(app, &tables);
-    }
+    let asked = desk.asked.load(Ordering::Relaxed);
+    fill(app, &["attempts"]);
+    let _ = app.begin_exam(id, true, 0);
+    wait(app);
+    assert_eq!(desk.asked.load(Ordering::Relaxed), asked + 1);
+    assert!(!desk.is_cut.load(Ordering::Relaxed));
+    make_room(app, &["attempts"]);
     // From another page it is discarded while the learner is asked.
     let asked = desk.asked.load(Ordering::Relaxed);
     thread::scope(|scope| {

@@ -45,14 +45,19 @@ fn mark(catalog: &Path) -> u64 {
         let Ok(data) = data else {
             return;
         };
-        (path, data.len(), data.modified().ok()).hash(hasher);
-        if data.is_dir() {
+        path.hash(hasher);
+        // What a folder says of another one, such as when it changed, can be late in Windows.
+        if data.is_symlink() {
+            fs::read_link(path).ok().hash(hasher);
+        } else if data.is_dir() {
             let entries = fs::read_dir(path).into_iter().flatten().flatten();
             let mut entries: Vec<_> = entries.map(|one| (one.path(), one.metadata())).collect();
             entries.sort_by(|(one, _), (other, _)| one.cmp(other));
             for (path, data) in entries {
                 look(&path, data, hasher);
             }
+        } else {
+            (data.len(), data.modified().ok()).hash(hasher);
         }
     }
     let mut hasher = DefaultHasher::new();
