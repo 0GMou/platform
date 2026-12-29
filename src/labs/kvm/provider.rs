@@ -225,7 +225,12 @@ impl Provider for Kvm {
         true
     }
 
-    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+    fn keep(
+        &self,
+        machine: &str,
+        target: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
         let (folder, machine) = self.find(machine)?;
         let disks = machine.disks().into_iter();
         let disks = disks.filter(|(name, _)| name != "settings");
