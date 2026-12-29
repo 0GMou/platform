@@ -1,6 +1,6 @@
 //! Running what the application says, as the administrator or as a user.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::PermissionsExt;
@@ -21,6 +21,8 @@ use crate::agent::{number, text};
 
 pub const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
+/// Times that what a program has started is looked for when it is ended.
+const ROUNDS: usize = 100;
 
 pub fn command(request: &Value) -> Result<Value> {
     run(&["/bin/sh", "-c", text(request, "command")?], request)
@@ -117,13 +119,50 @@ fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
             Some(status.code().unwrap_or_else(ended_by))
         }
         Err(_) => {
-            // SAFETY: it only sends a signal to the group that was made for it.
-            unsafe { libc::killpg(process, libc::SIGKILL) };
+            end_with_all(process);
             ended.recv()??;
             None
         }
     };
     Ok(json!({ "code": code, "output": read(output)?, "errors": read(errors)? }))
+}
+
+/// Ends a program and everything that hangs from it, also what has a group or a session of its own. What
+/// hangs from the system, as a service does, was left apart on purpose.
+fn end_with_all(program: i32) {
+    // SAFETY: it only sends a signal.
+    let send = |process: i32, signal| unsafe { libc::kill(process, signal) };
+    let mut family = BTreeSet::new();
+    let mut found = vec![program];
+    // What is stopped cannot start anything more meanwhile. Something that never ends to start others
+    // does not keep this going on for ever.
+    for _ in 0..ROUNDS {
+        if found.is_empty() {
+            break;
+        }
+        for process in found {
+            send(process, libc::SIGSTOP);
+            family.insert(process);
+        }
+        found = relatives(&family);
+    }
+    for process in family {
+        send(process, libc::SIGKILL);
+    }
+}
+
+/// The processes that some others have started, or that are in a group or a session of theirs.
+fn relatives(family: &BTreeSet<i32>) -> Vec<i32> {
+    let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let ids = all.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+    let is_relative = |id: &i32| {
+        let about = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+        // Its name can have anything. After it go its state, who started it, its group and its session.
+        let about = about.rsplit(')').next().unwrap_or_default();
+        let mut related = about.split_whitespace().skip(1).take(3);
+        !family.contains(id) && related.any(|id| id.parse().is_ok_and(|id| family.contains(&id)))
+    };
+    ids.filter(is_relative).collect()
 }
 
 fn read(mut file: File) -> io::Result<String> {
@@ -147,5 +186,24 @@ mod tests {
         assert_eq!(code("kill -TERM $$"), 143);
         assert_eq!(code("kill -KILL $$"), 137);
         assert_eq!(code("exit 3"), 3);
+    }
+
+    #[test]
+    fn nothing_that_a_program_has_started_outlives_its_time() {
+        let command = "setsid sleep 98761 & timeout 98762 sleep 98763";
+        let request = json!({ "command": command, "timeout": 1, "environment": { "HOME": "/" } });
+        assert_eq!(super::command(&request).unwrap()["code"], Value::Null);
+        let lives = || {
+            let all = fs::read_dir("/proc").unwrap().flatten();
+            let orders = all.filter_map(|entry| fs::read(entry.path().join("cmdline")).ok());
+            let mut orders = orders.filter(|order| order.starts_with(b"sleep\09876"));
+            orders.next().is_some()
+        };
+        // They take a moment to go away.
+        let start = Instant::now();
+        while lives() && start.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!lives());
     }
 }
