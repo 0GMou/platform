@@ -73,7 +73,7 @@ function question(attempt) {
   const item = questions[place];
   const next = questions.findIndex((other, index) => index > place && !other.result);
   const following = next >= 0 ? next : pending;
-  const answer = answering(item, `${attempt.id} ${place}`);
+  const answer = answering(item, `${attempt.code} ${place}`);
   const send = (event) => {
     event.preventDefault();
     const given = answer.value();
