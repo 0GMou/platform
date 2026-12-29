@@ -154,30 +154,23 @@ fn cut() -> Error {
 }
 
 /// Copies a disk without format, whose size is only known at its end.
-/// `check` is asked before each block, and can end it with an error of its own.
-pub fn from_raw<E: From<Error> + From<io::Error>>(
-    source: &mut dyn Read,
-    target: &Path,
-    format: Format,
-    mut check: impl FnMut() -> std::result::Result<(), E>,
-) -> std::result::Result<(), E> {
+pub fn from_raw(source: &mut dyn Read, target: &Path, format: Format) -> Result<()> {
     let mut disk = create(target, format)?;
     let mut block = vec![0; BLOCK];
     let mut size = 0;
     loop {
-        check()?;
         let read = fill(source, &mut block)?;
         block[read..].fill(0);
         disk.write(size / BLOCK as u64, &block)?;
         size += read as u64;
         if read < BLOCK {
-            return Ok(disk.finish(size)?);
+            return disk.finish(size);
         }
     }
 }
 
-/// Copies a disk of any format, apart from those without one, into another. `check` does the same as
-/// above.
+/// Copies a disk of any format, apart from those without one, into another. `check` is asked before each
+/// block, and can end it with an error of its own.
 pub fn convert<E: From<Error>>(
     source: &Path,
     target: &Path,
@@ -340,7 +333,7 @@ mod tests {
 
         raw[32769..32774].fill(0);
         for (format, name) in [(Format::Vhd, "vhd"), (Format::Qcow2, "qcow2")] {
-            from_raw(&mut &raw[..], &path, format, nothing).unwrap();
+            from_raw(&mut &raw[..], &path, format).unwrap();
             let content = std::fs::read(&path).unwrap();
             assert_eq!(recognise(&content), Ok((name, 3 * MIB)));
         }

@@ -296,7 +296,7 @@ mod tests {
         content[BLOCK + CLUSTER..BLOCK + 3 * CLUSTER].fill(3);
         content[3 * BLOCK + 4] = 2;
         let target = folder.0.join("disk.qcow2");
-        from_raw(&mut &content[..], &target, Format::Qcow2, nothing).unwrap();
+        from_raw(&mut &content[..], &target, Format::Qcow2).unwrap();
         // The header, four clusters, the two tables and the two that count.
         assert_eq!(target.metadata().unwrap().len(), 9 * CLUSTER as u64);
         let mut disk = Qcow2::open(&target).unwrap();
@@ -305,10 +305,10 @@ mod tests {
         disk.read(0, &mut read).unwrap();
         assert!(read[..content.len()] == content);
         assert!(read[content.len()..].iter().all(|byte| *byte == 0));
-        assert!(from_raw(&mut &[][..], &target, Format::Qcow2, nothing).is_err());
+        assert!(from_raw(&mut &[][..], &target, Format::Qcow2).is_err());
 
         // Whoever knows best, if it is here.
-        from_raw(&mut &content[..], &target, Format::Qcow2, nothing).unwrap();
+        from_raw(&mut &content[..], &target, Format::Qcow2).unwrap();
         let tool = std::process::Command::new("qemu-img")
             .arg("check")
             .arg(&target)
