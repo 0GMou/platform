@@ -157,3 +157,59 @@ fn no_piece_of_the_page_is_called_as_a_heading() {
         }
     }
 }
+
+/// Names that a script gives to the others.
+fn given(content: &str) -> impl Iterator<Item = &str> {
+    let lines = content.lines().filter_map(|l| l.strip_prefix("export "));
+    lines.filter_map(|line| {
+        let mut words = line.split(|c: char| !c.is_alphanumeric() && c != '_');
+        words.find(|word| !["async", "const", "function", "let"].contains(word))
+    })
+}
+
+/// Whether a piece of a script has a name on its own, with something of what goes before or after it.
+fn has(piece: &str, name: &str, is_so: impl Fn(&str, &str) -> bool) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || "_$.\"'`-".contains(c);
+    piece.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&piece[..at], &piece[at + name.len()..]);
+        !before.ends_with(is_part) && !after.starts_with(is_part) && is_so(before, after)
+    })
+}
+
+/// The browser only says that a name is missing once it gets to it, perhaps when a button is pressed.
+#[test]
+fn what_a_script_uses_of_another_one_is_asked_for() {
+    let names: BTreeSet<_> = scripts().flat_map(|(_, content)| given(content)).collect();
+    for (file, content) in scripts() {
+        let (asked, own): (Vec<_>, Vec<_>) = content
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .partition(|line| line.starts_with("import "));
+        let (asked, own) = (asked.join("\n"), own.join("\n"));
+        let is_made = |piece: &str, name: &str| {
+            piece.lines().any(|line| {
+                // These can make several names in the same line.
+                let makes = ["function ", " =>", "const {", "const ["];
+                let is_several = makes.iter().any(|make| line.contains(make));
+                has(line, name, |before, after| {
+                    (is_several && !after.starts_with('('))
+                        || ["const ", "let ", "function "]
+                            .iter()
+                            .any(|make| before.ends_with(make))
+                })
+            })
+        };
+        let whole = |name: &&str| {
+            let mut lines = own.lines().filter(|line| !line.starts_with([' ', '}']));
+            has(&asked, name, |_, _| true) || lines.any(|line| is_made(line, name))
+        };
+        let missing: BTreeSet<_> = names.iter().copied().filter(|name| !whole(name)).collect();
+        // Each function of the script, with what it makes for itself.
+        for piece in own.split("\n}\n") {
+            for name in &missing {
+                let is_used = has(piece, name, |_, after| after.starts_with('('));
+                assert!(!is_used || is_made(piece, name), "{file}: {name}\n{piece}");
+            }
+        }
+    }
+}

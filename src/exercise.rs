@@ -158,7 +158,11 @@ pub fn answers(store: &Store, attempt: &Reference) -> Result<Value> {
 /// Keeps what the learner has written in the objectives, which is graded with the machines.
 pub fn answer(store: &Store, id: i64, answers: &Value) -> Result<()> {
     let attempt = read(store, id)?;
-    if attempt.finished.is_some() || !checks::can_have(&attempt.content, answers) {
+    if attempt.finished.is_some() {
+        // It ended while a page was still showing it, perhaps because another one began it again.
+        return Err(Error::new(Code::NotFound, id));
+    }
+    if !checks::can_have(&attempt.content, answers) {
         return Err(Error::new(Code::InvalidRequest, id));
     }
     store.lock().execute(

@@ -436,6 +436,8 @@ pub struct Space {
     pub keys: BTreeMap<String, bool>,
     /// The key of a lab cannot manage anything of the certification.
     pub is_refused: bool,
+    /// The key of the learner cannot look at what the certification asks for.
+    pub is_hidden: bool,
     /// Name of what is not made until this changes. The key of a lab is called like that.
     pub stuck: Option<String>,
     /// How the list fails once the application makes something, one each time that it is asked.
@@ -644,6 +646,9 @@ impl Account for Fake {
 
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
         self.space(|space| {
+            if space.is_hidden {
+                return Err(Error::new(Code::NoCloudPermission, kinds.join(", ")));
+            }
             let lag = (!space.lags.is_empty()).then(|| space.lags.remove(0));
             let missing = match lag {
                 Some(Lag::Cut) => return Err(Code::Unreachable.into()),

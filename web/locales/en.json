@@ -587,6 +587,7 @@
   "exam.start": "Start the clock",
   "exam.discard": "Discard",
   "exam.discard.question": "Everything that has been prepared will be deleted. It does not count as an attempt.",
+  "exam.begun": "This mock exam has already begun.",
   "exam.go-on": "Go to the exam",
   "exam.cut": "Cut off internet for the whole computer",
   "exam.cut.help": "Your other programs will be offline too. The connection comes back when you hand in the exam, and also if the application closes.",

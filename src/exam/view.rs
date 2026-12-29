@@ -91,7 +91,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     let state = &attempt.state;
     let has_machines = exercises(&attempt.content).next().is_some();
     let mut rules = rules(&attempt.content, attempt.origin(), has_machines);
-    let has_begun = ![Phase::Preparing, Phase::Ready].contains(&state.phase);
+    let has_begun = state.phase.has_begun();
     if has_begun && state.phase != Phase::Done {
         // Only the allowed material can be consulted while it lasts.
         rules["sources"] = json!([]);
