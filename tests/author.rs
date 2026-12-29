@@ -288,6 +288,24 @@ fn an_exercise_is_tried_after_each_one_that_can_go_before_it() {
     assert_eq!(said.last().unwrap(), "1 tried, 1 failed");
 }
 
+/// Its three scenarios have one machine each, of 8 GiB.
+#[test]
+fn all_of_a_certification_fit_where_only_one_lab_does() {
+    let bench = draft("try-in-little", "night-shift");
+    bench.place_image_of(&bench.key, "debian");
+    bench.fake.state().disk_mib = Some(12 * 1024);
+    let mut said = Vec::new();
+    let say = |line: &str| said.push(line.to_string());
+    let result = bench
+        .app
+        .try_all(&bench.catalog.folder, Some("night-shift"), say);
+    result.unwrap();
+    assert!(said.iter().any(|line| line.contains("night-shift/")));
+    let refused = said.iter().find(|line| line.contains("not-enough"));
+    assert_eq!(refused, None);
+    bench.assert_nothing_left();
+}
+
 #[test]
 fn only_those_of_a_folder_are_tried() {
     let bench = bench("trial-web");

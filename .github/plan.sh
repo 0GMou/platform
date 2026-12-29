@@ -69,23 +69,36 @@ kvm ubuntu-24.04 all 2 night
 podman ubuntu-24.04 all 4 night
 docker ubuntu-24.04 all 4 night
 kvm-windows ubuntu-26.04 all 1 night
-solutions ubuntu-26.04 far-harbour 1 night
 solutions ubuntu-26.04 crossroads 1 night
-solutions ubuntu-26.04 rigging 1 night
-solutions ubuntu-26.04 night-shift 1 night
 solutions ubuntu-26.04 many-disks 1 night
-solutions ubuntu-26.04 shipyard 1 night
-solutions ubuntu-26.04 rough-sea 1 night
-solutions ubuntu-26.04 own-system 1 night
-solutions ubuntu-26.04 other-environments_convoy_bare-rack_bridge 1 night
-solutions ubuntu-26.04 single-server_small-network_lighthouse 1 night
+solutions ubuntu-26.04 rigging 1 night
+solutions ubuntu-26.04 other-environments 1 night
+solutions ubuntu-26.04 far-harbour 1 night
+solutions ubuntu-26.04 night-shift 1 night
+solutions ubuntu-26.04 rest 1 night
 '
+
+# The certifications of a part of `solutions`. In `rough-sea` everything goes wrong on purpose, and the ones of
+# `broken-start` are already tried by `start`.
+solutions() {
+    local folder id
+    for folder in "$mocks"/certifications/*/exercises/; do
+        id=$(basename "$(dirname "$folder")")
+        case $id in
+            "$1") echo "$id" ;;
+            rough-sea | broken-start) ;;
+            *) [[ $1 != rest || $jobs == *" $id "* ]] || printf '%s ' "$id" ;;
+        esac
+    done
+}
 
 # What the programs of a part receive to run only its functions.
 filter() {
     local test=$1 os=$2 part=$3 other name
-    # Its parts are certifications, and not functions.
-    [[ $test != solutions ]] || return 0
+    if [[ $test == solutions ]]; then
+        solutions "$part"
+        return
+    fi
     case $part in
         all | *of*) ;;
         rest)
@@ -227,6 +240,7 @@ while read -r test os part threads when; do
     of=${test/#lint/quick}
     [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
     functions=$(filter "$test" "$os" "$part")
+    [[ $test != solutions || $functions ]] || fail "There is no certification $part with exercises"
     mark=$(sha256sum <<< "${contents[$of]} $threads $functions" | cut -c 1-16)
     wanted+=("$test $os $part $threads passed-$test-$os-$part-$mark $functions")
 done <<< "$jobs"

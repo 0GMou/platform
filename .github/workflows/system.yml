@@ -206,7 +206,7 @@ jobs:
       - if: matrix.test == 'solutions'
         run: |
           failed=0
-          for one in $(tr _ ' ' <<< '${{ matrix.part }}'); do
+          for one in ${{ matrix.functions }}; do
               echo "::group::$one"
               target/debug/platform --folder "$RUNNER_TEMP/solutions" --test ../mocks --only "$one" | tee "$RUNNER_TEMP/said" || failed=1
               echo '::endgroup::'
