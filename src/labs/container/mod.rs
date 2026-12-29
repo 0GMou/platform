@@ -558,7 +558,11 @@ impl Provider for Containers {
 
     fn has_ipv6(&self) -> bool {
         // Without an engine, what is missing is said when it is needed.
-        self.engine().map_or(true, Engine::has_ipv6)
+        self.engine().map_or(true, Engine::is_recent)
+    }
+
+    fn has_full_networks(&self) -> bool {
+        self.engine().map_or(true, Engine::is_recent)
     }
 
     fn create_network(&self, name: &str, range: &str) -> Result<()> {

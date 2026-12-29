@@ -439,6 +439,7 @@
   "unsupported.network-size": "One of its networks is too small or too large for your cloud account. Only this computer or a server with virtual machines can create it.",
   "unsupported.permissions": "It asks for something in your cloud account that manages permissions or cannot exist without them. For your safety, a lab never does that.",
   "unsupported.ipv6": "One of its networks uses IPv6. To create it with containers you need Podman, or Docker 28 or later.",
+  "unsupported.full-network": "Its machines use every address of one of its networks. To create it with containers you need Podman, or Docker 28 or later.",
   "unsupported.processor": "This computer’s processor cannot run its system.",
   "unsupported.ranges": "Your cloud provider does not let its networks be together, because of the addresses they use. Only this computer or a server with virtual machines can create them.",
   "unsupported.same-network": "One of its machines has two network cards in the same network, and a container can only have one. It needs a full machine.",

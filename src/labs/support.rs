@@ -38,6 +38,7 @@ pub const REASONS: &[&str] = &[
     "kept-address",
     "ipv6",
     "cable",
+    "full-network",
     "same-network",
     "exam",
     "exam-account",
@@ -212,6 +213,8 @@ fn problems_as_is(
     let mut ranges = networks.iter().flat_map(|network| &network.ranges);
     let has_ipv6 = ranges.any(|range| range.contains(':'));
     add("ipv6", has_ipv6 && !provider.has_ipv6());
+    let is_full = networks.iter().any(Asked::is_full);
+    add("full-network", is_full && !provider.has_full_networks());
     if let Some(rules) = provider.network_rules() {
         problems.extend(rules.problems(&networks));
     }

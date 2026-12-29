@@ -113,6 +113,14 @@ pub struct Asked {
     pub cards: u32,
 }
 
+impl Asked {
+    /// Whether its machines use all the addresses of one of the ranges that it can have.
+    pub fn is_full(&self) -> bool {
+        let mut ranges = self.ranges.iter().filter_map(|range| Range::parse(range));
+        ranges.any(|range| range.last() <= self.cards)
+    }
+}
+
 impl Rules {
     /// The place for some networks and for the entrance, if they can be together.
     pub fn beginning(&self, ranges: &[Range]) -> Option<Beginning> {

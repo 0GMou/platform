@@ -22,7 +22,7 @@ pub use crate::system::run::Said;
 
 const PATIENCE: Duration = Duration::from_secs(120);
 /// The first Docker that can make a network with only addresses of IPv6, and with none of this computer.
-const DOCKER_WITH_IPV6: u32 = 28;
+const RECENT_DOCKER: u32 = 28;
 /// Where a container with internet cannot go: this computer, its network and the other labs.
 const PRIVATE: [&str; 6] = [
     "10.0.0.0/8",
@@ -295,13 +295,14 @@ impl Engine {
         }
     }
 
-    /// Whether it can make a network whose addresses are of IPv6.
-    pub fn has_ipv6(self) -> bool {
+    /// Whether it can make a network whose addresses are of IPv6, or in which there is one for each
+    /// machine and no more. An older Docker keeps one of them for itself.
+    pub fn is_recent(self) -> bool {
         match self {
             Engine::Podman => true,
             Engine::Docker => self
                 .ask(&["version", "--format", "{{.Server.Version}}"])
-                .is_ok_and(|version| is_with_ipv6(&version)),
+                .is_ok_and(|version| is_recent(&version)),
         }
     }
 
@@ -457,12 +458,10 @@ pub fn orders(container: &Container) -> String {
     orders
 }
 
-/// Whether a version of Docker, such as `28.1.1`, can make networks of IPv6.
-fn is_with_ipv6(version: &str) -> bool {
+/// Whether a version of Docker, such as `28.1.1`, makes any network.
+fn is_recent(version: &str) -> bool {
     let first = version.trim().split('.').next().unwrap_or_default();
-    first
-        .parse()
-        .is_ok_and(|first: u32| first >= DOCKER_WITH_IPV6)
+    first.parse().is_ok_and(|first: u32| first >= RECENT_DOCKER)
 }
 
 #[cfg(unix)]
@@ -555,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recent_docker_has_networks_of_ipv6() {
+    fn only_a_recent_docker_makes_any_network() {
         for (version, has) in [
             ("28.0.0\n", true),
             ("29.1.3", true),
@@ -563,7 +562,7 @@ mod tests {
             ("26.1.5+dfsg1", false),
             ("", false),
         ] {
-            assert_eq!(is_with_ipv6(version), has, "{version}");
+            assert_eq!(is_recent(version), has, "{version}");
         }
     }
 

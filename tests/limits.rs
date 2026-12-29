@@ -120,7 +120,7 @@ fn oracle_says_what_it_cannot_do() {
 fn a_container_says_what_it_cannot_do() {
     let fake = Fake::default();
     fake.state().is_container = true;
-    let bench = Bench::new("limits-container", Some(fake), &[]);
+    let bench = Bench::new("limits-container", Some(fake.clone()), &[]);
     bench.install("crossroads");
     for (exercise, expected) in [
         ("two-languages", json!([])),
@@ -134,6 +134,12 @@ fn a_container_says_what_it_cannot_do() {
             "{exercise}"
         );
     }
+    // Some engines keep an address of each network.
+    let ask = || bench.problems("crossroads", "narrow-lanes");
+    assert_eq!(ask(), json!([]));
+    fake.state().without_full_networks = true;
+    assert_eq!(ask(), json!(["full-network"]));
+    assert_eq!(bench.problems("crossroads", "two-languages"), json!([]));
 }
 
 #[test]

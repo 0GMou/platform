@@ -439,6 +439,7 @@
   "unsupported.network-size": "Una de sus redes es demasiado pequeña o demasiado grande para tu cuenta en la nube. Solo pueden hacerla este equipo o un servidor con máquinas virtuales.",
   "unsupported.permissions": "Pide en tu cuenta en la nube algo que gestiona permisos o que no puede existir sin ellos. Por tu seguridad, un laboratorio nunca lo hace.",
   "unsupported.ipv6": "Una de sus redes es de IPv6. Para hacerla con contenedores hace falta Podman, o Docker 28 o posterior.",
+  "unsupported.full-network": "Las máquinas usan todas las direcciones de una de sus redes. Para hacerla con contenedores hace falta Podman, o Docker 28 o posterior.",
   "unsupported.processor": "El procesador de este equipo no puede ejecutar su sistema.",
   "unsupported.ranges": "Tu proveedor de nube no deja juntar sus redes, por las direcciones que usan. Solo pueden hacerlas este equipo o un servidor con máquinas virtuales.",
   "unsupported.same-network": "Una de sus máquinas tiene dos tarjetas en la misma red, y un contenedor solo puede tener una. Hace falta una máquina completa.",

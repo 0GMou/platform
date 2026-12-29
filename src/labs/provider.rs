@@ -244,6 +244,10 @@ pub trait Provider: Send + Sync {
     fn has_ipv6(&self) -> bool {
         true
     }
+    /// Whether the machines of a network can use all its addresses.
+    fn has_full_networks(&self) -> bool {
+        true
+    }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
     /// The cards that a machine has, if they are not as they were asked for: one by which it is reached, or
