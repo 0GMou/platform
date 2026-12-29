@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use crate::app::App;
+use crate::attempts;
 use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase, choice};
@@ -293,10 +294,11 @@ impl App {
                 false => Some(serde_json::from_value::<Groups>(known.clone())?),
             };
             let sitting = Sitting {
-                attempt: attempt.id,
+                attempt: attempts::refer(&self.store, attempt.id)?,
                 exam: attempt.exam.clone(),
                 tasks: Vec::new(),
                 shared: is_shared,
+                is_over: false,
             };
             let mut lab =
                 self.create_lab(content, exercises[0], known, Some(sitting), false, work)?;
@@ -389,7 +391,7 @@ impl App {
                 .clone()
                 .next()
                 .map_or_else(String::new, |id| id.to_string()),
-            attempt: attempt.id,
+            attempt: lab.sitting()?.attempt.clone(),
             start: String::new(),
         });
         let start = self.add_lab_point(lab, None, work)?;
@@ -422,9 +424,10 @@ impl App {
 
     pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
         for lab in self.exam_labs(id)? {
-            // If something is left, the next start deletes it.
             if let Err(left) = self.destroy_lab(&lab, work) {
                 work.log(&left.to_string());
+                // If not even this can be written, the next start does it.
+                let _ = self.leave_behind(&lab.id);
             }
         }
         Ok(())

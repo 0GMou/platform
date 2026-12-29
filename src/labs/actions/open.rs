@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use standard::certification::strings;
 
 use crate::app::App;
@@ -245,7 +245,7 @@ impl App {
         };
         lab.current = Some(Current {
             exercise: id.to_string(),
-            attempt: exercise::start(&self.store, &lab, id)?,
+            attempt: exercise::start(&self.store, &lab, id, &Value::Null)?,
             start,
         });
         lab.unsettled = None;
@@ -367,7 +367,6 @@ impl App {
         };
         let finished = lab.done.contains(&current.exercise);
         if !finished || current.exercise == next {
-            exercise::leave(&self.store, current.attempt)?;
             work.stage("restore");
             self.go_back(lab, &current.start)?;
             return Ok(Some(current.start));

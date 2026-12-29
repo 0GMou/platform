@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::clock::TICK;
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::exam::{self, Graded, Phase};
+use crate::exam::{self, Attempt, Graded, Phase};
 use crate::exercise;
 use crate::labs::guest::{Guest, is_forgetful};
 use crate::labs::lab::Lab;
@@ -19,10 +19,22 @@ use crate::labs::{Silent, Work, seed};
 impl App {
     /// Ends the time and grades. It can be asked again if the grading failed.
     pub fn hand_in(self: &Arc<Self>, id: i64) -> Result<()> {
-        exam::change(&self.store, id, |attempt| match attempt.hand_in() {
-            true => Ok(()),
-            false if attempt.state.phase == Phase::Grading => Ok(()),
-            false => Err(Error::new(Code::InvalidRequest, id)),
+        self.end_time(id, |_| Ok(()))
+    }
+
+    /// The same, if the attempt passes a check.
+    pub(super) fn end_time(
+        self: &Arc<Self>,
+        id: i64,
+        check: impl FnOnce(&Attempt) -> Result<()>,
+    ) -> Result<()> {
+        exam::change(&self.store, id, |attempt| {
+            check(attempt)?;
+            match attempt.hand_in() {
+                true => Ok(()),
+                false if attempt.state.phase == Phase::Grading => Ok(()),
+                false => Err(Error::new(Code::InvalidRequest, id)),
+            }
         })?;
         self.restore_internet();
         self.events.changed("exam");

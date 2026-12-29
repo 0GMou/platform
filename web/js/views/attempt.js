@@ -11,7 +11,8 @@ import { answering, control, feedback, lacking, resultOf, statement, toneOf } fr
 import { attempt as run, confirm, toast } from "../ui.js";
 import * as exam from "./exam.js";
 
-// Question being shown, by attempt, so that going back to it does not lose the place.
+// Question being shown, by the code of its attempt, so that going back to it does not lose the place. The
+// number of one that was left blank is given to the next one.
 const places = new Map();
 // Attempts whose last correction is still being seen.
 const closing = new Set();
@@ -24,7 +25,7 @@ export async function show({ id }) {
   const name = isExercise ? "practice" : "tests";
   const section = `/certifications/${attempt.certification}/${name}`;
   const about = [attempt.finished && date(attempt.finished), t("version", { version: attempt.version })];
-  const asks = !attempt.finished || closing.has(attempt.id);
+  const asks = !attempt.finished || closing.has(attempt.code);
   return {
     certification: attempt.certification,
     section,
@@ -54,12 +55,18 @@ function review(attempt) {
   };
 }
 
+// Asks something of an attempt of questions. The code says which one is seen here, because the number can
+// be already of another one.
+const ask = ({ id, code }, action, body) => post(`attempts/${id}/${action}`, { ...body, code });
+
 function question(attempt) {
   const { questions } = attempt;
   const pending = questions.findIndex((item) => !item.result);
-  const place = places.get(attempt.id) ?? pending;
+  // A copy can bring one with everything answered and still open.
+  const hasPending = pending >= 0;
+  const place = places.get(attempt.code) ?? (hasPending ? pending : questions.length - 1);
   const move = (to) => {
-    places.set(attempt.id, to);
+    places.set(attempt.code, to);
     // It is read from its beginning.
     return draw({ moved: true });
   };
@@ -73,29 +80,31 @@ function question(attempt) {
     const lacks = lacking(item, given);
     if (lacks) return toast(t(`question.lacks.${lacks}`));
     run(async () => {
-      places.set(attempt.id, place);
-      const after = await post(`attempts/${attempt.id}/answers`, { position: place, answer: given });
+      places.set(attempt.code, place);
+      const after = await ask(attempt, "answers", { position: place, answer: given });
       // The last answer closes the attempt, but its correction is seen first.
-      if (after.finished) closing.add(attempt.id);
+      if (after.finished) closing.add(attempt.code);
       await draw();
     });
   };
   const finish = () =>
     run(async () => {
-      await post(`attempts/${attempt.id}/finish`);
+      await ask(attempt, "finish");
       await draw({ moved: true });
     });
   const see = () => {
-    closing.delete(attempt.id);
+    closing.delete(attempt.code);
     draw({ moved: true });
   };
   // Each one takes the place of the one before, also for the keyboard.
   const id = "ui:go-on";
   const main = attempt.finished
     ? button(t("test.see-result"), see, "main", { id })
-    : item.result
-      ? button(t("question.next"), () => move(following), "main", { id })
-      : h("button", { type: "submit", class: "button main", id }, t("question.check"));
+    : !item.result
+      ? h("button", { type: "submit", class: "button main", id }, t("question.check"))
+      : hasPending
+        ? button(t("question.next"), () => move(following), "main", { id })
+        : button(t("test.finish"), finish, "main", { id });
   return {
     content: h(
       "form",
@@ -113,7 +122,7 @@ function question(attempt) {
       card(
         { title: t("test.questions"), image: "tests" },
         dots(questions, place, move),
-        !attempt.finished && button(t("test.finish"), finish),
+        !attempt.finished && hasPending && button(t("test.finish"), finish),
       ),
       counts(questions),
     ],
@@ -151,12 +160,12 @@ function dots(questions, place, move) {
 }
 
 function result(attempt) {
-  const start = (path) => () =>
+  const start = (begin) => () =>
     run(async () => {
-      const { id } = await post(path);
+      const { id } = await begin();
       await go(`/attempts/${id}`);
     });
-  const again = `certifications/${attempt.certification}/sets/${attempt.set}`;
+  const again = () => post(`certifications/${attempt.certification}/sets/${attempt.set}`);
   const { questions } = attempt;
   return {
     content: h(
@@ -175,7 +184,7 @@ function result(attempt) {
     side: [
       card({ title: t("progress.result"), image: "progress" }, exercise.score(attempt), button(t("test.again"), start(again), "main")),
       counts(questions),
-      attempt.generated && exercise.repeating(t("test.repeat.help"), start(`attempts/${attempt.id}/repeat`)),
+      attempt.generated && exercise.repeating(t("test.repeat.help"), start(() => ask(attempt, "repeat"))),
     ],
   };
 }

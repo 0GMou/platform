@@ -329,7 +329,7 @@ function places({ items, position, total, rules }, canGo, visit) {
 
 function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
-  const answer = answering(item, `${attempt.id} ${position}`);
+  const answer = answering(item, `${attempt.code} ${position}`);
   attempt.items[position].answered = !isBlank(item.given);
   const oninput = () => {
     write(attempt, answer.value);
@@ -380,8 +380,9 @@ function restore({ restores, rules, busy }, act) {
   );
 }
 
+// In a break, the time that is seen is what was left of it.
 function paused(attempt) {
-  const { id, left, rules, busy } = attempt;
+  const { id, left, rest, rules, busy } = attempt;
   const act = (path) => async () => {
     await post(`attempts/${id}/${path}`);
     await draw();
@@ -390,8 +391,8 @@ function paused(attempt) {
   return {
     notice: !busy && lastProblem(attempt),
     content: card(
-      { title: t("exam.paused"), image: "exam" },
-      h("span", { class: "clock" }, time(left)),
+      { title: [rest != null && t("exam.resting"), t("exam.paused")].filter(Boolean).join(" · "), image: "exam" },
+      h("span", { class: "clock" }, time(rest ?? left)),
       h("p", { class: "soft" }, t(rules.machines ? "exam.paused.machines" : "exam.paused.help")),
       button(t("exam.resume"), () => run(act("resume")), "main", { disabled: busy }),
       button(t("exam.finish"), finish, "", { disabled: busy }),
@@ -401,11 +402,11 @@ function paused(attempt) {
 
 // Between two parts. The next one begins by itself when the rest ends.
 function resting(attempt) {
-  const { id, rested, next, busy } = attempt;
-  const goOn = () =>
+  const { id, rested, next, rules, busy } = attempt;
+  const act = (path, moved) => () =>
     run(async () => {
-      await post(`attempts/${id}/go-on`);
-      await draw({ moved: true });
+      await post(`attempts/${id}/${path}`);
+      await draw({ moved });
     });
   return {
     notice: !busy && lastProblem(attempt),
@@ -413,7 +414,8 @@ function resting(attempt) {
       { title: t("exam.resting"), image: "exam" },
       clock({ deadline: rested }),
       h("p", { class: "soft" }, t("exam.resting.help", { next })),
-      button(t("exam.resting.go-on"), goOn, "main", { disabled: busy }),
+      button(t("exam.resting.go-on"), act("go-on", true), "main", { disabled: busy }),
+      rules.pausable && button(t("exam.pause.now"), act("pause"), "", { disabled: busy }),
     ),
   };
 }

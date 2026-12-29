@@ -223,6 +223,7 @@ fn pass(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
 mod tests {
     use super::super::lab::{Card, Current};
     use super::*;
+    use crate::attempts::Reference;
 
     #[test]
     fn a_device_is_reached_through_one_that_is_entered_and_next_to_it() {
@@ -273,7 +274,7 @@ mod tests {
         // Nobody enters the only one while its start is repaired.
         lab.current = Some(Current {
             exercise: "repair".into(),
-            attempt: 1,
+            attempt: Reference::default(),
             start: String::new(),
         });
         let nobody = json!({ "machine": null, "address": null });

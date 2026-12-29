@@ -16,15 +16,14 @@ use common::machines::{
     bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
-use platform::activity;
 use platform::error::Code;
-use platform::exercise;
 use platform::labs::cml::Cml;
 use platform::labs::environments::Environments;
 use platform::labs::lab::Card;
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
+use platform::{activity, backup, exercise};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -245,6 +244,109 @@ fn a_lab_goes_back_to_its_points() {
         assert_eq!(bench.grade("create-user")["points"], 0.0);
     }
     assert_eq!(kept(), 1);
+}
+
+/// The number of an attempt that is forgotten is given to the next one.
+#[test]
+fn a_point_does_not_take_the_attempt_of_another_exercise() {
+    let bench = bench("points-another");
+    let first = bench.open("create-group")["attempt"].clone();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "First").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let second = bench.open("create-user")["attempt"].clone();
+    assert_eq!(first["id"], second["id"]);
+
+    bench
+        .app
+        .restore_point(&lab, point.as_str().unwrap())
+        .unwrap();
+    let view = bench.exercise("create-group");
+    assert_eq!(view["attempt"]["title"], first["title"]);
+    let groupadd = format!("groupadd {}", bench.value("team"));
+    bench.fake.learner(&groupadd);
+    assert!(bench.grade("create-group")["finished"].is_i64());
+    let states = ["create-group", "create-user"].map(|id| bench.state(id));
+    assert_eq!(states, ["passed", "new"]);
+}
+
+/// The labs are not in the copies, so they refer to attempts that are no longer there.
+#[test]
+fn a_lab_does_not_take_the_attempt_of_another_one_after_restoring_a_copy() {
+    let bench = bench("copy-another");
+    let copy = backup::export(&bench.app.store).unwrap();
+    let attempt = |id: &str| bench.exercise(id)["attempt"].clone();
+    let open = |id: &str| bench.open(id)["lab"]["id"].as_str().unwrap().to_string();
+    for is_deleted in [true, false] {
+        let lab = open("create-group");
+        let number = attempt("create-group")["id"].clone();
+        bench.app.import(&copy).unwrap();
+        let other = open("mount-disk");
+        let own = attempt("mount-disk");
+        assert_eq!(own["id"], number);
+
+        // Nothing is shown, graded nor closed in the attempt of the other lab.
+        assert!(attempt("create-group").is_null());
+        match is_deleted {
+            true => bench.app.delete_lab(&lab).unwrap(),
+            false => {
+                bench.app.grade(&lab).unwrap();
+                let graded = attempt("create-group");
+                assert!(graded["graded"].is_i64() && graded["id"] != number);
+                bench.open("create-group");
+            }
+        }
+        assert_eq!(attempt("mount-disk"), own);
+        assert_eq!(bench.state("mount-disk"), "new");
+        bench.app.delete_lab(&other).unwrap();
+        wait(&bench.app);
+    }
+}
+
+#[test]
+fn what_was_written_at_a_point_comes_back_with_it() {
+    let bench = bench_with("points-written", "single-server", &[WRITTEN]);
+    let id = |view: &Value| view["attempt"]["id"].as_i64().unwrap();
+    let write = |view: &Value, text: &str| {
+        let answers = json!({ "member": text });
+        exercise::answer(&bench.app.store, id(view), &answers).unwrap();
+    };
+    let before = bench.open("create-user");
+    let found = format!("the {}", bench.value("team"));
+    write(&before, &found);
+    bench.create_user();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Written").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let go_back = || {
+        let point = point.as_str().unwrap();
+        bench.app.restore_point(&lab, point).unwrap();
+        let view = bench.exercise("create-user");
+        (view["attempt"]["given"]["member"].clone(), view)
+    };
+
+    // The attempt ends, so it goes on in another one.
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    let (written, after) = go_back();
+    assert_ne!(id(&before), id(&after));
+    assert_eq!(written, json!(found));
+    // It is not that of the last attempt, but what there was then.
+    write(&after, "nobody");
+    bench.open("share-folder");
+    assert_eq!(go_back().0, json!(found));
+
+    // A copy without the attempt, restored in the meantime.
+    write(&go_back().1, "nobody");
+    let forget = "DELETE FROM attempts";
+    bench.app.store.lock().execute(forget, ()).unwrap();
+    assert_eq!(go_back().0, json!(found));
+
+    // The application is killed while it goes back, and ends it in the next start.
+    bench.app.store.lock().execute(forget, ()).unwrap();
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    let view = bench.exercise("create-user");
+    assert_eq!(view["attempt"]["given"]["member"], json!(found));
 }
 
 #[test]
@@ -789,6 +891,22 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     }
     let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
     assert!(log.contains("userdel -r nobody"), "{log}");
+}
+
+/// The one of the lab can be missing, after restoring a copy.
+#[test]
+fn grading_in_clean_machines_opens_one_attempt_only() {
+    let changes = [(AUTOMATE, APPLIED, "true")];
+    let bench = bench_with("clean-attempt", "lighthouse", &changes);
+    let count = |sql: &str| -> i64 {
+        let connection = bench.app.store.lock();
+        connection.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    bench.open("automate-beacon");
+    let forget = "DELETE FROM attempts RETURNING id";
+    assert!(count(forget) > 0);
+    assert!(bench.grade("automate-beacon")["graded"].is_i64());
+    assert_eq!(count("SELECT count(*) FROM attempts"), 1);
 }
 
 #[test]
@@ -2703,7 +2821,8 @@ fn go_back_alone(bench: &Bench) {
     let lab = bench.lab();
     let record = bench.folder.join("app/labs").join(&lab).join("lab.json");
     let mut content: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
-    let point = content["points"].as_array().unwrap().last().unwrap()["id"].clone();
+    let mut points = content["points"].as_array().unwrap().iter().rev();
+    let point = points.find(|point| point["title"].is_string()).unwrap()["id"].clone();
     content["unsettled"] = point.clone();
     content["returning"] = json!(true);
     fs::write(&record, content.to_string()).unwrap();
@@ -2711,6 +2830,24 @@ fn go_back_alone(bench: &Bench) {
     let made = state.machine("");
     made.inside = made.points[point.as_str().unwrap()].0.clone();
     made.power = Power::On;
+}
+
+#[test]
+fn going_back_alone_closes_the_attempt_that_is_left() {
+    let bench = bench("went-back-from");
+    bench.open("create-group");
+    bench.app.save_point(&bench.lab(), "Before").unwrap();
+    wait(&bench.app);
+    let left = bench.open("create-user")["attempt"]["id"].as_i64().unwrap();
+    assert!(bench.grade("create-user")["finished"].is_null());
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    assert_eq!(
+        bench.exercise("create-group")["attempt"]["title"],
+        "Crear un grupo"
+    );
+    let left = exercise::view(&bench.app.store, left).unwrap();
+    assert!(left["title"] == "Crear un usuario" && left["finished"].is_i64());
 }
 
 #[test]

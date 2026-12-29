@@ -7,20 +7,19 @@ use std::time::Duration;
 
 use crate::app::App;
 use crate::error::{Code, Error, Result};
+use crate::exercise;
 use crate::labs::lab::{self, Lab, mark};
 use crate::labs::provider::Provider;
 use crate::labs::{Work, cml, images};
-use crate::{exam, exercise};
 
 impl App {
     pub fn delete_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         self.understand(id)?;
-        if let Some(sitting) = &self.lab(id)?.exam
-            && exam::clock(&self.store, sitting.attempt)?.is_some()
-        {
+        let lab = self.lab(id)?;
+        if self.exam_of(&lab)?.is_some() {
             return Err(Error::new(Code::ExamOpen, id));
         }
-        if self.lab(id)?.is_simulator() {
+        if lab.is_simulator() {
             self.refuse_labs(cml::NAME)?;
         }
         self.discard_lab(id)
@@ -35,13 +34,14 @@ impl App {
     pub fn forget_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         let lab = self.lab(id)?;
         let is_here = !self.is_remote(&lab) && !self.found(&lab)?.is_empty();
-        if lab.complete || lab.exam.is_some() || !self.is_elsewhere(&lab) || is_here {
+        let is_in_use = lab.complete || self.exam_of(&lab)?.is_some();
+        if is_in_use || !self.is_elsewhere(&lab) || is_here {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_lab("lab-forget", id, |app, lab, _| {
             lab.remove_files(&app.paths)?;
             match &lab.current {
-                Some(current) => exercise::leave(&app.store, current.attempt),
+                Some(current) => exercise::leave(&app.store, &current.attempt),
                 None => Ok(()),
             }
         })
@@ -50,7 +50,7 @@ impl App {
     pub(in crate::labs) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         self.destroy_lab(lab, work)?;
         match lab.current.as_ref().filter(|_| lab.exam.is_none()) {
-            Some(current) => exercise::leave(&self.store, current.attempt),
+            Some(current) => exercise::leave(&self.store, &current.attempt),
             None => Ok(()),
         }
     }

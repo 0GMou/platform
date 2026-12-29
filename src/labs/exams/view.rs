@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::attempts;
 use crate::error::Result;
 use crate::exam::{self, Phase};
-use crate::labs::lab::{Current, exam_place};
+use crate::labs::lab::exam_place;
 use crate::labs::provider::{Inventory, Power};
 
 impl App {
@@ -25,11 +25,7 @@ impl App {
         let item = view["item"]["id"].as_str().filter(|_| is_held);
         let next = item.and_then(|item| self.task(id, item).ok());
         let next = next.map(|(mut lab, task)| {
-            lab.current = Some(Current {
-                exercise: task.exercise,
-                attempt: id,
-                start: task.start,
-            });
+            lab.current = lab.exam.as_ref().map(|sitting| sitting.current(&task));
             lab
         });
         let current = next

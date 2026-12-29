@@ -58,8 +58,12 @@ impl App {
         if attempt.state.phase != Phase::Paused {
             return Err(Error::new(Code::InvalidRequest, id));
         }
-        let labs = self.exam_labs(id)?;
-        let current = labs.into_iter().find(|lab| lab.current.is_some());
+        let mut labs = self.exam_labs(id)?.into_iter();
+        let current = match attempt.state.rest {
+            // Nobody works in the machines during a rest.
+            Some(_) => None,
+            None => labs.find(|lab| lab.current.is_some()),
+        };
         let app = self.clone();
         let resume = move || {
             exam::change(&app.store, id, Attempt::resume)?;
@@ -131,18 +135,9 @@ impl App {
                         }
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Running => {
-                        // The time of the section, or that of the whole exam.
-                        let has_more = exam::read(&app.store, id).is_ok_and(|attempt| {
-                            attempt.state.beyond > 0 && attempt.next_section().is_some()
-                        });
-                        if !has_more {
-                            // If it cannot be written now, as with the disk full, it is tried again.
-                            let _ = app.hand_in(id);
-                            thread::sleep(TICK);
-                            continue;
-                        }
-                        // If its lab is busy, it is tried again.
-                        let _ = app.leave_section(id);
+                        // If its lab is busy, or it cannot be written now, as with the disk full, it is
+                        // tried again.
+                        let _ = app.run_out(id);
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Resting => {
                         if clock.seconds() == 0 {

@@ -102,6 +102,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     }
     let mut view = json!({
         "id": id,
+        "code": attempt.content["code"],
         "kind": KIND,
         "certification": attempt.certification,
         "exam": attempt.exam,
@@ -140,6 +141,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
             // Nothing can be consulted meanwhile.
             view["rules"]["allowed-material"] = json!([]);
         }
+        Phase::Paused => view["rest"] = json!(state.rest.map(|rest| rest.max(0))),
         Phase::Done => view["result"] = attempt.result(),
         _ => {}
     }

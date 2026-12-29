@@ -27,6 +27,8 @@ If the certification has more tasks than fit in one exam, they are drawn each ti
 
 > **Important.** If it cannot be paused, the clock keeps running even if you close the application. It only stops while the machines of a task are being prepared, and then you can see neither the task nor the machines.
 
+If it can be paused, closing the application also pauses it. The break between two parts can be paused too.
+
 While a mock exam is open, you cannot do the quizzes or the exercises of that certification, because they could give away the answers.
 
 ## The result

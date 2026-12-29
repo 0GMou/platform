@@ -14,13 +14,13 @@ use std::{fs, thread};
 use common::machines::Desk;
 use common::{Catalog, open, open_on, start, wait, workspace};
 use platform::app::App;
-use platform::error::Code;
+use platform::error::{Code, Result};
 use platform::labs::environments::Environments;
 use platform::paths::unique;
 use platform::routes::{HEARTBEAT, Server};
 use platform::store::{Store, VERSION};
 use platform::system::permission;
-use platform::{activity, backup, catalog, install, practice, progress};
+use platform::{activity, attempts, backup, catalog, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
 use standard::certification::list;
@@ -60,21 +60,26 @@ fn pass(app: &App, key: &str, set: &str) -> i64 {
 fn answer_all(app: &App, id: i64) {
     let questions = practice::view(&app.store, id).unwrap()["questions"].clone();
     for position in 0..questions.as_array().unwrap().len() {
-        let stored: String = app
-            .store
-            .lock()
-            .query_row("SELECT content FROM attempts WHERE id = ?", [id], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        let content: Value = serde_json::from_str(&stored).unwrap();
-        let question = &content["questions"][position];
-        let mut right = platform::engine::questions::right_answer(question);
-        if question["kind"] == "text" {
-            right = right[0].clone();
-        }
-        practice::answer(&app.store, id, position, &right).unwrap();
+        answer(app, id, position).unwrap();
     }
+}
+
+/// Gives a question its right answer.
+fn answer(app: &App, id: i64, position: usize) -> Result<()> {
+    let stored: String = app
+        .store
+        .lock()
+        .query_row("SELECT content FROM attempts WHERE id = ?", [id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let content: Value = serde_json::from_str(&stored).unwrap();
+    let question = &content["questions"][position];
+    let mut right = platform::engine::questions::right_answer(question);
+    if question["kind"] == "text" {
+        right = right[0].clone();
+    }
+    practice::answer(&app.store, id, position, &right)
 }
 
 fn states(app: &App, key: &str, block: usize) -> Value {
@@ -355,6 +360,47 @@ fn an_attempt_can_be_resumed_and_repeated_with_the_same_values() {
     let history = app.progress("es").unwrap();
     assert_eq!(history[0]["removed"], true);
     assert_eq!(history[0]["attempts"].as_array().unwrap().len(), 1);
+}
+
+/// Two tabs that answer the last two questions, and a disk that fills up just at the end.
+#[test]
+fn a_set_with_everything_answered_is_never_left_open() {
+    let (app, catalog, _) = start("answered");
+    let key = catalog.key(THEORY);
+    bring(&app, &key);
+    let (app, store) = (&app, &app.store);
+    let run = |sql: &str| store.lock().execute_batch(sql).unwrap();
+    let begin = || {
+        let id = practice::start(store, &app.content(&key, "es").unwrap(), "geography").unwrap();
+        let view = practice::view(store, id).unwrap();
+        let questions = view["questions"].as_array().unwrap().len();
+        (id, questions)
+    };
+    let is_finished = |id| practice::view(store, id).unwrap()["finished"].is_i64();
+    for _ in 0..20 {
+        let (id, questions) = begin();
+        (0..questions - 2).for_each(|position| answer(app, id, position).unwrap());
+        thread::scope(|scope| {
+            for position in [questions - 2, questions - 1] {
+                scope.spawn(move || answer(app, id, position).unwrap());
+            }
+        });
+        assert!(is_finished(id));
+    }
+
+    let (id, questions) = begin();
+    (0..questions - 1).for_each(|position| answer(app, id, position).unwrap());
+    run("CREATE TRIGGER full BEFORE UPDATE ON attempts BEGIN SELECT RAISE(ABORT, 'full'); END");
+    assert!(answer(app, id, questions - 1).is_err());
+    run("DROP TRIGGER full");
+    answer(app, id, questions - 1).unwrap();
+    assert!(is_finished(id));
+
+    // Two that were begun at once are both closed by the next one.
+    let [blank, answered] = [0; 2].map(|_| attempts::repeat(store, id).unwrap());
+    answer(app, answered, 0).unwrap();
+    begin();
+    assert!(is_finished(answered) && practice::view(store, blank).is_err());
 }
 
 fn states_of_open(app: &App, key: &str) -> Value {

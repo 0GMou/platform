@@ -4,16 +4,18 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{APPLIED, Bench, SERVER, START, WRITTEN, bench_with, reopen};
-use common::wait;
+use common::{open_on, wait};
 use platform::activity;
 use platform::app::App;
 use platform::engine::questions::right_answer;
 use platform::error::Code;
 use platform::exam::{self, Phase};
+use platform::labs::environments::Environments;
 use platform::labs::lab;
 use platform::labs::provider::Power;
 use platform::routes::{HEARTBEAT, Server};
@@ -22,6 +24,7 @@ use web_server::{Body, Request};
 
 const ACCOUNTS: &str = "certifications/single-server/exams/accounts.toml";
 const NETWORK: &str = "certifications/small-network/exams/network.toml";
+const PARTS: &str = "certifications/paper-exams/exams/parts.toml";
 const TASKS: &str =
     "\"copy-notice\", \"publish-notice\", \"name-server\", \"retire-notice\"]\ncount = 3";
 
@@ -434,7 +437,12 @@ fn an_exam_can_be_repeated_with_the_same_values() {
         (&json!(0.0), &json!(false))
     );
     assert_eq!(result["items"][2]["blank"], true);
-    let before = sitting.content();
+    let asked = |sitting: &Sitting| {
+        let mut content = sitting.content();
+        content.as_object_mut().unwrap().remove("code").unwrap();
+        content
+    };
+    let before = asked(&sitting);
 
     let id = app.open_exam(&sitting.bench.key, sitting.exam, "es", Some(sitting.id));
     let again = Sitting {
@@ -442,7 +450,7 @@ fn an_exam_can_be_repeated_with_the_same_values() {
         ..sitting
     };
     assert_eq!(again.view()["phase"], "ready");
-    assert_eq!(again.content(), before);
+    assert_eq!(asked(&again), before);
     again.app().discard_exam(again.id).unwrap();
     again.bench.assert_nothing_left();
     assert!(exam::open(&again.app().store).unwrap().is_none());
@@ -721,6 +729,77 @@ fn a_pause_stops_the_clock_and_the_machines() {
     assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
 }
 
+/// Two tabs, or the learner just when the time ends.
+#[test]
+fn asking_twice_to_end_a_part_does_not_skip_the_next_one() {
+    let changes = [(PARTS, "break-minutes = 3\n", "")];
+    let sitting = sit("exam-twice", "paper-exams", "parts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    let first = sitting.begin();
+    let start = exam::read(&app.store, id).unwrap().state;
+    let next = first["section"]["next"].as_u64().unwrap() as usize;
+    for _ in 0..30 {
+        exam::change(&app.store, id, |attempt| {
+            attempt.state = start.clone();
+            Ok(())
+        })
+        .unwrap();
+        let together = Barrier::new(2);
+        let ask = || {
+            together.wait();
+            let _ = app.visit_exam(id, next, false);
+        };
+        thread::scope(|scope| {
+            scope.spawn(ask);
+            scope.spawn(ask);
+        });
+        assert_eq!(sitting.running()["position"], json!(next));
+    }
+}
+
+#[test]
+fn a_pause_stops_the_break_between_two_parts_too() {
+    let sitting = sit("exam-break-pause", "paper-exams", "parts", &[]);
+    let (app, bench, id) = (sitting.app(), &sitting.bench, sitting.id);
+    sitting.begin();
+    let next = sitting.view()["section"]["next"].as_u64().unwrap() as usize;
+    app.visit_exam(id, next, false).unwrap();
+    let resting = sitting.view();
+    assert_eq!(resting["phase"], "resting");
+    exam::change(&app.store, id, |attempt| {
+        attempt.state.rested = Some(platform::paths::now() + 100);
+        Ok(())
+    })
+    .unwrap();
+    app.pause_exam(id).unwrap();
+    let paused = sitting.view();
+    assert!(paused["phase"] == "paused" && paused["rested"].is_null());
+    assert!((98..=100).contains(&paused["rest"].as_i64().unwrap()));
+    assert_eq!(paused["left"], resting["left"]);
+    wait_until(|| !app.has_exam_running());
+
+    // It goes on where it was, which is not the next part.
+    app.resume_exam(id).unwrap();
+    let again = sitting.view();
+    let rested = again["rested"].as_i64().unwrap() - platform::paths::now();
+    assert!(again["phase"] == "resting" && again["left"] == resting["left"]);
+    assert!((97..=100).contains(&rested), "{rested}");
+    assert!(app.has_exam_running());
+
+    // Closing the application is also a pause.
+    app.stop_labs().unwrap();
+    let other = reopen(&bench.folder, &bench.fake, &bench.desk);
+    other.go_on_with_exam().unwrap();
+    assert_eq!(other.exam_attempt(id).unwrap()["phase"], "paused");
+    other.resume_exam(id).unwrap();
+    other.end_rest(id).unwrap();
+    let view = other.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["position"]),
+        (&json!("running"), &json!(next))
+    );
+}
+
 #[test]
 fn the_clock_stops_while_the_machines_are_made_ready() {
     let sitting = sit("exam-held", "single-server", "accounts", &[]);
@@ -987,6 +1066,126 @@ fn an_exam_that_cannot_be_prepared_leaves_nothing() {
     assert!(again.open_exam_summary().unwrap().is_null());
 }
 
+/// Another exam, with the lab that is left of one that was discarded when nothing could be deleted. The
+/// number of an exam that is forgotten is given to the next one.
+fn sit_after_another(name: &str) -> (Sitting, String) {
+    let sitting = sit(name, "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let left = bench.lab();
+    bench.fake.state().is_unreachable = true;
+    app.discard_exam(sitting.id).unwrap();
+    wait(app);
+    bench.fake.state().is_unreachable = false;
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    assert_eq!(id, sitting.id);
+    (sitting, left)
+}
+
+#[test]
+fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
+    let (sitting, left) = sit_after_another("exam-leftover");
+    let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);
+    let view = sitting.begin();
+    assert_eq!(view["task"], "create-group");
+    let own = view["lab"]["id"].as_str().unwrap();
+    assert_ne!(own, left);
+    let labs = bench.labs();
+    let exam_of = |id: &str| labs.iter().find(|lab| lab["id"] == id).unwrap()["exam"].clone();
+    assert_eq!((exam_of(own), exam_of(&left)), (json!(id), Value::Null));
+
+    // Only that of the exam has to wait for it.
+    assert_eq!(app.delete_lab(own).unwrap_err().code, Code::ExamOpen);
+    app.delete_lab(&left).unwrap();
+    let ids = |labs: Vec<Value>| labs.iter().map(|lab| lab["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(bench.labs()), [own]);
+    sitting.finish();
+    bench.assert_nothing_left();
+}
+
+/// Lets no machine be deleted while its lock is held.
+fn slow_deletion(bench: &Bench) -> Arc<Mutex<()>> {
+    let turn = Arc::new(Mutex::new(()));
+    let wanted = turn.clone();
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        if what == "remove_machine" {
+            drop(wanted.lock());
+        }
+    }));
+    turn
+}
+
+/// Another start of the application, without waiting for what it does by itself.
+fn open_again(bench: &Bench) -> Arc<App> {
+    let environments = Environments::new(vec![Arc::new(bench.fake.clone())]);
+    let desk = Box::new(bench.desk.clone());
+    open_on(&bench.folder.join("app"), environments, desk)
+}
+
+/// It can take minutes in another computer, and nobody chooses when: it is tried again by itself.
+#[test]
+fn deleting_what_is_left_of_an_exam_does_not_stop_the_next_one() {
+    let (sitting, left) = sit_after_another("exam-meanwhile");
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    let deletion = slow_deletion(bench);
+    let turn = deletion.lock().unwrap();
+    app.delete_lab(&left).unwrap();
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    let task = || app.exam_attempt(sitting.id).unwrap()["task"].clone();
+    wait_until(|| task() == "create-user");
+    drop(turn);
+    wait(app);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+#[test]
+fn an_exam_goes_on_in_the_start_that_deletes_what_is_left_of_another() {
+    let (sitting, left) = sit_after_another("exam-start-meanwhile");
+    let bench = &sitting.bench;
+    sitting.begin();
+    // It was killed while it went back to a point.
+    let mut labs = lab::all(&sitting.app().paths).unwrap().into_iter();
+    let mut own = labs.find(|lab| lab.id != left).unwrap();
+    own.unsettled = Some(own.current.as_ref().unwrap().start.clone());
+    own.save(&sitting.app().paths).unwrap();
+
+    let deletion = slow_deletion(bench);
+    let turn = deletion.lock().unwrap();
+    let app = open_again(bench);
+    app.finish_labs().unwrap();
+    app.go_on_with_exam().unwrap();
+    wait_until(|| app.lab(&own.id).unwrap().unsettled.is_none());
+    drop(turn);
+    wait(&app);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+/// As when the server in which they were is no longer connected.
+#[test]
+fn the_machines_of_an_exam_that_nobody_remembers_are_deleted_when_opening_it_again() {
+    let sitting = sit("exam-forgotten", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let left = bench.lab();
+    exam::forget(&app.store, sitting.id).unwrap();
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    assert_eq!(id, sitting.id);
+    let ids = |labs: Vec<Value>| labs.iter().map(|lab| lab["id"].clone()).collect::<Vec<_>>();
+    let mut own = ids(bench.labs());
+    own.retain(|id| *id != left);
+    app.stop_labs().unwrap();
+
+    let again = Sitting {
+        bench: Bench {
+            app: reopen(&bench.folder, &bench.fake, &bench.desk),
+            ..sitting.bench
+        },
+        ..sitting
+    };
+    assert_eq!(ids(again.bench.labs()), own);
+    assert_eq!(again.begin()["task"], "create-group");
+}
+
 #[test]
 fn the_limits_of_the_real_machines_are_known_before() {
     let bench = bench_with("exam-before", "single-server", &[]);
@@ -1047,7 +1246,19 @@ fn a_page_can_do_a_whole_exam() {
         .unwrap()
         .to_string();
     let set = format!("api/certifications/{}/sets/{set}", bench.key);
-    let practice = format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
+    let begin = || format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
+    let practice = begin();
+    let code_of = |path: &str| json!({ "code": ask("GET", path, json!({}))["code"] });
+    let mut old = code_of(&practice);
+    old["position"] = json!(0);
+    // Another tab begins it again. The one that was left blank gives its number to the new one.
+    assert_eq!(begin(), practice);
+    for action in ["answers", "finish", "repeat"] {
+        let (_, answer) = try_to("POST", &format!("{practice}/{action}"), old.clone());
+        assert_eq!(answer["error"], "not-found", "{action}: {answer}");
+    }
+    let finish = format!("{practice}/finish");
+    assert!(ask("POST", &finish, code_of(&practice))["finished"].is_i64());
     let exam = format!("api/certifications/{}/exams/general", bench.key);
     assert!(ask("GET", "api/exam", json!({})).is_null());
     assert!(ask("GET", &exam, json!({}))["needs"].is_null());
