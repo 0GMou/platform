@@ -33,10 +33,15 @@ pub fn take(path: &Path) -> fs::File {
     options.read(true).share_mode(0).open(path).unwrap()
 }
 
-/// There no program can do that, but the rights of a file can be lost.
+/// There no program can do that, but the rights of a file can be lost. The administrator reads it anyway, so then
+/// there is a folder in its place, which nobody can read as a file.
 #[cfg(unix)]
 pub fn take(path: &Path) -> Taken {
     allow(path, 0o000);
+    if fs::read(path).is_ok() {
+        fs::rename(path, path.with_extension("taken")).unwrap();
+        fs::create_dir(path).unwrap();
+    }
     Taken(path.into())
 }
 
@@ -46,6 +51,11 @@ pub struct Taken(PathBuf);
 #[cfg(unix)]
 impl Drop for Taken {
     fn drop(&mut self) {
+        let away = self.0.with_extension("taken");
+        if away.exists() {
+            fs::remove_dir(&self.0).unwrap();
+            fs::rename(away, &self.0).unwrap();
+        }
         allow(&self.0, 0o600);
     }
 }
