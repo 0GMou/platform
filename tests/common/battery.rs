@@ -774,9 +774,11 @@ fn a_forced_close_leaves_nothing() {
         4
     };
     // A real account has few addresses for all of its machines, and makes a lab more slowly.
-    let (turns, step) = match accounts::are_real() {
-        true => (vec![vec![0, 2], vec![1, 3]], 1800),
-        false => (vec![(0..lines).collect()], 450),
+    let (turns, step) = match (accounts::are_real(), computer::ENVIRONMENT) {
+        // Only those with one machine fit in what is free, and one at a time.
+        (true, "oci") => (vec![vec![2], vec![3]], 1800),
+        (true, _) => (vec![vec![0, 2], vec![1, 3]], 1800),
+        (false, _) => (vec![(0..lines).collect()], 450),
     };
     let lines = turns.concat().len() as u64;
     for turn in turns {
@@ -902,21 +904,41 @@ fn a_machine_that_nobody_uses_turns_itself_off() {
     assert!(written.status.success(), "{written:?}");
     program.kill(false);
     let start = Instant::now();
-    while computer::states(&folder) != computer::SAVED {
-        assert!(start.elapsed() < Duration::from_secs(45 * 60));
-        thread::sleep(Duration::from_secs(10));
+    match computer::ENVIRONMENT {
+        // It does not say it until the application, once it is open again, tells it.
+        "oci" => {
+            thread::sleep(Duration::from_secs(35 * 60));
+            assert!(!enter(&view, 0, "true").status.success());
+        }
+        _ => {
+            while computer::states(&folder) != computer::SAVED {
+                assert!(start.elapsed() < Duration::from_secs(45 * 60));
+                thread::sleep(Duration::from_secs(10));
+            }
+            println!("off after {} s", start.elapsed().as_secs());
+            // Whoever only goes away for a while does not lose what was open.
+            assert!(start.elapsed() > Duration::from_secs(20 * 60));
+        }
     }
-    println!("off after {} s", start.elapsed().as_secs());
-    // Whoever only goes away for a while does not lose what was open.
-    assert!(start.elapsed() > Duration::from_secs(20 * 60));
 
     let bench = Bench::open(&folder);
-    let view = bench.exercise("create-user");
-    assert_eq!(view["lab"]["machines"][0]["power"], "off");
+    bench.app.watch_remote();
+    let again = Instant::now();
+    let view = loop {
+        let view = bench.exercise("create-user");
+        if view["lab"]["machines"][0]["power"] == "off" {
+            break view;
+        }
+        assert!(again.elapsed() < Duration::from_secs(10 * 60));
+        thread::sleep(Duration::from_secs(10));
+    };
+    bench.say("seen off");
     let id = view["lab"]["id"].as_str().unwrap();
     bench.app.change_power(id, "on").unwrap();
     bench.wait();
     let view = bench.exercise("create-user");
+    // It says when it turned itself off.
+    bench.learner(&view, "sudo journalctl --list-boots --no-pager; date");
     assert_eq!(bench.learner(&view, "cat note"), "one");
     assert_eq!(bench.grade("create-user")["points"], 0.0);
     bench.delete_labs();
@@ -1742,10 +1764,13 @@ fn what_an_author_writes_is_tried_and_seen() {
     let _turn = with_others();
     let mut bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
     bench.delete_labs();
-    for (certification, exercise) in [
+    let all = [
         ("lighthouse", "automate-beacon"),
         ("broken-start", "leave-notice"),
-    ] {
+    ];
+    // The first one has no system for the processor of what Oracle gives for free.
+    let is_arm = computer::ENVIRONMENT == "oci";
+    for (certification, exercise) in &all[usize::from(is_arm)..] {
         // Whoever has a paid environment has already accepted what each lab costs.
         bench.install(certification);
         bench.open_exercise(exercise);
@@ -1753,6 +1778,10 @@ fn what_an_author_writes_is_tried_and_seen() {
             bench.say(line);
         });
         assert!(is_right.unwrap(), "{certification}");
+    }
+    if is_arm {
+        bench.delete_labs();
+        return assert_nothing_left(&bench.folder);
     }
 
     bench.install("lighthouse");

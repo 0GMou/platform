@@ -645,13 +645,22 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     settles(roles, 1);
     // Nobody can do more with the key of a lab than with that of the application.
     let name = format!("{}space", common::prefix(&id));
-    let found = bench
+    let asked = [("RoleName", name.as_str())];
+    match bench
         .cloud
-        .ask(platform::aws::IDENTITIES, "GetRole", &[("RoleName", &name)])
-        .unwrap();
-    let limit = found["GetRoleResult"]["Role"]["PermissionsBoundary"].to_string();
-    let own = format!("policy/{}", platform::labs::aws::policy_name());
-    assert!(limit.contains(&own), "{found}");
+        .ask(platform::aws::IDENTITIES, "GetRole", &asked)
+    {
+        // The application does not need to look at it, so it is not in the permissions that it asks for.
+        Err(error) if error.code == Code::NoCloudPermission && accounts::are_real() => {
+            println!("this key cannot see the limit of the role");
+        }
+        found => {
+            let found = found.unwrap();
+            let limit = found["GetRoleResult"]["Role"]["PermissionsBoundary"].to_string();
+            let own = format!("policy/{}", platform::labs::aws::policy_name());
+            assert!(limit.contains(&own), "{found}");
+        }
+    }
     let entry = app.enter_space(&id).unwrap();
     let text = |name: &str| entry.variables[name].clone();
     let own = Key {
