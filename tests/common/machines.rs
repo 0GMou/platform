@@ -634,7 +634,7 @@ impl Account for Fake {
         self.wait_stuck("key")?;
         self.space(|space| assert!(space.keys[&self.key(prefix)]))?;
         Ok(Entry {
-            address: String::new(),
+            address: "https://console.example/".into(),
             variables: BTreeMap::from([("AWS_REGION", "eu-west-1".to_string())]),
         })
     }

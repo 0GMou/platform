@@ -15,6 +15,17 @@ globalThis.person = (() => {
   globalThis.fetch = counted(fetch);
   Response.prototype.json = counted(Response.prototype.json);
 
+  // The browser has a single clipboard for all its windows, so what each page writes is kept here.
+  let copied = "";
+  const clipboard = navigator.clipboard;
+  const copy = clipboard?.writeText.bind(clipboard);
+  if (copy) {
+    clipboard.writeText = (text) => {
+      copied = text;
+      return copy(text);
+    };
+  }
+
   // What is only done now and then, or after waiting for too long, is done here every second.
   const LONG = 10_000;
   const later = globalThis.setTimeout;
@@ -207,5 +218,5 @@ globalThis.person = (() => {
   const finds = (condition) => (condition() ? null : "it is not so");
 
   const ACTS = { press, mark, write, choose, sees, meanwhile: sees, misses, go, finds, rest: () => null };
-  return { act, text: () => clean(front().innerText), path: () => location.pathname + location.hash };
+  return { act, copied: () => copied, text: () => clean(front().innerText), path: () => location.pathname + location.hash };
 })();

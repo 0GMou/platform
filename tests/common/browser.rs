@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::net::TcpStream;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use websocket::{Socket, TEXT};
 
 /// What a screen can take. The computers of GitHub do many other things meanwhile.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(10);
 /// What a person does in a page.
 const PERSON: &str = include_str!("browser.js");
@@ -169,9 +170,13 @@ pub type Used = BTreeMap<(String, u64, u64), (String, bool)>;
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        // Asked for it, it ends what it had begun. Only its first program is ours.
-        let mut line = Line::open(self.port, &self.line);
-        line.tell("Browser.close", json!({}));
+        // Asked for it, it ends what it had begun. Only its first program is ours. If it does not even listen, it
+        // is ended without asking.
+        let _line = panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut line = Line::open(self.port, &self.line);
+            line.tell("Browser.close", json!({}));
+            line
+        }));
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(10) {
             if let Ok(Some(_)) = self.process.try_wait() {
@@ -302,13 +307,24 @@ impl Window {
         page
     }
 
-    /// The addresses of its tabs.
-    pub fn tabs(&mut self) -> Vec<String> {
-        let found = self.line.ask("Target.getTargets", json!({}))["targetInfos"].take();
-        let own = found.as_array().unwrap().iter();
-        let own =
-            own.filter(|one| one["browserContextId"] == self.context && one["type"] == "page");
-        own.map(|one| text(&one["url"]).to_string()).collect()
+    /// Waits until some of its tabs are at an address that begins like this.
+    #[track_caller]
+    pub fn opens(&mut self, address: &str, amount: usize) {
+        let start = Instant::now();
+        loop {
+            let mut found = self.line.ask("Target.getTargets", json!({}))["targetInfos"].take();
+            let all = found.as_array_mut().unwrap();
+            all.retain(|one| one["browserContextId"] == self.context && one["type"] == "page");
+            let opened = |one: &&Value| text(&one["url"]).starts_with(address);
+            if all.iter().filter(opened).count() == amount {
+                return;
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "{address} is not opened: {all:?}"
+            );
+            thread::sleep(PAUSE);
+        }
     }
 
     /// Where what is downloaded is left.
@@ -324,6 +340,10 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        // The browser may be what has failed, and it is closed at the end anyway.
+        if thread::panicking() {
+            return;
+        }
         let values = json!({ "browserContextId": self.context });
         let _ = self.line.try_ask("Target.disposeBrowserContext", values);
     }
@@ -343,6 +363,12 @@ static PREFIXES: LazyLock<Value> = LazyLock::new(|| {
     let names = TEXTS["en"].keys().filter_map(|name| name.split_once('.'));
     json!(names.map(|(prefix, _)| prefix).collect::<BTreeSet<_>>())
 });
+
+/// Whether an address ends with this path, or goes through it when it ends with `/`.
+fn is_in(address: &str, path: &str) -> bool {
+    let address = address.split('?').next().unwrap_or_default();
+    address.ends_with(path) || path.ends_with('/') && address.contains(path)
+}
 
 /// A tab. Whoever uses it says what is pressed by the name of its text of the interface or, for what is not of the
 /// interface, by its own text. What a person has to wait for, it waits for too.
@@ -449,7 +475,7 @@ impl Page {
                     let address = text(&entry["url"]);
                     let mut is_known = false;
                     for (path, has_happened) in &mut self.refusals {
-                        if entry["source"] == "network" && address.contains(path.as_str()) {
+                        if entry["source"] == "network" && is_in(address, path) {
                             (is_known, *has_happened) = (true, true);
                         }
                     }
@@ -573,7 +599,13 @@ impl Page {
         self.until_so("finds", &format!("() => ({condition})"));
     }
 
-    /// Tells that the application is going to refuse this, which the browser writes in its console.
+    /// The last text that the page has copied.
+    pub fn copied(&mut self) -> String {
+        text(&self.run("person.copied()").unwrap_or_default()).to_string()
+    }
+
+    /// Tells that the application is going to refuse this path, or any that goes through it when it ends with `/`.
+    /// The browser writes it in its console.
     pub fn refuses(&mut self, path: &str) {
         self.refusals.push((path.into(), false));
     }

@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use browser::{Browser, Page, Window};
+use browser::{Browser, PATIENCE, Page, Window};
 use common::machines::{
-    ACCOUNT, Fake, Made, NETWORK, ROUTER, START, Space, WRITTEN, bench, bench_with,
+    ACCOUNT, Bench, Fake, Made, NETWORK, ROUTER, START, Space, WRITTEN, bench, bench_with,
     bench_with_account, bench_with_windows, draft, follow, reopen_with, small_disk,
 };
 use common::{Catalog, open, wait, workspace};
@@ -476,6 +476,8 @@ fn library(browser: &Browser, name: &str) {
     page.press("remove");
     page.press("remove");
     page.sees("library.more");
+    let is_here = |id| app.paths.certifications.join(catalog.key(id)).exists();
+    assert!(is_here("single-server") && !is_here("reading-room"));
 
     // The catalog is not there, and then it is of another version.
     catalog.online.store(false, Ordering::Relaxed);
@@ -522,7 +524,8 @@ fn lessons(browser: &Browser, name: &str) {
     page.press("lo que cambió el segundo año");
     page.finds("decodeURIComponent(location.hash) === '#año-2-el-manifiesto-y-después'");
     page.press("copy");
-    page.finds("document.querySelector('.copyable button svg') !== null");
+    page.finds("document.querySelector('.copyable button .icon.check') !== null");
+    assert_eq!(page.copied(), "peso = volumen × 1,025");
     page.sees("Descárgalo");
     page.go(&format!("/certifications/{key}/lessons/flags"));
     page.press("se llega igual");
@@ -533,8 +536,9 @@ fn lessons(browser: &Browser, name: &str) {
     page.run("history.back()");
     page.sees("Alfa avisa de un buzo.");
 
-    // A sound with its subtitles, which are read next to it.
-    page.finds("document.querySelector('audio')?.play()");
+    // A sound with its subtitles, which are read next to it. It ends soon.
+    page.run("document.querySelector('audio').loop = true");
+    page.finds("document.querySelector('audio').play()");
     page.finds("document.querySelector('.spoken').textContent !== ''");
 
     // What is being played goes on although the screen is drawn again.
@@ -595,16 +599,18 @@ fn questions(browser: &Browser, name: &str) {
             page.sees(&format!("Pregunta {} de", index + 1));
             answer(&mut page, question, &right_answer(question));
             // A command is copied with what is written in it.
-            if page
-                .run("document.querySelector('.gaps pre') !== null")
-                .unwrap()
-                == true
-            {
+            let command = page.run("document.querySelector('.gaps pre')?.textContent");
+            if let Some(Value::String(command)) = command {
                 page.run("document.querySelector('.gaps [name]').click()");
                 page.press("copy");
+                let copied = page.copied();
+                assert!(
+                    copied.len() > command.len() && !copied.contains('…'),
+                    "{copied}"
+                );
             }
             page.press("question.check");
-            page.sees("question.passed");
+            was(&mut page, index, questions.len(), "Correcta");
             let is_last = index + 1 == questions.len();
             page.press(if is_last {
                 "test.see-result"
@@ -634,7 +640,7 @@ fn questions(browser: &Browser, name: &str) {
         }
         answer(&mut page, question, &wrong_answer(question));
         page.press("question.check");
-        page.sees("question.failed");
+        was(&mut page, index, questions.len(), "Incorrecta");
         let is_last = index + 1 == questions.len();
         page.press(if is_last {
             "test.see-result"
@@ -656,7 +662,7 @@ fn questions(browser: &Browser, name: &str) {
     nearly.swap(0, 1);
     answer(&mut page, &questions[order], &json!(nearly));
     page.press("question.check");
-    page.sees("question.partial");
+    was(&mut page, order, questions.len(), "Correcta en parte");
     page.go(&format!("/certifications/{key}/tests"));
     page.press_in(KINDS, "test.continue");
     page.press("test.finish");
@@ -666,9 +672,11 @@ fn questions(browser: &Browser, name: &str) {
     let key = catalog.key("loose-questions");
     page.go(&format!("/certifications/{key}/tests"));
     page.press_in("El cuaderno del farero", "test.start");
+    let id = attempt_of(&mut page);
     page.press("test.finish");
     page.press("test.repeat");
-    page.sees("Pregunta 1 de");
+    let again = another(&mut page, id);
+    assert_eq!(asked(&app, id), asked(&app, again));
 
     // The picture of a question is not there, and what was marked in it still is.
     fs::remove_dir_all(version_of(&app, &key).join("assets")).unwrap();
@@ -679,6 +687,30 @@ fn questions(browser: &Browser, name: &str) {
 }
 
 const KINDS: &str = "One of each kind";
+
+/// Waits until something is so in the application.
+#[track_caller]
+fn is_so(what: &str, mut check: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !check() {
+        assert!(start.elapsed() < PATIENCE, "it is never so that {what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits until the correction of a question is the one that it should have.
+fn was(page: &mut Page, index: usize, total: usize, result: &str) {
+    let name = format!("Pregunta {} de {total}. {result}", index + 1);
+    page.finds(&format!(
+        "document.querySelector('[aria-label=\"{name}\"]') !== null"
+    ));
+}
+
+/// Waits until another attempt is on the screen, and gives its number.
+fn another(page: &mut Page, before: i64) -> i64 {
+    page.finds(&format!("!person.path().endsWith('/{before}')"));
+    attempt_of(page)
+}
 
 /// What the exam of a page asks, with its answers.
 fn asked_in_exam(app: &App, id: i64) -> Vec<Value> {
@@ -743,12 +775,17 @@ fn exam_of_questions(browser: &Browser, name: &str) {
     page.press_in("exam.time", "Pregunta 8 de 8");
     // What was answered is still there, also in another page.
     page.reload();
+    page.finds("document.querySelector('main form input:checked') !== null");
     page.press("exam.finish");
     page.sees("exam.finish.marked");
     page.press("exam.finish");
     page.sees("progress.result");
-    page.sees("question.passed");
-    page.sees("question.failed");
+    // Half of them were right.
+    for (result, amount) in [("Correcta", 4), ("Incorrecta", 4), ("Sin responder", 0)] {
+        page.finds(&format!(
+            "document.querySelector('main').innerText.split('\\n').filter((line) => line === '{result}').length === {amount}"
+        ));
+    }
     page.press("test.repeat");
     page.sees("exam.ready");
     page.press("exam.discard");
@@ -1077,6 +1114,8 @@ fn tasks(browser: &Browser, name: &str) {
     page.press("exam.restore");
     page.press("exam.restore");
     page.misses("exam.restore");
+    // It says that it is not possible as soon as it begins.
+    wait(app);
     let content = exam::read(&app.store, id).unwrap().content;
     let team = content["values"]["crew"]["crew"]["team"].clone();
     fake.learner(&format!("groupadd {}", text(&team)));
@@ -1174,12 +1213,14 @@ fn practices(browser: &Browser, name: &str) {
     page.sees("next.practice");
     page.go(&practice);
     page.press_in("El fin de semana", "test.continue");
+    let first = practice_after(&bench, &mut page, "");
     page.press("practice.another");
     page.press("practice.new");
-    page.sees("exercise.help");
+    let second = practice_after(&bench, &mut page, &first.0);
     page.press("practice.repeat");
     page.press("practice.repeat");
-    page.sees("exercise.help");
+    let third = practice_after(&bench, &mut page, &second.0);
+    assert_eq!(second.1, third.1);
     page.press("exercise.check");
     page.sees("exercise.not-achieved");
 
@@ -1193,7 +1234,33 @@ fn practices(browser: &Browser, name: &str) {
     page.run("document.querySelector('main td a').click()");
     page.press("practice.repeat");
     page.press("practice.repeat");
+    let last = practice_after(&bench, &mut page, &third.0);
+    assert_eq!(third.1, last.1);
+}
+
+/// Waits until a practice that is not the one before is on the screen. It gives the code of its attempt, and what
+/// was drawn.
+fn practice_after(bench: &Bench, page: &mut Page, before: &str) -> (String, Value) {
+    let mut found = (String::new(), Value::Null);
+    is_so("another practice is on the screen", || {
+        let path = text(&page.run("person.path()").unwrap()).to_string();
+        let Some((_, exercise)) = path.split_once("/exercises/") else {
+            return false;
+        };
+        let view = bench.app.exercise(&bench.key, exercise, "es").unwrap();
+        let Some(id) = view["attempt"]["id"].as_i64() else {
+            return false;
+        };
+        // The one before can be deleted meanwhile.
+        let Ok(made) = platform::exercise::conditions(&bench.app.store, id) else {
+            return false;
+        };
+        let code = text(&view["attempt"]["code"]).to_string();
+        found = (code, json!([made.drawn, made.values]));
+        found.0 != before
+    });
     page.sees("exercise.help");
+    found
 }
 
 /// Machines that are not entered as the others: only by their console, through another one, or in their desk.
@@ -1235,7 +1302,7 @@ fn consoles(browser: &Browser, name: &str) {
     page.press("lab.title");
     page.press("Abrir «El panel del router»");
     page.settle();
-    assert_eq!(window.tabs().len(), 3);
+    window.opens("http://localhost:", 2);
 
     // One that has to be repaired from its console.
     page.go(&format!("/certifications/{start}/exercises/recover-root"));
@@ -1317,9 +1384,10 @@ fn account(browser: &Browser, name: &str) {
     page.go(&exercise("create-network"));
     page.press("account.open");
     page.settle();
-    assert_eq!(window.tabs().len(), 2);
+    window.opens("https://console.example/", 1);
     page.press("account.copy");
     page.sees("account.copied");
+    assert!(page.copied().contains("AWS_REGION=\"eu-west-1\""));
 }
 
 /// The servers and accounts, which are connected, used and forgotten.
@@ -1459,6 +1527,7 @@ fn connections(browser: &Browser, name: &str) {
     page.write("connection.cloud:aws.id", "right");
     page.write("connection.cloud:aws.region", "eu-south-2");
     page.press("connection.connect");
+    page.sees_in("environment.cloud:aws", "connection.works");
     page.sees("connection.balance.free");
     page.sees("connection.spent");
     page.press("connection.policy");
@@ -1679,6 +1748,8 @@ fn author(browser: &Browser, name: &str) {
     page.sees("exercise.help");
     page.press("author.try");
     page.press("author.try");
+    // It leaves the exercise when it ends.
+    page.misses("exercise.help");
     page.sees("author.passed");
 
     // An error in its folder, and another one in that of another certification.
@@ -1715,6 +1786,12 @@ fn tabs(browser: &Browser, name: &str) {
     third.run("dispatchEvent(new PageTransitionEvent('pagehide'))");
     third.close();
     first.close();
+    // Nothing of this screen is asked for again, so it is heard.
+    bench
+        .app
+        .change_settings(&json!({ "theme": "dark" }))
+        .unwrap();
+    page.finds("document.documentElement.style.colorScheme === 'dark'");
     bench.open("create-user");
     page.press("menu.labs");
     page.press("La tripulación");
@@ -1792,7 +1869,7 @@ fn rare(browser: &Browser, name: &str) {
     page.press("understood");
 
     // Something fails, and stays said until it is closed.
-    page.refuses("/power");
+    page.refuses("/api/labs/");
     page.press("labs.save");
     page.sees("error.files");
     page.press("notice.close");
@@ -1808,9 +1885,12 @@ fn rare(browser: &Browser, name: &str) {
     page.sees("labs.save");
     bench.app.events.changed("labs");
     page.sees("error.storage");
+    // Meanwhile it says how everything else goes.
+    bench.app.change_power(&bench.lab(), "saved").unwrap();
+    page.sees("activity.done");
     fails.store(false, Ordering::Relaxed);
     bench.app.events.changed("labs");
-    page.sees("labs.save");
+    page.sees("labs.power.saved");
 
     // The application takes too long to save what is written.
     page.go(&format!(
@@ -1823,4 +1903,20 @@ fn rare(browser: &Browser, name: &str) {
     page.write("exercise.answer", "abril");
     page.sees_meanwhile("ui.unsaved");
     page.misses("ui.unsaved");
+
+    // What is written meanwhile waits for its turn, and is not lost with the page either.
+    for month in ["mayo", "junio"] {
+        page.run(&format!(
+            "document.activeElement.value = '{month}';
+            document.activeElement.dispatchEvent(new Event('input', {{ bubbles: true }}))"
+        ));
+        thread::sleep(Duration::from_millis(500));
+    }
+    page.reload();
+    is_so("what is written last is saved", || {
+        let view = bench.app.exercise(&bench.key, "date-ledger", "es").unwrap();
+        view["attempt"]["given"]["month"] == "junio"
+    });
+    page.reload();
+    page.finds("document.querySelector('main input[type=text]').value === 'junio'");
 }
