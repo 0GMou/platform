@@ -61,8 +61,6 @@ struct Container {
     /// It is the application who gives it its addresses, in each start.
     is_open: bool,
     has_internet: bool,
-    /// It is only connected to the internet once it cannot reach the network of the learner.
-    is_connected: bool,
     /// Points that nothing needs, but whose image cannot be deleted while the container has it.
     stale: Vec<String>,
 }
@@ -318,17 +316,17 @@ impl Home {
         Ok(())
     }
 
-    /// Connects a container to the internet or takes it away.
-    fn connect_outside(&self, container: &mut Container, on: bool) -> Result<()> {
-        if container.is_connected == on {
+    /// Connects a container to the internet or takes it away. Only what its engine has just said of it
+    /// tells whether it already is.
+    fn connect_outside(&self, container: &Container, facts: &Value, on: bool) -> Result<()> {
+        let outside = container.outside();
+        let networks = &facts["NetworkSettings"]["Networks"];
+        if networks.get(&outside).is_some() == on {
             return Ok(());
         }
         let order = if on { "connect" } else { "disconnect" };
-        let outside = container.outside();
         let order = ["network", order, &outside, &container.name];
-        self.engine.ask(&order)?;
-        container.is_connected = on;
-        container.save(&self.folder)
+        self.engine.ask(&order).map(drop)
     }
 
     fn give_memory(&self, container: &Container) -> Result<()> {
@@ -514,7 +512,6 @@ impl Provider for Containers {
             cards: cards.collect(),
             is_open: engine.is_open(),
             has_internet: machine.internet.is_some(),
-            is_connected: false,
             stale: Vec::new(),
         };
         container.save(machine.folder)?;
@@ -549,14 +546,15 @@ impl Provider for Containers {
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         self.at_home(machines, |home| {
             let engine = home.engine;
-            for facts in engine.facts(machines)? {
-                let name = name(&facts);
-                let mut container = home.find(name)?;
+            for mut facts in engine.facts(machines)? {
+                let container = home.find(name(&facts))?;
+                let name = container.name.as_str();
                 match power(&facts) {
                     Power::On => {}
                     Power::Moving => drop(engine.ask(&["unpause", name])?),
                     _ => {
-                        home.connect_outside(&mut container, false)?;
+                        // It only has it once it cannot reach the network of the learner.
+                        home.connect_outside(&container, &facts, false)?;
                         engine.ask(&["start", name])?;
                         let arranged = engine.arrange(name, &container);
                         let arranged = arranged.and_then(|()| match memory(&facts) {
@@ -568,10 +566,12 @@ impl Provider for Containers {
                             engine.ask(&["kill", name])?;
                             return Err(error);
                         }
+                        let new = engine.facts(&[name])?.pop();
+                        facts = new.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
                     }
                 }
                 if container.has_internet {
-                    home.connect_outside(&mut container, internet)?;
+                    home.connect_outside(&container, &facts, internet)?;
                 }
             }
             Ok(())
@@ -580,8 +580,12 @@ impl Provider for Containers {
 
     fn cut_internet(&self, machines: &[&str]) -> Result<()> {
         self.at_home(machines, |home| {
-            let mut each = machines.iter();
-            each.try_for_each(|name| home.connect_outside(&mut home.find(name)?, false))
+            let all = home.engine.facts(machines)?;
+            let mut each = all.iter();
+            each.try_for_each(|facts| {
+                let container = home.find(name(facts))?;
+                home.connect_outside(&container, facts, false)
+            })
         })
     }
 
@@ -651,7 +655,6 @@ impl Provider for Containers {
             for name in machines {
                 let mut container = home.find(name)?;
                 engine.remove(name)?;
-                container.is_connected = false;
                 container.image = container.point(point);
                 container.save(folder)?;
                 // They are the same files, because the container could be reading them.
@@ -922,6 +925,50 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_knows_who_has_internet() {
+        let bench = Bench::new();
+        let containers = &bench.containers;
+        pretended::install(Engine::Podman);
+        let lab = bench.make(Some("10.9.9.2/24"));
+        let name = bench.name(&lab, "box");
+        let outside = outside(&name);
+        // What an order leaves done when the application ends in the middle of it.
+        let change = |on: bool| {
+            pretended::with(Engine::Podman, |podman| {
+                let networks = &mut podman.containers.get_mut(&name).unwrap().networks;
+                match on {
+                    true => networks.insert(outside.clone()),
+                    false => networks.remove(&outside),
+                }
+            })
+        };
+        let look = |has: bool| {
+            pretended::with(Engine::Podman, |podman| {
+                let made = &podman.containers[&name];
+                assert_eq!(made.networks.contains(&outside), has);
+                // Until its network is closed, it would reach that of the learner.
+                assert!(!made.first_networks.contains(&outside));
+            });
+        };
+        look(true);
+        containers.cut_power(&name).unwrap();
+        assert!(change(false));
+        containers.start(&[&name], true).unwrap();
+        look(true);
+        containers.cut_internet(&[&name]).unwrap();
+        look(false);
+        assert!(change(true));
+        containers.cut_internet(&[&name]).unwrap();
+        look(false);
+        containers.cut_power(&name).unwrap();
+        assert!(change(true));
+        containers.start(&[&name], true).unwrap();
+        look(true);
+        containers.start(&[&name], false).unwrap();
+        look(false);
+    }
+
+    #[test]
     fn the_labs_only_have_what_their_engine_has() {
         let bench = Bench::new();
         let containers = &bench.containers;
@@ -977,7 +1024,7 @@ mod tests {
         let old = json!({
             "name": "lab-web", "host": "web", "image": "web", "memory-mib": 64, "processors": 1,
             "cards": [["front", "10.0.1.5/24"]], "is-open": true, "has-internet": false,
-            "is-connected": false, "stale": [],
+            "stale": [],
         });
         let container: Container = serde_json::from_value(old).unwrap();
         let card = &container.cards[0];

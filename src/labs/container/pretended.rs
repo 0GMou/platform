@@ -21,7 +21,9 @@ pub struct Pretended {
 
 pub struct Made {
     status: &'static str,
-    networks: BTreeSet<String>,
+    pub networks: BTreeSet<String>,
+    /// Those that it had when it was started.
+    pub first_networks: BTreeSet<String>,
     /// Memory that its programs have taken.
     pub used_mib: u64,
 }
@@ -57,19 +59,28 @@ pub fn answer(command: &Command) -> Option<io::Result<Said>> {
         if engines.is_empty() {
             return None;
         }
-        let Some(engine) = engines.get_mut(command.get_program().to_str().unwrap()) else {
+        let program = match command.get_program().to_str().unwrap() {
+            // An administrator does not need Podman for it.
+            "nsenter" => return Some(Ok(said(Ok(String::new())))),
+            program => program,
+        };
+        let Some(engine) = engines.get_mut(program) else {
             return Some(Err(io::ErrorKind::NotFound.into()));
         };
-        let (code, output, errors) = match engine.answer(&words) {
-            Ok(said) => (0, said, String::new()),
-            Err(error) => (1, String::new(), error),
-        };
-        Some(Ok(Said {
-            code: Some(code),
-            output: output.into_bytes(),
-            errors,
-        }))
+        Some(Ok(said(engine.answer(&words))))
     })
+}
+
+fn said(answer: Result<String, String>) -> Said {
+    let (code, output, errors) = match answer {
+        Ok(output) => (0, output, String::new()),
+        Err(errors) => (1, String::new(), errors),
+    };
+    Said {
+        code: Some(code),
+        output: output.into_bytes(),
+        errors,
+    }
 }
 
 impl Pretended {
@@ -117,6 +128,7 @@ impl Pretended {
                 let made = Made {
                     status: "created",
                     networks: networks.map(str::to_string).collect(),
+                    first_networks: BTreeSet::new(),
                     used_mib: 0,
                 };
                 let name = after("--name").next().unwrap().to_string();
@@ -131,7 +143,13 @@ impl Pretended {
             ["commit", _, _] => drop(self.images.insert(last)),
             ["rmi", _] if self.images.remove(&last) => {}
             ["image", "inspect", _] if self.images.contains(&last) => {}
-            ["start", name] => self.made(name)?.status = "running",
+            ["start", name] => {
+                let made = self.made(name)?;
+                made.status = "running";
+                made.first_networks = made.networks.clone();
+            }
+            ["inspect", ..] => return Ok("1".into()),
+            ["unshare", "nsenter", ..] => {}
             ["stop", "--time", _, names @ ..] | ["kill", names @ ..] => {
                 for name in names {
                     self.made(name)?.status = "exited";
