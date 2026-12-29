@@ -49,9 +49,10 @@ export let state;
 let shown = {};
 let drawn;
 let drawing = 0;
-// The last drawing that was asked for, and whether one that has not ended goes to another screen.
+// The last drawing that was asked for, and whether one that has not ended goes to another screen, as the first
+// one does.
 let latest;
-let isMoving = false;
+let isMoving = true;
 
 export function go(path) {
   history.pushState(null, "", path);
@@ -127,8 +128,15 @@ async function paint(turn) {
   main.focus({ preventScroll: true });
 }
 
-// The heading that an address names.
-const nameIn = ({ hash }) => decodeURIComponent(hash.slice(1));
+// The heading that an address names. A person can have written it badly.
+function nameIn({ hash }) {
+  const name = hash.slice(1);
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
 
 // What has to be known in any screen, for as long as it is so.
 const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`warning.${name}`));
