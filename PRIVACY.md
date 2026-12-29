@@ -20,7 +20,7 @@ It only connects to others for what you ask it to do, and to know whether there 
 | `checkip.amazonaws.com` | If you make labs in a cloud | Your IP address: only it will be able to enter your machines |
 
 - **Keys:** they are only in the credential store of your system. No certification receives them.
-- **Programs that you use in a lab:** if an exercise checks them, it says so before. Only the ones that it asks about are recorded, although the system of the machine can write others in its own logs. All of it stays in the lab and is deleted with it.
+- **Programs that you use in a lab:** if an exercise checks them, it says so before. Only the ones that it asks about are recorded, although the system of the machine can write others in its own logs. All of it stays in the lab and is deleted with it, except what the result says of them, which is kept on your computer with your progress.
 - **Certifications:** their labs run what their authors have written, inside the machines of the lab. If a certification asks for internet, those machines can connect with others.
 - **Delete it:** in **Settings**, **Delete everything**.
 
