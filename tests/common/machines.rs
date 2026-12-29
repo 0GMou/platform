@@ -50,6 +50,8 @@ pub struct Inside {
     pub passwords: BTreeMap<String, String>,
     /// The learner has put a password that nobody else knows.
     pub is_locked: bool,
+    /// How many times its clock has been put right.
+    pub clocks: u64,
 }
 
 impl Inside {
@@ -121,6 +123,10 @@ impl Inside {
             ["install", "-d", "-o", owner, "-g", group, "-m", mode, path] => {
                 let folder = [owner, group, mode].map(str::to_string);
                 self.folders.insert(path.into(), folder);
+                0
+            }
+            ["date", "-u", "-s", _] => {
+                self.clocks += 1;
                 0
             }
             ["userdel", "-r", name, ..] => i64::from(self.users.remove(name).is_none()),
@@ -364,6 +370,8 @@ pub struct State {
     pub is_forgetful: bool,
     /// It cannot bring back what the machines had in their memory, as after a change of its processor.
     pub loses_memory: bool,
+    /// What the machines write does not fit, so they stop as soon as they go on.
+    pub is_full: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
     /// That program is not even installed.
@@ -1041,12 +1049,12 @@ impl Provider for Fake {
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         for machine in machines {
-            let (free, loses_memory) = {
+            let (free, loses_memory, is_full) = {
                 let state = self.state();
                 if state.is_copying {
                     return Err(Error::new(Code::Hypervisor, "its disk is in use"));
                 }
-                (state.free_memory(), state.loses_memory)
+                (state.free_memory(), state.loses_memory, state.is_full)
             };
             if loses_memory && self.change(machine, |made| made.power == Power::Saved)? {
                 return Err(Error::new(Code::LostMemory, *machine));
@@ -1057,7 +1065,7 @@ impl Provider for Fake {
                 if made.power == Power::Off {
                     made.begin();
                 }
-                made.power = Power::On;
+                made.power = if is_full { Power::Moving } else { Power::On };
                 made.least_mib = made.least_mib.min(made.memory_mib);
             })?;
         }
@@ -1084,6 +1092,12 @@ impl Provider for Fake {
         })
     }
 
+    fn check_disk(&self, machine: &str) -> Result<()> {
+        match self.state().is_full {
+            true => Err(Error::new(Code::NotEnoughDisk, machine)),
+            false => Ok(()),
+        }
+    }
     fn save(&self, machines: &[&str]) -> Result<()> {
         let (keeps_nested, saving) = (self.keeps_nested(), self.state().saving);
         for machine in machines {

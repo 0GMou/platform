@@ -47,7 +47,11 @@ function Wait-Machine($machine) {
 # Another PowerShell can be doing the same.
 function Resume-Machine($machine) {
     for ($left = 60; (Get-State $machine) -eq $states.paused; $left--) {
-        try { Resume-VM -VM $machine; return } catch { if ($left -le 0) { throw } }
+        try { Resume-VM -VM $machine; return } catch {
+            $failure = $_
+            Assert-Room $machine
+            if ($left -le 0) { throw $failure }
+        }
         Start-Sleep -Seconds 1
     }
 }
@@ -132,6 +136,13 @@ function Assert-Disk {
             }
         }
     }
+}
+# Hyper-V stops a machine when what it writes does not fit, and it does not go on until there is room.
+function Assert-Room($machine) {
+    $system = Get-System $machine
+    if ($system.EnabledState -ne $states.paused -or $system.HealthState -eq $healthy) { return }
+    Get-VMHardDiskDrive -VM $machine | Assert-Disk
+    throw 'NoRoom: ' + $machine.Name + ': ' + $system.StatusDescriptions
 }
 # The copy does not depend on any other disk, and nothing changes it.
 function Copy-Disk($path, $target) {
@@ -360,10 +371,12 @@ $orders = @{
         }
         foreach ($machine in $machines) { Resume-Machine $machine }
     }
+    'check-disk' = { foreach ($machine in @(Find-Machines)) { Assert-Room $machine } }
     'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
     save = {
-        # Frozen all at once, none notices that another one is no longer there.
         $machines = @(Find-Machines | Where-Object { (Get-State $_) -in $states.on, $states.paused })
+        foreach ($machine in $machines) { Assert-Room $machine }
+        # Frozen all at once, none notices that another one is no longer there.
         foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.on) { Suspend-VM -VM $machine } }
         foreach ($machine in $machines) { Save-VM -VM $machine }
     }
@@ -380,6 +393,7 @@ $orders = @{
     'add-point' = {
         $machines = @(Find-Machines)
         $running = @($machines | Where-Object { (Get-State $_) -eq $states.on })
+        foreach ($machine in $machines) { Assert-Room $machine }
         try {
             foreach ($machine in $running) { Suspend-VM -VM $machine }
             foreach ($machine in $machines) { Checkpoint-VM -VM $machine -SnapshotName $order.point }
