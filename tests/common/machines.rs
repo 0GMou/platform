@@ -361,6 +361,8 @@ pub struct State {
     pub is_absent: bool,
     /// It cannot be reached to delete anything.
     pub is_unreachable: bool,
+    /// The machines are locked in their server, and only whoever has it can take that away.
+    pub is_locked: bool,
     /// How many times it does not answer when it has to delete a machine.
     pub misses: usize,
     /// The cards that it says that each machine has.
@@ -1158,6 +1160,9 @@ impl Provider for Fake {
         if state.is_unreachable || state.misses > 0 {
             state.misses = state.misses.saturating_sub(1);
             return Err(Error::new(Code::Unreachable, machine));
+        }
+        if state.is_locked {
+            return Err(Error::new(Code::ProxmoxLock, machine));
         }
         drop(state);
         self.moment("remove_machine");

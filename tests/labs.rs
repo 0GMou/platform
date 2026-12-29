@@ -587,6 +587,16 @@ fn a_lab_is_deleted_although_there_is_no_answer_at_first() {
     assert_eq!(bench.labs()[0]["problem"]["error"], "unreachable");
     delete(0);
     bench.assert_nothing_left();
+    // Nor for whoever has the server to take a lock away.
+    bench.open("create-user");
+    bench.fake.state().is_locked = true;
+    let start = Instant::now();
+    delete(0);
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert_eq!(bench.labs()[0]["problem"]["error"], "proxmox-lock");
+    bench.fake.state().is_locked = false;
+    delete(0);
+    bench.assert_nothing_left();
 }
 
 #[test]

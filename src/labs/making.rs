@@ -555,11 +555,14 @@ impl App {
                 Ok(()) if turns == 0 => return Ok(()),
                 Ok(()) => thread::sleep(pause),
                 // Without a way to it, waiting here is of no use: it is tried again later.
-                // Nor without what only the learner knows.
+                // Nor without what only the learner knows, or whoever has the server can take away.
                 Err(error)
                     if is_away
                         || start.elapsed() > limit
-                        || [Code::UnclearResources, Code::DamagedSpace].contains(&error.code) =>
+                        || matches!(
+                            error.code,
+                            Code::UnclearResources | Code::DamagedSpace | Code::ProxmoxLock
+                        ) =>
                 {
                     return Err(error);
                 }
