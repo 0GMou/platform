@@ -946,6 +946,8 @@
   "author.live": "Lo que guardas se ve aquí al momento:",
   "author.stopped": "Tu carpeta tiene errores. Hasta que los corrijas se ve lo último que estaba bien.",
   "author.see": "Ver los errores",
+  "author.more.one": "Y {count} más.",
+  "author.more.other": "Y {count} más.",
   "author.error": "Error",
   "author.warning": "Aviso",
   "author.trial": "Prueba del autor",

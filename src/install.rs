@@ -9,10 +9,11 @@ use std::{fs, thread};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use standard::certification::{self, Certification};
-use standard::diagnostic::Language;
+use standard::diagnostic::Diagnostics;
 use standard::{catalog, resolution};
 
 use crate::activity::Task;
+use crate::catalog::folder::told;
 use crate::catalog::index::{Entry, File};
 use crate::catalog::source::{Check, Source};
 use crate::error::{Code, Error, Result};
@@ -244,10 +245,7 @@ pub fn open(folder: &Path) -> Result<Certification> {
     let report = certification::check(folder);
     report.certification.ok_or_else(|| {
         let problems = report.diagnostics.iter().filter(|found| found.is_error());
-        let problems: Vec<_> = problems
-            .map(|found| found.display(Language::default()).to_string())
-            .collect();
-        Error::new(Code::InvalidCertification, problems.join("\n"))
+        Error::new(Code::InvalidCertification, told(problems))
     })
 }
 
@@ -289,7 +287,7 @@ pub fn is_same(paths: &Paths, key: &str, installed: &Installed, entry: &Entry) -
     let same = |file: &File| {
         fs::read(folder.join(&file.path)).is_ok_and(|content| digest(&content) == file.digest)
     };
-    let files = standard::folder::list(&folder, &mut Vec::new());
+    let files = standard::folder::list(&folder, &mut Diagnostics::default());
     files.len() == entry.files.len() && entry.files.iter().all(same)
 }
 

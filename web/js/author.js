@@ -16,11 +16,15 @@ export function stopped({ key, draft }) {
   return h("p", { class: "message bad" }, t("author.stopped"), " ", h("a", { href: `/certifications/${key}` }, t("author.see")));
 }
 
+// Problems that are shown at once. Its author solves these ones first.
+const SHOWN = 50;
+
 // What the standard says of some files, and in which line.
 export function problemsOf(problems) {
   const one = ({ file, line: number, text, "is-error": isError = true }) =>
     line({ title: text, text: `${file}:${number}`, side: tag(t(isError ? "author.error" : "author.warning"), isError ? "bad" : "notice") });
-  return problems.length > 0 && lines(problems.map(one));
+  const rest = problems.length - SHOWN;
+  return problems.length > 0 && [lines(problems.slice(0, SHOWN).map(one)), rest > 0 && h("p", { class: "note small soft" }, t("author.more", { count: rest }))];
 }
 
 // Where its folder is, and what is wrong in it.

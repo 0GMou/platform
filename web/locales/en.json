@@ -946,6 +946,8 @@
   "author.live": "What you save appears here right away:",
   "author.stopped": "Your folder has errors. Until you fix them, you will see the last version that worked.",
   "author.see": "See the errors",
+  "author.more.one": "And {count} more.",
+  "author.more.other": "And {count} more.",
   "author.error": "Error",
   "author.warning": "Warning",
   "author.trial": "Author’s test",
