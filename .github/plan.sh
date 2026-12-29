@@ -21,7 +21,7 @@ declare -A groups=(
     # It waits for machines that never end their start.
     [start]=those_about_the_start_are_tried_too
     # Of `tests/cml.rs`.
-    [devices]='the_routers_of_a_lab_are_configured_saved_and_graded a_switch_separates_two_computers'
+    [devices]='the_routers_of_a_lab_are_configured_saved_and_graded a_switch_separates_two_computers what_the_license_does_not_admit_fits_when_another_lab_is_off'
 )
 
 # Test, system, part, how many of its functions run at the same time, and `night` if it is only for it: the same
@@ -40,6 +40,7 @@ hyper-v windows-2022 back 2
 hyper-v windows-2022 author 2
 hyper-v windows-2022 again 1
 hyper-v windows-2022 exams 3
+cml ubuntu-24.04 devices 1
 cloud ubuntu-26.04 life 2
 proxmox ubuntu-26.04 rest 3
 proxmox ubuntu-26.04 again_once 1
@@ -52,7 +53,6 @@ cml ubuntu-24.04 rest 1
 kvm ubuntu-26.04 again_stops_life 2
 cloud ubuntu-26.04 author 2
 cloud ubuntu-26.04 stops 1
-cml ubuntu-24.04 devices 1
 cloud ubuntu-26.04 rest 2
 proxmox ubuntu-26.04 exams 3
 cloud ubuntu-26.04 back 2

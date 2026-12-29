@@ -303,6 +303,41 @@ fn use_switch(bench: &Bench) {
     bench.delete();
 }
 
+/// The license only admits five devices and five computers that are on.
+#[test]
+#[ignore = "it needs the server of the tests"]
+fn what_the_license_does_not_admit_fits_when_another_lab_is_off() {
+    let bench = Bench::new("cml-full");
+    let app = &bench.app;
+    let _clean = Clean(app.clone());
+    let open = |id: &str| {
+        let opened = app.open_exercise(&bench.key, id, "es", None, false);
+        opened.unwrap();
+        bench.wait();
+        app.exercise(&bench.key, id, "es").unwrap()
+    };
+    let lab = |id: &str| {
+        let view = open(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view["lab"]["id"].clone()
+    };
+    // It says which ones can be turned off.
+    let refused = |id: &str, on: [&Value; 2]| {
+        let problem = open(id)["problem"].clone();
+        assert_eq!(problem["error"], "full-simulator", "{problem}");
+        let labs = problem["labs"].as_array().unwrap().iter();
+        assert_eq!(labs.map(|lab| &lab["id"]).collect::<Vec<_>>(), on);
+    };
+    // Two devices and two computers each, and then one device and two computers.
+    let [first, second] = ["join-routers", "repair-interface"].map(lab);
+    refused("separate", [&first, &second]);
+    app.change_power(first.as_str().unwrap(), "off").unwrap();
+    bench.wait();
+    let third = lab("separate");
+    // Four devices.
+    refused("name-campus", [&second, &third]);
+}
+
 /// The devices keep what they have, although nobody has saved it, when where they are is turned off.
 fn use_after_rest(bench: &Bench) {
     bench.open("join-routers");
