@@ -344,14 +344,19 @@ impl Machine {
 
     /// Number of its process, if it lives.
     pub fn process(&self, folder: &Path) -> Option<i32> {
-        let written = fs::read_to_string(folder.join(self.file("pid"))).ok()?;
-        let process: i32 = written.trim().parse().ok()?;
+        let process = self.last_process(folder)?;
         let order = fs::read(format!("/proc/{process}/cmdline")).ok()?;
         // The number could now belong to any other program.
         let mut words = order.split(|byte| *byte == 0);
         words
             .any(|word| word == self.name.as_bytes())
             .then_some(process)
+    }
+
+    /// The number that its process has, or had.
+    pub fn last_process(&self, folder: &Path) -> Option<i32> {
+        let written = fs::read_to_string(folder.join(self.file("pid"))).ok()?;
+        written.trim().parse().ok()
     }
 
     /// MiB that its process has of the memory of this computer.
@@ -379,7 +384,13 @@ impl Machine {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use super::*;
+    use crate::labs::kvm::{EMULATOR, Kvm};
 
     fn machine() -> Machine {
         Machine {
@@ -410,6 +421,35 @@ mod tests {
             windows: false,
             by_network: false,
         }
+    }
+
+    /// A process that ends loses its order at once, and gives back its memory later.
+    #[test]
+    fn a_machine_has_ended_when_it_gives_back_its_memory() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        fs::create_dir(&folder).unwrap();
+        // One without an order, which ends when nobody writes to it.
+        let program = folder.join(EMULATOR);
+        std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
+        let mut process = Command::new(&program)
+            .arg0("")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let machine = machine();
+        fs::write(folder.join(machine.file("pid")), process.id().to_string()).unwrap();
+        assert_eq!(machine.process(&folder), None);
+        let input = process.stdin.take();
+        let time = Duration::from_millis(300);
+        thread::spawn(move || {
+            thread::sleep(time);
+            drop(input);
+        });
+        let start = Instant::now();
+        Kvm::end(&folder, &machine).unwrap();
+        // Nobody has asked yet how it ended, and that does not matter.
+        assert!(start.elapsed() >= time && process.try_wait().unwrap().is_some());
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

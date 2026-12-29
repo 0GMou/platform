@@ -10,7 +10,7 @@ use std::time::Instant;
 use std::{io, thread};
 
 use super::machine::{LINE, MEMORY, Machine, SERIAL};
-use super::programs::{failed, kill, reap};
+use super::programs::{failed, is_leaving, kill, reap};
 use super::qmp::Control;
 use super::{EMULATOR, Kvm, PATIENCE, PAUSE, network, once_free, open_socket};
 use crate::error::{Code, Error, Result};
@@ -82,6 +82,7 @@ impl Kvm {
     /// Waits until the process of a machine ends, and otherwise kills it.
     pub(super) fn end(folder: &Path, machine: &Machine) -> Result<()> {
         let start = Instant::now();
+        let last = machine.last_process(folder);
         while let Some(process) = machine.process(folder) {
             if start.elapsed() > PATIENCE {
                 return Err(failed(&machine.name, "it does not end"));
@@ -89,6 +90,10 @@ impl Kvm {
             if start.elapsed() > PATIENCE / 4 {
                 kill(process);
             }
+            thread::sleep(PAUSE);
+        }
+        // Whatever comes next could need the memory that it had.
+        while last.is_some_and(is_leaving) && start.elapsed() < PATIENCE {
             thread::sleep(PAUSE);
         }
         Ok(())

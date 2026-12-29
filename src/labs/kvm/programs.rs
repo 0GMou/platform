@@ -1,5 +1,6 @@
 //! What is asked of the programs of QEMU and of the system.
 
+use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -58,6 +59,23 @@ pub(super) fn viewer() -> Option<PathBuf> {
 /// Someone has to know that a process ends, or it would stay as one that does nothing.
 pub(super) fn reap(mut process: Child) {
     thread::spawn(move || process.wait());
+}
+
+/// Whether a process has ended and is still giving back its memory, which takes longer the more it had. It has
+/// no order any more, and the last of its threads has not gone.
+pub(super) fn is_leaving(process: i32) -> bool {
+    let read = |what: &str| fs::read_to_string(format!("/proc/{process}/{what}"));
+    let facts = read("status").unwrap_or_default();
+    let fact = |name: &str| {
+        let mut lines = facts.lines();
+        lines.find_map(|line| Some(line.strip_prefix(name)?.trim()))
+    };
+    // The number could now belong to any other program.
+    let is_ours = fact("Name:").is_some_and(|name| !name.is_empty() && EMULATOR.starts_with(name));
+    let has_order = read("cmdline").is_ok_and(|order| order.bytes().any(|byte| byte != 0));
+    let is_gone =
+        fact("State:").is_some_and(|state| state.starts_with('Z')) && fact("Threads:") == Some("1");
+    is_ours && !has_order && !is_gone
 }
 
 pub(super) fn kill(process: i32) {
