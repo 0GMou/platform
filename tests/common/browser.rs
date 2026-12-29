@@ -618,6 +618,19 @@ impl Page {
         self.refusals.push((path.into(), false));
     }
 
+    /// Waits until everything that was going to be refused has been, and the page has had time to say it.
+    #[track_caller]
+    pub fn waits_refusals(&mut self) {
+        let start = Instant::now();
+        while !self.refusals.iter().all(|(_, has_happened)| *has_happened) {
+            assert!(start.elapsed() < PATIENCE, "nothing has been refused");
+            self.run("true");
+            self.listen();
+            thread::sleep(PAUSE);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+
     /// Presses a key.
     pub fn key(&mut self, name: &str) {
         let code = match name {
@@ -646,6 +659,14 @@ impl Page {
         self.note();
         self.line.ask("Page.reload", json!({ "ignoreCache": true }));
         self.settle();
+    }
+
+    /// The same, with something that is only there until everything arrives.
+    #[track_caller]
+    pub fn reload_seeing(&mut self, name: &str) {
+        self.note();
+        self.line.ask("Page.reload", json!({ "ignoreCache": true }));
+        self.sees_meanwhile(name);
     }
 
     /// Closes it.

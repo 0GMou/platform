@@ -735,8 +735,19 @@ fn leave_seconds(app: &App, id: i64, seconds: i64) {
 fn exam_of_questions(browser: &Browser, name: &str) {
     let bench = bench_with(name, "paper-exams", &[]);
     let app = &bench.app;
-    let (_window, mut page) = visit(browser, name, app);
     let exams = format!("/certifications/{}/exam", bench.key);
+    // The answer that takes the learner to another exam can arrive after the news of it.
+    let holds = Arc::new(AtomicBool::new(false));
+    let held = holds.clone();
+    let begins = format!("POST {}s/", &exams[1..]);
+    let between = move |asked: &str, _: &Value, answer: &dyn Fn() -> Response| {
+        let answer = answer();
+        while asked.starts_with(&begins) && held.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        answer
+    };
+    let (_window, mut page) = visit_with(browser, name, app, between);
 
     // The first one is prepared twice, and every question is answered.
     page.go(&exams);
@@ -786,7 +797,13 @@ fn exam_of_questions(browser: &Browser, name: &str) {
             "document.querySelector('main').innerText.split('\\n').filter((line) => line === '{result}').length === {amount}"
         ));
     }
+    // This one can no longer be looked at as soon as there is another one, and that is not said.
+    page.refuses(&format!("/api/attempts/{id}"));
+    holds.store(true, Ordering::Relaxed);
     page.press("test.repeat");
+    page.waits_refusals();
+    page.sees_meanwhile("progress.result");
+    holds.store(false, Ordering::Relaxed);
     page.sees("exam.ready");
     page.press("exam.discard");
     page.press("exam.discard");
@@ -1167,7 +1184,19 @@ fn tasks(browser: &Browser, name: &str) {
     }
     page.press("exam.part.end");
     page.press("exam.part.end");
+    page.sees("exam.resting.go-on");
+    // The task is not seen until its machines are on.
+    let holds = Arc::new(AtomicBool::new(true));
+    let held = holds.clone();
+    fake.state().moment = Some(Arc::new(move |what| {
+        while what == "start" && held.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }));
     page.press("exam.resting.go-on");
+    page.sees("exam.waiting");
+    holds.store(false, Ordering::Relaxed);
+    page.misses("exam.waiting");
     page.sees("Automatizar");
     page.press("exam.finish");
     page.press("exam.finish");
@@ -1825,6 +1854,8 @@ fn rare(browser: &Browser, name: &str) {
     let bench = bench(name);
     let fails = Arc::new(AtomicBool::new(false));
     let is_slow = Arc::new(AtomicBool::new(false));
+    let holds = Arc::new(AtomicBool::new(false));
+    let held = holds.clone();
     let exercise = format!("certifications/{}/exercises/create-group", bench.key);
     let between = {
         let (fails, is_slow, view) = (fails.clone(), is_slow.clone(), format!("GET {exercise}"));
@@ -1837,6 +1868,9 @@ fn rare(browser: &Browser, name: &str) {
             }
             if is_slow.load(Ordering::Relaxed) && asked.starts_with("POST attempts") {
                 thread::sleep(Duration::from_millis(1500));
+            }
+            while asked == "GET progress" && held.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(20));
             }
             if asked.ends_with("/power") {
                 return say(
@@ -1903,6 +1937,16 @@ fn rare(browser: &Browser, name: &str) {
     page.write("exercise.answer", "abril");
     page.sees_meanwhile("ui.unsaved");
     page.misses("ui.unsaved");
+
+    // A screen that takes too long says it.
+    page.go("/progress");
+    holds.store(true, Ordering::Relaxed);
+    page.reload_seeing("loading");
+    holds.store(false, Ordering::Relaxed);
+    page.misses("loading");
+    page.run("history.back()");
+    page.finds("document.querySelector('main input[type=text]')?.value === 'abril'");
+    page.run("document.querySelector('main input[type=text]').focus()");
 
     // What is written meanwhile waits for its turn, and is not lost with the page either.
     for month in ["mayo", "junio"] {
