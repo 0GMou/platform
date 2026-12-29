@@ -24,8 +24,11 @@ if [ "$(id -u)" = 0 ]; then
     exit 1
 fi
 
+# Changing one that is damaged is how to fix it, and one that cannot start is not open.
+can_start() { "$folder/platform" --version > /dev/null 2>&1; }
+
 close() {
-    if [ -x "$folder/platform" ]; then
+    if can_start; then
         echo "Closing $name if it is open..."
         "$folder/platform" --close
     fi
@@ -57,6 +60,10 @@ END
 
 uninstall() {
     if [ "${1-}" = --erase ]; then
+        if ! can_start; then
+            echo "$name cannot start, so it cannot delete anything. Install it again first." >&2
+            exit 1
+        fi
         echo "Deleting the labs and the data..."
         "$folder/platform" --erase
     else

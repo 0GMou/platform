@@ -40,6 +40,16 @@ if "$HOME/.local/opt/$identifier/install.sh" --uninstall; then exit 1; fi
 test -x "$program"
 rmdir "$data/labs/one"
 
+echo "== One that cannot start is fixed by installing it again, and can be taken out"
+echo damaged > "$program"
+"$package/install.sh"
+"$program" --version
+echo damaged > "$program"
+if "$HOME/.local/opt/$identifier/install.sh" --uninstall --erase; then exit 1; fi
+"$HOME/.local/opt/$identifier/install.sh" --uninstall
+test ! -e "$program"
+"$package/install.sh"
+
 echo "== The data stays, unless it is asked for"
 "$HOME/.local/opt/$identifier/install.sh" --uninstall
 test ! -e "$program"

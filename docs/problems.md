@@ -22,6 +22,8 @@ If something has failed, **Activity** keeps every operation with its technical d
 
 It is not signed yet, so Windows does not recognize it. In the warning, choose **More info** and **Run anyway**. If the computer has Smart App Control of Windows 11 turned on, it may block the program without giving you that option.
 
+If it used to open and no longer does, open its installer again: it puts its files back. You can also uninstall it, from **Settings**, **Apps**. Either way your progress and your labs stay.
+
 ### “Open the application from your computer”
 
 You opened the page from a bookmark or an old tab. Start the application and it will open by itself.

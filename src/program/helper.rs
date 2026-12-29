@@ -42,19 +42,30 @@ fn for_the_system(arguments: &[&OsStr]) -> Option<ExitCode> {
         // The codes of the errors of Windows do not fit in what an ExitCode can say.
         [option] if *option == prepare::OPTION => std::process::exit(prepare::serve(false)),
         [option] if *option == prepare::LEAVE_OPTION => std::process::exit(prepare::serve(true)),
-        [option, level] if *option == leaving::OPTION => {
-            Some(code(before_uninstalling(*level != leaving::NOBODY)))
+        [option, moment] if *option == leaving::CHANGE => {
+            Some(code(for_the_installer(moment, |_| None)))
+        }
+        [option, moment, level] if *option == leaving::UNINSTALL => {
+            let can_ask = *level != leaving::NOBODY;
+            let refusal = |root: &Path| leaving::refusal(root, can_ask);
+            Some(code(for_the_installer(moment, refusal)))
         }
         _ => None,
     }
 }
 
-/// Ends the run that is open and asks the learner. It cannot be uninstalled if it says that it is not.
+/// Ends the run that is open, and tells the installer if it has to stop. That is while this one goes on with
+/// what it was doing in a lab. Any other failure is one more thing that installing it again can fix.
 #[cfg(windows)]
-fn before_uninstalling(can_ask: bool) -> bool {
+fn for_the_installer(moment: &OsStr, refusal: impl Fn(&Path) -> Option<&'static str>) -> bool {
     use super::folder::close;
-    use crate::system::leaving::can_go;
-    crate::paths::default_root().is_none_or(|root| close(&root).is_ok() && can_go(&root, can_ask))
+    use crate::error::Code;
+    use crate::system::leaving::refuse;
+    let refused = crate::paths::default_root().and_then(|root| match close(&root) {
+        Err(error) if error.code == Code::Busy => Some("installer.busy"),
+        _ => refusal(&root),
+    });
+    refused.is_none_or(|why| refuse(&moment.to_string_lossy(), why))
 }
 
 /// The network of the machines, and the way in to each one.
