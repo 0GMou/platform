@@ -20,7 +20,9 @@ export class Failure extends Error {
 }
 
 async function request(method, path, body) {
-  const options = { method };
+  // To see if it can keep the answer, the browser makes those who ask for the same thing wait for each other,
+  // also in other tabs. The answers of the application are never kept.
+  const options = { method, cache: "no-store" };
   if (body !== undefined) options.body = typeof body === "string" ? body : JSON.stringify(body);
   let response;
   try {
