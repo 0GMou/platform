@@ -1,7 +1,7 @@
-//! What the tests with real machines ask to what behaves like the cloud of Oracle.
+//! What the tests with real machines ask to the cloud of Oracle, or to what behaves like it.
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::{env, fs, thread};
 
@@ -13,7 +13,9 @@ use platform::paths::Paths;
 use platform::system::Own;
 use platform::system::keys::Secret;
 use serde_json::{Value, json};
-use signatures::oracle::{Signer, make_key};
+use signatures::oracle::make_key;
+
+use super::common::accounts::{self, Account};
 
 #[path = "terminal.rs"]
 mod terminal;
@@ -28,44 +30,44 @@ pub const KEEPS_MEMORY: bool = false;
 pub const KEEPS_LABS: bool = false;
 pub const SHARES_INTERNET: bool = true;
 
-const REGION: &str = "eu-madrid-1";
-const PLACE: &str = "place";
-const WHO: &str = "account/user/00:11";
-
-fn endpoint() -> String {
-    env::var("ORACLE").expect("ORACLE has the address of the server of the tests")
-}
-
-/// The key of all the tests, which the server admits.
-fn secret() -> &'static Secret {
-    static KEY: OnceLock<Secret> = OnceLock::new();
-    KEY.get_or_init(|| {
+/// The one of all the tests, with a key that the server admits.
+static ACCOUNT: LazyLock<Account> = LazyLock::new(|| {
+    accounts::real(NAME).unwrap_or_else(|| {
+        let endpoint = env::var("ORACLE");
+        let endpoint = endpoint.expect("ORACLE has the address of the server of the tests");
         let (secret, public) = make_key().unwrap();
-        let policy = super::common::copied("policy");
-        let asked = json!({ "who": WHO, "public": public, "place": PLACE, "policy": policy });
+        let place = "place";
         let agent = ureq::Agent::new_with_defaults();
-        let address = format!("{}/test/keys", endpoint());
-        agent.post(address).send(asked.to_string()).unwrap();
-        let asked = json!({ "place": PLACE, "statements": super::common::copied("quotas") });
-        let address = format!("{}/test/quotas", endpoint());
-        agent.post(address).send(asked.to_string()).unwrap();
-        Secret::new(secret)
+        let tell = |what: &str, asked: Value| {
+            let address = format!("{endpoint}/test/{what}");
+            agent.post(address).send(asked.to_string()).unwrap();
+        };
+        let policy = super::common::copied("policy");
+        let who = "account/user/00:11";
+        tell(
+            "keys",
+            json!({ "who": who, "public": public, "place": place, "policy": policy }),
+        );
+        let quotas = super::common::copied("quotas");
+        tell("quotas", json!({ "place": place, "statements": quotas }));
+        let settings = json!({
+            "account": "account", "user": "user", "fingerprint": "00:11", "region": "eu-madrid-1",
+            "place": place, "endpoint": endpoint,
+        });
+        let key = Secret::new(secret);
+        Account { settings, key }
     })
-}
+});
 
 fn cloud() -> Oci {
-    let signer = Signer::new(WHO.into(), secret().reveal()).unwrap();
-    Oci::new(signer, REGION, Some(&endpoint()))
+    ACCOUNT.oci()
 }
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
     let connections = super::common::shared_connections(folder);
-    let settings = json!({
-        "account": "account", "user": "user", "fingerprint": "00:11", "region": REGION,
-        "place": PLACE, "endpoint": endpoint(),
-    });
-    connections.save(NAME, settings, secret()).unwrap();
+    let settings = ACCOUNT.settings.clone();
+    connections.save(NAME, settings, &ACCOUNT.key).unwrap();
     let paths = Paths::create(folder).unwrap();
     let oracle = Oracle::with_program(&paths, connections.clone(), program);
     let environments = Environments::new(vec![Arc::new(oracle)]);
@@ -78,11 +80,14 @@ pub fn open(folder: &Path) -> Arc<App> {
 
 /// Those of a kind that exist, with their names.
 fn all(kind: &str) -> Vec<(String, Value)> {
-    let found = cloud()
-        .all(CORE, kind, &[("compartmentId", PLACE)])
-        .unwrap();
+    let place = ACCOUNT.settings["place"].as_str().unwrap();
+    let place = [("compartmentId", place)];
+    let found = cloud().all(CORE, kind, &place).unwrap();
     let found = found.into_iter();
-    let found = found.filter(|one| one["lifecycleState"] != "TERMINATED");
+    let is_gone = |one: &Value| {
+        ["TERMINATED", "DELETED"].contains(&one["lifecycleState"].as_str().unwrap_or(""))
+    };
+    let found = found.filter(|one| !is_gone(one));
     let named = found.map(|one| {
         let name = one["displayName"].as_str().unwrap_or_default();
         (name.split(" (").next().unwrap().to_string(), one)
@@ -136,13 +141,6 @@ pub fn remove_machine(_: &Path, name: &str) {
 /// Nothing of this computer changes.
 pub fn networks() -> String {
     String::new()
-}
-
-pub fn free_memory_mib() -> u64 {
-    let facts = fs::read_to_string("/proc/meminfo").unwrap();
-    let free = facts.lines().find(|line| line.starts_with("MemAvailable"));
-    let free = free.unwrap().split_whitespace().nth(1).unwrap();
-    free.parse::<u64>().unwrap() / 1024
 }
 
 pub fn hidden() -> Vec<(String, u16)> {
