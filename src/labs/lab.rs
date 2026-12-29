@@ -130,6 +130,9 @@ pub struct Sitting {
     /// Its tasks happen in the same machines, and all of them have the same points.
     #[serde(default)]
     pub shared: bool,
+    /// The exam has ended or is gone, and what is left of the lab can only be deleted.
+    #[serde(default)]
+    pub is_over: bool,
 }
 
 impl Sitting {
@@ -468,9 +471,10 @@ impl Lab {
     }
 
     /// Name of the reservation of its scenario, or of its exam. There is only one lab for practising
-    /// each scenario.
+    /// each scenario. What is left of an exam has its own, so deleting it does not stop the next one.
     pub fn place(&self) -> String {
         match &self.exam {
+            Some(sitting) if sitting.is_over => place(&self.certification, &self.id),
             Some(sitting) => exam_place(&self.certification, &sitting.exam),
             None => place(&self.certification, &self.scenario),
         }

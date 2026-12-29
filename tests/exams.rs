@@ -3,18 +3,19 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::sync::Barrier;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{APPLIED, Bench, SERVER, START, WRITTEN, bench_with, reopen};
-use common::wait;
+use common::{open_on, wait};
 use platform::activity;
 use platform::app::App;
 use platform::engine::questions::right_answer;
 use platform::error::Code;
 use platform::exam::{self, Phase};
+use platform::labs::environments::Environments;
 use platform::labs::lab;
 use platform::labs::provider::Power;
 use platform::routes::{HEARTBEAT, Server};
@@ -1065,10 +1066,10 @@ fn an_exam_that_cannot_be_prepared_leaves_nothing() {
     assert!(again.open_exam_summary().unwrap().is_null());
 }
 
-/// The number of an exam that is forgotten is given to the next one.
-#[test]
-fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
-    let sitting = sit("exam-leftover", "single-server", "accounts", &[]);
+/// Another exam, with the lab that is left of one that was discarded when nothing could be deleted. The
+/// number of an exam that is forgotten is given to the next one.
+fn sit_after_another(name: &str) -> (Sitting, String) {
+    let sitting = sit(name, "single-server", "accounts", &[]);
     let (bench, app) = (&sitting.bench, sitting.app());
     let left = bench.lab();
     bench.fake.state().is_unreachable = true;
@@ -1078,6 +1079,13 @@ fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
     let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
     wait(app);
     assert_eq!(id, sitting.id);
+    (sitting, left)
+}
+
+#[test]
+fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
+    let (sitting, left) = sit_after_another("exam-leftover");
+    let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);
     let view = sitting.begin();
     assert_eq!(view["task"], "create-group");
     let own = view["lab"]["id"].as_str().unwrap();
@@ -1093,6 +1101,64 @@ fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
     assert_eq!(ids(bench.labs()), [own]);
     sitting.finish();
     bench.assert_nothing_left();
+}
+
+/// Lets no machine be deleted while its lock is held.
+fn slow_deletion(bench: &Bench) -> Arc<Mutex<()>> {
+    let turn = Arc::new(Mutex::new(()));
+    let wanted = turn.clone();
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        if what == "remove_machine" {
+            drop(wanted.lock());
+        }
+    }));
+    turn
+}
+
+/// Another start of the application, without waiting for what it does by itself.
+fn open_again(bench: &Bench) -> Arc<App> {
+    let environments = Environments::new(vec![Arc::new(bench.fake.clone())]);
+    let desk = Box::new(bench.desk.clone());
+    open_on(&bench.folder.join("app"), environments, desk)
+}
+
+/// It can take minutes in another computer, and nobody chooses when: it is tried again by itself.
+#[test]
+fn deleting_what_is_left_of_an_exam_does_not_stop_the_next_one() {
+    let (sitting, left) = sit_after_another("exam-meanwhile");
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    let deletion = slow_deletion(bench);
+    let turn = deletion.lock().unwrap();
+    app.delete_lab(&left).unwrap();
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    let task = || app.exam_attempt(sitting.id).unwrap()["task"].clone();
+    wait_until(|| task() == "create-user");
+    drop(turn);
+    wait(app);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+#[test]
+fn an_exam_goes_on_in_the_start_that_deletes_what_is_left_of_another() {
+    let (sitting, left) = sit_after_another("exam-start-meanwhile");
+    let bench = &sitting.bench;
+    sitting.begin();
+    // It was killed while it went back to a point.
+    let mut labs = lab::all(&sitting.app().paths).unwrap().into_iter();
+    let mut own = labs.find(|lab| lab.id != left).unwrap();
+    own.unsettled = Some(own.current.as_ref().unwrap().start.clone());
+    own.save(&sitting.app().paths).unwrap();
+
+    let deletion = slow_deletion(bench);
+    let turn = deletion.lock().unwrap();
+    let app = open_again(bench);
+    app.finish_labs().unwrap();
+    app.go_on_with_exam().unwrap();
+    wait_until(|| app.lab(&own.id).unwrap().unsettled.is_none());
+    drop(turn);
+    wait(&app);
+    assert_eq!(bench.labs().len(), 1);
 }
 
 /// As when the server in which they were is no longer connected.

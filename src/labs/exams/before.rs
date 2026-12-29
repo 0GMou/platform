@@ -298,6 +298,7 @@ impl App {
                 exam: attempt.exam.clone(),
                 tasks: Vec::new(),
                 shared: is_shared,
+                is_over: false,
             };
             let mut lab =
                 self.create_lab(content, exercises[0], known, Some(sitting), false, work)?;
@@ -423,14 +424,10 @@ impl App {
 
     pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
         for lab in self.exam_labs(id)? {
-            // If something is left, the learner or the next start delete it, even if this cannot begin.
-            let halfway = Lab {
-                complete: false,
-                ..lab.clone()
-            };
-            let saved = halfway.save(&self.paths);
-            if let Err(left) = saved.and_then(|()| self.destroy_lab(&lab, work)) {
+            if let Err(left) = self.destroy_lab(&lab, work) {
                 work.log(&left.to_string());
+                // If not even this can be written, the next start does it.
+                let _ = self.leave_behind(&lab.id);
             }
         }
         Ok(())

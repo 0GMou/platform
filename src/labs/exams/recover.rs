@@ -40,10 +40,9 @@ impl App {
             exam::forget(&self.store, open.id)?;
         }
         // Those labs are deleted with everything that was left halfway.
-        for mut lab in lab::all(&self.paths)? {
-            if lab.exam.is_some() && lab.complete && self.exam_of(&lab)?.is_none() {
-                lab.complete = false;
-                lab.save(&self.paths)?;
+        for lab in lab::all(&self.paths)? {
+            if lab.exam.is_some() && self.exam_of(&lab)?.is_none() {
+                self.leave_behind(&lab.id)?;
             }
         }
         Ok(())

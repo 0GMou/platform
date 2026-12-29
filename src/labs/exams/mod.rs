@@ -32,9 +32,18 @@ impl App {
     /// The attempt for which a lab was made, if it is of an exam that is still in the data.
     fn sat_in(&self, lab: &Lab) -> Result<Option<i64>> {
         match &lab.exam {
-            Some(sitting) => attempts::find(&self.store, &sitting.attempt),
-            None => Ok(None),
+            Some(sitting) if !sitting.is_over => attempts::find(&self.store, &sitting.attempt),
+            _ => Ok(None),
         }
+    }
+
+    /// Takes a lab away from its exam. The learner or the next start delete it.
+    fn leave_behind(&self, id: &str) -> Result<()> {
+        // Deleting it can have changed its record before it failed.
+        let mut lab = self.lab(id)?;
+        lab.sitting()?.is_over = true;
+        lab.complete = false;
+        lab.save(&self.paths)
     }
 
     /// The same if the exam has not ended, with its clock.
