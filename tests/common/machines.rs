@@ -903,7 +903,12 @@ impl Provider for Fake {
         true
     }
 
-    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+    fn keep(
+        &self,
+        machine: &str,
+        target: &Path,
+        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
         let inside = self.change(machine, |made| {
             assert!(made.power == Power::Off && made.points.is_empty());
             made.inside.clone()

@@ -230,7 +230,8 @@ impl App {
         for machine in &lab.machines {
             work.check()?;
             work.log(&machine.name);
-            let made = provider.keep(&machine.name, &staging.join(&machine.id))?;
+            let target = staging.join(&machine.id);
+            let made = provider.keep(&machine.name, &target, &mut |_, _| work.check())?;
             let names = made.iter().filter_map(|path| path.file_name());
             let names = names.map(|name| name.to_string_lossy().into_owned());
             disks.insert(machine.id.clone(), names.collect::<Vec<_>>());
