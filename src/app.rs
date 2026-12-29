@@ -323,6 +323,8 @@ impl App {
         work: impl FnOnce(&Task) -> Result<()>,
     ) -> Result<()> {
         let task = Task::start(&self.store, &self.events, kind, subject);
+        #[cfg(windows)]
+        let _awake = crate::system::awake::Awake::start();
         // A failure of the program itself does not leave the operation without an end.
         let result = catch_unwind(AssertUnwindSafe(|| work(&task)));
         let result = result.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
