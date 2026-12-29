@@ -55,5 +55,6 @@ The first time takes a few minutes. The program is left in `target/release/` and
 The four tests of AWS and Oracle Cloud also run against real accounts, which is the only thing that proves that the cloud admits what is asked. `REAL_ACCOUNTS` is the folder of the data of an application that is connected to them, opened with `--folder`, and then neither `MOTO` nor `ORACLE` is needed:
 
 - They make machines that spend the balance of the account. Only one test at a time makes things, what it made is deleted at the end, and `leftovers` deletes what a test that was stopped halfway has left.
+- `REAL_REGIONS` says in which regions of AWS, with a comma between them, when it is not that of the connection. Each one has its own limits of machines, networks and addresses, so tests in different ones, each with its own `TEST_FOLDER`, fit at the same time. The tests use the first one, and `leftovers` cleans all of them.
 - What a real cloud cannot be asked for, such as an error of its own, is not tried, and the test says it.
 - The tests that cut the connection need `HTTPS_PROXY=http://127.0.0.1:<free port>`. The test itself serves that address, and only its own connection is cut.

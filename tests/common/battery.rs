@@ -15,6 +15,7 @@ use platform::error::Code;
 use platform::exam;
 use platform::labs::console::{self, Console};
 use platform::labs::environments::Environments;
+use platform::labs::images;
 use platform::labs::lab::Lab;
 use platform::paths::{Paths, key};
 use platform::system::keys;
@@ -38,6 +39,8 @@ fn alone() -> impl Drop {
 pub struct Bench {
     folder: PathBuf,
     pub app: Arc<App>,
+    /// Where its catalog is.
+    address: String,
     pub certification: String,
     start: Instant,
 }
@@ -146,10 +149,11 @@ impl Bench {
             _ => catalog,
         };
         let address = catalog.to_str().unwrap().to_string();
-        let bench = Bench {
+        let mut bench = Bench {
             folder: folder.to_path_buf(),
             app: computer::open(folder),
-            certification: key(&[&address, certification]),
+            address,
+            certification: String::new(),
             start: Instant::now(),
         };
         // A run that failed can have left one, and nothing can be done meanwhile.
@@ -157,18 +161,24 @@ impl Bench {
             exam::forget(&bench.app.store, open.id).unwrap();
             bench.delete_labs();
         }
-        let _ = bench.app.link(&address);
+        let _ = bench.app.link(&bench.address);
         bench.app.refresh().unwrap();
         bench.wait();
-        bench.app.install(&bench.certification).unwrap();
-        bench.wait();
+        bench.install(certification);
+        bench
+    }
+
+    /// The exercises that are opened after this are those of this certification.
+    pub fn install(&mut self, certification: &str) {
+        self.certification = key(&[&self.address, certification]);
+        self.app.install(&self.certification).unwrap();
+        self.wait();
         if let Some(disk) = own_disk() {
             let disk = disk.to_str().unwrap();
-            let chosen = bench.app.choose_image(&bench.certification, "debian", disk);
+            let chosen = self.app.choose_image(&self.certification, "debian", disk);
             chosen.unwrap();
-            bench.wait();
+            self.wait();
         }
-        bench
     }
 
     pub fn delete_labs(&self) {
@@ -512,10 +522,20 @@ fn the_life_of_a_lab() {
     assert_eq!(bench.learner(&view, "cat note 2>/dev/null; echo ."), ".");
     assert_eq!(view["attempt"]["statement"], statement);
 
-    // The image is in use.
-    let images = bench.app.labs().unwrap()["images"].clone();
-    let mut images = images.as_array().unwrap().iter();
-    let image = images.find(|image| image["used"] == true).unwrap();
+    // The image is in use. That of an account is not shown, as there is nothing of the learner to delete.
+    let lab = bench.app.lab(&id).unwrap();
+    let sources = lab.content["images"]["debian"]["sources"].clone();
+    let own = |image: &&Value| {
+        let mut sources = sources.as_array().unwrap().iter();
+        sources.any(|source| image["id"] == images::id(source, &lab.environment))
+    };
+    let ready = images::list_ready(&bench.app.paths).unwrap();
+    let image = ready.iter().find(own).unwrap();
+    let shown = bench.app.labs().unwrap()["images"].clone();
+    match shown.as_array().unwrap().iter().find(own) {
+        Some(shown) => assert_eq!(shown["used"], true),
+        None => assert_eq!(image["is-theirs"], true),
+    }
     let image = image["id"].as_str().unwrap();
     assert_eq!(
         bench.app.remove_image(image).unwrap_err().code,
@@ -916,6 +936,11 @@ fn a_complete_lab_survives_a_forced_close() {
         }
         _ => 1,
     };
+    // Each of them takes longer in a real cloud.
+    let waits = match accounts::are_real() {
+        true => [700, 7000, 30000],
+        false => [100, 700, 1500],
+    };
     for group in operations.chunks(together.max(1)) {
         thread::scope(|scope| {
             for &name in group {
@@ -924,7 +949,7 @@ fn a_complete_lab_survives_a_forced_close() {
                     let (bench, exercise) = target(&folder, true);
                     drop(bench);
                     let exercise = &exercise;
-                    for wait in [100, 700, 1500] {
+                    for wait in waits {
                         let mut program = Program::start(&folder, exercise);
                         program.wait();
                         if program.view()["attempt"].is_null() {
@@ -1712,17 +1737,22 @@ fn a_start_is_repaired_from_its_console() {
 #[ignore = "needs real machines"]
 fn what_an_author_writes_is_tried_and_seen() {
     let _turn = with_others();
-    let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
+    let mut bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
     bench.delete_labs();
-    // Whoever has a paid environment has already accepted what the lab costs.
-    bench.open_exercise("automate-beacon");
-    for certification in ["lighthouse", "broken-start"] {
+    for (certification, exercise) in [
+        ("lighthouse", "automate-beacon"),
+        ("broken-start", "leave-notice"),
+    ] {
+        // Whoever has a paid environment has already accepted what each lab costs.
+        bench.install(certification);
+        bench.open_exercise(exercise);
         let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
             bench.say(line);
         });
         assert!(is_right.unwrap(), "{certification}");
     }
 
+    bench.install("lighthouse");
     let view = bench.open_exercise("automate-beacon");
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
     let value = |name: &str| lab.values["tower"][name].clone();

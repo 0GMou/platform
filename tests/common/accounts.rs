@@ -69,21 +69,36 @@ pub fn real(name: &str) -> Option<Account> {
     Some(Account { settings, key })
 }
 
-/// The account of Amazon. The real one has its own region.
+/// The regions of Amazon where the tests make things in the real account: that of its connection, or
+/// those that `REAL_REGIONS` says, with a comma between them. Each one has its own limits.
+pub fn regions(account: &Account) -> Vec<String> {
+    let given = env::var("REAL_REGIONS").unwrap_or_else(|_| account.text("region").into());
+    given.split(',').map(str::to_string).collect()
+}
+
+/// The account of Amazon, in a region. The real one is used in the first of its own.
 pub fn amazon(region: &str) -> Account {
-    real(aws::NAME).unwrap_or_else(|| {
-        let endpoint = env::var("MOTO").expect("MOTO has the address of the server of the tests");
-        let settings = json!({
-            "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012",
-        });
-        let key = Secret::new("secret");
-        Account { settings, key }
-    })
+    if let Some(account) = real(aws::NAME) {
+        return account.in_region(&regions(&account)[0]);
+    }
+    let endpoint = env::var("MOTO").expect("MOTO has the address of the server of the tests");
+    let settings = json!({
+        "id": "AKIDEXAMPLE", "region": region, "endpoint": endpoint, "account": "123456789012",
+    });
+    let key = Secret::new("secret");
+    Account { settings, key }
 }
 
 impl Account {
     fn text(&self, name: &str) -> &str {
         self.settings[name].as_str().unwrap_or_default()
+    }
+
+    /// The same account in another region.
+    pub fn in_region(&self, region: &str) -> Self {
+        let (mut settings, key) = (self.settings.clone(), self.key.clone());
+        settings["region"] = json!(region);
+        Account { settings, key }
     }
 
     fn endpoint(&self) -> Option<&str> {
