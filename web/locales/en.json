@@ -794,7 +794,7 @@
   "connection.cloud:aws.step-2": "In “Users”, create a user without console access. For its permissions, choose “Attach policies directly” and select “{name}”.",
   "connection.cloud:aws.step-3": "Open the user. In “Security credentials”, choose “Create access key” and, as the use case, “Other”.",
   "connection.cloud:aws.step-4": "Copy both parts of the key here before closing that page, because the secret part is not shown again.",
-  "connection.cloud:aws.limits": "The application turns the machines off when they reach the limit per month that you choose, which is 5 dollars at first. It cannot count everything: for a notice from Amazon, also create a budget in its console, which is free. If this computer stops responding, the machines shut themselves down after half an hour, but you keep paying for their disks until you delete the lab.",
+  "connection.cloud:aws.limits": "The application turns the machines off when they reach the limit per month that you choose, which is 5 dollars at first. It cannot count everything: for a notice from Amazon, also create a budget in its console, which is free. If this computer stops responding, the machines shut themselves down after half an hour. You keep paying for their IP address until you open the application again, and for their disks until you delete the lab.",
   "connection.cloud:aws.forget": "The key is deleted from this computer. If you are not going to use it again, also delete the user and the policy you created in IAM.",
   "connection.cloud:aws.id": "Access key ID",
   "connection.cloud:aws.key": "Secret access key",
