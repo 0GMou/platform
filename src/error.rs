@@ -117,6 +117,8 @@ codes! {
     MissingMachine "missing-machine" 409
     // The computer cannot go on with what the machines had in it when they were saved.
     LostMemory "lost-memory" 409
+    // Another program has it open.
+    DiskInUse "disk-in-use" 409
     NotSupported "not-supported" 409
     NotEnoughMemory "not-enough-memory" 409
     NotEnoughProcessors "not-enough-processors" 409

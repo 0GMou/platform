@@ -26,7 +26,7 @@ Necesitas la versión 9 o posterior.
 2. Al terminar muestra la dirección, el token, el secreto y la huella. Escríbelos en la aplicación.
 3. Compara la huella que te enseña la aplicación con la del script. Si no es la misma, no sigas.
 
-Para usar el mismo servidor desde otro equipo, haz lo mismo en él. Cada uno tiene su propio token.
+Para usar el mismo servidor desde otro equipo, haz lo mismo en él. Cada uno tiene su propio token y su propia copia de los sistemas.
 
 La clave solo gestiona lo que has preparado para los laboratorios, y no ve tus otras máquinas. Los ejercicios con solo una consola, o con Windows, necesitan Proxmox VE 9.1. El escritorio de Windows se abre en la web del servidor, en la que tienes que haber entrado antes.
 

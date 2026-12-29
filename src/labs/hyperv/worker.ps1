@@ -12,6 +12,8 @@ $states = @{ on = 2; off = 3; saved = 6; paused = 9 }
 $powers = @{ 2 = 'on'; 3 = 'off'; 6 = 'saved'; 32779 = 'saved' }
 # The rest have been left without their disk, or without room in it.
 $healthy = 5
+# What the application says. Each line is waited for from before, so what takes long knows if it has ended.
+$said = New-Object IO.StreamReader ([Console]::OpenStandardInput())
 
 # Reading fails if something that is not even of the application is deleted meanwhile. What a failed
 # attempt had already found does not count.
@@ -28,17 +30,31 @@ function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $
 function Get-State($machine) {
     (Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''')).EnabledState
 }
+# Where the memory of a machine goes when it is saved, and what that file was when there was nothing in it.
+function Get-MemoryFile($machine) { $machine.Path + '\Virtual Machines\' + $machine.Id + '.VMRS' }
+function Get-EmptyMemory($machine) { $machine.Path + '\' + $machine.Name + '.VMRS' }
 # It is refused while the machine goes from one state to another.
 function Stop-Machine($name) {
     for ($left = 60; ; $left--) {
         $machine = Find-Machine $name
         if ($machine -and (Get-State $machine) -eq $states.off) { return }
         try { Stop-VM -VM $machine -TurnOff -Force; return } catch { if ($left -le 0 -or -not $machine) { throw } }
+        # What it had saved is read before it is thrown away, so a damaged one would keep it like that forever.
+        if ($powers[[int](Get-State $machine)] -eq 'saved') {
+            try { Copy-Item -LiteralPath (Get-EmptyMemory $machine) (Get-MemoryFile $machine) -Force } catch { }
+        }
         Start-Sleep -Seconds 1
     }
 }
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
 function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
+function Write-Answer($answer) {
+    $json = ConvertTo-Json $answer -Compress -Depth 6
+    # Only ASCII, so that the code page of the console does not matter.
+    $json = [regex]::Replace($json, '[^\x20-\x7e]', { param($found) '\u{0:x4}' -f [int]$found.Value[0] })
+    [Console]::Out.WriteLine($json)
+    [Console]::Out.Flush()
+}
 function Get-Reason($failure) { $failure.Exception.Message.Trim() + ' [' + $failure.FullyQualifiedErrorId + ']' }
 
 # The orders for an existing disk read its path as a pattern, although their help does not say it. One with
@@ -51,9 +67,21 @@ function Invoke-DiskService($method, $arguments) {
         if ($answer.ReturnValue) { throw $method + ': ' + $answer.ReturnValue }
         return $answer.SettingData
     }
-    # What takes long goes on by itself. First it is new, starting or running, and then it ends well, maybe
-    # with warnings, or it does not.
-    while (($job = Get-CimInstance -InputObject $answer.Job).JobState -in 2, 3, 4) { Start-Sleep -Milliseconds 100 }
+    # What takes long goes on by itself, also without the application, until it is told to end. First it is new,
+    # starting or running, and then it ends well, maybe with warnings, or it does not.
+    $done = 0
+    $is_wanted = $true
+    while (($job = Get-CimInstance -InputObject $answer.Job).JobState -in 2, 3, 4) {
+        if ($is_wanted -and $next.IsCompleted) {
+            $is_wanted = $false
+            Invoke-CimMethod -InputObject $job -MethodName RequestStateChange -Arguments @{ RequestedState = [uint16]4 } | Out-Null
+        }
+        if ($job.PercentComplete -gt $done) {
+            $done = $job.PercentComplete
+            Write-Answer @{ done = $done }
+        }
+        Start-Sleep -Milliseconds 100
+    }
     if ($job.JobState -notin 7, 32768) { throw $method + ': ' + $job.ErrorDescription }
 }
 $types = @{ Dynamic = [uint16]3; Differencing = [uint16]4 }
@@ -69,6 +97,16 @@ function Read-Disk($path) {
     $disk = @{}
     foreach ($property in $found.INSTANCE.PROPERTY) { $disk[$property.NAME] = $property.VALUE }
     $disk
+}
+# Fails if a disk, or one of those on which it depends, cannot be read, and says why.
+function Assert-Disk {
+    process {
+        for ($path = $_.Path; $path; $path = (Read-Disk $path).ParentPath) {
+            try { [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite').Dispose() } catch {
+                throw '{0} (0x{1:X8})' -f $path, $_.Exception.InnerException.HResult
+            }
+        }
+    }
 }
 # The copy does not depend on any other disk, and nothing changes it.
 function Copy-Disk($path, $target) {
@@ -148,6 +186,7 @@ function New-Machine($disk) {
         $signer = if ($order.windows) { 'MicrosoftWindows' } else { 'MicrosoftUEFICertificateAuthority' }
         Set-VMFirmware -VM $machine -SecureBootTemplate $signer
     }
+    Copy-Item -LiteralPath (Get-MemoryFile $machine) (Get-EmptyMemory $machine)
     # Its serial port. Only the administrators of Hyper-V can open the other end.
     Set-VMComPort -VM $machine -Number 1 -Path ('\\.\pipe\' + $order.name)
     $machine
@@ -280,9 +319,12 @@ $orders = @{
             $continues = $powers[[int]$state] -eq 'saved'
             if ($state -notin $states.on, $states.paused) {
                 try { Start-VM -VM $machine } catch {
+                    $failure = $_
                     # Without the hypervisor nothing starts, and it can come back.
-                    if (-not $continues -or -not (Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { throw }
-                    throw 'LostMemory: ' + (Get-Reason $_)
+                    if (-not (Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { throw $failure }
+                    Get-VMHardDiskDrive -VM $machine | Assert-Disk
+                    if ($continues) { throw 'LostMemory: ' + (Get-Reason $failure) }
+                    throw $failure
                 }
             }
             # As with a cable, it asks for its address again, which could no longer be valid.
@@ -322,12 +364,12 @@ $orders = @{
     }
     'restore-point' = {
         $machines = @(Find-Machines)
+        $points = @(foreach ($machine in $machines) { Find-Point $machine.Name })
+        if ($points.Count -lt $machines.Count) { throw 'The point does not exist.' }
+        # If another program has a disk that they need, it has to be known while there is still nothing lost.
+        $points | Get-VMHardDiskDrive | Assert-Disk
         foreach ($machine in $machines) { Stop-Machine $machine.Name }
-        foreach ($machine in $machines) {
-            $point = Find-Point $machine.Name
-            if (-not $point) { throw 'The point does not exist.' }
-            $point | Restore-VMCheckpoint -Confirm:$false
-        }
+        $points | Restore-VMCheckpoint -Confirm:$false
     }
     'remove-point' = {
         Find-Point $order.name | Remove-VMCheckpoint -Confirm:$false
@@ -343,16 +385,14 @@ $orders = @{
     'remove-network' = { Find-Network $order.name | Remove-VMSwitch -Force }
 }
 
-while ($null -ne ($line = [Console]::In.ReadLine())) {
+$next = $said.ReadLineAsync()
+while ($null -ne ($line = $next.Result)) {
+    $next = $said.ReadLineAsync()
     try {
         $order = ConvertFrom-Json $line
         $answer = @{ result = (& $orders[$order.do]) }
     } catch {
         $answer = @{ error = Get-Reason $_ }
     }
-    $json = ConvertTo-Json $answer -Compress -Depth 6
-    # Only ASCII, so that the code page of the console does not matter.
-    $json = [regex]::Replace($json, '[^\x20-\x7e]', { param($found) '\u{0:x4}' -f [int]$found.Value[0] })
-    [Console]::Out.WriteLine($json)
-    [Console]::Out.Flush()
+    Write-Answer $answer
 }

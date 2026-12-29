@@ -307,8 +307,14 @@ pub trait Provider: Send + Sync {
         false
     }
     /// Copies the disks of a machine that is off, without points, so that they do not depend on any
-    /// other. Returns them, and the one of its system goes first. `target` begins their names.
-    fn keep(&self, machine: &str, _target: &Path) -> Result<Vec<PathBuf>> {
+    /// other. Returns them, and the one of its system goes first. `target` begins their names. `say` receives
+    /// how much is done of each one, and of how much, and stops it if it fails.
+    fn keep(
+        &self,
+        machine: &str,
+        _target: &Path,
+        _say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Everything whose name starts like this.
