@@ -137,7 +137,7 @@ impl App {
         self.refuse_unknown(name)?;
         let mut lost = lab::by_lab(self.environments.get(name)?.names(&lab::mark())?);
         // Read later, so that one that is being made is not here.
-        for lab in lab::all(&self.paths)? {
+        for lab in lab::every(&self.paths)? {
             lost.remove(&lab.id);
         }
         for (id, _) in lab::foreign(&self.paths)? {
@@ -155,14 +155,14 @@ impl App {
 
     /// The one of this computer is only left by deleting its machine.
     fn refuse_home(&self, name: &str) -> Result<()> {
-        match name == cml::NAME && lab::all(&self.paths)?.iter().any(Lab::is_simulator) {
+        match name == cml::NAME && lab::every(&self.paths)?.iter().any(Lab::is_simulator) {
             true => Err(Error::new(Code::LabsExist, name)),
             false => Ok(()),
         }
     }
 
     pub(super) fn refuse_labs(&self, name: &str) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         match labs.iter().any(|lab| lab.is_in(name)) {
             true => Err(Error::new(Code::LabsExist, name)),
             false => Ok(()),

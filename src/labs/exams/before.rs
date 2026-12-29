@@ -47,6 +47,10 @@ impl App {
         let own = open
             .as_ref()
             .filter(|open| open.certification == key && open.exam == id);
+        let labs = match &open {
+            Some(open) => self.known_exam_labs(open.id)?,
+            None => Vec::new(),
+        };
         // Once it is prepared, it is known whether a task has come out.
         let has_machines = match own {
             Some(open) => self.has_tasks(open.id)?,
@@ -74,10 +78,7 @@ impl App {
             ("sections", sections.collect()),
             ("records", json!(records.iter().any(|one| one.is_on))),
             ("unrecorded", json!(unrecorded)),
-            (
-                "can-cut",
-                json!(self.can_cut(open.as_ref().map(|open| open.id))?),
-            ),
+            ("can-cut", json!(self.can_cut(&labs))),
             (
                 "floats",
                 json!(declared["timer"] == "floating" && self.desktop.has_timer()),
@@ -433,7 +434,7 @@ impl App {
     }
 
     pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
-        for lab in self.exam_labs(id)? {
+        for lab in self.known_exam_labs(id)? {
             self.destroy_exam_lab(&lab, work);
         }
         Ok(())

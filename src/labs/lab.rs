@@ -2,8 +2,9 @@
 //! made, so whatever happens later there is a list of what to delete.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::{fs, io};
 
 use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use crate::attempts::Reference;
 use crate::embedded::BRAND;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, is_code, now, random_bytes, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, write_whole};
 
 const RECORD: &str = "lab.json";
 /// What the identifier of a lab has, which is written with two digits for each one.
@@ -345,7 +346,7 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Self::parse(&fs::read(folder.join(RECORD))?)
+        Self::parse(&read_record(folder)?)
     }
 
     fn parse(record: &[u8]) -> Result<Self> {
@@ -608,14 +609,58 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Every lab with a record that this version understands, from oldest to newest.
+/// Records for which it was waited in vain. Until they can be read, nobody waits for them again.
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Reads the record in a folder, which another program can have open for a moment.
+fn read_record(folder: &Path) -> io::Result<Vec<u8>> {
+    let path = folder.join(RECORD);
+    let read = || fs::read(&path);
+    let is_known = HELD.lock().unwrap().contains(&path);
+    let record = if is_known { read() } else { patiently(read) };
+    let mut held = HELD.lock().unwrap();
+    match record.as_ref().is_err_and(is_there) {
+        true => held.insert(path),
+        false => held.remove(&path),
+    };
+    record
+}
+
+/// Whether what could not be read exists.
+fn is_there(error: &io::Error) -> bool {
+    error.kind() != io::ErrorKind::NotFound
+}
+
+/// Every lab with a record that this version understands, from oldest to newest, and why there is another
+/// one whose record cannot be read now, if there is any.
+pub fn look(paths: &Paths) -> Result<(Vec<Lab>, Option<Error>)> {
+    let mut labs = Vec::new();
+    let mut unread = None;
+    for entry in fs::read_dir(&paths.labs)?.flatten() {
+        match read_record(&entry.path()) {
+            Ok(record) => labs.extend(Lab::parse(&record)),
+            Err(error) if is_there(&error) && is_id(&entry.file_name().to_string_lossy()) => {
+                let detail = format!("{}: {error}", entry.path().display());
+                unread = Some(Error::new(Code::Files, detail));
+            }
+            Err(_) => {}
+        }
+    }
+    labs.sort_by_key(|lab: &Lab| lab.created);
+    Ok((labs, unread))
+}
+
+/// Those that can be read. One that cannot does not stop what is done with the others.
 pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let mut labs: Vec<Lab> = entries
-        .filter_map(|entry| Lab::read(&entry.path()).ok())
-        .collect();
-    labs.sort_by_key(|lab| lab.created);
-    Ok(labs)
+    Ok(look(paths)?.0)
+}
+
+/// All of them, or a failure. It is for whoever is about to delete something because no lab has it.
+pub fn every(paths: &Paths) -> Result<Vec<Lab>> {
+    match look(paths)? {
+        (labs, None) => Ok(labs),
+        (_, Some(unread)) => Err(unread),
+    }
 }
 
 /// Those with the record of another version of the application, which this one does not understand: their
@@ -645,7 +690,7 @@ pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
         let record = fs::read(entry.path().join(RECORD));
         match record {
             Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            Err(error) => !is_there(&error),
         }
     });
     let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
@@ -666,7 +711,8 @@ pub fn is_id(name: &str) -> bool {
 pub fn sweep(paths: &Paths) -> Result<()> {
     for entry in fs::read_dir(&paths.labs)?.flatten() {
         let is_own = is_id(&entry.file_name().to_string_lossy());
-        if is_own && !entry.path().join(RECORD).exists() {
+        let has_record = entry.path().join(RECORD).try_exists();
+        if is_own && has_record.is_ok_and(|has_record| !has_record) {
             let _ = crate::paths::remove_folder(&entry.path());
         }
     }

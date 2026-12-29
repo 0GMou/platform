@@ -24,6 +24,37 @@ use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
 use web_server::{Body, Response};
 
+/// Lets nobody read a file until it is dropped, as a program that does not share what it has open.
+#[cfg(windows)]
+pub fn take(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = fs::File::options();
+    options.read(true).share_mode(0).open(path).unwrap()
+}
+
+/// There no program can do that, but the rights of a file can be lost.
+#[cfg(unix)]
+pub fn take(path: &Path) -> Taken {
+    allow(path, 0o000);
+    Taken(path.into())
+}
+
+#[cfg(unix)]
+pub struct Taken(PathBuf);
+
+#[cfg(unix)]
+impl Drop for Taken {
+    fn drop(&mut self) {
+        allow(&self.0, 0o600);
+    }
+}
+
+#[cfg(unix)]
+fn allow(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
 /// Copy of the test catalog, served on this computer.
 pub struct Catalog {
     pub folder: PathBuf,

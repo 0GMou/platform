@@ -9,6 +9,8 @@ mod end;
 mod recover;
 mod view;
 
+use std::collections::BTreeSet;
+
 use crate::app::App;
 use crate::attempts;
 use crate::error::Result;
@@ -19,14 +21,42 @@ use crate::labs::lab::{self, Lab};
 const MOST_EXTRA: i64 = 100;
 
 impl App {
+    /// The labs of an exam. It fails if a task has none and could be in one whose record cannot be read now:
+    /// nobody has to take it for lost.
     fn exam_labs(&self, id: i64) -> Result<Vec<Lab>> {
+        let (labs, unread) = lab::look(&self.paths)?;
+        let own = self.labs_of(id, labs)?;
+        match unread {
+            Some(unread) if self.lacks_any(id, &own)? => Err(unread),
+            _ => Ok(own),
+        }
+    }
+
+    /// Those that can be read, for what goes on without the others.
+    fn known_exam_labs(&self, id: i64) -> Result<Vec<Lab>> {
+        self.labs_of(id, lab::all(&self.paths)?)
+    }
+
+    fn labs_of(&self, id: i64, labs: Vec<Lab>) -> Result<Vec<Lab>> {
         let mut own = Vec::new();
-        for lab in lab::all(&self.paths)? {
+        for lab in labs {
             if self.sat_in(&lab)? == Some(id) {
                 own.push(lab);
             }
         }
         Ok(own)
+    }
+
+    /// Whether some task that is not graded yet is in none of these labs.
+    fn lacks_any(&self, id: i64, labs: &[Lab]) -> Result<bool> {
+        let attempt = exam::read(&self.store, id)?;
+        let sittings = labs.iter().filter_map(|lab| lab.exam.as_ref());
+        let tasks = sittings.flat_map(|sitting| &sitting.tasks);
+        let tasks: BTreeSet<&str> = tasks.map(|task| task.exercise.as_str()).collect();
+        let mut exercises = exam::exercises(&attempt.content);
+        Ok(exercises.any(|(position, id)| {
+            !tasks.contains(id) && !attempt.state.results.contains_key(&position)
+        }))
     }
 
     /// The attempt for which a lab was made, if it is of an exam that is still in the data.

@@ -57,7 +57,7 @@ impl App {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         let asks = attempt.content["internet"] == "computer-offline";
-        let cuts = whole_computer && asks && self.can_cut(Some(id))?;
+        let cuts = whole_computer && asks && self.can_cut(&self.exam_labs(id)?);
         if cuts {
             self.cut_internet(id)?;
         }
@@ -86,14 +86,10 @@ impl App {
         })
     }
 
-    /// Whether the computer can be left without internet. The machines of other computers would be out
-    /// of reach.
-    pub(super) fn can_cut(&self, attempt: Option<i64>) -> Result<bool> {
-        let labs = match attempt {
-            Some(id) => self.exam_labs(id)?,
-            None => Vec::new(),
-        };
-        Ok(self.desktop.can_cut() && !labs.iter().any(|lab| self.is_remote(lab)))
+    /// Whether the computer can be left without internet with these labs. The machines of other computers
+    /// would be out of reach.
+    pub(super) fn can_cut(&self, labs: &[Lab]) -> bool {
+        self.desktop.can_cut() && !labs.iter().any(|lab| self.is_remote(lab))
     }
 
     /// Leaves the whole computer without internet for an exam, if it is not already.

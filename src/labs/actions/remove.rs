@@ -174,7 +174,8 @@ impl App {
     pub fn remove_image(&self, id: &str) -> Result<()> {
         // Nothing can start using it meanwhile.
         let _turn = self.importing.wait(id)?;
-        if self.images_in_use()?.iter().any(|used| used == id) {
+        let used = self.images_of(&lab::every(&self.paths)?);
+        if used.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }
         if !self.paths.images.join(id).is_dir() {
@@ -188,8 +189,7 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn images_in_use(&self) -> Result<Vec<String>> {
-        let labs = lab::all(&self.paths)?;
+    pub(super) fn images_of(&self, labs: &[Lab]) -> Vec<String> {
         let used = labs.iter().flat_map(|lab| {
             // One that comes from what was kept does not need the images.
             let images = lab.content["images"].as_object();
@@ -200,6 +200,6 @@ impl App {
             });
             images.chain(lab.kept.clone())
         });
-        Ok(used.collect())
+        used.collect()
     }
 }

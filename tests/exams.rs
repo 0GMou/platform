@@ -3,13 +3,15 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{APPLIED, Bench, SERVER, START, WRITTEN, bench_with, reopen};
-use common::{open_on, wait};
+use common::{open_on, take, wait};
 use platform::activity;
 use platform::app::App;
 use platform::engine::questions::right_answer;
@@ -1209,6 +1211,60 @@ fn an_exam_ends_although_its_machines_cannot_be_deleted() {
     app.delete_lab(&left).unwrap();
     wait(app);
     bench.assert_nothing_left();
+}
+
+fn record_of(app: &App) -> PathBuf {
+    app.paths
+        .labs
+        .join(&lab::all(&app.paths).unwrap()[0].id)
+        .join("lab.json")
+}
+
+/// It can be for a moment, as with an antivirus, or for as long as the learner takes to see why.
+#[test]
+fn an_exam_whose_lab_cannot_be_read_is_not_lost_nor_graded_as_blank() {
+    let sitting = sit("exam-taken", "single-server", "accounts", &[]);
+    let (bench, id) = (&sitting.bench, sitting.id);
+    sitting.begin();
+    bench
+        .fake
+        .learner(&format!("groupadd {}", sitting.value("team")));
+    sitting.app().stop_labs().unwrap();
+    wait_until(|| !sitting.app().has_exam_running());
+    let record = record_of(sitting.app());
+
+    let taken = take(&record);
+    let app = open_again(bench);
+    app.go_on_with_exam().unwrap();
+    assert_eq!(app.exam_attempt(id).unwrap()["phase"], "running");
+    app.hand_in(id).unwrap();
+    wait_until(|| app.exam_attempt(id).unwrap()["problem"].is_object());
+    let view = app.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["problem"]["error"]),
+        (&json!("grading"), &json!("files"))
+    );
+    drop(taken);
+    app.hand_in(id).unwrap();
+    wait_until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(&app);
+    let result = app.exam_attempt(id).unwrap()["result"].clone();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    bench.assert_nothing_left();
+}
+
+/// Nobody knows how they were left, but nobody could have done anything in what was never opened.
+#[test]
+fn what_was_in_a_lost_lab_is_not_graded_as_blank() {
+    let sitting = sit("exam-lost", "single-server", "accounts", &[]);
+    let app = sitting.app();
+    sitting.begin();
+    let folder = record_of(app).parent().unwrap().to_path_buf();
+    fs::remove_dir_all(folder).unwrap();
+    let result = sitting.finish();
+    assert!(result["partial"] == true && result["score"].is_null());
+    let ungraded = |position: usize| &result["items"][position]["ungraded"];
+    assert_eq!((ungraded(0), ungraded(1)), (&json!(true), &json!(false)));
 }
 
 /// Lets nothing of a kind happen in a machine while its lock is held.

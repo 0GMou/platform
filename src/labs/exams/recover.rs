@@ -21,7 +21,7 @@ impl App {
             // Nothing could be done with one that is damaged.
             let attempt = exam::read(&self.store, open.id).ok();
             if let Some(attempt) = attempt
-                && self.is_usable(&attempt)?
+                && self.is_usable(&attempt)
             {
                 if attempt.state.held.is_some() {
                     // It was killed while it got the machines ready. If it cannot be written now, the clock
@@ -47,17 +47,18 @@ impl App {
         Ok(())
     }
 
-    fn is_usable(&self, attempt: &Attempt) -> Result<bool> {
+    fn is_usable(&self, attempt: &Attempt) -> bool {
         let has_exercises = exam::exercises(&attempt.content).next().is_some();
-        let has_labs = || -> Result<bool> {
-            let labs = self.exam_labs(attempt.id)?;
-            Ok(labs.iter().any(|lab| lab.complete))
+        // Those that cannot be read now are not lost.
+        let has_labs = || {
+            let labs = self.exam_labs(attempt.id);
+            labs.map_or(true, |labs| labs.iter().any(|lab| lab.complete))
         };
-        Ok(match attempt.state.phase {
+        match attempt.state.phase {
             Phase::Preparing | Phase::Done => false,
             Phase::Grading => true,
-            _ => !has_exercises || has_labs()?,
-        })
+            _ => !has_exercises || has_labs(),
+        }
     }
 
     /// Goes on with the exam that was open. Its clock has not stopped meanwhile.
@@ -66,7 +67,7 @@ impl App {
             return Ok(());
         };
         let attempt = exam::read(&self.store, open.id)?;
-        let mut labs = self.exam_labs(open.id)?.into_iter();
+        let mut labs = self.known_exam_labs(open.id)?.into_iter();
         let is_halfway = labs.any(|lab| lab.unsettled.is_some());
         match attempt.state.phase {
             // Nobody enters in a machine that still has to go back.
@@ -79,7 +80,7 @@ impl App {
                 self.watch_exam(open.id);
                 let app = self.clone();
                 thread::spawn(move || {
-                    let labs = app.exam_labs(open.id).unwrap_or_default();
+                    let labs = app.known_exam_labs(open.id).unwrap_or_default();
                     let mut current = labs.iter().filter(|lab| lab.current.is_some());
                     // It was not on yet, or it was put away when the application was killed. The clock
                     // goes on, so the learner does not have to turn it on.
@@ -113,7 +114,8 @@ impl App {
             let found = self.inventory_of(lab).unwrap_or_default();
             found.machines.iter().any(|made| made.power == Power::On)
         };
-        if self.exam_labs(id).unwrap_or_default().iter().any(is_on) {
+        let labs = self.known_exam_labs(id).unwrap_or_default();
+        if labs.iter().any(is_on) {
             self.operate_when_free("exam-pause", attempt, move |app, work| {
                 work.stage("stop");
                 app.save_exam(id)

@@ -5,8 +5,6 @@ pub mod score;
 mod state;
 mod view;
 
-use std::collections::BTreeSet;
-
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -528,13 +526,34 @@ impl Attempt {
         true
     }
 
-    /// Calculates the result. The exercises without a grading were never opened, unless they are in
-    /// `ungraded`: then nobody knows how they were, and there is no score.
-    pub fn finish(&mut self, ungraded: &BTreeSet<usize>) {
-        for (position, _) in exercises(&self.content.clone()) {
-            let is_known = !ungraded.contains(&position);
-            let missing = || missing(&self.content["items"][position]["exercise"], is_known);
-            self.state.results.entry(position).or_insert_with(missing);
+    /// Nothing was done in an exercise.
+    pub fn leave_blank(&mut self, position: usize) {
+        self.miss(position, true);
+    }
+
+    fn miss(&mut self, position: usize, is_known: bool) {
+        let missing = missing(&self.content["items"][position]["exercise"], is_known);
+        self.state.results.insert(position, missing);
+    }
+
+    /// Calculates the result. Nobody knows how the exercises without a grading were, and then there is no
+    /// score. Those that were never opened are blank, unless something was done in their machines from
+    /// another one.
+    pub fn finish(&mut self) {
+        let is_shared = self.content["shared-machines"] == true;
+        let scenario = |position: usize| &self.items()[position]["exercise"]["scenario"];
+        let is_opened = |position: usize| {
+            let mut visited = self.state.visited.iter();
+            visited
+                .any(|one| *one == position || (is_shared && scenario(*one) == scenario(position)))
+        };
+        let left = exercises(&self.content).map(|(position, _)| position);
+        let left = left.filter(|position| !self.state.results.contains_key(position));
+        let left: Vec<_> = left
+            .map(|position| (position, !is_opened(position)))
+            .collect();
+        for (position, is_known) in left {
+            self.miss(position, is_known);
         }
         let points: Vec<Points> = (0..self.items().len()).map(|at| self.points(at)).collect();
         let failed = procedure::fails(&json!(self.breaches()));

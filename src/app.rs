@@ -700,7 +700,7 @@ impl App {
     pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve_alone(key)?;
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         if labs.iter().any(|lab| lab.certification == key) {
             return Err(Error::new(Code::LabsExist, key));
         }
