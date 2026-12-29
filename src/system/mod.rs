@@ -16,6 +16,7 @@ pub mod package;
 pub mod permission;
 #[cfg(windows)]
 pub mod private;
+pub mod run;
 pub mod terminal;
 #[cfg(any(windows, target_os = "linux"))]
 mod timer;
