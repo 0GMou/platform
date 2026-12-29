@@ -309,15 +309,42 @@ fn when_known(ask: impl Fn() -> Result<Value>) -> Result<Value> {
     }
 }
 
+/// The cloud, as whoever has the key of a lab.
+fn with(cloud: &Aws, given: &Value) -> Aws {
+    let text = |name: &str| given[name].as_str().unwrap_or_default();
+    cloud.with_key(Key {
+        id: text("AccessKeyId").into(),
+        secret: Secret::new(text("SecretAccessKey")),
+        session: Some(Secret::new(text("SessionToken"))),
+    })
+}
+
+/// The key of whoever acts in a role, for an hour, once it can be used. What was sealed and is opened again
+/// can do nothing for about ten seconds, and a key that asks for something meanwhile goes on being refused
+/// for longer. So each try is with another one.
+fn key_of(cloud: &Aws, place: &str) -> Result<Value> {
+    let fields = [("RoleArn", place), ("RoleSessionName", ROLE)];
+    when_known(|| {
+        let mut given = cloud.ask(SESSIONS, "AssumeRole", &fields)?;
+        let given = given["AssumeRoleResult"]["Credentials"].take();
+        let asked = json!({ "RequestToken": "00000000-0000-0000-0000-000000000000" });
+        match with(cloud, &given).tell(RESOURCES, "GetResourceRequestStatus", &asked) {
+            Err(error) if error.code == Code::NoCloudPermission => Err(error),
+            // Only whoever can ask is told that there is no such request.
+            _ => Ok(given),
+        }
+    })
+}
+
 impl Amazon {
-    /// What is needed to use the key of a lab, for an hour.
+    /// What is needed to use the key of a lab.
     fn credentials(&self, cloud: &Aws, prefix: &str) -> Result<Value> {
         let settings = self.connections.settings(NAME).unwrap_or_default();
         let account = settings["account"].as_str().unwrap_or_default();
-        let place = format!("arn:aws:iam::{account}:role/{}", role(prefix));
-        let fields = [("RoleArn", place.as_str()), ("RoleSessionName", ROLE)];
-        let mut given = when_known(|| cloud.ask(SESSIONS, "AssumeRole", &fields))?;
-        Ok(given["AssumeRoleResult"]["Credentials"].take())
+        key_of(
+            cloud,
+            &format!("arn:aws:iam::{account}:role/{}", role(prefix)),
+        )
     }
 }
 
@@ -475,15 +502,7 @@ impl Account for Amazon {
 
     fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
         let cloud = self.cloud()?;
-        let given = self.credentials(&cloud, prefix)?;
-        let text = |name: &str| given[name].as_str().unwrap_or_default();
-        let key = Key {
-            id: text("AccessKeyId").into(),
-            secret: Secret::new(text("SecretAccessKey")),
-            session: Some(Secret::new(text("SessionToken"))),
-        };
-        let settings = self.connections.settings(NAME).unwrap_or_default();
-        let cloud = Aws::new(key, &cloud.region, settings["endpoint"].as_str());
+        let cloud = with(&cloud, &self.credentials(&cloud, prefix)?);
         let event = create(&cloud, kind, &named(properties, name))?;
         match event["Identifier"].as_str() {
             Some(id) if event["OperationStatus"] == "SUCCESS" => Ok(id.to_string()),
@@ -581,6 +600,26 @@ mod tests {
         assert_eq!(once[0], once[1]);
         // What was refused would be refused again.
         assert_ne!(once[1], once[2]);
+    }
+
+    #[test]
+    fn a_key_is_given_once_it_can_be_used() {
+        let refused = "<Response><Error><Code>AccessDenied</Code></Error></Response>";
+        let given = |id: &str| {
+            format!(
+                "<Response><AssumeRoleResult><Credentials><AccessKeyId>{id}</AccessKeyId></Credentials></AssumeRoleResult></Response>"
+            )
+        };
+        let (cloud, asked) = cloud(&[
+            (403, refused),
+            (200, &given("early")),
+            (400, r#"{ "__type": "AccessDeniedException" }"#),
+            (200, &given("late")),
+            (400, r#"{ "__type": "RequestTokenNotFoundException" }"#),
+        ]);
+        let key = key_of(&cloud, "arn:aws:iam::1:role/lab").unwrap();
+        assert_eq!(key["AccessKeyId"], "late");
+        assert_eq!(asked.lock().unwrap().len(), 5);
     }
 
     #[test]
