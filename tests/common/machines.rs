@@ -345,6 +345,9 @@ pub struct State {
     pub without_full_networks: bool,
     /// It goes on saying that a machine that turned itself off is on.
     pub without_own_stop: bool,
+    /// The program inside ends when it is next asked for this, and starts again after a moment.
+    pub ends_at: Option<&'static str>,
+    pub ended: Option<Instant>,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// Seconds that the machines take to begin a record.
@@ -1189,6 +1192,10 @@ impl Provider for Fake {
             stream.set_read_timeout(Some(wait))?;
             return Ok(Box::new(stream));
         }
+        let is_starting = |ended: Instant| ended.elapsed() < Duration::from_secs(2);
+        if state.ended.is_some_and(is_starting) {
+            return Err(Error::new(Code::NoAnswer, id));
+        }
         let mut machines = state.machines.iter();
         let found = machines.find(|(_, made)| made.id == id && made.power == Power::On);
         assert!(found.is_none_or(|(_, made)| !made.is_empty && !made.is_device));
@@ -1385,6 +1392,14 @@ impl Read for Line {
             let first = self.asked.split(|byte| *byte == b'\n').next().unwrap();
             let request: Value = serde_json::from_slice(first)?;
             let command = request["command"].as_str().unwrap_or_default();
+            {
+                let mut state = self.fake.state();
+                if state.ends_at.is_some_and(|asked| request["do"] == asked) {
+                    state.ends_at = None;
+                    state.ended = Some(Instant::now());
+                    return Err(io::ErrorKind::ConnectionReset.into());
+                }
+            }
             if request["do"] == "reach" {
                 let address = request["address"].as_str().unwrap_or_default().to_string();
                 let mut state = self.fake.state();

@@ -216,7 +216,7 @@ impl App {
         };
         let ask = |machine: &Machine| {
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
-            let record = match guest.ask(&question, &[]) {
+            let record = match guest.insist(|| guest.ask(&question, &[])) {
                 Ok(facts) => Record::deserialize(&facts)
                     .unwrap_or_else(|error| Record::unknown(error.to_string())),
                 // Everything else can still be graded.
@@ -310,10 +310,10 @@ impl App {
                         |record| procedure::judge(check, record),
                     );
                 }
-                let facts = match check["kind"].as_str() {
+                let facts = guest.insist(|| match check["kind"].as_str() {
                     Some("command" | "script") => guest.run(check, &values, &[]),
                     _ => guest.ask(&question, &[]),
-                };
+                });
                 let reasons = match facts {
                     Ok(facts) => checks::judge(check, &facts),
                     // Nothing else can be looked at in it, and it is something of the learner.
