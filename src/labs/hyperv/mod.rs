@@ -511,21 +511,27 @@ mod tests {
         assert_eq!(start("Off", full, true), Code::NotEnoughMemory);
     }
 
-    /// The orders for disks read the path of one as a pattern.
+    /// The service of the disks takes the path of one as it is, and does the long work in a job.
     const DISKS: &str = r"
-        function Find-Disk($path) {
-            if (-not (Test-Path -Path $path -PathType Leaf)) { throw 'It is not an existing disk.' }
+        function Get-CimInstance($Namespace, $ClassName, $InputObject) {
+            if ($InputObject) { return @{ JobState = 7 } }
+            @{ Name = $ClassName }
         }
-        function Get-VHD($Path) { Find-Disk $Path; @{ VhdType = 'Dynamic'; Size = 1GB; Path = $Path } }
-        function Convert-VHD($Path, $DestinationPath) {
-            Find-Disk $Path
-            [IO.File]::Copy((Get-Item -Path $Path).FullName, $DestinationPath)
+        function Invoke-CimMethod($InputObject, $MethodName, $Arguments) {
+            $given = @{}
+            foreach ($property in ([xml]$Arguments.VirtualDiskSettingData).INSTANCE.PROPERTY) {
+                $given[$property.NAME] = $property.VALUE
+            }
+            foreach ($path in $Arguments.Path, $Arguments.SourcePath, $given.ParentPath) {
+                if ($path -and -not [IO.File]::Exists($path)) { throw 'It is not an existing disk.' }
+            }
+            if ($given.Path) {
+                [IO.File]::WriteAllText($given.Path, 'disk')
+                return @{ ReturnValue = 4096; Job = 'one' }
+            }
+            $size = '<PROPERTY NAME=''MaxInternalSize''><VALUE>1024</VALUE></PROPERTY>'
+            @{ ReturnValue = 0; SettingData = '<INSTANCE>' + $size + '</INSTANCE>' }
         }
-        function New-VHD($Path, $ParentPath) {
-            if ($ParentPath) { Find-Disk $ParentPath }
-            [IO.File]::WriteAllText($Path, 'disk')
-        }
-        function Resize-VHD($Path) { Find-Disk $Path }
         function New-VM { [pscustomobject]@{ Name = 'one'; Id = 'one' } }
         function Get-VM { New-VM }
         function Get-VMHardDiskDrive { [pscustomobject]@{ Path = $given } }
@@ -535,8 +541,8 @@ mod tests {
         }";
 
     #[test]
-    fn the_paths_can_have_brackets() {
-        let root = std::env::temp_dir().join(format!("{} [1]", unique()));
+    fn the_paths_can_have_any_character() {
+        let root = std::env::temp_dir().join(format!("{} `s [1]", unique()));
         fs::create_dir_all(&root).unwrap();
         let given = root.join("mine [new].vhdx");
         fs::write(&given, "disk").unwrap();
