@@ -92,8 +92,16 @@ pub fn names() -> Vec<String> {
         ("DescribeSnapshots", "snapshotSet"),
     ];
     let cloud = cloud();
+    // In some regions the copies that others share are more than what fits in an answer.
+    let wanted = format!("{}*", super::common::identifier());
+    let fields = [
+        ("Filter.1.Name", "tag:Name"),
+        ("Filter.1.Value.1", &*wanted),
+    ];
     let others = kinds.iter().flat_map(|(action, list)| {
-        let found = cloud.all(action, &[], list).unwrap().into_iter();
+        let found = cloud.all(action, &fields, list).unwrap().into_iter();
+        // A disk that is deleted while it is being copied is still there for a long time.
+        let found = found.filter(|one| one["status"] != "deleting");
         found.map(|one| tag(&one, "Name").to_string())
     });
     let machines = machines().into_iter().map(|(name, _)| name);

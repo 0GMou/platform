@@ -110,7 +110,7 @@ impl Bench {
             let found = self.cloud.all(action, fields, name).unwrap();
             let is_left = |one: &&Value| {
                 let machine = &one["instancesSet"][0]["instanceState"]["name"];
-                *machine != "terminated"
+                *machine != "terminated" && one["status"] != "deleting"
             };
             (*action, found.iter().filter(is_left).count())
         };
@@ -317,17 +317,20 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(bench.power("server"), Power::On);
     let addresses = before["DescribeAddresses"];
     bench.has("DescribeAddresses", addresses + 1);
-    // Those that another run deleted are still in the list, with the same name.
-    let fields = [
-        ("Filter.1.Name", "tag:Name"),
-        ("Filter.1.Value.1", &*name),
-        ("Filter.2.Name", "instance-state-name"),
-        ("Filter.2.Value.1", "running"),
-    ];
-    let found = bench.cloud.machines("DescribeInstances", &fields).unwrap();
-    let id = found["reservationSet"][0]["instancesSet"][0]["instanceId"].clone();
-    let fields = [("InstanceId.1", id.as_str().unwrap())];
-    bench.cloud.machines("StopInstances", &fields).unwrap();
+    let by_hand = |action: &str, name: &str| {
+        // Those that another run deleted are still in the list, with the same name.
+        let fields = [
+            ("Filter.1.Name", "tag:Name"),
+            ("Filter.1.Value.1", name),
+            ("Filter.2.Name", "instance-state-name"),
+            ("Filter.2.Value.1", "running"),
+        ];
+        let found = bench.cloud.machines("DescribeInstances", &fields).unwrap();
+        let id = found["reservationSet"][0]["instancesSet"][0]["instanceId"].clone();
+        let fields = [("InstanceId.1", id.as_str().unwrap())];
+        bench.cloud.machines(action, &fields)
+    };
+    by_hand("StopInstances", &name).unwrap();
     // The real one takes a while to turn it off.
     let rest = || {
         amazon.rest(&bench.prefix).unwrap();
@@ -346,6 +349,24 @@ fn whatever_is_halfway_is_deleted_too() {
     amazon.remove_rest(&bench.prefix).unwrap();
     bench.has("DescribeVpcs", with_other["DescribeVpcs"] - 1);
     amazon.remove_rest(&other).unwrap();
+    settles(|| bench.everything(), before.clone());
+
+    // Someone deletes it in the page of the cloud while its disk is being copied, and then that disk is
+    // still there for a long time. There is nothing to do with it.
+    amazon
+        .create_network(&bench.name("front"), "192.168.7.0/24")
+        .unwrap();
+    // With the name of the other one, the cloud would take it for the same request.
+    bench.make("web", &[("front", "192.168.7.10/24")], true);
+    let name = bench.name("web");
+    amazon.start(&[&name], true).unwrap();
+    amazon.add_point(&[&name], "last").unwrap();
+    while let Err(error) = by_hand("TerminateInstances", &name) {
+        assert!(error.detail.contains("UnfinishedCopy"), "{error:?}");
+        thread::sleep(Duration::from_millis(200));
+    }
+    amazon.remove_rest(&bench.prefix).unwrap();
+    settles(|| amazon.names(&bench.prefix).unwrap(), Vec::new());
     settles(|| bench.everything(), before.clone());
 }
 
