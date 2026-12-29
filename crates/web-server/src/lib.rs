@@ -180,7 +180,8 @@ mod tests {
         let client = TcpStream::connect(place).unwrap();
         let (server, peer) = listener.accept().unwrap();
         assert!(is_own(&server));
-        drop(client);
+        // A program that is being started by another test has for an instant all that is open here.
+        client.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(!is_own(&server));
 
         let list = |state: &str, user: u32| {
