@@ -6,6 +6,9 @@ $WarningPreference = 'SilentlyContinue'
 # The learner can have programs with commands of the same names, and Windows looks first in their folders.
 $env:PSModulePath = $PSHOME + '\Modules'
 $powers = @{ Running = 'on'; Off = 'off'; Saved = 'saved'; FastSaved = 'saved' }
+# The second ones are those that have been left without their disk, or without room in it.
+$paused = 'Paused', 'PausedCritical'
+$off = 'Off', 'OffCritical'
 
 # Reading fails if something that is not even of the application is deleted meanwhile. What a failed
 # attempt had already found does not count.
@@ -20,7 +23,7 @@ function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $
 function Stop-Machine($name) {
     for ($left = 60; ; $left--) {
         $machine = Find-Machine $name
-        if ($machine.State -eq 'Off') { return }
+        if ($machine.State -in $off) { return }
         try { Stop-VM -VM $machine -TurnOff -Force; return } catch { if ($left -le 0 -or -not $machine) { throw } }
         Start-Sleep -Seconds 1
     }
@@ -207,14 +210,14 @@ $orders = @{
             $found = if ($order.internet) { Find-Card $machine }
             if ($found) { Update-Rules $found }
             $continues = $powers[$machine.State.ToString()] -eq 'saved'
-            if ($machine.State -notin 'Running', 'Paused') { Start-VM -VM $machine }
+            if ($machine.State -notin (@('Running') + $paused)) { Start-VM -VM $machine }
             # As with a cable, it asks for its address again, which could no longer be valid.
             if ($found -and $continues) {
                 Disconnect-VMNetworkAdapter -VMNetworkAdapter $found
                 Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
             }
         }
-        foreach ($machine in $machines) { if ((Find-Machine $machine.Name).State -eq 'Paused') { Resume-VM -VM $machine } }
+        foreach ($machine in $machines) { if ((Find-Machine $machine.Name).State -in $paused) { Resume-VM -VM $machine } }
     }
     'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
     save = {
@@ -258,7 +261,8 @@ $orders = @{
     'remove-machine' = {
         foreach ($machine in @(Find-Machine $order.name)) {
             if (-not $machine.Path.StartsWith($order.folder + '\', 'OrdinalIgnoreCase')) { throw 'The machine is not in the folder of the lab.' }
-            if ($machine.State -ne 'Off') { Stop-VM -VM $machine -TurnOff -Force }
+            # Without its disk there can be nothing to turn off. Hyper-V does not delete one that is on.
+            if ($machine.State -notin $off) { try { Stop-VM -VM $machine -TurnOff -Force } catch { } }
             Remove-VM -VM $machine -Force
         }
     }

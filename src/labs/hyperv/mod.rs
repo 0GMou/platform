@@ -416,6 +416,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::labs::provider::Power;
     use crate::paths::{remove_folder, unique};
 
     /// The orders with something before them.
@@ -424,6 +425,46 @@ mod tests {
         HyperV {
             worker: Mutex::new(Some(worker)),
         }
+    }
+
+    /// Machines that lost their disk or were left without room for it.
+    const CRITICAL: &str = r"
+        $made = [ordered]@{}
+        foreach ($state in 'Running', 'PausedCritical', 'OffCritical', 'SavedCritical') {
+            $folder = 'C:\lab\' + $state
+            $made[$state] = [pscustomobject]@{ Name = $state; Id = $state; State = $state; Path = $folder }
+        }
+        function Get-VM { @($made.Values) }
+        function Get-VMSwitch { }
+        function Get-VMCheckpoint { }
+        function Start-VM($VM) { throw 'It cannot start.' }
+        function Resume-VM($VM) { $VM.State = 'Running' }
+        function Stop-VM($VM) {
+            if ($VM.State -notmatch '^(Running|Paused)') { throw 'It is not on.' }
+            $VM.State = 'Off'
+        }
+        function Remove-VM($VM) {
+            if ($VM.State -match '^(Running|Paused)') { throw 'It is on.' }
+            $made.Remove($VM.Name)
+        }";
+
+    #[test]
+    fn a_machine_in_a_critical_state_can_go_on_or_be_deleted() {
+        let folder = Path::new(r"C:\lab");
+        let hyperv = after(CRITICAL);
+        hyperv.start(&["PausedCritical"], false).unwrap();
+        let paused = hyperv.list("PausedCritical").unwrap();
+        assert_eq!(paused.machines[0].power, Power::On);
+        hyperv.cut_power("OffCritical").unwrap();
+        for name in ["Running", "PausedCritical", "OffCritical", "SavedCritical"] {
+            hyperv.remove_machine(name, folder).unwrap();
+        }
+        assert!(hyperv.list("").unwrap().machines.is_empty());
+
+        // One that goes on does not lose its files.
+        let hyperv = after(&format!("{CRITICAL}\nfunction Stop-VM {{ throw 'No.' }}"));
+        hyperv.remove_machine("Running", folder).unwrap_err();
+        assert_eq!(hyperv.list("Running").unwrap().machines.len(), 1);
     }
 
     #[test]
