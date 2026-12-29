@@ -142,7 +142,8 @@ fn no_piece_of_the_page_is_called_as_a_heading() {
     let is_element = |line: &&str| !line.contains("objectives(");
     for (file, content) in scripts() {
         for line in content.lines().filter(is_element) {
-            for name in line.split("id: ").skip(1) {
+            let marks = ["id: ", "id = "];
+            for name in marks.iter().flat_map(|mark| line.split(mark).skip(1)) {
                 let written = name.strip_prefix(['"', '`']);
                 assert!(
                     written.is_none_or(|name| name.starts_with("ui:")),
