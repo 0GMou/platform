@@ -267,12 +267,19 @@ fn answer(page: &mut Page, question: &Value, answer: &Value) {
         "order" => {
             let options = list(&question["options"]);
             let mut order: Vec<_> = options.iter().map(|option| &option["id"]).collect();
+            let raised = |id: &Value| {
+                let option = options.iter().find(|option| option["id"] == *id).unwrap();
+                format!("Subir {}", plain(text(&option["text"])))
+            };
+            // One that is already so is only answered if something is moved.
+            if order.iter().copied().eq(list(answer)) {
+                page.press(&raised(order[1]));
+                page.press(&raised(order[0]));
+            }
             for (place, id) in list(answer).iter().enumerate() {
                 let now = order.iter().position(|other| *other == id).unwrap();
-                let option = options.iter().find(|option| option["id"] == *id).unwrap();
-                let name = plain(text(&option["text"]));
                 for _ in place..now {
-                    page.press(&format!("Subir {name}"));
+                    page.press(&raised(id));
                 }
                 let moved = order.remove(now);
                 order.insert(place, moved);
@@ -525,6 +532,7 @@ fn lessons(browser: &Browser, name: &str) {
     page.finds("decodeURIComponent(location.hash) === '#año-2-el-manifiesto-y-después'");
     page.press("copy");
     page.finds("document.querySelector('.copyable button .icon.check') !== null");
+    page.finds("document.querySelector('.copyable button .icon.copy') !== null");
     assert_eq!(page.copied(), "peso = volumen × 1,025");
     page.sees("Descárgalo");
     page.go(&format!("/certifications/{key}/lessons/flags"));
@@ -1918,7 +1926,7 @@ fn rare(browser: &Browser, name: &str) {
     page.refuses("/api/labs");
     fails.store(true, Ordering::Relaxed);
     // What is looked at now and then does not say anything if it fails.
-    thread::sleep(Duration::from_millis(1100));
+    page.waits_refusals();
     page.sees("labs.save");
     bench.app.events.changed("labs");
     page.sees("error.storage");
