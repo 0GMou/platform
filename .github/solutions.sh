@@ -11,6 +11,9 @@ failed=0 passed=0
 # a whole computer.
 outside='own-image|learner-data|cloud|permissions|connection|processor'
 nowhere='far-harbour/name-processor|mixed-office/|other-environments/(share-archive|run-service)|own-system/use-installer'
+# Why one cannot be in a container: it needs a whole computer, or internet, which Docker only gives together with
+# the network of this one.
+whole='no-kvm |no-container-internet docker$'
 for one in "$@"; do
     echo "::group::$one"
     code=0
@@ -20,8 +23,8 @@ for one in "$@"; do
     echo "$one: $(count passed) passed, $(count unsolved) without a solution, $(count skipped) skipped"
     passed=$((passed + $(count passed)))
     if [[ ${CONTAINERS:-} == true && $(tail -n 1 "$said") == *' tried, '* ]]; then
-        without=$(grep --count '^failed .*: no-kvm ' "$said" || true)
-        echo "$one: $without need a virtual machine"
+        without=$(grep --count --extended-regexp "^failed .*: ($whole)" "$said" || true)
+        echo "$one: $without cannot be in a container here"
         [[ $(count failed) == "$without" && $(count broken) == 0 ]] && code=0
     fi
     missing=$(grep '^skipped' "$said" |
