@@ -180,7 +180,7 @@ impl Proxmox {
                 continue;
             }
             let is_left = |machine: &Machine| machine.is_locked || machine.is_stuck;
-            if !is_sure && found.iter().any(is_left) {
+            if !is_sure && (making.is_some() || found.iter().any(is_left)) {
                 // The server could have ended with them just before it was asked what it was doing.
                 is_sure = true;
                 continue;
@@ -498,6 +498,24 @@ mod tests {
             let error = Proxmox::destroy(&server(looks()), "learning-platform-one", None);
             assert_eq!(error.unwrap_err().code, Code::ProxmoxLock, "{lock}");
         }
+    }
+
+    #[test]
+    fn one_that_the_server_ends_making_while_it_is_looked_at_is_also_deleted() {
+        let made = json!([{
+            "vmid": 100, "name": "learning-platform-one", "status": "stopped",
+        }]);
+        let server = server(vec![
+            // It is not there yet, and when the server is asked it has just ended.
+            ("/qemu?", 200, json!([])),
+            ("/tasks", 200, json!([])),
+            ("/qemu?", 200, made),
+            ("/tasks", 200, json!([])),
+            // It is asked to delete it, whatever it answers.
+            ("/qemu/100", 500, json!([])),
+        ]);
+        let asked = Proxmox::destroy(&server, "learning-platform-one", Some(100));
+        assert_eq!(asked.unwrap_err().code, Code::Hypervisor);
     }
 
     #[test]
