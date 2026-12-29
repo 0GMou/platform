@@ -22,7 +22,7 @@ You do it all on the **Servers and cloud** page, which explains each step and gi
 
 You need version 9 or later.
 
-1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs.
+1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs, `labs` and `labsout`. If the server already has others with those names, or changes of its network that are not applied yet, it tells you and does nothing.
 2. At the end it shows the address, the token, the secret and the fingerprint. Enter them in the application.
 3. Compare the fingerprint the application shows you with the one from the script. If they are different, do not go on.
 

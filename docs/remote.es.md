@@ -22,7 +22,7 @@ Todo se hace en la página **Servidores y nube**, que explica cada paso y te da 
 
 Necesitas la versión 9 o posterior.
 
-1. En **Servidores y nube**, copia el script y pégalo en la consola del nodo, como root. Crea un usuario, un almacenamiento y dos redes solo para los laboratorios.
+1. En **Servidores y nube**, copia el script y pégalo en la consola del nodo, como root. Crea un usuario, un almacenamiento y dos redes solo para los laboratorios, `labs` y `labsout`. Si el servidor ya tiene otras con esos nombres, o cambios de su red sin aplicar, te lo dice y no hace nada.
 2. Al terminar muestra la dirección, el token, el secreto y la huella. Escríbelos en la aplicación.
 3. Compara la huella que te enseña la aplicación con la del script. Si no es la misma, no sigas.
 
