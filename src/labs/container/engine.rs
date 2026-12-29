@@ -10,7 +10,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 use std::{io, thread};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use standard::network::Network;
 
 use super::super::computer::own_addresses;
@@ -60,11 +60,7 @@ impl Engine {
     pub fn find() -> Result<Self> {
         let mut problems = Vec::new();
         for engine in Self::ALL {
-            let question = match engine {
-                Engine::Podman => ["info", "--format", "{{.Host.OS}}"],
-                Engine::Docker => ["version", "--format", "{{.Server.Os}}"],
-            };
-            match engine.ask(&question) {
+            match engine.ask(&engine.greeting()) {
                 Ok(system) if system.trim() == "linux" => return Ok(engine),
                 // Docker can also have containers of Windows.
                 Ok(system) => problems.push(format!("{}: {}", engine.program(), system.trim())),
@@ -72,6 +68,14 @@ impl Engine {
             }
         }
         Err(Error::new(Code::NoContainers, problems.join("\n")))
+    }
+
+    /// What it only answers while it is open: the system of its containers.
+    fn greeting(self) -> [&'static str; 3] {
+        match self {
+            Engine::Podman => ["info", "--format", "{{.Host.OS}}"],
+            Engine::Docker => ["version", "--format", "{{.Server.Os}}"],
+        }
     }
 
     /// Whether this computer has it, even if it does not answer.
@@ -85,6 +89,19 @@ impl Engine {
             Engine::Podman => "podman",
             Engine::Docker => "docker",
         }
+    }
+
+    /// As its authors write it.
+    fn title(self) -> &'static str {
+        match self {
+            Engine::Podman => "Podman",
+            Engine::Docker => "Docker",
+        }
+    }
+
+    /// The learner has to open it to go on with a lab that is in it.
+    fn closed(self, detail: String) -> Error {
+        Error::new(Code::ClosedEngine, detail).with(json!({ "name": self.title() }))
     }
 
     fn command<T: AsRef<OsStr>>(self, arguments: &[T]) -> Command {
@@ -110,7 +127,7 @@ impl Engine {
         limit: Duration,
     ) -> Result<Said> {
         run(self.command(arguments), input, limit)
-            .map_err(|error| Error::new(Code::NoContainers, format!("{}: {error}", self.program())))
+            .map_err(|error| self.closed(format!("{}: {error}", self.program())))
     }
 
     /// Runs an order that has to end well, and returns what it says.
@@ -125,11 +142,15 @@ impl Engine {
             Some(_) => said.errors,
             None => "no answer".to_string(),
         };
-        let program = self.program();
-        Err(Error::new(
-            Code::Hypervisor,
-            format!("{program} {order}: {detail}"),
-        ))
+        let detail = format!("{} {order}: {detail}", self.program());
+        let is_closed = said.code.is_some() && {
+            let greeting = self.run(&self.greeting(), &[], PATIENCE);
+            greeting.is_ok_and(|said| said.code != Some(0))
+        };
+        Err(match is_closed {
+            true => self.closed(detail),
+            false => Error::new(Code::Hypervisor, detail),
+        })
     }
 
     pub fn size(self) -> Result<Size> {

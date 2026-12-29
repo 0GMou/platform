@@ -8,7 +8,7 @@ export function reasonOf(code, facts) {
   const inside = `error.${code}.machines`;
   if (facts?.machines && has(inside)) return t(inside, { machines: facts.machines.join(", ") });
   const elsewhere = `error.${code}.elsewhere`;
-  return facts?.environment && has(elsewhere) ? t(elsewhere, { name: t(`environment.${facts.environment}`) }) : t(`error.${code}`);
+  return facts?.environment && has(elsewhere) ? t(elsewhere, { name: t(`environment.${facts.environment}`) }) : t(`error.${code}`, facts ?? {});
 }
 
 export class Failure extends Error {

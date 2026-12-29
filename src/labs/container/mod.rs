@@ -980,6 +980,10 @@ mod tests {
         assert!(containers.promised_memory().is_ok());
         assert!(containers.list(&first.prefix()).is_err());
         assert!(bench.delete(&first).is_err());
+        // The learner has to know which one to open, although the other one answers.
+        let closed = containers.start(&[&name], false).unwrap_err();
+        assert_eq!(closed.code, Code::ClosedEngine);
+        assert_eq!(closed.facts, json!({ "name": "Docker" }));
         let network = bench.name(&first, "net");
         assert!(containers.remove_network(&network).is_err());
 

@@ -66,6 +66,8 @@ codes! {
     NoKvmPermission "no-kvm-permission" 409
     NoKvmInternet "no-kvm-internet" 409
     NoContainers "no-containers" 409
+    // The one of a lab that is already made.
+    ClosedEngine "closed-engine" 409
     NoContainerInternet "no-container-internet" 409
     NoPages "no-pages" 409
     NetworkInUse "network-in-use" 409
