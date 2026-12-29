@@ -72,7 +72,7 @@ kvm-windows ubuntu-26.04 all 1 night
 solutions ubuntu-26.04 crossroads 1 night
 solutions ubuntu-26.04 many-disks 1 night
 solutions ubuntu-26.04 rigging 1 night
-solutions ubuntu-26.04 other-environments 1 night
+solutions ubuntu-26.04 bare-rack 1 night
 solutions ubuntu-26.04 far-harbour 1 night
 solutions ubuntu-26.04 night-shift 1 night
 solutions ubuntu-26.04 rest 1 night
