@@ -398,6 +398,8 @@ fn beginning_twice_changes_nothing() {
     let app = &bench.app;
     let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
     wait(app);
+    let has_begun = || app.exam(&bench.key, "accounts", "es").unwrap()["begun"].clone();
+    assert_eq!(has_begun(), false);
     app.begin_exam(id, true, 0).unwrap();
     // While the first task is being opened.
     let again = app.begin_exam(id, false, 100);
@@ -406,6 +408,8 @@ fn beginning_twice_changes_nothing() {
     assert!(app.begin_exam(id, false, 100).is_err());
     let state = exam::read(&app.store, id).unwrap().state;
     assert!(state.whole_computer && state.extra == 0);
+    // Its page does not offer it.
+    assert_eq!(has_begun(), true);
     assert!(bench.desk.is_cut.load(Ordering::Relaxed));
     app.hand_in(id).unwrap();
     assert!(!bench.desk.is_cut.load(Ordering::Relaxed));
