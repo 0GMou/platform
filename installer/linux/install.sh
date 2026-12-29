@@ -24,8 +24,9 @@ if [ "$(id -u)" = 0 ]; then
     exit 1
 fi
 
-# Changing one that is damaged is how to fix it, and one that cannot start is not open.
-can_start() { "$folder/platform" --version > /dev/null 2>&1; }
+# Changing one that is damaged is how to fix it, and one that cannot start is not open. An empty one, as a power
+# cut leaves it, is run as a script that does nothing and ends well.
+can_start() { [ -n "$("$folder/platform" --version 2> /dev/null)" ]; }
 
 close() {
     if can_start; then

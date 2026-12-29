@@ -44,8 +44,10 @@ echo "== One that cannot start is fixed by installing it again, and can be taken
 echo damaged > "$program"
 "$package/install.sh"
 "$program" --version
-echo damaged > "$program"
-if "$HOME/.local/opt/$identifier/install.sh" --uninstall --erase; then exit 1; fi
+for damage in "" damaged; do
+    printf "%s" "$damage" > "$program"
+    if "$HOME/.local/opt/$identifier/install.sh" --uninstall --erase; then exit 1; fi
+done
 "$HOME/.local/opt/$identifier/install.sh" --uninstall
 test ! -e "$program"
 "$package/install.sh"
