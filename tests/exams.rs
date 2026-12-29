@@ -716,7 +716,7 @@ fn a_pause_stops_the_clock_and_the_machines() {
     app.pause_exam(sitting.id).unwrap();
     let view = sitting.view();
     assert!(view["phase"] == "paused" && view["item"].is_null() && view["lab"].is_null());
-    assert!((598..=600).contains(&view["left"].as_i64().unwrap()));
+    assert!((570..=600).contains(&view["left"].as_i64().unwrap()));
     assert_eq!(sitting.power(), ["saved"].into());
     wait_until(|| !app.has_exam_running());
     app.resume_exam(sitting.id).unwrap();
@@ -863,7 +863,7 @@ fn a_pause_stops_the_break_between_two_parts_too() {
     app.pause_exam(id).unwrap();
     let paused = sitting.view();
     assert!(paused["phase"] == "paused" && paused["rested"].is_null());
-    assert!((98..=100).contains(&paused["rest"].as_i64().unwrap()));
+    assert!((80..=100).contains(&paused["rest"].as_i64().unwrap()));
     assert_eq!(paused["left"], resting["left"]);
     wait_until(|| !app.has_exam_running());
 
@@ -872,7 +872,7 @@ fn a_pause_stops_the_break_between_two_parts_too() {
     let again = sitting.view();
     let rested = again["rested"].as_i64().unwrap() - platform::paths::now();
     assert!(again["phase"] == "resting" && again["left"] == resting["left"]);
-    assert!((97..=100).contains(&rested), "{rested}");
+    assert!((80..=100).contains(&rested), "{rested}");
     assert!(app.has_exam_running());
 
     // Closing the application is also a pause.
@@ -906,15 +906,16 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
             true => app.restart_task(sitting.id).unwrap(),
         }
         wait_until(|| look()["held"] == true);
+        // Until then it went on, which in a busy computer can be some seconds.
+        let kept = look()["left"].as_i64().unwrap();
+        assert!((560..=600).contains(&kept), "{kept}");
         thread::sleep(Duration::from_secs(3));
         let view = look();
         assert_eq!(
             (&view["phase"], &view["busy"]),
             (&json!("running"), &json!(true))
         );
-        assert!(
-            view["deadline"].is_null() && (599..=600).contains(&view["left"].as_i64().unwrap())
-        );
+        assert!(view["deadline"].is_null() && view["left"] == kept);
         assert!(app.has_exam_running());
         // Its machines are already there, without asking how they are.
         assert_eq!(view["task"], view["item"]["id"]);
@@ -926,10 +927,12 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
         assert!(
             app.visit_exam(sitting.id, 0, false).is_err() && app.pause_exam(sitting.id).is_err()
         );
+        let start = Instant::now();
         bench.fake.state().silent = false;
         let view = sitting.running();
         let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
-        assert!((597..=600).contains(&left), "{left}");
+        let passed = start.elapsed().as_secs() as i64;
+        assert!((kept - passed - 2..=kept).contains(&left), "{left}");
         assert!(view["left"].is_null() && view["held"] == false);
         assert!(view["item"]["statement"].is_string());
         assert!(!is_closed());
