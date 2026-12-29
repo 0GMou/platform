@@ -248,12 +248,12 @@ title = "Two containers"
 
 [[networks]]
 id = "front"
-cidr = "10.41.0.0/24"
+cidr = "FRONT.0.0/24"
 INTERNET
 
 [[networks]]
 id = "back"
-cidr = "10.42.0.0/24"
+cidr = "BACK.0.0/24"
 
 [[machines]]
 id = "client"
@@ -261,7 +261,7 @@ image = "debian-container"
 cpus = { minimum = 1, ideal = 1 }
 memory-mib = { minimum = 64, ideal = 128 }
 disk-gib = 1
-interfaces = [{ network = "front", address = "10.41.0.1" }]
+interfaces = [{ network = "front", address = "FRONT.0.1" }]
 
 [[machines]]
 id = "server"
@@ -270,8 +270,8 @@ cpus = { minimum = 1, ideal = 1 }
 memory-mib = { minimum = 64, ideal = 128 }
 disk-gib = 1
 interfaces = [
-  { network = "front", address = "10.41.0.20" },
-  { network = "back", address = "10.42.0.20" },
+  { network = "front", address = "FRONT.0.20" },
+  { network = "back", address = "BACK.0.20" },
 ]
 "#;
 
@@ -287,7 +287,7 @@ mode = "755"
 
 [[prepare]]
 machine = "server"
-run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && echo 'ana:one $1 two' | chpasswd && nohup listen > /dev/null 2>&1 &"
+run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && echo 'ana:one $1 two' | chpasswd && { nohup listen > /dev/null 2>&1 & }"
 
 [[prepare]]
 machine = "server"
@@ -351,8 +351,12 @@ title = "The word is written"
 checks = [{ kind = "file", machine = "server", path = "/srv/word", contains = "applied" }]
 "#;
 
-fn pair(name: &str, internet: &str) -> Bench {
+/// Each test has its own networks: with Docker, two labs cannot have the same addresses at once.
+fn pair(name: &str, networks: [&str; 2], internet: &str) -> Bench {
     let lab = LAB.replace("INTERNET", internet);
+    let lab = lab
+        .replace("FRONT", networks[0])
+        .replace("BACK", networks[1]);
     let files = [
         ("labs/pair.toml", lab.as_str()),
         ("scenarios/pair.toml", SCENARIO),
@@ -371,7 +375,7 @@ fn tries(address: &str, port: u16) -> String {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn containers_see_each_other_and_nothing_else() {
-    let bench = pair("container-pair", "");
+    let bench = pair("container-pair", ["10.41", "10.42"], "");
     let view = bench.open("look");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
     let graded = bench.grade("look");
@@ -409,7 +413,7 @@ fn containers_see_each_other_and_nothing_else() {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
-    let bench = pair("container-clean", "");
+    let bench = pair("container-clean", ["10.43", "10.44"], "");
     let view = bench.open("apply");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
     bench.learner(&view, 0, "nohup sleep 987 > /dev/null 2>&1 &");
@@ -440,7 +444,7 @@ fn own_addresses() -> Vec<String> {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn a_container_only_gets_the_internet() {
-    let bench = pair("container-internet", "internet = true");
+    let bench = pair("container-internet", ["10.45", "10.46"], "internet = true");
     let user = Command::new("id").arg("-u").output();
     let is_administrator = user.is_ok_and(|user| user.stdout == b"0\n");
     if bench.engine == "docker" || is_administrator {
