@@ -15,6 +15,7 @@ use platform::error::Code;
 use platform::exam;
 use platform::labs::console::{self, Console};
 use platform::labs::environments::Environments;
+use platform::labs::images;
 use platform::labs::lab::Lab;
 use platform::paths::{Paths, key};
 use platform::system::keys;
@@ -512,10 +513,20 @@ fn the_life_of_a_lab() {
     assert_eq!(bench.learner(&view, "cat note 2>/dev/null; echo ."), ".");
     assert_eq!(view["attempt"]["statement"], statement);
 
-    // The image is in use.
-    let images = bench.app.labs().unwrap()["images"].clone();
-    let mut images = images.as_array().unwrap().iter();
-    let image = images.find(|image| image["used"] == true).unwrap();
+    // The image is in use. That of an account is not shown, as there is nothing of the learner to delete.
+    let lab = bench.app.lab(&id).unwrap();
+    let sources = lab.content["images"]["debian"]["sources"].clone();
+    let own = |image: &&Value| {
+        let mut sources = sources.as_array().unwrap().iter();
+        sources.any(|source| image["id"] == images::id(source, &lab.environment))
+    };
+    let ready = images::list_ready(&bench.app.paths).unwrap();
+    let image = ready.iter().find(own).unwrap();
+    let shown = bench.app.labs().unwrap()["images"].clone();
+    match shown.as_array().unwrap().iter().find(own) {
+        Some(shown) => assert_eq!(shown["used"], true),
+        None => assert_eq!(image["is-theirs"], true),
+    }
     let image = image["id"].as_str().unwrap();
     assert_eq!(
         bench.app.remove_image(image).unwrap_err().code,
