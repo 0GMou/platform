@@ -15,7 +15,7 @@ use standard::catalog::{CATALOG, CERTIFICATIONS};
 use standard::certification::list;
 use standard::diagnostic::{Diagnostic, Language};
 
-use crate::app::App;
+use crate::app::{App, CATALOGS};
 use crate::catalog::folder::certification_of;
 use crate::catalog::index::Entry;
 use crate::catalog::source::{self, Source};
@@ -95,14 +95,15 @@ impl App {
     /// stays as it was. Returns what has to wait, and fails if it has to be read again.
     pub fn follow(self: &Arc<Self>, catalog: &Catalog, folder: &Path) -> Result<Vec<Entry>> {
         {
-            let _reservation = self.reserve("catalogs")?;
+            let _reservation = self.reserve(CATALOGS)?;
             let found = standard::catalog::read(folder).diagnostics;
             self.drafts
                 .lock()
                 .unwrap()
                 .insert(catalog.address.clone(), found);
             // Its problems are already known, and they are told with the certification.
-            let _ = catalog::read_again(&self.store, &self.paths, catalog);
+            let check = || self.check_download(CATALOGS);
+            let _ = catalog::read_again(&self.store, &self.paths, catalog, &check);
         }
         self.events.changed("library");
         let index = catalog::saved(&self.paths, catalog);
@@ -191,8 +192,9 @@ impl App {
             let mut catalogs = catalog::list(&self.store)?.into_iter();
             Ok(catalogs.find(|one| one.address == address))
         };
+        let check = || self.check_download(CATALOGS);
         match find()? {
-            Some(catalog) => catalog::read_again(&self.store, &self.paths, &catalog)?,
+            Some(catalog) => catalog::read_again(&self.store, &self.paths, &catalog, &check)?,
             None => self.link(&address)?,
         }
         let (wanted, exercise) = match wanted {

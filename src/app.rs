@@ -88,6 +88,8 @@ pub struct App {
 }
 
 const EVERYTHING: &str = "";
+/// What is reserved while the catalogs are read again.
+pub(crate) const CATALOGS: &str = "catalogs";
 
 /// The most memory that can be left free, in MiB. No computer that this is for has more.
 const RESERVE_LIMIT: u64 = 1024 * 1024;
@@ -225,6 +227,14 @@ impl App {
         match self.busy.lock().unwrap().get(what) {
             Some(operation) if operation.cancelled => Err(Code::Cancelled.into()),
             _ => Ok(()),
+        }
+    }
+
+    /// The same for what only downloads, which has nothing to end when the application closes.
+    pub(crate) fn check_download(&self, what: &str) -> Result<()> {
+        match self.closing.load(Ordering::Relaxed) {
+            true => Err(Code::Cancelled.into()),
+            false => self.check_cancelled(what),
         }
     }
 
@@ -462,7 +472,8 @@ impl App {
     pub fn link(self: &Arc<Self>, address: &str) -> Result<()> {
         let subject = source::parse(address).map_or(address.to_string(), |(address, _)| address);
         self.record("link", &subject, |_| {
-            catalog::link(&self.store, &self.paths, address)
+            let check = || self.check_download(CATALOGS);
+            catalog::link(&self.store, &self.paths, address, &check)
         })
     }
 
@@ -477,13 +488,14 @@ impl App {
 
     /// Reads the catalogs again and, if the learner wants, installs what is new.
     pub fn refresh(self: &Arc<Self>) -> Result<()> {
-        let reservation = self.reserve("catalogs")?;
+        let reservation = self.reserve(CATALOGS)?;
         let app = self.clone();
         thread::spawn(move || {
             // One catalog without connection does not prevent updating from the others. What fails
             // stays in the record.
             let _ = app.record("refresh", "", |task| {
-                catalog::refresh(&app.store, &app.paths, task)
+                let check = || app.check_download(CATALOGS);
+                catalog::refresh(&app.store, &app.paths, task, &check)
             });
             let settings = app.settings();
             if settings.is_ok_and(|settings| settings["automatic-updates"] == true) {
@@ -499,6 +511,7 @@ impl App {
         for catalog in catalog::list(&self.store)? {
             let index = catalog::saved(&self.paths, &catalog);
             for entry in index.into_iter().flat_map(|index| index.entries) {
+                self.check_download(CATALOGS)?;
                 let Some(installed) = install::read(&self.paths, &entry.key) else {
                     continue;
                 };
@@ -557,7 +570,8 @@ impl App {
             if old.is_some_and(|old| old.current.version != entry.version) {
                 backup::save(&self.store, &self.paths)?;
             }
-            let installed = install::install(&self.paths, address, &source, entry, task)?;
+            let check = || self.check_download(&entry.key);
+            let installed = install::install(&self.paths, address, &source, entry, task, &check)?;
             self.library.sweep(&self.paths, &entry.key);
             library::add(&self.store, &entry.key, &installed)
         })

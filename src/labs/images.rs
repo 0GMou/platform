@@ -4,9 +4,6 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use codes::hexadecimal;
 use serde_json::{Value, json};
@@ -23,8 +20,6 @@ use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique};
 use disk::Format;
 
-/// Longest silence of a server before giving up.
-const SILENCE: Duration = Duration::from_secs(60);
 /// Space that the preparation needs for each MiB of the download, which is compressed.
 const GROWTH: u64 = 15;
 /// Whose turn it is to install a system. The name of an image is never like this.
@@ -245,15 +240,15 @@ fn bring(
         work.stage("verify");
         work.log(text("path"));
         let file = File::open(text("path")).map_err(|error| changed(error.to_string()))?;
-        save(|| Ok(file), source, &packed, work).map_err(|error| match error.code {
+        let open = move |_: &str| Ok(file);
+        save(text("path"), open, source, &packed, work).map_err(|error| match error.code {
             Code::InvalidImage => changed(error.detail),
             _ => error,
         })?;
     } else {
         work.stage("download");
         work.log(text("url"));
-        let url = text("url").to_string();
-        save(move || source::stream(&url), source, &packed, work)?;
+        save(text("url"), source::stream, source, &packed, work)?;
     }
     work.log(text("checksum"));
 
@@ -322,10 +317,10 @@ fn copy_unpacked(
     })
 }
 
-/// Saves what is read while it verifies it. The reading goes in its own thread, so that a server that
-/// says nothing cannot prevent cancelling.
+/// Saves what there is in a place while it verifies it.
 fn save<T: Read>(
-    open: impl FnOnce() -> Result<T> + Send + 'static,
+    place: &str,
+    open: impl FnOnce(&str) -> Result<T> + Send + 'static,
     source: &Value,
     target: &Path,
     work: &Work,
@@ -333,46 +328,15 @@ fn save<T: Read>(
     let size = source["size-mib"].as_u64().unwrap_or(0) * 1024 * 1024;
     // The declared size is rounded.
     let limit = size + size / 10 + 2 * 1024 * 1024;
-    let (sender, receiver) = sync_channel::<Result<Vec<u8>>>(16);
-    thread::spawn(move || {
-        let mut body = match open() {
-            Ok(body) => body,
-            Err(error) => return drop(sender.send(Err(error))),
-        };
-        loop {
-            let mut chunk = vec![0; 256 * 1024];
-            let message = match body.read(&mut chunk) {
-                Ok(0) => return,
-                Ok(read) => {
-                    chunk.truncate(read);
-                    Ok(chunk)
-                }
-                Err(error) => Err(Error::new(Code::Offline, error)),
-            };
-            let failed = message.is_err();
-            if sender.send(message).is_err() || failed {
-                return;
-            }
-        }
-    });
     let mut file = File::create(target)?;
     let (mut short, mut long) = (Sha256::new(), Sha512::new());
     let is_long = source["checksum"]
         .as_str()
         .is_some_and(|sum| sum.starts_with("sha512:"));
-    let (mut done, mut heard) = (0, Instant::now());
-    loop {
-        work.check()?;
-        let chunk = match receiver.recv_timeout(Duration::from_millis(500)) {
-            Ok(chunk) => chunk?,
-            Err(RecvTimeoutError::Timeout) if heard.elapsed() < SILENCE => continue,
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(Error::new(Code::Offline, "the server does not answer"));
-            }
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
-        heard = Instant::now();
-        done += chunk.len() as u64;
+    let mut done = 0;
+    let check = || work.check();
+    source::pieces(place, open, check, |piece| {
+        done += piece.len() as u64;
         if done > limit {
             return Err(Error::new(
                 Code::InvalidImage,
@@ -380,12 +344,13 @@ fn save<T: Read>(
             ));
         }
         match is_long {
-            true => long.update(&chunk),
-            false => short.update(&chunk),
+            true => long.update(piece),
+            false => short.update(piece),
         }
-        file.write_all(&chunk)?;
+        file.write_all(piece)?;
         work.progress(done, size);
-    }
+        Ok(())
+    })?;
     let sum = match is_long {
         true => format!("sha512:{}", hexadecimal(&long.finalize())),
         false => format!("sha256:{}", hexadecimal(&short.finalize())),
@@ -481,6 +446,8 @@ pub(super) fn remove_all(folder: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use web_server::Response;
 
     use super::*;
@@ -511,9 +478,8 @@ mod tests {
                     unreleased: &Default::default(),
                 };
                 work.stage("download");
-                let url = url.clone();
-                let open = move || source::stream(&url);
-                save(open, &source, &folder.join("download"), &work)
+                let target = folder.join("download");
+                save(&url, source::stream, &source, &target, &work)
             })
         };
         let short = format!("sha256:{}", hexadecimal(&Sha256::digest(&content)));

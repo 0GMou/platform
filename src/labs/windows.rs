@@ -2,7 +2,6 @@
 //! its first start, and the orders that in the others are of Linux.
 
 use std::fs;
-use std::io::Read;
 use std::iter;
 use std::path::PathBuf;
 
@@ -268,11 +267,8 @@ pub fn server(paths: &Paths, work: &Work) -> Result<Vec<u8>> {
     }
     work.stage("download");
     work.log(SERVER);
-    let mut content = Vec::new();
-    source::stream(SERVER)?
-        .take(SERVER_LIMIT)
-        .read_to_end(&mut content)
-        .map_err(|error| Error::new(Code::Offline, error))?;
+    let content = source::download(SERVER, SERVER_LIMIT, &|| work.check())?;
+    let content = content.ok_or_else(|| Error::new(Code::Refused, SERVER))?;
     if hexadecimal(&Sha256::digest(&content)) != SERVER_CHECKSUM {
         return Err(Error::new(Code::ChangedContent, SERVER));
     }

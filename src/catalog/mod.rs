@@ -10,7 +10,7 @@ use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, digest, key, now, remove_folder, write_whole};
 use crate::store::Store;
 use index::{Entry, Index};
-use source::Source;
+use source::{Check, Source};
 
 pub mod folder;
 pub mod index;
@@ -46,7 +46,7 @@ pub fn list(store: &Store) -> Result<Vec<Catalog>> {
 }
 
 /// Links a catalog after checking that it can be read.
-pub fn link(store: &Store, paths: &Paths, written: &str) -> Result<()> {
+pub fn link(store: &Store, paths: &Paths, written: &str, check: Check) -> Result<()> {
     let (address, source) = source::parse(written)?;
     let key = key(&[&address]);
     let known: Option<i64> = store
@@ -58,7 +58,7 @@ pub fn link(store: &Store, paths: &Paths, written: &str) -> Result<()> {
     if known.is_some() {
         return Err(Error::new(Code::AlreadyLinked, address));
     }
-    download(paths, &key, &address, &source)?;
+    download(paths, &key, &address, &source, check)?;
     remember(store, &address, Some(now()))
 }
 
@@ -83,13 +83,14 @@ pub fn unlink(store: &Store, paths: &Paths, key: &str) -> Result<()> {
 }
 
 /// Reads all the catalogs again. One that fails keeps its last copy.
-pub fn refresh(store: &Store, paths: &Paths, task: &Task) -> Result<()> {
+pub fn refresh(store: &Store, paths: &Paths, task: &Task, check: Check) -> Result<()> {
     let catalogs = list(store)?;
     let mut failure = None;
     for (done, catalog) in catalogs.iter().enumerate() {
+        check()?;
         task.progress(done, catalogs.len());
         task.log(&catalog.address);
-        if let Err(error) = read_again(store, paths, catalog) {
+        if let Err(error) = read_again(store, paths, catalog, check) {
             failure = Some(error);
         }
     }
@@ -97,10 +98,15 @@ pub fn refresh(store: &Store, paths: &Paths, task: &Task) -> Result<()> {
 }
 
 /// Reads a catalog again, and remembers how it went.
-pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog) -> Result<()> {
+pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog, check: Check) -> Result<()> {
     let result = source::parse(&catalog.address)
-        .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source));
-    let problem = result.as_ref().err().map(|error| error.code.name());
+        .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source, check));
+    let problem = result.as_ref().err().map(|error| error.code);
+    if problem == Some(Code::Cancelled) {
+        // That says nothing of the catalog.
+        return result;
+    }
+    let problem = problem.map(Code::name);
     store.lock().execute(
         "UPDATE catalogs SET problem = ?1,
          refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
@@ -110,8 +116,8 @@ pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog) -> Result<()>
 }
 
 /// Saves the index and the images of the cards.
-fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<()> {
-    let content = source.index(&paths.staging)?;
+fn download(paths: &Paths, key: &str, address: &str, source: &Source, check: Check) -> Result<()> {
+    let content = source.index(&paths.staging, check)?;
     let index = Index::parse(address, &content)?;
     let folder = paths.cache.join(key);
     fs::create_dir_all(&folder)?;
@@ -130,11 +136,11 @@ fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<
         if target.is_file() {
             continue;
         }
-        let content = source.read(&format!("{}/{}", entry.folder, image.path), image.size);
-        if let Ok(content) = content
-            && digest(&content) == image.digest
-        {
-            write_whole(&target, &content)?;
+        let place = format!("{}/{}", entry.folder, image.path);
+        match source.read(&place, image.size, check) {
+            Ok(content) if digest(&content) == image.digest => write_whole(&target, &content)?,
+            Err(error) if error.code == Code::Cancelled => return Err(error),
+            _ => {}
         }
     }
     write_whole(&folder.join(COPY), &content)?;

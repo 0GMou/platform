@@ -14,7 +14,7 @@ use standard::{catalog, resolution};
 
 use crate::activity::Task;
 use crate::catalog::index::{Entry, File};
-use crate::catalog::source::Source;
+use crate::catalog::source::{Check, Source};
 use crate::error::{Code, Error, Result};
 use crate::paths::{
     Paths, digest, is_unique, patiently, remove_folder, unique, write_synced, write_whole,
@@ -79,47 +79,60 @@ fn write(paths: &Paths, key: &str, installed: &Installed) -> Result<()> {
     )?)
 }
 
-/// Downloads a version, checks it and only then puts it in use. The one in use becomes the previous.
+/// Downloads a version, verifies it and only then puts it in use. The one in use becomes the previous.
+/// It can be stopped until then.
 pub fn install(
     paths: &Paths,
     catalog: &str,
     source: &Source,
     entry: &Entry,
     task: &Task,
+    check: Check,
 ) -> Result<Installed> {
     entry.check()?;
     let staging = paths.staging.join(unique());
     fs::create_dir_all(&staging)?;
-    let result = download(source, entry, &staging, task)
-        .and_then(|()| check(&staging, entry, task))
+    let result = download(source, entry, &staging, task, check)
+        .and_then(|()| verify(&staging, entry, task))
+        .and_then(|title| check().map(|()| title))
         .and_then(|title| activate(paths, catalog, entry, &staging, title));
     let _ = remove_folder(&staging);
     result
 }
 
-fn download(source: &Source, entry: &Entry, target: &Path, task: &Task) -> Result<()> {
+fn download(
+    source: &Source,
+    entry: &Entry,
+    target: &Path,
+    task: &Task,
+    check: Check,
+) -> Result<()> {
     let next = AtomicUsize::new(0);
-    let failure = Mutex::new(None);
+    let failure: Mutex<Option<Error>> = Mutex::new(None);
+    // When one fails, the others are of no use, and they can be in the middle of a large file.
+    let check = || {
+        if failure.lock().unwrap().is_some() {
+            return Err(Code::Cancelled.into());
+        }
+        check()
+    };
     let (sender, receiver) = mpsc::channel();
     thread::scope(|scope| {
         for _ in 0..DOWNLOADS_AT_ONCE.min(entry.files.len()) {
             let sender = sender.clone();
-            let (next, failure) = (&next, &failure);
+            let (next, failure, check) = (&next, &failure, &check);
             scope.spawn(move || {
                 while let Some(file) = entry.files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let result = source
-                        .read(&format!("{}/{}", entry.folder, file.path), file.size)
-                        .and_then(|content| {
-                            if digest(&content) != file.digest {
-                                return Err(Error::new(Code::ChangedContent, &file.path));
-                            }
-                            let path = target.join(&file.path);
-                            fs::create_dir_all(path.parent().unwrap_or(target))?;
-                            Ok(write_synced(&path, &content)?)
-                        });
+                    let place = format!("{}/{}", entry.folder, file.path);
+                    let result = source.read(&place, file.size, check).and_then(|content| {
+                        if digest(&content) != file.digest {
+                            return Err(Error::new(Code::ChangedContent, &file.path));
+                        }
+                        let path = target.join(&file.path);
+                        fs::create_dir_all(path.parent().unwrap_or(target))?;
+                        Ok(write_synced(&path, &content)?)
+                    });
                     if let Err(error) = result {
-                        // The others stop when there are no more files.
-                        next.store(entry.files.len(), Ordering::Relaxed);
                         failure.lock().unwrap().get_or_insert(error);
                         return;
                     }
@@ -159,7 +172,7 @@ fn download(source: &Source, entry: &Entry, target: &Path, task: &Task) -> Resul
 }
 
 /// Reads the whole certification with the rules of the standard. Returns its title.
-fn check(staging: &Path, entry: &Entry, task: &Task) -> Result<String> {
+fn verify(staging: &Path, entry: &Entry, task: &Task) -> Result<String> {
     let certification = open(staging)?;
     let manifest = &certification.manifest.value;
     for (name, expected) in [

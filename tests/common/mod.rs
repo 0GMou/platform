@@ -22,13 +22,15 @@ use platform::paths::{Paths, key, patiently};
 use platform::system::keys::{KeyStore, Secret};
 use platform::system::{Desktop, Own};
 use standard::catalog::INDEX;
-use web_server::Response;
+use web_server::{Body, Response};
 
 /// Copy of the test catalog, served on this computer.
 pub struct Catalog {
     pub folder: PathBuf,
     pub address: String,
     pub online: Arc<AtomicBool>,
+    /// Whether it begins to send each file and says nothing else.
+    pub silent: Arc<AtomicBool>,
 }
 
 impl Catalog {
@@ -53,7 +55,8 @@ impl Catalog {
         let listener = web_server::bind(0).unwrap();
         let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let online = Arc::new(AtomicBool::new(true));
-        let (root, is_online) = (folder.clone(), online.clone());
+        let silent = Arc::new(AtomicBool::new(false));
+        let (root, is_online, is_silent) = (folder.clone(), online.clone(), silent.clone());
         thread::spawn(move || {
             web_server::serve(listener, move |request| {
                 let failure = |status| Response {
@@ -66,6 +69,20 @@ impl Catalog {
                 // It can have just been written, and be open in another program of the system.
                 let place = root.join(request.path.join("/"));
                 match patiently(|| fs::read(&place)) {
+                    Ok(content) if is_silent.load(Ordering::Relaxed) => {
+                        let is_silent = is_silent.clone();
+                        let begin = move |stream: &mut dyn Write| {
+                            stream.write_all(&content[..content.len() / 2])?;
+                            while is_silent.load(Ordering::Relaxed) {
+                                thread::sleep(Duration::from_millis(50));
+                            }
+                            Ok(())
+                        };
+                        Response {
+                            body: Body::Stream(Box::new(begin)),
+                            ..Response::new("application/octet-stream", "")
+                        }
+                    }
                     Ok(content) => Response::new("application/octet-stream", content),
                     Err(_) => failure(404),
                 }
@@ -75,6 +92,7 @@ impl Catalog {
             folder,
             address,
             online,
+            silent,
         }
     }
 

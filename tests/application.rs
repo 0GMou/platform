@@ -20,7 +20,7 @@ use platform::paths::unique;
 use platform::routes::{HEARTBEAT, Server};
 use platform::store::{Store, VERSION};
 use platform::system::permission;
-use platform::{activity, backup, install, practice, progress};
+use platform::{activity, backup, catalog, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
 use standard::certification::list;
@@ -476,6 +476,35 @@ fn data_that_is_gone_comes_back_from_the_last_copy() {
         drop(app);
         assert!(open().warnings().is_empty(), "{case}");
     }
+}
+
+#[test]
+fn a_download_stops_as_soon_as_it_is_asked() {
+    let (app, server, _) = start("stopped");
+    let key = server.key(THEORY);
+    server.silent.store(true, Ordering::Relaxed);
+    let stops = |ask: &dyn Fn()| {
+        thread::sleep(Duration::from_secs(1));
+        assert!(app.is_busy());
+        let start = Instant::now();
+        ask();
+        wait(&app);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(last(&app)["problem"], "cancelled");
+        assert!(is_empty(&app.paths.staging));
+    };
+    app.install(&key).unwrap();
+    stops(&|| app.cancel(&key));
+    assert!(install::read(&app.paths, &key).is_none());
+
+    app.refresh().unwrap();
+    stops(&|| {
+        app.close();
+        app.stop_labs().unwrap();
+    });
+    // There is nothing wrong in the catalog.
+    let known = catalog::list(&app.store).unwrap().remove(0);
+    assert!(known.problem.is_none() && catalog::saved(&app.paths, &known).is_some());
 }
 
 #[test]
