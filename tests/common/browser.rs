@@ -95,6 +95,9 @@ impl Browser {
             "--disable-background-networking",
             "--disable-component-update",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            // In Windows it chooses its ports at random, and once in thousands of times it is one that is taken,
+            // which is a failure.
+            "--disable-features=TcpPortRandomizationWin",
             // The memory that a container gives for it is not enough.
             "--disable-dev-shm-usage",
         ]);
