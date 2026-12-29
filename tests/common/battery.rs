@@ -506,15 +506,16 @@ fn the_life_of_a_lab() {
     assert_eq!(bench.learner(&view, "cat note 2>/dev/null; echo ."), ".");
     assert_eq!(view["attempt"]["statement"], statement);
 
-    // The image is in use.
+    // The image is in use. That of a cloud is not shown, because it takes nothing here.
     let images = bench.app.labs().unwrap()["images"].clone();
-    let mut images = images.as_array().unwrap().iter();
-    let image = images.find(|image| image["used"] == true).unwrap();
-    let image = image["id"].as_str().unwrap();
-    assert_eq!(
-        bench.app.remove_image(image).unwrap_err().code,
-        Code::LabsExist
-    );
+    let mut shown = images.as_array().unwrap().iter();
+    match shown.find(|image| image["used"] == true) {
+        Some(image) => {
+            let removed = bench.app.remove_image(image["id"].as_str().unwrap());
+            assert_eq!(removed.unwrap_err().code, Code::LabsExist);
+        }
+        None => assert!(["aws", "oci"].contains(&computer::ENVIRONMENT), "{images}"),
+    }
 
     // An exercise that undoes another one, and then that one again.
     let view = bench.open_exercise("delete-user");
