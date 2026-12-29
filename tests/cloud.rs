@@ -278,7 +278,13 @@ fn whatever_is_halfway_is_deleted_too() {
     amazon.start(&[&name], true).unwrap();
     assert_eq!(bench.power("server"), Power::On);
     assert_eq!(bench.everything()["DescribeAddresses"], 1);
-    let fields = [("Filter.1.Name", "tag:Name"), ("Filter.1.Value.1", &*name)];
+    // Those that another run deleted are still in the list, with the same name.
+    let fields = [
+        ("Filter.1.Name", "tag:Name"),
+        ("Filter.1.Value.1", &*name),
+        ("Filter.2.Name", "instance-state-name"),
+        ("Filter.2.Value.1", "running"),
+    ];
     let found = bench.cloud.machines("DescribeInstances", &fields).unwrap();
     let id = found["reservationSet"][0]["instancesSet"][0]["instanceId"].clone();
     let fields = [("InstanceId.1", id.as_str().unwrap())];
