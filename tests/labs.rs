@@ -3145,8 +3145,10 @@ fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
     open("add-room").unwrap();
     open("set-clock").unwrap();
     let busy = |id: &str| app.exercise(&bench.key, id, "es").unwrap()["busy"] == true;
+    // Until it is being made, the turn is still free.
+    let is_made = || cloud.state().account.as_ref().unwrap().is_waited;
     let start = Instant::now();
-    while busy("set-clock") && start.elapsed() < Duration::from_secs(10) {
+    while (busy("set-clock") || !is_made()) && start.elapsed() < Duration::from_secs(30) {
         thread::sleep(Duration::from_millis(5));
     }
     let waited = (busy("set-clock"), busy("add-room"));

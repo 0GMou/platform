@@ -201,10 +201,6 @@ jobs:
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
       - if: matrix.test == 'kvm'
         run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
-      # What the authors say that solves each exercise solves it, with the virtual machines and the containers of
-      # this computer. What needs something else, such as an account or an installer, is skipped, and it says so.
-      - if: matrix.test == 'solutions'
-        run: .github/solutions.sh ${{ matrix.functions }}
       # The installers of Windows are the evaluations that Microsoft gives to anyone. Whoever has this repository
       # accepts their license, and they are never kept: neither they nor what is installed leave this computer.
       - if: matrix.test == 'kvm-windows'
@@ -243,10 +239,16 @@ jobs:
           WITHOUT_INTERNET: 1
         run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
       # The first one that answers is used.
-      - if: matrix.test == 'docker'
+      - if: matrix.test == 'docker' || matrix.test == 'solutions-docker'
         run: sudo mv /usr/bin/podman /usr/bin/podman-away
       - if: matrix.test == 'podman' || matrix.test == 'docker'
         run: target/tests/test-containers --ignored --nocapture ${{ matrix.functions }}
+      # What the authors say that solves each exercise solves it, with the virtual machines and the containers of
+      # this computer. What needs something else, such as an account or an installer, is skipped, and it says so.
+      - if: startsWith(matrix.test, 'solutions')
+        env:
+          CONTAINERS: ${{ matrix.test != 'solutions' }}
+        run: .github/solutions.sh ${{ matrix.functions }}
       # Something that behaves like Cisco Modeling Labs, with real routers.
       - if: matrix.test == 'cml'
         env:

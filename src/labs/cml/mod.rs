@@ -836,27 +836,7 @@ mod tests {
     use super::super::support;
     use super::*;
     use crate::client;
-    use crate::system::keys::KeyStore;
-
-    struct Nowhere;
-
-    impl KeyStore for Nowhere {
-        fn check(&self) -> Result<()> {
-            Ok(())
-        }
-
-        fn read(&self, _: &str) -> Result<Option<Secret>> {
-            Ok(None)
-        }
-
-        fn write(&self, _: &str, _: &Secret) -> Result<()> {
-            Ok(())
-        }
-
-        fn remove(&self, _: &str) -> Result<()> {
-            Ok(())
-        }
-    }
+    use crate::system::keys::Nowhere;
 
     #[test]
     fn a_cable_that_joins_more_than_two_devices_is_known_before() {

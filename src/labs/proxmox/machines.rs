@@ -392,7 +392,8 @@ mod tests {
         }
     }
 
-    /// A server that answers this to each request, in order: a part of its path, the status and the data.
+    /// A server that answers this to each request, in order: a part of its path, the status and the data,
+    /// or all that it says if it fails.
     fn server(answers: Vec<(&'static str, u16, Value)>) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -407,8 +408,17 @@ mod tests {
                 let head = stream.by_ref().lines().map(|line| line.unwrap());
                 let head: Vec<_> = head.take_while(|line| !line.is_empty()).collect();
                 assert!(head[0].contains(path), "{head:?}");
-                let what = if status == 200 { "data" } else { "message" };
-                let body = json!({ what: data }).to_string();
+                // Closed without reading all that was sent, the answer would be lost.
+                let size = head.iter().find_map(|line| {
+                    let (name, size) = line.split_once(": ")?;
+                    let is_size = name.eq_ignore_ascii_case("content-length");
+                    is_size.then(|| size.parse().unwrap())
+                });
+                stream.read_exact(&mut vec![0; size.unwrap_or(0)]).unwrap();
+                let body = match status {
+                    200 => json!({ "data": data }).to_string(),
+                    _ => data.to_string(),
+                };
                 let size = body.len();
                 let head = format!("HTTP/1.1 {status} -\r\nConnection: close");
                 write!(
@@ -424,6 +434,30 @@ mod tests {
             trust: Trust::System,
         };
         Server::enter(address, Secret::new("")).unwrap()
+    }
+
+    #[test]
+    fn what_a_busy_server_begins_without_listing_it_is_not_asked_for_again() {
+        let begun = |start: &str, number: u64| {
+            let task =
+                format!("UPID:one:00000001:00000002:{start}:qmcreate:{number}:labs@pve!key:");
+            json!({ "msg": format!("starting task {task}") })
+        };
+        let busy = "can't lock file '/var/log/pve/tasks/.active.lock' - got timeout\n";
+        let ended = json!({ "status": "stopped", "exitstatus": "OK" });
+        let log = json!([
+            { "msg": "end task UPID:one:00000001:00000002:000003E8:qmstart:101:labs@pve!key: OK" },
+            begun("000003E8", 102),
+            begun("000003E7", 101),
+            begun("00000384", 101),
+        ]);
+        let server = server(vec![
+            ("/nodes/one/qemu ", 500, json!({ "message": busy })),
+            ("/nodes/one/time", 200, json!({ "time": 1000 })),
+            ("/cluster/log", 200, log),
+            ("%3A000003E7%3Aqmcreate%3A101%3A", 200, ended),
+        ]);
+        server.run("POST", "qemu", &[("vmid", "101")]).unwrap();
     }
 
     #[test]
@@ -451,9 +485,9 @@ mod tests {
     fn a_disk_that_someone_deletes_meanwhile_is_not_a_failure() {
         let gone = "qemu-img: Could not open 'a.qcow2': Could not open 'a.qcow2': No such file or directory";
         let server = server(vec![
-            ("/content?", 500, json!(gone)),
+            ("/content?", 500, json!({ "message": gone })),
             ("/content?", 200, json!([{ "volid": "labs:import/one" }])),
-            ("/content?", 500, json!("another problem")),
+            ("/content?", 500, json!({ "message": "another problem" })),
         ]);
         assert_eq!(server.files("import").unwrap(), ["one"]);
         let error = server.files("import").unwrap_err();

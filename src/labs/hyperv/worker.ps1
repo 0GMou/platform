@@ -123,6 +123,16 @@ function Read-Disk($path) {
     foreach ($property in $found.INSTANCE.PROPERTY) { $disk[$property.NAME] = $property.VALUE }
     $disk
 }
+# Fails if a disk, or one of those on which it depends, cannot be read, and says why.
+function Assert-Disk {
+    process {
+        for ($path = $_.Path; $path; $path = (Read-Disk $path).ParentPath) {
+            try { [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite').Dispose() } catch {
+                throw '{0} (0x{1:X8})' -f $path, $_.Exception.InnerException.HResult
+            }
+        }
+    }
+}
 # The copy does not depend on any other disk, and nothing changes it.
 function Copy-Disk($path, $target) {
     $settings = Get-DiskSettings @{ Type = $types.Dynamic; Path = $target }
@@ -334,9 +344,12 @@ $orders = @{
             $continues = $powers[[int]$state] -eq 'saved'
             if ($state -notin $states.on, $states.paused) {
                 try { Start-VM -VM $machine } catch {
+                    $failure = $_
                     # Without the hypervisor nothing starts, and it can come back.
-                    if (-not $continues -or -not (Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { throw }
-                    throw 'LostMemory: ' + (Get-Reason $_)
+                    if (-not (Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { throw $failure }
+                    Get-VMHardDiskDrive -VM $machine | Assert-Disk
+                    if ($continues) { throw 'LostMemory: ' + (Get-Reason $failure) }
+                    throw $failure
                 }
             }
             # As with a cable, it asks for its address again, which could no longer be valid.
@@ -376,12 +389,12 @@ $orders = @{
     }
     'restore-point' = {
         $machines = @(Find-Machines)
+        $points = @(foreach ($machine in $machines) { Find-Point $machine.Name })
+        if ($points.Count -lt $machines.Count) { throw 'The point does not exist.' }
+        # If another program has a disk that they need, it has to be known while there is still nothing lost.
+        $points | Get-VMHardDiskDrive | Assert-Disk
         foreach ($machine in $machines) { Stop-Machine $machine.Name }
-        foreach ($machine in $machines) {
-            $point = Find-Point $machine.Name
-            if (-not $point) { throw 'The point does not exist.' }
-            $point | Restore-VMCheckpoint -Confirm:$false
-        }
+        $points | Restore-VMCheckpoint -Confirm:$false
     }
     'remove-point' = {
         # One that is still being made is not there yet.

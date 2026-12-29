@@ -78,7 +78,7 @@ Has abierto la página desde un marcador o una pestaña antigua. Inicia la aplic
 | **Oracle no tiene ahora máquinas Arm libres** | Prueba más tarde. No depende de tu cuenta |
 | **No cabe en lo que tu cuenta tiene gratis** | Borra otro laboratorio: apagado sigue contando |
 | **El registro de lo que este laboratorio tiene en tu cuenta está dañado** | Borra el laboratorio: se borran sus máquinas y se cierra su clave. Después borra en la consola de la nube lo que creaste para él y elige **Olvidarlo sin borrarlo** |
-| **Hay restos de otros laboratorios** | Pueden costar dinero. Si no son de otro equipo tuyo, elige **Borrar** |
+| **Hay otros laboratorios** | Son de otro equipo tuyo, o restos que pueden costar dinero. Elige **Borrar** solo si son restos |
 
 ## Con tus datos
 

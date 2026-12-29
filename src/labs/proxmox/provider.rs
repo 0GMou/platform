@@ -134,6 +134,7 @@ impl Provider for Proxmox {
     ) -> Result<PathBuf> {
         let server = self.server()?;
         let image = target.file_name().unwrap_or_default().to_string_lossy();
+        let image = self.own_name(&image);
         // The disk of an installed system is already there.
         let file = match disk.extension().is_some_and(|kind| kind == NUMBER) {
             true => Self::keep_installed(&server, disk, &image)?,

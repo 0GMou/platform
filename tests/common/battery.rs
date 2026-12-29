@@ -801,9 +801,11 @@ fn a_forced_close_leaves_nothing() {
         4
     };
     // A real account has few addresses for all of its machines, and makes a lab more slowly.
-    let (turns, step) = match accounts::are_real() {
-        true => (vec![vec![0, 2], vec![1, 3]], 1800),
-        false => (vec![(0..lines).collect()], 450),
+    let (turns, step) = match (accounts::are_real(), computer::ENVIRONMENT) {
+        // Only those with one machine fit in what is free, and one at a time.
+        (true, "oci") => (vec![vec![2], vec![3]], 1800),
+        (true, _) => (vec![vec![0, 2], vec![1, 3]], 1800),
+        (false, _) => (vec![(0..lines).collect()], 450),
     };
     let lines = turns.concat().len() as u64;
     for turn in turns {
@@ -930,21 +932,41 @@ fn a_machine_that_nobody_uses_turns_itself_off() {
     assert!(written.status.success(), "{written:?}");
     program.kill(false);
     let start = Instant::now();
-    while computer::states(&folder) != computer::SAVED {
-        assert!(start.elapsed() < Duration::from_secs(45 * 60));
-        thread::sleep(Duration::from_secs(10));
+    match computer::ENVIRONMENT {
+        // It does not say it until the application, once it is open again, tells it.
+        "oci" => {
+            thread::sleep(Duration::from_secs(35 * 60));
+            assert!(!enter(&view, 0, "true").status.success());
+        }
+        _ => {
+            while computer::states(&folder) != computer::SAVED {
+                assert!(start.elapsed() < Duration::from_secs(45 * 60));
+                thread::sleep(Duration::from_secs(10));
+            }
+            println!("off after {} s", start.elapsed().as_secs());
+            // Whoever only goes away for a while does not lose what was open.
+            assert!(start.elapsed() > Duration::from_secs(20 * 60));
+        }
     }
-    println!("off after {} s", start.elapsed().as_secs());
-    // Whoever only goes away for a while does not lose what was open.
-    assert!(start.elapsed() > Duration::from_secs(20 * 60));
 
     let bench = Bench::open(&folder);
-    let view = bench.exercise("create-user");
-    assert_eq!(view["lab"]["machines"][0]["power"], "off");
+    bench.app.watch_remote();
+    let again = Instant::now();
+    let view = loop {
+        let view = bench.exercise("create-user");
+        if view["lab"]["machines"][0]["power"] == "off" {
+            break view;
+        }
+        assert!(again.elapsed() < Duration::from_secs(10 * 60));
+        thread::sleep(Duration::from_secs(10));
+    };
+    bench.say("seen off");
     let id = view["lab"]["id"].as_str().unwrap();
     bench.app.change_power(id, "on").unwrap();
     bench.wait();
     let view = bench.exercise("create-user");
+    // It says when it turned itself off.
+    bench.learner(&view, "sudo journalctl --list-boots --no-pager; date");
     assert_eq!(bench.learner(&view, "cat note"), "one");
     assert_eq!(bench.grade("create-user")["points"], 0.0);
     bench.delete_labs();
@@ -1476,11 +1498,16 @@ fn two_labs_live_together() {
         assert_eq!(host, "0");
     }
 
-    // Saved and turned on again, it still has internet, and the other one is still hidden.
+    // Saved and turned on again, it still has internet, and the other one is still hidden. The other one does
+    // not lose it either, even if the network had the address of the card that goes away.
     let id = first["lab"]["id"].as_str().unwrap();
     for power in ["saved", "on"] {
         bench.app.change_power(id, power).unwrap();
         bench.wait();
+        assert_eq!(
+            bench.learner(&second, &tries("deb.debian.org", 443)),
+            goes_out
+        );
     }
     let first = bench.exercise("create-user");
     assert!(memory(&first) >= MINIMUM);
@@ -1503,6 +1530,10 @@ fn two_labs_live_together() {
         .delete_lab(second["lab"]["id"].as_str().unwrap())
         .unwrap();
     bench.wait();
+    assert_eq!(
+        bench.learner(&first, &tries("deb.debian.org", 443)),
+        goes_out
+    );
     let had = memory(&bench.exercise("create-user"));
     let reserve = json!({ "memory-reserve-mib": free });
     bench.app.change_settings(&reserve).unwrap();
@@ -1783,6 +1814,10 @@ fn a_start_is_repaired_from_its_console() {
 #[ignore = "needs real machines"]
 fn what_an_author_writes_is_tried_and_seen() {
     let _turn = with_others();
+    if computer::ENVIRONMENT == "oci" {
+        // It has no system for the processor of what Oracle gives for free.
+        return;
+    }
     let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
     bench.delete_labs();
     // Whoever has a paid environment has already accepted what the lab costs.
