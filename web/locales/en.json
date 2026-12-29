@@ -808,6 +808,7 @@
   "account": "Account",
   "account.title": "Your {name} account",
   "account.help": "Sign in with this lab’s key, which lasts one hour and can only manage what the exercises need.",
+  "account.displaced": "This lab’s key is closed because you opened another lab in the same account. Enter here, or start one of its exercises, to open it again: the other one is closed, and nothing is deleted.",
   "account.open": "Open the console",
   "account.copy": "Copy for the terminal",
   "account.copy.linux": "Copy for Linux",

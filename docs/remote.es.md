@@ -70,6 +70,8 @@ En algunos ejercicios creas tú los recursos en tu cuenta:
 2. Mientras el laboratorio está abierto, apunta lo que aparece. Eso es lo que borra al final.
 3. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
 
+Si abres otro laboratorio que puede crear los mismos tipos de recursos en la cuenta, la clave del primero se cierra: con los dos abiertos, nadie sabría de cuál es cada cosa. Lo que habías creado en él se queda. Al entrar de nuevo en él, o al empezar uno de sus ejercicios, se abre y se cierra el otro. Si has usado la clave hace poco, cambiar de laboratorio o borrar uno puede tardar un minuto más, que es lo que Amazon puede tardar en mostrar algo nuevo.
+
 Si en la región ya hay algo que funciona, o puede funcionar, con un rol, y es de un tipo que la clave puede cambiar, el laboratorio no se abre: con ella se podrían usar los permisos de ese rol. Por lo mismo, no crees algo así por tu cuenta mientras está abierto.
 
 ## Qué pasa al cerrar, y si algo falla

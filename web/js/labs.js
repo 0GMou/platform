@@ -204,6 +204,7 @@ export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(ma
 export function inAccount(lab, size) {
   return card(
     { title: t("account.title", { name: nameOf(lab.account ?? lab.environment) }), image: "connections", flush: true, size },
+    lab.space.displaced && h("p", { class: "note" }, t("account.displaced")),
     h("div", { class: "note stack tight" }, h("p", { class: "small soft" }, t("account.help")), entrance(lab)),
     resources(lab),
   );

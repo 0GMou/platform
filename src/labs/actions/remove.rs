@@ -39,6 +39,7 @@ impl App {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_lab("lab-forget", id, |app, lab, _| {
+            app.leave_space(lab, |_| true)?;
             lab.remove_files(&app.paths)?;
             match &lab.current {
                 Some(current) => exercise::leave(&app.store, &current.attempt),

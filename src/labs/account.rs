@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,8 +15,10 @@ use serde_json::{Value, json};
 use standard::certification::strings;
 use standard::text::{self, Placeholder};
 
-use super::lab::Lab;
+use super::Work;
+use super::lab::{self, Lab};
 use super::provider::{Account, Entry, Resource};
+use super::turns::Turn;
 use crate::app::App;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
@@ -28,7 +30,11 @@ const RECORD: &str = "space.json";
 const UNSEEN: i64 = 5 * 60;
 /// Seconds that the clock of the computer can go back without someone having changed it.
 const SETBACK: i64 = 60;
+/// The list can take this long to have what has just been made.
 const LIST_LIMIT: Duration = Duration::from_secs(60);
+const PAUSE: Duration = Duration::from_secs(3);
+/// Seconds that a key of the learner lasts.
+const KEY_LIFE: i64 = 60 * 60;
 
 /// Kind and identifier.
 pub type Name = (String, String);
@@ -41,15 +47,24 @@ struct Space {
     own: BTreeSet<Name>,
     /// What has just been deleted, while the list goes on having it. Something else can have its name
     /// later.
-    #[serde(default)]
     deleted: BTreeSet<Name>,
     /// What appeared while nobody was looking. The learner says of whom it is.
     unclear: BTreeSet<Name>,
-    /// Whether the key of the lab cannot make anything now.
-    is_sealed: bool,
+    /// If the key of the lab cannot make anything now, the time from which the list has all that it made.
+    sealed: Option<i64>,
+    /// Until when something can have been made with it that nobody was waiting for.
+    lent: Option<i64>,
+    /// It was sealed because the learner opened another lab of the account.
+    is_displaced: bool,
     seen: i64,
     /// Name of the cloud in which it is.
     account: String,
+    /// What the other labs of the account have now.
+    #[serde(skip)]
+    taken: BTreeSet<Name>,
+    /// What there is now that was made in another way.
+    #[serde(skip)]
+    strangers: BTreeSet<Name>,
 }
 
 impl Space {
@@ -59,27 +74,55 @@ impl Space {
         self.own.retain(|name| found.contains(name));
         self.unclear.retain(|name| found.contains(name));
         self.deleted.retain(|name| found.contains(name));
+        let is_closed = self.sealed.is_some() && !self.is_settling();
         let is_watched = (-SETBACK..=UNSEEN).contains(&(now - self.seen));
         for name in found {
-            let is_known = [&self.others, &self.own, &self.unclear, &self.deleted]
-                .iter()
-                .any(|known| known.contains(&name));
-            let place = match () {
-                () if is_known => continue,
-                // The learner has made it in another way.
-                () if self.is_sealed => &mut self.others,
-                () if is_watched => &mut self.own,
-                () => &mut self.unclear,
+            if self.knows(&name) {
+                continue;
+            }
+            let place = match self.sealed {
+                Some(_) if is_closed => &mut self.strangers,
+                None if is_watched => &mut self.own,
+                _ => &mut self.unclear,
             };
             place.insert(name);
         }
         self.seen = now;
     }
 
+    fn knows(&self, name: &Name) -> bool {
+        let mut known = [&self.others, &self.taken].into_iter().chain(self.whole());
+        known.any(|known| known.contains(name))
+    }
+
+    /// Everything that is of the lab, or could be.
+    fn whole(&self) -> [&BTreeSet<Name>; 3] {
+        [&self.own, &self.unclear, &self.deleted]
+    }
+
+    /// Whether something that was made with its key can still appear, although it is sealed.
+    fn is_settling(&self) -> bool {
+        self.sealed.is_some_and(|moment| self.seen < moment)
+    }
+
+    /// What is there before it is open is not of the lab.
+    fn open(&mut self) {
+        self.others.append(&mut self.strangers);
+        self.sealed = None;
+        self.is_displaced = false;
+    }
+
+    fn seal(&mut self, now: i64) {
+        let last = self
+            .lent
+            .map(|lent| lent.min(now) + LIST_LIMIT.as_secs() as i64);
+        self.sealed = Some(last.unwrap_or_default());
+    }
+
     /// What the application has made for the lab. If it was there before, it is not of the lab, and the
     /// answer is no.
     fn keep(&mut self, made: &Name) -> bool {
-        if self.others.contains(made) {
+        if self.others.contains(made) || self.taken.contains(made) {
             return false;
         }
         self.unclear.remove(made);
@@ -108,7 +151,10 @@ fn name(resource: &Resource) -> Name {
 }
 
 /// Only one looks at a time, so that nobody writes over what another one has seen.
-static TURN: Mutex<()> = Mutex::new(());
+fn turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What a lab declares about the account, if it happens in it.
 fn declared(lab: &Lab) -> Option<&Value> {
@@ -144,18 +190,50 @@ impl App {
         account.ok_or_else(|| Error::new(Code::NotSupported, name))
     }
 
+    fn write_space(&self, lab: &Lab, space: &Space) -> Result<()> {
+        let written = serde_json::to_vec_pretty(space)?;
+        Ok(write_whole(&self.space_file(lab), &written)?)
+    }
+
+    /// The other labs of the account that can make some of the same things, with their records.
+    fn neighbours(&self, lab: &Lab, kinds: &[String]) -> Result<Vec<(Lab, Space)>> {
+        let others = lab::all(&self.paths)?.into_iter();
+        let others = others.filter(|other| other.id != lab.id && other.cloud() == lab.cloud());
+        let known = others.filter_map(|other| {
+            let space = self.space(&other).ok()??;
+            let is_near = space.kinds.iter().any(|kind| kinds.contains(kind));
+            is_near.then_some((other, space))
+        });
+        Ok(known.collect())
+    }
+
     /// Looks at what there is, writes it down and changes the record.
     fn look_at_space(&self, lab: &Lab, change: impl FnOnce(&mut Space)) -> Result<Vec<Resource>> {
-        let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+        let _turn = turn();
         let Some(mut space) = self.space(lab)? else {
             return Ok(Vec::new());
         };
         let mut found = self.account(lab)?.list(&space.kinds)?;
+        for (_, other) in self.neighbours(lab, &space.kinds)? {
+            space
+                .taken
+                .extend(other.whole().into_iter().flatten().cloned());
+        }
         space.take_in(&found, now());
         change(&mut space);
-        write_whole(&self.space_file(lab), &serde_json::to_vec_pretty(&space)?)?;
+        self.write_space(lab, &space)?;
         found.retain(|resource| space.own.contains(&name(resource)));
         Ok(found)
+    }
+
+    /// Only changes the record.
+    fn change_space(&self, lab: &Lab, change: impl FnOnce(&mut Space)) -> Result<()> {
+        let _turn = turn();
+        let Some(mut space) = self.space(lab)? else {
+            return Ok(());
+        };
+        change(&mut space);
+        self.write_space(lab, &space)
     }
 
     /// Fails if what a lab declares about the account cannot be, before there is anything of it.
@@ -166,35 +244,57 @@ impl App {
         }
     }
 
+    /// Its account, for one lab at a time. Opening one closes others, and what is being made in them would
+    /// stop halfway.
+    fn turn_in_account(&self, lab: &Lab, goes_on: impl Fn() -> Result<()>) -> Result<Turn<'_>> {
+        let name = format!("account/{}", lab.cloud().unwrap_or_default());
+        self.importing.take(&name, goes_on)
+    }
+
     /// Prepares the account for a lab, if it happens in it.
-    pub(super) fn make_space(&self, lab: &Lab) -> Result<()> {
+    pub(super) fn make_space(&self, lab: &Lab, work: &Work) -> Result<()> {
         let Some(cloud) = declared(lab) else {
             return Ok(());
         };
-        let account = self.account(lab)?;
-        let kinds = kinds(cloud);
-        // Before anything can be made, what there was.
         let space = Space {
-            others: account.list(&kinds)?.iter().map(name).collect(),
-            kinds,
-            is_sealed: true,
-            seen: now(),
+            kinds: kinds(cloud),
+            sealed: Some(0),
             account: lab.cloud().unwrap_or_default(),
             ..Space::default()
         };
-        write_whole(&self.space_file(lab), &serde_json::to_vec_pretty(&space)?)?;
-        self.open_space(lab)
+        self.write_space(lab, &space)?;
+        self.wake_space(lab, work)
     }
 
-    /// Lets the learner make things.
-    pub(super) fn open_space(&self, lab: &Lab) -> Result<()> {
+    /// Lets the learner make things in a lab that is sealed.
+    pub(super) fn wake_space(&self, lab: &Lab, work: &Work) -> Result<()> {
+        if lab.cloud().is_none() {
+            return Ok(());
+        }
+        let _turn = self.turn_in_account(lab, || work.check())?;
+        self.open_sealed(lab, work)
+    }
+
+    fn open_sealed(&self, lab: &Lab, work: &Work) -> Result<()> {
+        match self.space(lab)? {
+            Some(space) if space.sealed.is_some() => self.open_space(lab, || work.check()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Lets the learner make things. It needs the turn in the account.
+    fn open_space(&self, lab: &Lab, goes_on: impl Fn() -> Result<()>) -> Result<()> {
         let Some(space) = self.space(lab)? else {
             return Ok(());
         };
-        let was_sealed = space.is_sealed;
+        // With two of them open, nobody would know of which one is what appears.
+        for (other, _) in self.neighbours(lab, &space.kinds)? {
+            self.close_space(&other, true)?;
+            self.settle_space(&other, &goes_on)?;
+        }
+        let was_sealed = space.sealed.is_some();
         if was_sealed {
-            // What the learner has made meanwhile is not of the lab.
-            self.look_at_space(lab, |space| space.is_sealed = false)?;
+            self.look_at_space(lab, Space::open)?;
         }
         let space = self.space(lab)?.unwrap_or_default();
         let others: Vec<_> = space.others.iter().chain(&space.unclear).collect();
@@ -212,11 +312,18 @@ impl App {
 
     /// Nothing else can be made with the key of the lab, and everything that it made is written down.
     pub(super) fn seal_space(&self, lab: &Lab) -> Result<()> {
+        self.close_space(lab, false)
+    }
+
+    fn close_space(&self, lab: &Lab, is_displaced: bool) -> Result<()> {
         match self.space(lab) {
-            Ok(Some(space)) if !space.is_sealed => {
+            Ok(Some(space)) if space.sealed.is_none() => {
                 self.account(lab)?.seal(&lab.prefix())?;
-                self.look_at_space(lab, |space| space.is_sealed = true)
-                    .map(drop)
+                let close = |space: &mut Space| {
+                    space.seal(now());
+                    space.is_displaced = is_displaced;
+                };
+                self.look_at_space(lab, close).map(drop)
             }
             Ok(_) => Ok(()),
             // Nor when nobody knows what it had made.
@@ -224,18 +331,46 @@ impl App {
         }
     }
 
-    /// Makes something in the account, as a step of the certification asks.
-    pub(super) fn make_resource(&self, lab: &Lab, step: &Value, values: &Values) -> Result<()> {
-        if self.space(lab)?.is_some_and(|space| space.is_sealed) {
-            self.open_space(lab)?;
+    /// Goes on looking at a lab that is sealed until the list has all that was made in it.
+    fn settle_space(&self, lab: &Lab, goes_on: impl Fn() -> Result<()>) -> Result<()> {
+        let is_settling =
+            || -> Result<bool> { Ok(self.space(lab)?.is_some_and(|space| space.is_settling())) };
+        let (start, mut pause) = (Instant::now(), Duration::ZERO);
+        while is_settling()? {
+            goes_on()?;
+            thread::sleep(pause);
+            pause = PAUSE;
+            // The clock could have gone back.
+            let is_over = start.elapsed() > LIST_LIMIT;
+            self.look_at_space(lab, |space| {
+                if is_over && space.is_settling() {
+                    space.sealed = Some(0);
+                }
+            })?;
         }
+        Ok(())
+    }
+
+    /// Makes something in the account, as a step of the certification asks.
+    pub(super) fn make_resource(
+        &self,
+        lab: &Lab,
+        step: &Value,
+        values: &Values,
+        work: &Work,
+    ) -> Result<()> {
+        let _turn = self.turn_in_account(lab, || work.check())?;
+        self.open_sealed(lab, work)?;
         let step = self.filled_step(lab, step, values)?;
         let text = |name: &str| step[name].as_str().unwrap_or_default();
         let kind = text("resource").to_string();
-        let made =
-            self.account(lab)?
-                .make(&lab.prefix(), &kind, text("name"), &step["properties"])?;
-        let made = (kind, made);
+        let account = self.account(lab)?;
+        let made = account.make(&lab.prefix(), &kind, text("name"), &step["properties"]);
+        if made.is_err() {
+            // It can appear all the same.
+            self.change_space(lab, |space| space.lent = space.lent.max(Some(now())))?;
+        }
+        let made = (kind, made?);
         let start = Instant::now();
         loop {
             let mut is_new = false;
@@ -314,13 +449,12 @@ impl App {
             (Ok(Some(space)), _) => lab.account = Some(space.account),
             (Ok(None), Some(account)) => {
                 let space = Space {
-                    is_sealed: true,
+                    sealed: Some(0),
                     account: account.clone(),
                     ..Space::default()
                 };
                 fs::create_dir_all(lab.folder(&self.paths))?;
-                let written = serde_json::to_vec_pretty(&space)?;
-                write_whole(&self.space_file(lab), &written)?;
+                self.write_space(lab, &space)?;
             }
             (Ok(None), None) => {}
             // The learner is told when it cannot be deleted.
@@ -339,6 +473,8 @@ impl App {
         }
         self.seal_space(lab)?;
         self.empty_space(lab)?;
+        // Nobody would look any more at what the learner had just made, and it would go on costing.
+        self.settle_space(lab, || Ok(()))?;
         self.account(lab)?.close(&lab.prefix())?;
         let unclear = self.space(lab)?.unwrap_or_default().unclear;
         match unclear.is_empty() {
@@ -349,12 +485,12 @@ impl App {
         }
     }
 
-    /// Writes down what is new in the labs that are open.
+    /// Writes down what is new in the labs that are open, or that were a moment ago.
     pub(super) fn watch_space(&self, lab: &Lab) {
-        let is_open = self
+        let can_change = self
             .space(lab)
-            .is_ok_and(|space| space.is_some_and(|space| !space.is_sealed));
-        if is_open && lab.complete && !self.is_reserved(&lab.place()) {
+            .is_ok_and(|space| space.is_some_and(|one| one.sealed.is_none() || one.is_settling()));
+        if can_change && lab.complete && !self.is_reserved(&lab.place()) {
             // Without a connection it is looked at later.
             let _ = self.look_at_space(lab, |_| {});
         }
@@ -370,8 +506,30 @@ impl App {
     ) -> Result<()> {
         let lab = self.lab(id)?;
         let _turn = self.reserve(&lab.place())?;
+        if !are_own {
+            self.leave_space(&lab, |name| resources.contains(name))?;
+        }
         self.look_at_space(&lab, |space| space.claim(resources, are_own))?;
         self.events.changed("labs");
+        Ok(())
+    }
+
+    /// What a lab does not have any more would be new for the one that is open. The learner says there whether
+    /// it is of that one.
+    pub(super) fn leave_space(&self, lab: &Lab, is_left: impl Fn(&Name) -> bool) -> Result<()> {
+        // One that cannot be read says nothing.
+        let Ok(Some(space)) = self.space(lab) else {
+            return Ok(());
+        };
+        let left = space.whole().into_iter().flatten();
+        let left: Vec<_> = left.filter(|name| is_left(name)).cloned().collect();
+        for (other, _) in self.neighbours(lab, &space.kinds)? {
+            self.change_space(&other, |space| {
+                if space.sealed.is_none() {
+                    space.unclear.extend(left.iter().cloned());
+                }
+            })?;
+        }
         Ok(())
     }
 
@@ -382,7 +540,11 @@ impl App {
         if !lab.complete || self.space(&lab)?.is_none() {
             return Err(Error::new(Code::NotFound, id));
         }
-        self.open_space(&lab)?;
+        let _open = self.turn_in_account(&lab, || Ok(()))?;
+        self.open_space(&lab, || Ok(()))?;
+        self.change_space(&lab, |space| space.lent = Some(now() + KEY_LIFE))?;
+        // Another one could have been closed.
+        self.events.changed("labs");
         self.account(&lab)?.enter(&lab.prefix())
     }
 
@@ -391,7 +553,10 @@ impl App {
         let views = |names: &BTreeSet<Name>| names.iter().map(view).collect::<Vec<_>>();
         match self.space(lab) {
             Ok(Some(space)) => json!({
-                "own": views(&space.own), "unclear": views(&space.unclear), "seen": space.seen,
+                "own": views(&space.own),
+                "unclear": views(&space.unclear),
+                "seen": space.seen,
+                "displaced": space.is_displaced,
             }),
             _ => Value::Null,
         }
@@ -510,6 +675,50 @@ mod tests {
     }
 
     #[test]
+    fn what_the_list_has_late_is_asked() {
+        let space = |lent| {
+            let mut space = Space {
+                lent,
+                seen: 1000,
+                ..Space::default()
+            };
+            space.seal(1010);
+            space.take_in(&[], 1011);
+            space
+        };
+        // The next look can be hours later, because the application was closed.
+        let mut late = space(Some(4600));
+        late.take_in(&resources(&["late"]), 90_000);
+        assert_eq!(
+            (ids(&late.unclear), late.is_settling()),
+            (vec!["late"], false)
+        );
+        late.take_in(&resources(&["late", "mine"]), 90_060);
+        assert_eq!(
+            (ids(&late.unclear), ids(&late.strangers)),
+            (vec!["late"], vec!["mine"])
+        );
+        // Its key had ended long before, or nobody had it.
+        for lent in [Some(900), None] {
+            let mut quiet = space(lent);
+            quiet.take_in(&resources(&["mine"]), 90_000);
+            assert!(quiet.own.is_empty() && quiet.unclear.is_empty());
+        }
+    }
+
+    #[test]
+    fn what_another_lab_has_is_not_taken() {
+        let mut space = Space {
+            taken: resources(&["other"]).iter().map(name).collect(),
+            seen: 1000,
+            ..Space::default()
+        };
+        space.take_in(&resources(&["other", "one"]), 1010);
+        assert_eq!((ids(&space.own), space.others.len()), (vec!["one"], 0));
+        assert!(!space.keep(&("network".into(), "other".into())));
+    }
+
+    #[test]
     fn with_another_clock_nobody_was_looking() {
         let look = |now| {
             let mut space = Space {
@@ -548,14 +757,12 @@ mod tests {
         space.take_in(&resources(&["before", "one"]), 1060);
         assert_eq!(ids(&space.own), ["one"]);
         // Closed, the learner makes something by other means.
-        space.is_sealed = true;
+        space.seal(8000);
         space.take_in(&resources(&["before", "one", "mine"]), 9000);
-        assert_eq!(
-            (ids(&space.own), ids(&space.others)),
-            (vec!["one"], vec!["before", "mine"])
-        );
+        assert_eq!(ids(&space.own), ["one"]);
+        space.open();
+        assert_eq!(ids(&space.others), ["before", "mine"]);
         // It lost its power while it was open.
-        space.is_sealed = false;
         space.take_in(&resources(&["before", "mine", "one", "two"]), 20000);
         assert_eq!(
             (ids(&space.own), ids(&space.unclear)),

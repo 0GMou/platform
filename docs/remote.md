@@ -70,6 +70,8 @@ In some exercises you create the resources in your account yourself:
 2. While the lab is open, it writes down what appears. That is what it deletes at the end.
 3. If something appeared while it was not looking, or is not yours, you say so before anything is deleted.
 
+If you open another lab that can create the same kinds of resources in the account, the key of the first one is closed: with both open, nobody would know which one something belongs to. What you had created in it stays. Entering it again, or starting one of its exercises, opens it and closes the other one. If you have used the key a short while ago, changing labs or deleting one can take a minute more, which is what Amazon can take to show something new.
+
 If the region already has something that works, or can work, with a role, and it is of a kind that the key can change, the lab does not open: the key could be used to act with the permissions of that role. For the same reason, do not create something like that yourself while it is open.
 
 ## What happens when you close, and if something fails

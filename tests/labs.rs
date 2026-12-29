@@ -16,6 +16,7 @@ use common::machines::{
     bench_with, bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
+use platform::app::App;
 use platform::error::Code;
 use platform::labs::cml::Cml;
 use platform::labs::environments::Environments;
@@ -2496,6 +2497,108 @@ run = "echo '{{resource.far}}' > /far""#,
     bench.app.delete_lab(&lab).unwrap();
     bench.assert_nothing_left();
     assert_eq!(resources(), [mine]);
+}
+
+/// The names of what a lab says that it has in the account, and whether its key is closed because of another
+/// one.
+fn in_account(app: &Arc<App>, lab: &str) -> (Vec<String>, bool) {
+    wait(app);
+    let labs = app.labs().unwrap()["labs"].clone();
+    let mut labs = labs.as_array().unwrap().iter();
+    let space = &labs.find(|one| one["id"] == lab).unwrap()["space"];
+    assert_eq!(space["unclear"], json!([]));
+    let own = space["own"].as_array().unwrap().iter();
+    let own = own.map(|one| one["id"].as_str().unwrap().to_string());
+    (own.collect(), space["displaced"] == true)
+}
+
+#[test]
+fn what_a_lab_has_in_the_account_is_not_of_another_one() {
+    let mut bench = bench_with("two-in-account", "other-environments", &[]);
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    space.make("AWS::EC2::VPC", "mine", &Value::Null);
+    cloud.state().account = Some(space);
+    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    bench.app = reopen_with(&bench.folder, all, &bench.desk);
+    let app = &bench.app;
+    let begin = |id: &str| {
+        let opened = app.open_exercise(&bench.key, id, "es", None, true);
+        opened.unwrap();
+        let view = bench.exercise(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view["lab"]["id"].as_str().unwrap().to_string()
+    };
+    let make = |name: &str| {
+        let mut state = cloud.state();
+        let space = state.account.as_mut().unwrap();
+        space.make("AWS::EC2::VPC", name, &Value::Null)
+    };
+    let there = || {
+        let state = cloud.state();
+        let all = state.account.as_ref().unwrap().resources.iter();
+        all.map(|(_, one)| one.id.clone()).collect::<Vec<_>>()
+    };
+    let is_open = |lab: &str| {
+        let state = cloud.state();
+        let mut keys = state.account.as_ref().unwrap().keys.iter();
+        *keys.find(|(name, _)| name.contains(lab)).unwrap().1
+    };
+
+    let first = begin("create-network");
+    make("lumen");
+    let second = begin("add-room");
+    assert_ne!(first, second);
+    assert_eq!((is_open(&first), is_open(&second)), (false, true));
+    let own = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        in_account(app, &first),
+        (own(&["lumen-3", "warehouse-2"]), true)
+    );
+    assert_eq!(
+        in_account(app, &second),
+        (own(&["cellar-5", "annex-4"]), false)
+    );
+
+    // The learner begins the first one again, and what they had just made in the second one stays there.
+    make("attic");
+    begin("create-network");
+    assert_eq!((is_open(&first), is_open(&second)), (true, false));
+    assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
+    let of_second = (own(&["cellar-5", "annex-4", "attic-6"]), true);
+    assert_eq!(in_account(app, &second), of_second);
+    // What is said not to be of a lab is not taken by the other one without asking.
+    let kept = [("AWS::EC2::VPC".to_string(), "attic-6".to_string())];
+    app.claim_resources(&second, &kept, false).unwrap();
+    let unclear = app
+        .lab(&first)
+        .unwrap()
+        .folder(&app.paths)
+        .join("space.json");
+    let unclear: Value = serde_json::from_slice(&fs::read(unclear).unwrap()).unwrap();
+    assert_eq!(unclear["unclear"], json!(kept));
+    app.claim_resources(&first, &kept, false).unwrap();
+    app.delete_lab(&second).unwrap();
+    wait(app);
+    app.grade(&first).unwrap();
+    assert_eq!(in_account(app, &first).0, ["warehouse-7"]);
+    assert_eq!(there(), ["mine-1", "attic-6", "warehouse-7"]);
+
+    // The one that is closed is deleted without touching the other one.
+    let second = begin("add-room");
+    app.delete_lab(&first).unwrap();
+    wait(app);
+    let of_second = own(&["cellar-9", "annex-8"]);
+    assert_eq!(in_account(app, &second), (of_second.clone(), false));
+    assert_eq!(there(), ["mine-1", "attic-6", "annex-8", "cellar-9"]);
+
+    // Entering is enough to open one again.
+    let first = begin("create-network");
+    assert_eq!(in_account(app, &second), (of_second.clone(), true));
+    app.enter_space(&second).unwrap();
+    assert_eq!((is_open(&first), is_open(&second)), (false, true));
+    assert_eq!(in_account(app, &second), (of_second, false));
+    assert!(in_account(app, &first).1);
 }
 
 #[test]

@@ -808,6 +808,7 @@
   "account": "Cuenta",
   "account.title": "Tu cuenta de {name}",
   "account.help": "Entra con la clave de este laboratorio, que dura una hora y solo puede gestionar lo que piden los ejercicios.",
+  "account.displaced": "La clave de este laboratorio está cerrada porque has abierto otro en la misma cuenta. Entra aquí, o empieza uno de sus ejercicios, para abrirla de nuevo: se cierra la del otro y no se borra nada.",
   "account.open": "Abrir la consola",
   "account.copy": "Copiar para el terminal",
   "account.copy.linux": "Copiar para Linux",
