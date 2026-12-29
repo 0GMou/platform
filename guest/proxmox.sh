@@ -22,9 +22,16 @@ exists() { [ -e "/sys/class/net/$1" ] || network "$1" > /dev/null; }
 # Whether a network is one of those that this makes.
 is_own() { network "$1" | grep -q "\"comments\" *: *\"$comment"; }
 
+apply_network() {
+    pvesh set "/nodes/$node/network" > /dev/null
+    trap - EXIT
+}
+
 # They would be applied with those of the labs, and could leave the server without its network.
 [ ! -e /etc/network/interfaces.new ] ||
     stop "The network of this server has changes that are not applied yet. Apply or revert them first."
+# Those that this leaves halfway if it fails would look the same the next time.
+trap 'quietly pvesh delete "/nodes/$node/network"' EXIT
 
 if [ "$action" = remove ]; then
     [ -z "$(qm list 2> /dev/null | awk -v start="$name-" 'index($2, start) == 1')" ] ||
@@ -48,7 +55,7 @@ if [ "$action" = remove ]; then
             left="$left $network"
         fi
     done
-    pvesh set "/nodes/$node/network" > /dev/null
+    apply_network
     [ -z "$left" ] || echo "Not made for the labs, so it stays:$left"
     echo "Nothing else is left."
     exit
@@ -80,7 +87,7 @@ make_network() {
 }
 make_network labs --bridge_vlan_aware 1
 make_network labsout --cidr 172.29.0.1/16
-pvesh set "/nodes/$node/network" > /dev/null
+apply_network
 cat > "$rules" <<END
 table inet labs
 delete table inet labs
