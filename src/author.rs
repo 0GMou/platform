@@ -2,8 +2,9 @@
 //! its exercises at once.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -38,22 +39,27 @@ pub fn is_own(installed: &Installed) -> bool {
 
 /// Something that tells whether anything has changed in a catalog, without reading its files.
 fn mark(catalog: &Path) -> u64 {
-    fn look(path: &Path, hasher: &mut DefaultHasher) {
-        // Nor what a link leads to, which can be a folder that has the link inside.
-        let Ok(data) = fs::symlink_metadata(path) else {
+    // Nor what a link leads to, which can be a folder that has the link inside. What a folder says of its files is
+    // enough, and asking each of them is what takes long in Windows.
+    fn look(path: &Path, data: io::Result<Metadata>, hasher: &mut DefaultHasher) {
+        let Ok(data) = data else {
             return;
         };
         (path, data.len(), data.modified().ok()).hash(hasher);
         if data.is_dir() {
             let entries = fs::read_dir(path).into_iter().flatten().flatten();
-            let mut paths: Vec<_> = entries.map(|entry| entry.path()).collect();
-            paths.sort();
-            paths.iter().for_each(|path| look(path, hasher));
+            let mut entries: Vec<_> = entries.map(|one| (one.path(), one.metadata())).collect();
+            entries.sort_by(|(one, _), (other, _)| one.cmp(other));
+            for (path, data) in entries {
+                look(&path, data, hasher);
+            }
         }
     }
     let mut hasher = DefaultHasher::new();
-    look(&catalog.join(CATALOG), &mut hasher);
-    look(&catalog.join(CERTIFICATIONS), &mut hasher);
+    for name in [CATALOG, CERTIFICATIONS] {
+        let path = catalog.join(name);
+        look(&path, fs::symlink_metadata(&path), &mut hasher);
+    }
     hasher.finish()
 }
 
