@@ -1,6 +1,7 @@
 //! System images. Each one is downloaded, verified and converted once, and every lab that uses it
 //! only keeps its own changes.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +18,9 @@ use super::provider::Provider;
 use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique, write_whole};
+use crate::paths::{
+    PARTIAL, Paths, folder_size, key, patiently, remove_folder, unique, write_whole,
+};
 use disk::Format;
 
 /// Space that the preparation needs for each MiB of the download, which is compressed.
@@ -125,11 +128,12 @@ fn details(disk: &Path) -> Value {
     serde_json::from_slice(&details).unwrap_or_default()
 }
 
-/// The disks, without the files that describe them.
+/// The disks, without the files that describe them. One of those can be halfway, for a moment or since the
+/// power was cut.
 fn disks(paths: &Paths) -> Result<impl Iterator<Item = PathBuf>> {
     let files = fs::read_dir(&paths.images)?.flatten();
-    let is_disk =
-        |path: &PathBuf| path.extension().is_none_or(|kind| kind != DETAILS) && !path.is_dir();
+    let is_other = |kind: &OsStr| kind == DETAILS || kind == PARTIAL;
+    let is_disk = move |path: &PathBuf| !path.extension().is_some_and(is_other) && !path.is_dir();
     Ok(files.map(|file| file.path()).filter(is_disk))
 }
 
@@ -377,6 +381,10 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
     let mut images = Vec::new();
     for path in disks(paths)? {
         let details = details(&path);
+        // It can have just been deleted.
+        let Ok(facts) = fs::metadata(&path) else {
+            continue;
+        };
         images.push(json!({
             "id": path.file_stem().map(|name| name.to_string_lossy()),
             "title": details["title"],
@@ -385,7 +393,7 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
                 (_, Some(size)) => json!(size * 1024 * 1024),
                 // The file here only says which one it is.
                 _ if details["is-elsewhere"] == true => Value::Null,
-                _ => json!(fs::metadata(&path)?.len()),
+                _ => json!(facts.len()),
             },
             // Those are of the account or of the simulator, and there is nothing to delete.
             "is-theirs": details["kind"] == "cloud" || details["kind"] == "simulator",
@@ -488,6 +496,22 @@ mod tests {
         let shown: Vec<_> = list(&shown).iter().map(|image| &image["title"]).collect();
         assert_eq!(shown, ["a", "b", "c"]);
         drop(app);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_is_being_written_of_an_image_is_not_an_image() {
+        let folder = std::env::temp_dir().join(unique());
+        let paths = Paths::create(&folder).unwrap();
+        let source = json!({ "checksum": "one" });
+        let own = paths.images.join(id(&source, "hyper-v"));
+        fs::write(own.with_extension(PARTIAL), "{").unwrap();
+        assert!(ready(&paths, &source, "hyper-v").is_none());
+        assert!(list_ready(&paths).unwrap().is_empty());
+        let disk = own.with_extension("vhdx");
+        fs::write(&disk, "disk").unwrap();
+        assert_eq!(ready(&paths, &source, "hyper-v"), Some(disk));
+        assert_eq!(list_ready(&paths).unwrap().len(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
 
