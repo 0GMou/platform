@@ -441,6 +441,7 @@
   "unsupported.ipv6": "Una de sus redes es de IPv6. Para hacerla con contenedores hace falta Podman, o Docker 28 o posterior.",
   "unsupported.processor": "El procesador de este equipo no puede ejecutar su sistema.",
   "unsupported.ranges": "Tu proveedor de nube no deja juntar sus redes, por las direcciones que usan. Solo pueden hacerlas este equipo o un servidor con máquinas virtuales.",
+  "unsupported.same-network": "Una de sus máquinas tiene dos tarjetas en la misma red, y un contenedor solo puede tener una. Hace falta una máquina completa.",
   "unsupported.server-processor": "El procesador del servidor o de la cuenta que usas no puede ejecutar su sistema.",
   "unsupported.size": "No cabe en lo que tu cuenta en la nube tiene gratis.",
   "activity.exam-discard": "Descartar «{subject}»",

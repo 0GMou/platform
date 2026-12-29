@@ -1,5 +1,7 @@
 //! What this version still cannot run, so that the learner knows before starting.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 use standard::certification::{list, strings};
 
@@ -36,6 +38,7 @@ pub const REASONS: &[&str] = &[
     "kept-address",
     "ipv6",
     "cable",
+    "same-network",
     "exam",
     "exam-account",
 ];
@@ -198,6 +201,13 @@ fn problems_as_is(
         "cable",
         provider.has_cables() && links.any(|link| ends(link) > 2),
     );
+    // An engine connects a container to each network only once.
+    let repeats = |machine: &Value| {
+        let mut known = HashSet::new();
+        let cards = list(&machine["interfaces"]).iter();
+        { cards }.any(|card| !known.insert(card["network"].as_str()))
+    };
+    add("same-network", is_container && machines.iter().any(repeats));
     let networks = networks_of(resolved, lab);
     let mut ranges = networks.iter().flat_map(|network| &network.ranges);
     let has_ipv6 = ranges.any(|range| range.contains(':'));

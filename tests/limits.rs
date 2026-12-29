@@ -117,6 +117,26 @@ fn oracle_says_what_it_cannot_do() {
 }
 
 #[test]
+fn a_container_says_what_it_cannot_do() {
+    let fake = Fake::default();
+    fake.state().is_container = true;
+    let bench = Bench::new("limits-container", Some(fake), &[]);
+    bench.install("crossroads");
+    for (exercise, expected) in [
+        ("two-languages", json!([])),
+        ("find-sails", json!(["container"])),
+        ("second-door", json!(["same-network"])),
+        ("share-cable", json!(["link"])),
+    ] {
+        assert_eq!(
+            bench.problems("crossroads", exercise),
+            expected,
+            "{exercise}"
+        );
+    }
+}
+
+#[test]
 fn a_cloud_is_only_asked_for_if_it_can_do_the_exercise() {
     let bench = Bench::new("limits-connection", Some(Fake::default()), &[]);
     bench.install("far-harbour");

@@ -441,6 +441,7 @@
   "unsupported.ipv6": "One of its networks uses IPv6. To create it with containers you need Podman, or Docker 28 or later.",
   "unsupported.processor": "This computer’s processor cannot run its system.",
   "unsupported.ranges": "Your cloud provider does not let its networks be together, because of the addresses they use. Only this computer or a server with virtual machines can create them.",
+  "unsupported.same-network": "One of its machines has two network cards in the same network, and a container can only have one. It needs a full machine.",
   "unsupported.server-processor": "The processor of the server or account that you use cannot run its system.",
   "unsupported.size": "It does not fit in the free tier of your cloud account.",
   "activity.exam-discard": "Discard “{subject}”",
