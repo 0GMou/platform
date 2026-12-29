@@ -66,8 +66,9 @@ function part(item, { name, tally }) {
 }
 
 // How it goes, and how each of its blocks does.
-export function wholeOf({ done, total, blocks }) {
-  return progress(done, total, t("progress.done"), blocks.filter((block) => block.total));
+export function wholeOf({ done, total, blocks, language }) {
+  const parts = blocks.filter((block) => block.total).map((block) => ({ ...block, language }));
+  return progress(done, total, t("progress.done"), parts);
 }
 
 // What it has, where it comes from, its language and its versions.

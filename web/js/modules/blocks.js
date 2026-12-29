@@ -1,7 +1,7 @@
 // List of items by block, common to several modules.
 
 import { card, h, meter, rich, ring, said, tag } from "../dom.js";
-import { apart, percent, t } from "../i18n.js";
+import { percent, t } from "../i18n.js";
 import { lead } from "../next.js";
 import { fold } from "../ui.js";
 
@@ -47,7 +47,7 @@ export function byBlock(certification, { tally }) {
 export function syllabus({ key, language, blocks: all, syllabus: points }) {
   if (!points.length) return null;
   const one = ({ title, number, done, total }) =>
-    total ? meter(pointName({ title, number }), t("progress.of", { done, total }), done, total) : h("p", { class: "row spread small" }, h("span", {}, pointName({ title, number })), h("span", { class: "soft" }, t("syllabus.nothing")));
+    total ? meter(pointName({ title, number }, language), t("progress.of", { done, total }), done, total) : h("p", { class: "row spread small" }, pointName({ title, number }, language), h("span", { class: "soft" }, t("syllabus.nothing")));
   const parts = all
     .map((block) => [block, points.filter((point) => point.block === block.id)])
     .filter(([, own]) => own.length)
@@ -61,7 +61,7 @@ export function syllabus({ key, language, blocks: all, syllabus: points }) {
   return card({ title: t("syllabus"), image: "points", size: "whole" }, h("p", { class: "small soft" }, t("syllabus.help")), parts);
 }
 
-export const pointName = ({ title, number }) => (number ? `${number} · ${apart(title)}` : apart(title));
+export const pointName = ({ title, number }, language) => h("span", {}, number && `${number} · `, said(title, language));
 
 const FEW = 12;
 
@@ -76,7 +76,7 @@ export function progress(done, total, text, parts = []) {
     ring(done, total, percent(done, total)),
     h("div", { class: "grow" }, h("p", { class: "name" }, t("progress.of", { done, total })), h("p", { class: "small soft" }, text)),
   );
-  return [parts.length <= PARTS && all, parts.map((part) => meter(apart(part.title), t("progress.of", part), part.done, part.total))];
+  return [parts.length <= PARTS && all, parts.map((part) => meter(said(part.title, part.language), t("progress.of", part), part.done, part.total))];
 }
 
 // Adds what several tallies say.

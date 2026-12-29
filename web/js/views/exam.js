@@ -458,7 +458,7 @@ function done(attempt) {
   const byMinimum = sections.length > 0 && card({ title: t("exam.sections"), image: "progress", size: "wide" }, sections.map(parts));
   const corrections = [...works({ id: attempt.id, language, works: result.works }), ...items.map((item, index) => corrected(item, index, items, attempt))];
   const byParts = blocks.length > 0 && card({ title: t("progress.blocks"), image: "progress", size: "wide" }, blocks.map(({ title, share }) => meter(said(title, language), percent(share, 1), share, 1)));
-  const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point), percent(share, 1), share, 1)));
+  const byPoints = syllabus.length > 0 && card({ title: t("syllabus"), image: "points", size: "wide" }, syllabus.map(({ share, ...point }) => meter(pointName(point, language), percent(share, 1), share, 1)));
   const isLong = corrections.length > 1;
   return {
     notice: [result.breaches.length > 0 && breaches(result.breaches), result.locked.map(({ title, machines }) => h("p", { class: "message notice" }, machines.length > 0 ? t("exam.locked.machines", { title, machines: machines.join(", ") }) : t("exam.locked", { title })))],
