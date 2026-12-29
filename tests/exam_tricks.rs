@@ -312,6 +312,86 @@ fn the_answers_cannot_be_looked_up_during_the_exam() {
     assert_eq!(app.grade(lab).unwrap_err().code, Code::ExamOpen);
 }
 
+/// The number of an attempt that is forgotten is given to the next one, with its page still open.
+#[test]
+fn a_page_does_nothing_to_the_attempt_that_took_its_number() {
+    let bench = bench("trick-number");
+    let page = Page::of(&bench.app);
+    let shown = |path: &str| {
+        let (status, view) = page.ask("GET", path, &Value::Null);
+        assert_eq!(status, 200, "{path}: {view}");
+        view
+    };
+    let refused = |old: &Value, method: &str, action: &str, body: Value| {
+        let mut body = body;
+        body["code"] = old["code"].clone();
+        let path = format!("api/attempts/{}{action}", old["id"]);
+        let (_, answer) = page.ask(method, &path, &body);
+        assert_eq!(answer["error"], "not-found", "{method} {action}: {answer}");
+    };
+    let sent = |view: &Value| {
+        (
+            view["id"].clone(),
+            view["code"].as_str().unwrap().to_string(),
+        )
+    };
+
+    let exercise = format!("api/certifications/{}/exercises/create-group", bench.key);
+    bench.open("create-group");
+    let old = shown(&exercise)["attempt"].clone();
+    bench.open("create-group");
+    let new = shown(&exercise)["attempt"].clone();
+    assert!(
+        old["id"] == new["id"] && sent(&old) != sent(&new),
+        "{old} {new}"
+    );
+    refused(&old, "POST", "/hint", json!({}));
+    refused(&old, "POST", "/answers", json!({ "answer": { "a": "b" } }));
+    refused(&old, "POST", "/review", json!({ "checked": [] }));
+    let answers = json!({ "answer": {}, "code": new["code"] });
+    let path = format!("api/attempts/{}/answers", new["id"]);
+    assert_eq!(page.ask("POST", &path, &answers).0, 200);
+
+    let exam = format!("api/certifications/{}/exams/accounts", bench.key);
+    let prepare = || {
+        page.ask("POST", &exam, &json!({}));
+        wait(&bench.app);
+        shown(&exam)["open"].clone()
+    };
+    let old = prepare();
+    let path = format!("api/attempts/{}", old["id"]);
+    let discarded = page.ask("DELETE", &path, &json!({ "code": old["code"] }));
+    assert_eq!(discarded.0, 200, "{}", discarded.1);
+    wait(&bench.app);
+    let new = prepare();
+    assert!(
+        old["id"] == new["id"] && sent(&old) != sent(&new),
+        "{old} {new}"
+    );
+    refused(&old, "DELETE", "", json!({}));
+    refused(&old, "POST", "/start", json!({}));
+    let start = json!({ "code": new["code"] });
+    assert_eq!(page.ask("POST", &format!("{path}/start"), &start).0, 200);
+    wait(&bench.app);
+    for action in [
+        "cut", "visit", "answers", "marks", "go-on", "restore", "pause", "resume", "finish",
+        "give-up", "review",
+    ] {
+        refused(
+            &old,
+            "POST",
+            &format!("/{action}"),
+            json!({ "position": 1 }),
+        );
+    }
+    let view = shown(&path);
+    assert_eq!(sent(&view), sent(&new));
+    assert_eq!(
+        (&view["phase"], &view["position"]),
+        (&json!("running"), &json!(0))
+    );
+}
+
 #[test]
 fn beginning_twice_changes_nothing() {
     let bench = bench_with("trick-twice", "single-server", &[OFFLINE]);
@@ -422,6 +502,7 @@ fn no_request_breaks_an_exam() {
         )],
     );
     let page = Page::of(&bench.app);
+    let code = bench.app.exam_attempt(id).unwrap()["code"].clone();
     let odd = [
         json!(null),
         json!(-1),
@@ -450,6 +531,10 @@ fn no_request_breaks_an_exam() {
                 // Going on for real is what the rest of the tests do.
                 if action == "visit" && body["position"] == 1 {
                     continue;
+                }
+                let mut body = body;
+                if body.is_object() {
+                    body["code"] = code.clone();
                 }
                 let (status, answer) =
                     page.ask("POST", &format!("api/attempts/{id}/{action}"), &body);

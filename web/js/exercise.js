@@ -93,7 +93,7 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
   // The page can be drawn again while it is being written, and its name keeps it.
   const field = ({ id, title: name }, position) => {
     const value = attempt.given?.[id] ?? "";
-    const properties = { type: "text", class: "input", id: `ui:answer-${attempt.id}-${position}`, dir: "auto", autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
+    const properties = { type: "text", class: "input", id: `ui:answer-${attempt.code}-${position}`, dir: "auto", autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
     const element = h("input", { ...properties, value, disabled: !write, oninput: write && (() => write(answers)) });
     fields.push([id, element]);
     return element;
@@ -112,8 +112,8 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
         objective.asks && (write || attempt.given) && field(objective, position),
         objective.accepted && !result?.achieved && h("p", { class: "small" }, t("question.accepted", { answers: objective.accepted.map(apart).join(" · ") })),
         objective.before && h("p", { class: "small soft" }, t("author.before")),
-        result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
-        objective.advice && fold(`advice ${attempt.id} ${position}`, {}, t("exercise.advice"), rich(objective.advice, attempt.language)),
+        result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.code} ${position}`),
+        objective.advice && fold(`advice ${attempt.code} ${position}`, {}, t("exercise.advice"), rich(objective.advice, attempt.language)),
       ),
       result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
       supported ? h("span", { class: "small soft" }, t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
@@ -185,13 +185,14 @@ const marked = new Map();
 
 // Written works. The application cannot grade them, so the learner compares them with a list, which is
 // only there once what asks for them has ended.
-export function works({ id, language, works: list = [] }) {
-  const checked = marked.get(id) ?? list.map((work) => new Set(work.checked ?? []));
+export function works(attempt) {
+  const { code, language, works: list = [] } = attempt;
+  const checked = marked.get(code) ?? list.map((work) => new Set(work.checked ?? []));
   const mark = (work, point) => (event) => {
     if (event.target.checked) checked[work].add(point);
     else checked[work].delete(point);
-    marked.set(id, checked);
-    save(`attempts/${id}/review`, () => ({ checked: checked.map((points) => [...points]) }));
+    marked.set(code, checked);
+    save(attempt, "review", () => ({ checked: checked.map((points) => [...points]) }));
   };
   return list.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;

@@ -39,4 +39,7 @@ export const get = (path) => request("GET", path);
 export const post = (path, body) => request("POST", path, body);
 export const put = (path, body) => request("PUT", path, body);
 export const patch = (path, body) => request("PATCH", path, body);
-export const remove = (path) => request("DELETE", path);
+export const remove = (path, body) => request("DELETE", path, body);
+// Asks something of an attempt. The code says which one is seen here, because the number can be already of
+// another one.
+export const ask = ({ id, code }, action, body) => post(`attempts/${id}/${action}`, { ...body, code });

@@ -173,8 +173,10 @@ fn internet_comes_back_if_the_application_is_killed_in_an_exam() {
         &format!("certifications/{key}/exams/general"),
         &json!({}),
     );
-    let start = format!("attempts/{}/start", prepared["id"]);
-    let view = app.ask("POST", &start, &json!({ "whole-computer": true }));
+    let attempt = format!("attempts/{}", prepared["id"]);
+    let code = app.ask("GET", &attempt, &json!({}))["code"].clone();
+    let start = json!({ "whole-computer": true, "code": code });
+    let view = app.ask("POST", &format!("{attempt}/start"), &start);
     assert_eq!(view["cut"]["on"], true);
     assert!(!reaches(&outside));
 

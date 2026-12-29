@@ -358,6 +358,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         });
     Ok(json!({
         "id": id,
+        "code": content["code"],
         "kind": KIND,
         "certification": attempt.certification,
         "exercise": attempt.exercise,

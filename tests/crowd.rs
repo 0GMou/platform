@@ -79,6 +79,8 @@ fn asking_for_everything_at_once_leaves_nothing_wrong() {
                     let open = ask("GET", "api/exam", json!({})).1["id"]
                         .as_i64()
                         .unwrap_or(0);
+                    let attempt = ask("GET", &format!("api/attempts/{open}"), json!({})).1;
+                    let code = &attempt["code"];
                     let exercise =
                         pick(&["create-group", "create-user", "share-folder", "delete-user"]);
                     let position = (dice >> 16) % 4;
@@ -110,18 +112,28 @@ fn asking_for_everything_at_once_leaves_nothing_wrong() {
                         11 | 12 => (
                             "POST",
                             format!("api/attempts/{open}/start"),
-                            json!({ "extra": 50 }),
+                            json!({ "extra": 50, "code": code }),
                         ),
                         13..=15 => (
                             "POST",
                             format!("api/attempts/{open}/visit"),
-                            json!({ "position": position }),
+                            json!({ "position": position, "code": code }),
                         ),
-                        16 => ("POST", format!("api/attempts/{open}/restore"), json!({})),
-                        17 if dice >> 60 == 0 => {
-                            ("POST", format!("api/attempts/{open}/finish"), json!({}))
-                        }
-                        18 => ("DELETE", format!("api/attempts/{open}"), json!({})),
+                        16 => (
+                            "POST",
+                            format!("api/attempts/{open}/restore"),
+                            json!({ "code": code }),
+                        ),
+                        17 if dice >> 60 == 0 => (
+                            "POST",
+                            format!("api/attempts/{open}/finish"),
+                            json!({ "code": code }),
+                        ),
+                        18 => (
+                            "DELETE",
+                            format!("api/attempts/{open}"),
+                            json!({ "code": code }),
+                        ),
                         19 => (
                             "POST",
                             "api/cancel".into(),

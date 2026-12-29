@@ -106,7 +106,7 @@ async function before(item, key, start, certification, cost) {
 
 function doing(item, key, start, certification) {
   const { attempt, lab } = item;
-  const write = (answer) => keep(`attempts/${attempt.id}/answers`, () => ({ answer: answer() }));
+  const write = (answer) => keep(attempt, "answers", () => ({ answer: answer() }));
   return {
     content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt, lab), write: !attempt.finished && write }), works(attempt)),
     side: [own(item, key, start), course(item, key), toUse(lab), trial(certification, item)],
@@ -184,7 +184,7 @@ function hint(attempt, disabled) {
   if (!left) return null;
   const more = () =>
     run(async () => {
-      await post(`attempts/${attempt.id}/hint`);
+      await ask(attempt, "hint");
       await draw();
     });
   return h("div", {}, button(t(left), more, "", { disabled }));

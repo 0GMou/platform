@@ -52,6 +52,6 @@ export function trial({ draft, key }, { id, language, trial: last, problems, bus
       state === "unsolved" && h("p", { class: "message" }, t("author.unsolved.help")),
       button(t("author.try"), current && !current.finished ? ask : () => attempt(start), "", { disabled: busy }),
     ),
-    last && objectives({ id: "trial", language, objectives: last.objectives }, { title: t("author.objectives") }),
+    last && objectives({ code: "trial", language, objectives: last.objectives }, { title: t("author.objectives") }),
   ];
 }

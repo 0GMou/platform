@@ -69,6 +69,10 @@ impl App {
             })
             .collect();
         let unrecorded: BTreeSet<_> = records.iter().flat_map(|one| &one.without).collect();
+        let reference = open
+            .as_ref()
+            .map(|open| attempts::refer(&self.store, open.id));
+        let reference = reference.transpose()?;
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),
@@ -85,7 +89,7 @@ impl App {
             ),
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)?),
-            ("open", json!(open.as_ref().map(|open| open.id))),
+            ("open", json!(reference)),
             ("own", json!(own.is_some())),
             ("attempts", json!(attempts)),
         ] {

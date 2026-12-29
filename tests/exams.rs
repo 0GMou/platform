@@ -1452,7 +1452,12 @@ fn a_page_can_do_a_whole_exam() {
     let id = ask("POST", &exam, json!({}))["id"].clone();
     let attempt = format!("api/attempts/{id}");
     assert_eq!(ask("GET", &attempt, json!({}))["phase"], "ready");
-    let started = ask("POST", &format!("{attempt}/start"), json!({}));
+    let code = code_of(&attempt)["code"].clone();
+    let act = |action: &str, mut body: Value| {
+        body["code"] = code.clone();
+        ask("POST", &format!("{attempt}/{action}"), body)
+    };
+    let started = act("start", json!({}));
     assert_eq!(
         (&started["phase"], &started["position"]),
         (&json!("running"), &json!(0))
@@ -1471,15 +1476,9 @@ fn a_page_can_do_a_whole_exam() {
         let (_, answer) = try_to("POST", &path, json!({}));
         assert_eq!(answer["error"], "exam-open", "{path}: {answer}");
     }
-    let moved = ask(
-        "POST",
-        &format!("{attempt}/visit"),
-        json!({ "position": 1 }),
-    );
-    assert_eq!(moved["position"], 1);
-    let blank = json!({ "position": 1, "answer": "" });
-    ask("POST", &format!("{attempt}/answers"), blank);
-    let done = ask("POST", &format!("{attempt}/finish"), json!({}));
+    assert_eq!(act("visit", json!({ "position": 1 }))["position"], 1);
+    act("answers", json!({ "position": 1, "answer": "" }));
+    let done = act("finish", json!({}));
     assert_eq!(
         (&done["phase"], &done["result"]["score"]),
         (&json!("done"), &json!(100.0))
@@ -1493,7 +1492,8 @@ fn a_page_can_do_a_whole_exam() {
     );
     let next = ask("POST", &exam, json!({ "attempt": id }))["id"].clone();
     assert_eq!(exams(&bench.app)["open"], next);
-    ask("DELETE", &format!("api/attempts/{next}"), json!({}));
+    let next = format!("api/attempts/{next}");
+    ask("DELETE", &next, code_of(&next));
 }
 
 #[test]
