@@ -661,6 +661,9 @@ dialog > .actions { position: relative; justify-content: flex-end; padding: 14px
 
 .toasts { position: fixed; inset: auto 16px 16px auto; z-index: 5; display: grid; gap: 8px; width: min(380px, calc(100vw - 32px)); }
 .toast { display: grid; gap: 6px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--corner); font-size: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+/* What goes away by itself does not keep anyone from pressing what is under it. */
+.toasts { pointer-events: none; }
+.toast:has(button) { pointer-events: auto; }
 
 .alone { place-content: center; justify-items: center; min-height: 100vh; text-align: center; }
 .alone img { width: 56px; border-radius: 14px; }

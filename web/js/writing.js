@@ -1,6 +1,6 @@
 // Saves what the learner writes by itself, a moment after they stop writing.
 
-import { ask } from "./api.js";
+import { ask, leave } from "./api.js";
 import { t } from "./i18n.js";
 import { quietly, warn } from "./ui.js";
 
@@ -38,8 +38,16 @@ export function keep(attempt, action, body) {
     unsaved = null;
     return save(attempt, action, body);
   };
-  unsaved = { send, timer: setTimeout(send, WAIT) };
+  const goAway = () => leave(attempt, action, body());
+  unsaved = { send, goAway, timer: setTimeout(send, WAIT) };
 }
+
+// Closing the page or loading it again does not wait for the moment without writing.
+addEventListener("pagehide", () => {
+  clearTimeout(unsaved?.timer);
+  unsaved?.goAway();
+  unsaved = null;
+});
 
 // Ends when there is nothing left to save.
 export function saved() {

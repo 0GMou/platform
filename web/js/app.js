@@ -97,7 +97,8 @@ async function paint(turn) {
   } catch (failure) {
     if (failure.code === "closed") return;
     if (!failure.code) failed(failure);
-    result = { title: t("error.title"), content: problem(failure) };
+    // Any change can be the one that it needed.
+    result = { title: t("error.title"), content: problem(failure), live: Object.keys(LOOKS) };
   } finally {
     clearTimeout(waiting);
   }
