@@ -197,9 +197,13 @@ impl App {
 
     /// Names of the machines that will start from nothing.
     pub(in crate::labs) fn off(&self, lab: &Lab) -> Result<Vec<String>> {
+        self.those(lab, Power::Off)
+    }
+
+    fn those(&self, lab: &Lab, power: Power) -> Result<Vec<String>> {
         let found = self.found(lab)?.into_iter();
-        let off = found.filter(|found| found.power == Power::Off);
-        Ok(off.map(|found| found.name).collect())
+        let those = found.filter(|found| found.power == power);
+        Ok(those.map(|found| found.name).collect())
     }
 
     /// Turns off the machines that only seem to be on.
@@ -222,6 +226,8 @@ impl App {
         work.stage("start");
         self.cut_lost(lab, work)?;
         let off = self.off(lab)?;
+        // The clock of one that goes on after being frozen is late, also where that of a saved one is not.
+        let frozen = self.those(lab, Power::Moving)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,
             Err(error) => {
@@ -263,7 +269,8 @@ impl App {
                     hold(machine);
                     held.lock().unwrap().push(machine.clone());
                 }
-                if !provider.keeps_clock() && started.contains(&machine.name) {
+                let is_late = !provider.keeps_clock() || frozen.contains(&machine.name);
+                if is_late && started.contains(&machine.name) {
                     // What it does with the time also depends on what the learner has done with it.
                     let _ = guest.set_clock();
                 }
