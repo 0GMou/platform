@@ -141,8 +141,8 @@ impl App {
             thread::sleep(Duration::from_millis(100));
         }
         let saves = self.settings()?["labs-on-close"] == "save";
-        // One that fails does not leave the others on.
-        let mut labs = lab::all(&self.paths)?;
+        // One that fails does not leave the others on, nor one of which nothing can be read now.
+        let (mut labs, unread) = lab::look(&self.paths)?;
         let mut sealed = Vec::new();
         labs.retain(|lab| {
             // Nobody would be looking at what is made.
@@ -162,7 +162,8 @@ impl App {
             false => self.save_machines(lab),
         };
         let saved: Vec<_> = labs.iter().map(save).collect();
-        saved.into_iter().chain(sealed).collect()
+        let unread = unread.map(Err);
+        saved.into_iter().chain(sealed).chain(unread).collect()
     }
 
     /// Whether something that was halfway has not been deleted.

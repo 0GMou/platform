@@ -16,6 +16,7 @@ use platform::connections::{Connections, Entered};
 use platform::error::Code;
 use platform::exam::{self, Phase};
 use platform::labs::lab;
+use platform::labs::provider::Power;
 use platform::paths::Paths;
 use platform::routes::{HEARTBEAT, Server};
 use platform::system::keys::{KeyStore, Secret};
@@ -501,6 +502,22 @@ fn nothing_that_a_lab_uses_is_deleted_while_its_record_cannot_be_read() {
     assert_eq!(app.remove(&bench.key).unwrap_err().code, Code::LabsExist);
     assert_eq!(app.remove_image(image).unwrap_err().code, Code::LabsExist);
     assert_eq!(bench.labs().len(), 1);
+}
+
+/// Nobody would know that its machines are still on. Closing goes on with the others, and its guard tries it
+/// again.
+#[test]
+fn closing_does_not_end_well_with_a_lab_whose_record_cannot_be_read() {
+    let bench = bench_with("care-unread-closing", "single-server", &[]);
+    bench.open("create-group");
+    let record = bench.app.paths.labs.join(bench.lab()).join("lab.json");
+    let power = || bench.fake.state().machine("").power;
+    let taken = take(&record);
+    assert_eq!(bench.app.stop_labs().unwrap_err().code, Code::Files);
+    assert_eq!(power(), Power::On);
+    drop(taken);
+    bench.app.stop_labs().unwrap();
+    assert_eq!(power(), Power::Saved);
 }
 
 #[test]
