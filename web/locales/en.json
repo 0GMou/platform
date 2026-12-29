@@ -842,7 +842,7 @@
   "labs.forget.question": "Only do this if {name} no longer exists or you have deleted everything by hand. If something is left there, the application will not delete it, and it may keep costing money.",
   "activity.lab-forget": "Forget the lab {subject}",
   "error.no-connection": "Not connected. Connect it in “Servers and cloud”.",
-  "error.no-key-store": "The system’s credential store is not responding, and it is the only place where keys are kept. On Linux, it needs a service such as GNOME Keyring or KWallet.",
+  "error.no-key-store": "The system’s credential store is not responding, and it is the only place where keys are kept. On Linux, it needs a service such as GNOME Keyring or KWallet, and the program secret-tool, which is in the package libsecret-tools or libsecret.",
   "error.no-key": "The key is no longer in the system’s credential store. Connect again in “Servers and cloud”.",
   "error.unreachable": "The server is not responding. Anything that still had to be deleted will be retried until it is done.",
   "error.unknown-certificate": "The server’s certificate is not the one you accepted. Compare its fingerprint again.",

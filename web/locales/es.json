@@ -842,7 +842,7 @@
   "labs.forget.question": "Solo si {name} ya no existe o lo has borrado todo a mano. Si queda algo allí, la aplicación no lo borrará y puede seguir costando dinero.",
   "activity.lab-forget": "Olvidar el laboratorio {subject}",
   "error.no-connection": "No está conectado. Conéctalo en «Servidores y nube».",
-  "error.no-key-store": "El almacén de credenciales del sistema no responde, y las claves solo se guardan ahí. En Linux necesita un servicio como GNOME Keyring o KWallet.",
+  "error.no-key-store": "El almacén de credenciales del sistema no responde, y las claves solo se guardan ahí. En Linux necesita un servicio como GNOME Keyring o KWallet, y el programa secret-tool, que está en el paquete libsecret-tools o libsecret.",
   "error.no-key": "La clave ya no está en el almacén de credenciales del sistema. Conecta de nuevo en «Servidores y nube».",
   "error.unreachable": "El servidor no responde. Si había algo que borrar, se intenta de nuevo hasta conseguirlo.",
   "error.unknown-certificate": "El certificado del servidor no es el que aceptaste. Compara de nuevo su huella.",
