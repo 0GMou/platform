@@ -501,6 +501,12 @@ fn nothing_that_a_lab_uses_is_deleted_while_its_record_cannot_be_read() {
     drop(taken);
     assert_eq!(app.remove(&bench.key).unwrap_err().code, Code::LabsExist);
     assert_eq!(app.remove_image(image).unwrap_err().code, Code::LabsExist);
+    // Those of a cloud have no image here that stops it before the keys are deleted.
+    fs::remove_dir_all(&app.paths.images).unwrap();
+    fs::create_dir(&app.paths.images).unwrap();
+    let taken = take(&record);
+    assert_eq!(app.erase().unwrap_err().code, Code::Files);
+    drop(taken);
     assert_eq!(bench.labs().len(), 1);
 }
 
