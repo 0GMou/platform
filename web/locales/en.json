@@ -860,7 +860,7 @@
   "error.proxmox-backup": "The server is making a backup of a machine of the labs, and nothing can be done with it until it ends. Try again later.",
   "error.proxmox-lock": "The server has left a machine locked. Run the command in the technical details in its shell and try again.",
   "error.cloud": "The cloud could not complete the operation.",
-  "error.cloud-limit": "Your account does not allow more machines or addresses in this region. Ask your provider to raise the limit, or delete some.",
+  "error.cloud-limit": "Your account does not allow more machines, networks or addresses in this region. Ask your provider to raise the limit, or delete some.",
   "error.cloud-busy": "Oracle has no Arm machines available in your region right now. Try again later.",
   "error.free-limit": "It does not fit in your account’s free tier. Nothing that costs money has been created.",
   "error.no-quota": "The quotas that make Oracle refuse anything that costs money are missing from your account, or belong to another version. Nothing has been created. Copy them from “Servers and cloud” into Oracle Cloud. If you have just done so, they can take ten minutes to take effect.",
