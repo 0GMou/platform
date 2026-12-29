@@ -1740,6 +1740,8 @@ fn those_about_the_start_are_tried_too() {
     let _turn = with_others();
     let bench = Bench::open_with(&other_folder("trial"), &mocks(), "broken-start");
     bench.delete_labs();
+    // Whoever has a paid environment has already accepted what the lab costs.
+    bench.open_exercise("leave-notice");
     let wanted = Some("broken-start");
     let is_right = bench.app.try_all(&mocks(), wanted, |line| bench.say(line));
     assert!(is_right.unwrap());
