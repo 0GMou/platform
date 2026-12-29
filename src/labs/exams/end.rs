@@ -201,7 +201,7 @@ impl App {
                 })?;
             }
             drop(held);
-            self.destroy_lab(&lab, work)?;
+            self.destroy_exam_lab(&lab, work);
         }
         self.finish_exam(id, &BTreeSet::new())
     }

@@ -430,13 +430,19 @@ impl App {
 
     pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
         for lab in self.exam_labs(id)? {
-            if let Err(left) = self.destroy_lab(&lab, work) {
-                work.log(&left.to_string());
-                // If not even this can be written, the next start does it.
-                let _ = self.leave_behind(&lab.id);
-            }
+            self.destroy_exam_lab(&lab, work);
         }
         Ok(())
+    }
+
+    /// Deletes a lab that its exam no longer needs. One that cannot be deleted does not stop the exam, and
+    /// stays apart from it.
+    pub(super) fn destroy_exam_lab(&self, lab: &Lab, work: &Work) {
+        if let Err(left) = self.destroy_lab(lab, work) {
+            work.log(&left.to_string());
+            // If not even this can be written, the next start does it.
+            let _ = self.leave_behind(&lab.id);
+        }
     }
 
     pub(super) fn operate_exam(

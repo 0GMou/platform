@@ -1155,6 +1155,26 @@ fn a_grading_that_stopped_halfway_goes_on_with_what_was_handed_in() {
     assert_eq!(item["points"], item["maximum"], "{item}");
 }
 
+/// The rest is graded all the same, and its machines are deleted as soon as they can be.
+#[test]
+fn an_exam_ends_although_its_machines_cannot_be_deleted() {
+    let sitting = sit("exam-undeleted", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    bench
+        .fake
+        .learner(&format!("groupadd {}", sitting.value("team")));
+    bench.fake.state().is_unreachable = true;
+    let result = sitting.finish();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    assert!(result["partial"] == false && result["score"].is_number());
+    let left = bench.lab();
+    bench.fake.state().is_unreachable = false;
+    app.delete_lab(&left).unwrap();
+    wait(app);
+    bench.assert_nothing_left();
+}
+
 /// Lets nothing of a kind happen in a machine while its lock is held.
 fn slow(bench: &Bench, kind: &'static str) -> Arc<Mutex<()>> {
     let turn = Arc::new(Mutex::new(()));
