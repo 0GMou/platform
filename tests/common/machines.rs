@@ -336,6 +336,10 @@ pub struct State {
     pub routers: Option<Duration>,
     /// What has been written in the consoles of the routers.
     pub typed: Vec<String>,
+    /// The last configuration that was received from each device.
+    pub configurations: BTreeMap<String, String>,
+    /// Another name for its environment.
+    pub renamed: Option<&'static str>,
     pub without_network_start: bool,
     pub without_ipv6: bool,
     /// It goes on saying that a machine that turned itself off is on.
@@ -420,10 +424,23 @@ pub type Moment = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct Space {
     pub resources: Vec<(String, Resource)>,
     made: u64,
-    /// Whether the key of the lab can make anything.
-    pub is_open: bool,
+    /// The key of each lab, and whether it can make anything.
+    pub keys: BTreeMap<String, bool>,
     /// The key of a lab cannot manage anything of the certification.
     pub is_refused: bool,
+    /// Name of what is not made until this changes. The key of a lab is called like that.
+    pub stuck: Option<String>,
+    /// How the list fails once the application makes something, one each time that it is asked.
+    pub lag: Vec<Lag>,
+    lags: Vec<Lag>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Lag {
+    /// There is no answer.
+    Cut,
+    /// It does not have the last thing yet.
+    Late,
 }
 
 impl Space {
@@ -584,28 +601,52 @@ impl Account for Fake {
         }
     }
 
-    fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
-        self.space(|space| space.is_open = true)
+    fn open(&self, prefix: &str, _: &[String], others: &[&(String, String)]) -> Result<()> {
+        // What works with a role is called like that.
+        if let Some((_, id)) = others.iter().find(|(_, id)| id.starts_with("role")) {
+            return Err(Error::new(Code::RolesInAccount, id));
+        }
+        self.space(|space| {
+            space.keys.insert(self.key(prefix), true);
+        })
     }
 
-    fn enter(&self, _: &str) -> Result<Entry> {
-        Err(Code::NotSupported.into())
+    fn enter(&self, prefix: &str) -> Result<Entry> {
+        self.wait_stuck("key")?;
+        self.space(|space| assert!(space.keys[&self.key(prefix)]))?;
+        Ok(Entry {
+            address: String::new(),
+            variables: BTreeMap::new(),
+        })
     }
 
-    fn seal(&self, _: &str) -> Result<()> {
-        self.space(|space| space.is_open = false)
+    fn seal(&self, prefix: &str) -> Result<()> {
+        self.space(|space| {
+            if let Some(is_open) = space.keys.get_mut(&self.key(prefix)) {
+                *is_open = false;
+            }
+        })
     }
 
     fn close(&self, prefix: &str) -> Result<()> {
-        self.seal(prefix)
+        self.space(|space| {
+            space.keys.remove(&self.key(prefix));
+        })
     }
 
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
         self.space(|space| {
+            let lag = (!space.lags.is_empty()).then(|| space.lags.remove(0));
+            let missing = match lag {
+                Some(Lag::Cut) => return Err(Code::Unreachable.into()),
+                Some(Lag::Late) => 1,
+                None => 0,
+            };
             let all = space.resources.iter().map(|(_, resource)| resource);
+            let all = all.take(space.resources.len() - missing);
             let found = all.filter(|resource| kinds.contains(&resource.kind));
-            found.cloned().collect()
-        })
+            Ok(found.cloned().collect())
+        })?
     }
 
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {
@@ -619,9 +660,11 @@ impl Account for Fake {
         })
     }
 
-    fn make(&self, _: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
+    fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
+        self.wait_stuck(name)?;
         self.space(|space| {
-            assert!(space.is_open);
+            assert!(space.keys[&self.key(prefix)]);
+            space.lags = std::mem::take(&mut space.lag);
             space.make(kind, name, properties)
         })
     }
@@ -639,6 +682,13 @@ impl Account for Fake {
 }
 
 impl Fake {
+    fn wait_stuck(&self, name: &str) -> Result<()> {
+        while self.space(|space| space.stuck.as_deref() == Some(name))? {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
     fn space<T>(&self, work: impl FnOnce(&mut Space) -> T) -> Result<T> {
         let mut state = self.state();
         match state.is_unreachable {
@@ -684,6 +734,9 @@ impl Provider for Fake {
 
     fn name(&self) -> &'static str {
         let state = self.state();
+        if let Some(name) = state.renamed {
+            return name;
+        }
         match state.is_container {
             _ if state.server.is_some() => "proxmox",
             _ if state.account.is_some() => "cloud:aws",
@@ -892,6 +945,11 @@ impl Provider for Fake {
                     fake: self.clone(),
                     ready: made.started + start,
                     is_ready: Instant::now() >= made.started + start,
+                    prompt: match made.inside.is_locked {
+                        true => b"Password: ",
+                        false => PROMPT,
+                    },
+                    is_closed: false,
                     said: Vec::new(),
                     line: Vec::new(),
                 })),
@@ -910,6 +968,17 @@ impl Provider for Fake {
             self.cut_power(machine)?;
         }
         Ok(Box::new(Cursor::new(part.into_bytes())))
+    }
+
+    fn names(&self, prefix: &str) -> Result<Vec<String>> {
+        let found = Provider::list(self, prefix)?;
+        let mut names: Vec<_> = found.machines.into_iter().map(|one| one.name).collect();
+        names.extend(found.networks);
+        if self.account().is_some() {
+            let keys = self.space(|space| space.keys.keys().cloned().collect::<Vec<_>>())?;
+            names.extend(keys.into_iter().filter(|name| name.starts_with(prefix)));
+        }
+        Ok(names)
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -989,6 +1058,12 @@ impl Provider for Fake {
                 made.power = Power::Saved;
             })?;
         }
+        Ok(())
+    }
+
+    fn keep_configuration(&self, machine: &str, written: &str, _: Option<&str>) -> Result<()> {
+        let configurations = &mut self.state().configurations;
+        configurations.insert(machine.to_string(), written.to_string());
         Ok(())
     }
 
@@ -1192,12 +1267,16 @@ impl Read for Keyboard {
 
 /// What a router says when it waits for a command.
 const PROMPT: &[u8] = b"root@OpenWrt:~# ";
+const ACTIVATE: &[u8] = b"\r\n\r\nPlease press Enter to activate this console.\r\n";
 
 /// The console of a router, which repeats what it reads and does nothing with it.
 struct Cable {
     fake: Fake,
     ready: Instant,
     is_ready: bool,
+    prompt: &'static [u8],
+    /// It waits for a key, because its session has ended.
+    is_closed: bool,
     said: Vec<u8>,
     line: Vec<u8>,
 }
@@ -1210,11 +1289,17 @@ impl Write for Cable {
                 0x15 => self.line.clear(),
                 b'\r' | 0x03 => {
                     let line = String::from_utf8(std::mem::take(&mut self.line)).unwrap();
+                    self.is_closed = line == "exit";
+                    if self.is_closed {
+                        self.said.extend(ACTIVATE);
+                        continue;
+                    }
                     if *byte == b'\r' && !line.is_empty() {
                         self.fake.state().typed.push(line);
                     }
-                    self.said.extend([b"\r\n", PROMPT].concat());
+                    self.said.extend([b"\r\n", self.prompt].concat());
                 }
+                _ if self.is_closed => {}
                 _ => {
                     self.line.push(*byte);
                     self.said.push(*byte);
@@ -1233,7 +1318,7 @@ impl Read for Cable {
     fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
         if !self.is_ready && Instant::now() >= self.ready {
             self.is_ready = true;
-            self.said.extend(PROMPT);
+            self.said.extend(self.prompt);
         }
         if self.said.is_empty() {
             thread::sleep(Duration::from_millis(20));
@@ -1470,6 +1555,30 @@ fn open_alone(path: &Path) -> io::Result<fs::File> {
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
     options.read(true).open(path)
 }
+
+/// The lab of a server also happens in the account of the learner. It cannot be in an exam without internet.
+pub const ACCOUNT: [(&str, &str, &str); 3] = [
+    (
+        "certifications/single-server/exams/accounts.toml",
+        "internet = \"lab-offline\"",
+        "internet = \"allowed\"",
+    ),
+    (
+        "certifications/single-server/exams/server.toml",
+        "internet = \"lab-offline\"",
+        "internet = \"allowed\"",
+    ),
+    (
+        SERVER,
+        "[[machines]]",
+        r#"[cloud]
+service = "aws"
+permissions = ["Create networks"]
+resources = ["AWS::EC2::VPC"]
+
+[[machines]]"#,
+    ),
+];
 
 /// With that of a single server.
 pub fn bench(name: &str) -> Bench {

@@ -89,6 +89,7 @@ export function lastProblem(view) {
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
   const message = [reasonOf(error, facts), facts?.["not-released"] && t("error.not-released"), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), lacks && t(facts.promised ? "labs.missing.promised" : "labs.missing", { needed: amount("needed"), free: amount("free"), promised: facts.promised && amount("promised") })];
+  for (const one of facts?.why ?? []) message.push(reasonOf(one.error, one.facts));
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }
@@ -209,6 +210,7 @@ export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(ma
 export function inAccount(lab, size) {
   return card(
     { title: t("account.title", { name: nameOf(lab.account ?? lab.environment) }), image: "connections", flush: true, size },
+    lab.space.displaced && h("p", { class: "note" }, t("account.displaced")),
     h("div", { class: "note stack tight" }, h("p", { class: "small soft" }, t("account.help")), entrance(lab)),
     resources(lab),
   );

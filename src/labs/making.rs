@@ -308,7 +308,7 @@ impl App {
             lab.save(&self.paths)?;
         }
         self.write_access(lab)?;
-        self.make_space(lab)?;
+        self.make_space(lab, work)?;
 
         work.stage("start");
         self.start_machines(lab, work)?;
@@ -448,7 +448,7 @@ impl App {
         for step in list(steps) {
             work.check()?;
             if step["resource"].is_string() {
-                self.make_resource(lab, step, &values)?;
+                self.make_resource(lab, step, &values, work)?;
                 continue;
             }
             let machine = lab.machine(&step["machine"])?;
@@ -541,7 +541,12 @@ impl App {
                 // Nor without what only the learner knows.
                 Err(error)
                     if start.elapsed() > limit
-                        || [Code::Unreachable, Code::UnclearResources].contains(&error.code) =>
+                        || [
+                            Code::Unreachable,
+                            Code::UnclearResources,
+                            Code::DamagedSpace,
+                        ]
+                        .contains(&error.code) =>
                 {
                     return Err(error);
                 }

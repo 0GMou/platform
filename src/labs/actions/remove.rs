@@ -5,6 +5,9 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
+use serde_json::json;
+use standard::certification::list;
+
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exercise;
@@ -39,6 +42,7 @@ impl App {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_lab("lab-forget", id, |app, lab, _| {
+            app.leave_space(lab, |_| true)?;
             lab.remove_files(&app.paths)?;
             match &lab.current {
                 Some(current) => exercise::leave(&app.store, &current.attempt),
@@ -61,8 +65,20 @@ impl App {
             // If it cannot be written, as with the disk full, it is found again in another start.
             let _ = self.find_again(&id);
         }
-        lab::sweep(&self.paths)?;
         for lab in lab::all(&self.paths)? {
+            if !lab.lost.is_empty() {
+                let machines = lab
+                    .lost
+                    .iter()
+                    .flat_map(|one| list(&one["facts"]["machines"]));
+                let machines: Vec<_> = machines.collect();
+                let error = Error::new(Code::NotKept, &lab.id);
+                let error = error.with(json!({ "machines": machines, "why": lab.lost }));
+                self.lab_problems
+                    .lock()
+                    .unwrap()
+                    .insert(lab.place(), error.view());
+            }
             if !lab.complete {
                 // That of an exam that was being graded is deleted too, and the exam ends afterwards. One
                 // that has to wait for others is deleted in another start.
@@ -95,7 +111,7 @@ impl App {
     /// enter in its machines without what was in the old one.
     fn find_again(&self, id: &str) -> Result<()> {
         let prefix = lab::prefix_of(id);
-        let mut lost = None;
+        let mut lost: Option<Lab> = None;
         let mut is_sure = true;
         for provider in self.environments.iter() {
             let found = provider.names(&prefix).ok();
@@ -109,7 +125,7 @@ impl App {
                 continue;
             }
             let mut lab = Lab::lost(id, provider.name(), &names);
-            self.adopt(&lab, provider, &names)?;
+            lab.adopt(provider);
             let is_network = |name: &String| found.networks.contains(name);
             lab.machines.retain(|machine| !is_network(&machine.name));
             lab.networks = found
@@ -120,10 +136,14 @@ impl App {
                     name: name.clone(),
                 })
                 .collect();
-            lost = Some(lab);
+            lost = Some(match lost {
+                Some(other) => other.join(lab),
+                None => lab,
+            });
         }
         match lost {
-            Some(lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+            Some(mut lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+                self.adopt_space(&mut lab)?;
                 lab.save(&self.paths)
             }
             // It could be where nobody has answered, so its files stay until another start.
@@ -157,8 +177,10 @@ impl App {
         });
         // Where the devices are is the last one, because until then they are in it.
         labs.sort_by_key(Lab::is_simulator);
+        let has_simulator = labs.iter().any(Lab::is_simulator);
         let save = |lab: &Lab| match lab.is_simulator() {
             true => self.halt(lab),
+            false if has_simulator && lab.environment == cml::NAME => self.keep_or_tell(lab),
             false => self.save_machines(lab),
         };
         let saved: Vec<_> = labs.iter().map(save).collect();

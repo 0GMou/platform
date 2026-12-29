@@ -369,8 +369,10 @@ impl App {
             return Ok(());
         }
         let labs = lab::every(&self.paths)?.into_iter();
-        let mut labs = labs.filter(|other| other.environment == NAME && other.complete);
-        labs.try_for_each(|other| self.save_machines(&other))
+        let labs = labs.filter(|other| other.environment == NAME && other.complete);
+        // One that fails does not leave the others without being kept.
+        let saved: Vec<_> = labs.map(|other| self.save_machines(&other)).collect();
+        saved.into_iter().collect()
     }
 }
 

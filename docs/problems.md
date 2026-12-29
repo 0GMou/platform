@@ -70,10 +70,13 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | --- | --- |
 | **The system’s credential store is not responding** | On Linux, install GNOME Keyring or KWallet, and `secret-tool` |
 | **The key is missing a permission** | In Proxmox, paste the script again. In the cloud, copy the permissions again. Both are in **Servers and cloud** |
+| **The server has left a machine locked** | It happens if the server goes off while it does something with the machine. Copy the command in the technical details, and run it in the shell of the server |
 | **The server’s certificate is not the one you accepted** | Compare the fingerprint again. If you do not recognize it, do not go on |
 | **The cloud does not accept the key** | If you have just created it, wait a few minutes and try with the same one |
+| **The clock of this computer is wrong** | Set the date, the time and the time zone of the system. The key is good |
 | **Oracle has no Arm machines available** | Try later. It does not depend on your account |
 | **It does not fit in your account’s free tier** | Delete another lab: one that is off still counts |
+| **The record of what this lab has in your account is damaged** | Delete the lab: its machines are deleted and its key is closed. Then delete what you created for it in the console of the cloud, and choose **Forget it without deleting it** |
 | **There are leftovers from other labs** | They may cost money. If they do not belong to another computer of yours, choose **Delete** |
 
 ## With your data

@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -357,6 +358,35 @@ fn two_folders_do_not_share_their_keys() {
     };
     assert_eq!(*enter(&one).unwrap(), "first");
     assert!(enter(&other).is_err());
+}
+
+#[test]
+fn another_key_for_the_same_server_is_used_at_once() {
+    let folder = workspace("care-new-key");
+    let paths = Paths::create(&folder).unwrap();
+    let connections = Connections::new(&paths, Box::new(Shared::default()));
+    let (entered, times) = (Entered::default(), Cell::new(0));
+    let save = |key| {
+        let settings = json!({ "address": "https://server" });
+        connections.save("proxmox", settings, &Secret::new(key))
+    };
+    let enter = || {
+        let used = connections.enter("proxmox", &entered, |_, key| {
+            times.set(times.get() + 1);
+            Ok(key.reveal().to_string())
+        });
+        used.unwrap()
+    };
+    save("first").unwrap();
+    assert_eq!((*enter()).as_str(), "first");
+    save("second").unwrap();
+    assert_eq!((*enter()).as_str(), "second");
+    connections.remove("proxmox").unwrap();
+    save("third").unwrap();
+    assert_eq!((*enter()).as_str(), "third");
+    // It does not enter again for each question.
+    enter();
+    assert_eq!(times.get(), 3);
 }
 
 #[test]

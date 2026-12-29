@@ -202,6 +202,7 @@ impl Oci {
         };
         let unreachable = |error| Error::new(Code::Unreachable, format!("{action}: {error}"));
         let mut answer = answer.map_err(unreachable)?;
+        let is_clock_wrong = client::is_clock_wrong(answer.headers());
         let next = answer.headers().get("opc-next-page");
         let next = next.and_then(|next| next.to_str().ok());
         let next = next.filter(|next| !next.is_empty()).map(str::to_string);
@@ -210,7 +211,7 @@ impl Oci {
         let content: Value = serde_json::from_str(&text).unwrap_or_default();
         match answer.status().as_u16() {
             200..300 => Ok(Answer { content, next }),
-            status => Err(wrong(&action, status, &content)),
+            status => Err(wrong(&action, status, is_clock_wrong, &content)),
         }
     }
 }
@@ -223,10 +224,11 @@ fn is_passing(error: &Error) -> bool {
 }
 
 /// What the cloud refuses, with its own words.
-fn wrong(action: &str, status: u16, answer: &Value) -> Error {
+fn wrong(action: &str, status: u16, is_clock_wrong: bool, answer: &Value) -> Error {
     let text = |name: &str| answer[name].as_str().unwrap_or_default();
     let (code, message) = (text("code"), text("message"));
     let kind = match (status, code) {
+        (401, _) if is_clock_wrong => Code::WrongClock,
         (401, _) => Code::NoCloudAccess,
         (403 | 404, _) => Code::NoCloudPermission,
         (_, "LimitExceeded" | "QuotaExceeded") => Code::CloudLimit,
@@ -256,13 +258,29 @@ pub fn nothing() -> Value {
 
 #[cfg(test)]
 mod tests {
+    use web_server::Response;
+
     use super::*;
+
+    #[test]
+    fn a_wrong_clock_is_not_a_wrong_key() {
+        let (secret, _) = oracle::make_key().unwrap();
+        for (late, code) in [(0, Code::NoCloudAccess), (-3600, Code::WrongClock)] {
+            let address = client::serve(move |_| Response {
+                status: 401,
+                ..Response::new("application/json", "{}").with("Date", moment::date(now() + late))
+            });
+            let signer = Signer::new("account/user/key".into(), &secret).unwrap();
+            let oci = Oci::new(signer, "eu-madrid-1", Some(&address));
+            assert_eq!(oci.get(CORE, "/vcns", &[]).unwrap_err().code, code);
+        }
+    }
 
     #[test]
     fn what_the_cloud_refuses_is_understood() {
         let refused = |status, code: &str, message: &str| {
             let answer = json!({ "code": code, "message": message });
-            wrong("POST /20160918/instances", status, &answer)
+            wrong("POST /20160918/instances", status, false, &answer)
         };
         let busy = refused(500, "InternalError", "Out of host capacity.");
         assert_eq!(busy.code, Code::CloudBusy);

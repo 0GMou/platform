@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use codes::encode;
+use codes::{encode, hexadecimal};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
@@ -18,6 +18,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::account::{Name, gives_keys, manages_keys};
 use crate::labs::lab::mark;
 use crate::labs::provider::{Account, Entry, Resource};
+use crate::paths::random_bytes;
 use crate::system::keys::Secret;
 
 const ROLE: &str = "space";
@@ -193,6 +194,23 @@ fn named(properties: &Value, name: &str) -> Value {
         whole.properties["Tags"] = json!(tags);
     }
     whole.properties
+}
+
+/// Makes something with a key that can be new. The answer is the last that is known of it.
+fn create(cloud: &Aws, kind: &str, wanted: &Value) -> Result<Value> {
+    let wanted = wanted.to_string();
+    when_known(|| {
+        // If it has to be asked again because the answer did not arrive, it is the same thing.
+        let once = hexadecimal(&random_bytes::<16>());
+        let asked = json!({ "TypeName": kind, "DesiredState": wanted, "ClientToken": once });
+        let mut answer = cloud.tell(RESOURCES, "CreateResource", &asked)?;
+        let event = finish(cloud, answer["ProgressEvent"].take())?;
+        // It can also be known once it has been admitted.
+        match event["ErrorCode"] == "AccessDenied" {
+            true => Err(Error::new(Code::NoCloudPermission, kind)),
+            false => Ok(event),
+        }
+    })
 }
 
 /// The deletion of something that has already been asked for.
@@ -466,17 +484,7 @@ impl Account for Amazon {
         };
         let settings = self.connections.settings(NAME).unwrap_or_default();
         let cloud = Aws::new(key, &cloud.region, settings["endpoint"].as_str());
-        let wanted = named(properties, name).to_string();
-        let asked = json!({ "TypeName": kind, "DesiredState": wanted });
-        let event = when_known(|| {
-            let mut answer = cloud.tell(RESOURCES, "CreateResource", &asked)?;
-            let event = finish(&cloud, answer["ProgressEvent"].take())?;
-            // It can also be known once it has been admitted.
-            match event["ErrorCode"] == "AccessDenied" {
-                true => Err(Error::new(Code::NoCloudPermission, kind)),
-                false => Ok(event),
-            }
-        })?;
+        let event = create(&cloud, kind, &named(properties, name))?;
         match event["Identifier"].as_str() {
             Some(id) if event["OperationStatus"] == "SUCCESS" => Ok(id.to_string()),
             _ => Err(failure(&event, kind, name)),
@@ -512,6 +520,7 @@ fn portal(session: &Value, region: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aws::tests::cloud;
 
     #[test]
     fn what_is_deleted_does_not_wait_for_what_it_holds() {
@@ -546,6 +555,32 @@ mod tests {
         );
         assert_eq!(denied.unwrap_err().code, Code::NoCloudPermission);
         assert_eq!(asked, ["one", "two"]);
+    }
+
+    #[test]
+    fn something_is_not_made_twice_when_its_answer_is_lost() {
+        let (cloud, asked) = cloud(&[
+            (504, "<html></html>"),
+            (
+                200,
+                r#"{ "ProgressEvent": { "ErrorCode": "AccessDenied" } }"#,
+            ),
+            (
+                200,
+                r#"{ "ProgressEvent": { "OperationStatus": "SUCCESS" } }"#,
+            ),
+        ]);
+        let event = create(&cloud, "AWS::EC2::VPC", &json!({})).unwrap();
+        assert_eq!(event["OperationStatus"], "SUCCESS");
+        let asked = asked.lock().unwrap();
+        let once = asked.iter().map(|asked| {
+            let asked: Value = serde_json::from_str(asked).unwrap();
+            asked["ClientToken"].as_str().unwrap().to_string()
+        });
+        let once: Vec<_> = once.collect();
+        assert_eq!(once[0], once[1]);
+        // What was refused would be refused again.
+        assert_ne!(once[1], once[2]);
     }
 
     #[test]

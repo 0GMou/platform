@@ -219,6 +219,7 @@ impl App {
             Some(_) => self.turn_on_anyway(&mut lab, work)?,
             None => self.turn_on(&mut lab, work)?,
         }
+        self.wake_space(&lab, work)?;
         let plan = order::plan(&lab.content["exercises"], &lab.done, &drawn, id)?;
         lab.drawn = drawn;
         if self.provider_of(&lab)?.has_few_points() {

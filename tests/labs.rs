@@ -13,14 +13,15 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, NETWORK, ROUTER, SERVER, START, Space, WRITTEN, bench,
-    bench_with, bench_with_routers, reopen, reopen_with,
+    ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, Lag, NETWORK, ROUTER, SERVER, START, Space,
+    WRITTEN, bench, bench_with, bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
+use platform::app::App;
 use platform::error::Code;
-use platform::labs::cml::Cml;
+use platform::labs::cml::{self, Cml};
 use platform::labs::environments::Environments;
-use platform::labs::lab::Card;
+use platform::labs::lab::{Card, Lab};
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
@@ -2599,6 +2600,99 @@ fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
 }
 
 #[test]
+fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
+    let bench = bench_with_routers("kept-routers", &[]);
+    let fake = bench.fake.clone();
+    fake.state().is_forgetful = true;
+    bench.open("clear-note");
+    let id = bench.lab();
+    // Another one like it, before it.
+    let mut own = bench.app.lab(&id).unwrap();
+    let mut fence = own.machines[0].clone();
+    let gate = std::mem::replace(&mut fence.name, format!("{}fence", own.prefix()));
+    let made = fake.state().machines[&gate].clone();
+    fake.state().machines.insert(fence.name.clone(), made);
+    fence.id = "fence".into();
+    own.machines.insert(0, fence);
+    let declared = own.content["lab"]["machines"].as_array_mut().unwrap();
+    let mut another = declared[0].clone();
+    another["id"] = json!("fence");
+    declared.push(another);
+    own.save(&bench.app.paths).unwrap();
+    let kept = || -> Vec<String> {
+        let mut state = fake.state();
+        let names = std::mem::take(&mut state.configurations).into_keys();
+        names
+            .map(|name| name.rsplit('-').next().unwrap().to_string())
+            .collect()
+    };
+    // The first one cannot be entered.
+    fake.state().machine("-fence").inside.is_locked = true;
+    kept();
+    fake.state().typed.clear();
+    bench.app.change_power(&id, "saved").unwrap();
+    wait(&bench.app);
+    // Until it says the same twice, a notice could be in the middle of it.
+    let mut typed = fake.state().typed.clone();
+    typed.retain(|line| line == "uci export");
+    assert_eq!(typed.len(), 2);
+    let problem = |app: &App| {
+        let labs = app.labs().unwrap()["labs"].clone();
+        let mut labs = labs.as_array().unwrap().iter();
+        labs.find(|lab| lab["id"] == *id).unwrap()["problem"].clone()
+    };
+    let left = problem(&bench.app);
+    assert_eq!(left["error"], "locked");
+    assert_eq!(left["facts"]["machines"], json!(["fence"]));
+    assert_eq!(kept(), ["gate"]);
+    assert_eq!(fake.state().machine("-fence").power, Power::On);
+    assert_eq!(fake.state().machine("-gate").power, Power::Saved);
+
+    // Where they are is turned off with the application, so what that one had is lost.
+    bench.app.change_power(&id, "on").unwrap();
+    wait(&bench.app);
+    let simulator = Lab {
+        content: json!({ "lab": {} }),
+        complete: true,
+        ..Lab::lost("51312111", "hyper-v", &[])
+    };
+    simulator.save(&bench.app.paths).unwrap();
+    let mut own = bench.app.lab(&id).unwrap();
+    own.environment = cml::NAME.to_string();
+    own.save(&bench.app.paths).unwrap();
+    fake.state().renamed = Some(cml::NAME);
+    let reopen = || {
+        let all: Vec<Arc<dyn Provider>> = vec![Arc::new(Fake::default()), Arc::new(fake.clone())];
+        reopen_with(&bench.folder, Environments::new(all), &bench.desk)
+    };
+    let app = reopen();
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Locked);
+    assert_eq!(kept(), ["gate"]);
+    for name in ["-fence", "-gate"] {
+        fake.state().machine(name).power = Power::Off;
+    }
+    for _ in 0..2 {
+        let told = problem(&reopen());
+        assert_eq!(told["error"], "not-kept");
+        assert_eq!(told["facts"]["machines"], json!(["fence"]));
+        assert_eq!(told["facts"]["why"][0]["error"], "locked");
+    }
+    // Once it is on again, it is known. Trying it is not enough.
+    own = bench.app.lab(&id).unwrap();
+    own.environment = "hyper-v".to_string();
+    own.save(&bench.app.paths).unwrap();
+    fake.state().renamed = None;
+    for (memory, wanted) in [(Some(0), json!("not-kept")), (None, Value::Null)] {
+        fake.state().memory_mib = memory;
+        bench.app.change_power(&id, "on").unwrap();
+        wait(&bench.app);
+        let all = Environments::new(vec![Arc::new(fake.clone())]);
+        let app = reopen_with(&bench.folder, all, &bench.desk);
+        assert_eq!(problem(&app)["error"], wanted);
+    }
+}
+
+#[test]
 fn a_router_is_only_told_what_the_author_wrote() {
     let about = "certifications/many-disks/certification.toml";
     let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";
@@ -2680,28 +2774,13 @@ fn machines_and_the_account_go_together() {
         "bridge",
         "single-server",
         &[
-            (
-                &format!("{folder}/exams/accounts.toml"),
-                "internet = \"lab-offline\"",
-                "internet = \"allowed\"",
-            ),
-            (
-                &format!("{folder}/exams/server.toml"),
-                "internet = \"lab-offline\"",
-                "internet = \"allowed\"",
-            ),
+            ACCOUNT[0],
+            ACCOUNT[1],
+            ACCOUNT[2],
             (
                 SERVER,
                 "[[machines]]",
-                r#"[cloud]
-service = "aws"
-permissions = ["Create networks"]
-resources = ["AWS::EC2::VPC"]
-
-[[prepare]]
-run = "groupadd helpers"
-
-[[machines]]"#,
+                "[[prepare]]\nrun = \"groupadd helpers\"\n\n[[machines]]",
             ),
             (
                 &format!("{folder}/scenarios/crew.toml"),
@@ -2884,6 +2963,244 @@ run = "echo '{{resource.far}}' > /far""#,
     bench.app.delete_lab(&lab).unwrap();
     bench.assert_nothing_left();
     assert_eq!(resources(), [mine]);
+}
+
+/// The names of what a lab says that it has in the account, and whether its key is closed because of another
+/// one.
+fn in_account(app: &Arc<App>, lab: &str) -> (Vec<String>, bool) {
+    wait(app);
+    let labs = app.labs().unwrap()["labs"].clone();
+    let mut labs = labs.as_array().unwrap().iter();
+    let space = &labs.find(|one| one["id"] == lab).unwrap()["space"];
+    assert_eq!(space["unclear"], json!([]));
+    let own = space["own"].as_array().unwrap().iter();
+    let own = own.map(|one| one["id"].as_str().unwrap().to_string());
+    (own.collect(), space["displaced"] == true)
+}
+
+/// Another place where the exercises can happen, with an account that already has something.
+fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
+    let mut bench = bench_with(name, "other-environments", changes);
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    space.make("AWS::EC2::VPC", "mine", &Value::Null);
+    cloud.state().account = Some(space);
+    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    bench.app = reopen_with(&bench.folder, all, &bench.desk);
+    (bench, cloud)
+}
+
+/// Begins an exercise that can cost money. The answer is its lab.
+fn begin(bench: &Bench, id: &str) -> String {
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    let view = bench.exercise(id);
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    view["lab"]["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
+    let part = |file: &str| format!("certifications/other-environments/{file}.toml");
+    let (lab, scenario) = (part("labs/clock"), part("scenarios/clock"));
+    let exercise = part("exercises/set-clock");
+    let (bench, cloud) = bench_with_account(
+        "turns-in-account",
+        &[
+            (
+                &lab,
+                "",
+                "title = \"The time\"\n\n[cloud]\nservice = \"aws\"\n\
+                 permissions = [\"Create and delete the options of the time\"]\n\
+                 resources = [\"AWS::EC2::DHCPOptions\"]\n",
+            ),
+            (&scenario, "", "title = \"The time\"\nlab = \"clock\"\n"),
+            (&exercise, "scenario = \"door\"", "scenario = \"clock\""),
+        ],
+    );
+    let app = &bench.app;
+    let first = begin(&bench, "create-network");
+    let stuck = |name: Option<&str>| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().stuck = name.map(str::to_string);
+    };
+    // What another one is making takes minutes.
+    stuck(Some("annex"));
+    let open = |id: &str| app.open_exercise(&bench.key, id, "es", None, true);
+    open("add-room").unwrap();
+    open("set-clock").unwrap();
+    let busy = |id: &str| app.exercise(&bench.key, id, "es").unwrap()["busy"] == true;
+    let start = Instant::now();
+    while busy("set-clock") && start.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let waited = (busy("set-clock"), busy("add-room"));
+    // Whoever waits can give up.
+    let place = app.lab(&first).unwrap().place();
+    let entered = thread::scope(|scope| {
+        let entered = scope.spawn(|| app.enter_space(&first));
+        while !busy("create-network") {
+            thread::sleep(Duration::from_millis(5));
+        }
+        app.cancel(&place);
+        let start = Instant::now();
+        while !entered.is_finished() && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        stuck(None);
+        entered.join().unwrap()
+    });
+    assert_eq!(waited, (false, true));
+    assert_eq!(entered.err().unwrap().code, Code::Cancelled);
+    for id in ["add-room", "set-clock"] {
+        assert!(bench.exercise(id)["problem"].is_null());
+    }
+}
+
+#[test]
+fn a_page_knows_while_a_lab_is_entered_and_when_it_ends() {
+    let (bench, cloud) = bench_with_account("events-in-account", &[]);
+    let app = &bench.app;
+    let lab = begin(&bench, "create-network");
+    let stuck = |name: Option<&str>| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().stuck = name.map(str::to_string);
+    };
+    let page = app.events.listen();
+    // How the lab is once a page has been told of everything that has changed.
+    let told = || {
+        let is_told = page.next(Duration::from_secs(5)).is_ok();
+        while page.next(Duration::from_millis(200)).is_ok() {}
+        let labs = app.labs().unwrap()["labs"].clone();
+        is_told.then(|| labs[0]["busy"] == true)
+    };
+    stuck(Some("key"));
+    thread::scope(|scope| {
+        let entered = scope.spawn(|| app.enter_space(&lab).map(drop));
+        let during = told();
+        stuck(None);
+        entered.join().unwrap().unwrap();
+        assert_eq!((during, told()), (Some(true), Some(false)));
+    });
+}
+
+#[test]
+fn what_the_account_shows_late_is_told_although_nobody_had_its_key() {
+    let (bench, cloud) = bench_with_account("late-in-account", &[]);
+    // The connection is lost once it is made, and the list does not have it yet when its lab is deleted.
+    let lag = vec![Lag::Cut, Lag::Late, Lag::Late, Lag::Late];
+    cloud.state().account.as_mut().unwrap().lag = lag;
+    let id = "create-network";
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    assert_eq!(bench.exercise(id)["problem"]["error"], "unreachable");
+    let made = json!([{ "kind": "AWS::EC2::VPC", "id": "warehouse-2" }]);
+    assert_eq!(bench.labs()[0]["space"]["unclear"], made);
+}
+
+#[test]
+fn what_a_lab_has_in_the_account_is_not_of_another_one() {
+    let (bench, cloud) = bench_with_account("two-in-account", &[]);
+    let app = &bench.app;
+    let begin = |id: &str| begin(&bench, id);
+    let make = |name: &str| {
+        let mut state = cloud.state();
+        let space = state.account.as_mut().unwrap();
+        space.make("AWS::EC2::VPC", name, &Value::Null)
+    };
+    let there = || {
+        let state = cloud.state();
+        let all = state.account.as_ref().unwrap().resources.iter();
+        all.map(|(_, one)| one.id.clone()).collect::<Vec<_>>()
+    };
+    let is_open = |lab: &str| {
+        let state = cloud.state();
+        let mut keys = state.account.as_ref().unwrap().keys.iter();
+        *keys.find(|(name, _)| name.contains(lab)).unwrap().1
+    };
+
+    let first = begin("create-network");
+    make("lumen");
+    let second = begin("add-room");
+    assert_ne!(first, second);
+    assert_eq!((is_open(&first), is_open(&second)), (false, true));
+    let own = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        in_account(app, &first),
+        (own(&["lumen-3", "warehouse-2"]), true)
+    );
+    assert_eq!(
+        in_account(app, &second),
+        (own(&["cellar-5", "annex-4"]), false)
+    );
+
+    // The learner begins the first one again, and what they had just made in the second one stays there.
+    make("attic");
+    begin("create-network");
+    assert_eq!((is_open(&first), is_open(&second)), (true, false));
+    assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
+    let of_second = (own(&["cellar-5", "annex-4", "attic-6"]), true);
+    assert_eq!(in_account(app, &second), of_second);
+    // What is said not to be of a lab is not taken by the other one without asking.
+    let kept = [("AWS::EC2::VPC".to_string(), "attic-6".to_string())];
+    app.claim_resources(&second, &kept, false).unwrap();
+    let unclear = app
+        .lab(&first)
+        .unwrap()
+        .folder(&app.paths)
+        .join("space.json");
+    let unclear: Value = serde_json::from_slice(&fs::read(unclear).unwrap()).unwrap();
+    assert_eq!(unclear["unclear"], json!(kept));
+    app.claim_resources(&first, &kept, false).unwrap();
+    app.delete_lab(&second).unwrap();
+    wait(app);
+    app.grade(&first).unwrap();
+    assert_eq!(in_account(app, &first).0, ["warehouse-7"]);
+    assert_eq!(there(), ["mine-1", "attic-6", "warehouse-7"]);
+
+    // The one that is closed is deleted without touching the other one.
+    let second = begin("add-room");
+    app.delete_lab(&first).unwrap();
+    wait(app);
+    let of_second = own(&["cellar-9", "annex-8"]);
+    assert_eq!(in_account(app, &second), (of_second.clone(), false));
+    assert_eq!(there(), ["mine-1", "attic-6", "annex-8", "cellar-9"]);
+
+    // The learner deletes in one what the other one had, and makes it again.
+    let first = begin("create-network");
+    assert_eq!(in_account(app, &second), (of_second, true));
+    let look = || {
+        app.grade(&first).unwrap();
+        in_account(app, &first).0
+    };
+    let take = |name: &str| {
+        let mut state = cloud.state();
+        let all = &mut state.account.as_mut().unwrap().resources;
+        let place = all.iter().position(|(known, _)| known == name);
+        all.remove(place.unwrap())
+    };
+    let annex = take("annex");
+    assert_eq!(look(), ["warehouse-10"]);
+    let state = || cloud.state();
+    state().account.as_mut().unwrap().resources.push(annex);
+    assert_eq!(look(), ["annex-8", "warehouse-10"]);
+    assert_eq!(in_account(app, &second), (own(&["cellar-9"]), true));
+
+    // Whoever can change what works with a role acts as it, although it is of another lab.
+    make("role");
+    look();
+    let opened = app.open_exercise(&bench.key, "add-room", "es", None, true);
+    opened.unwrap();
+    let refused = bench.exercise("add-room")["problem"].clone();
+    assert_eq!(refused["error"], "roles-in-account");
+    assert_eq!((is_open(&first), is_open(&second)), (false, false));
+    take("role");
+
+    // Entering is enough to open one again.
+    app.enter_space(&second).unwrap();
+    assert_eq!((is_open(&first), is_open(&second)), (false, true));
+    assert!(!in_account(app, &second).1);
+    assert!(in_account(app, &first).1);
 }
 
 #[test]
