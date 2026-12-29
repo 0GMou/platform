@@ -132,6 +132,8 @@ impl Amazon {
         let wanted = format!("{prefix}*");
         let fields = [("Filter.1.Name", "tag:Name"), ("Filter.1.Value.1", &wanted)];
         let found = cloud.all(kind.look, &fields, kind.list)?.into_iter();
+        // A disk that is deleted while it is being copied is still there for a long time.
+        let found = found.filter(|one| one["status"] != "deleting");
         let found = found.filter_map(|one| {
             let id = one[kind.id].as_str()?.to_string();
             Some((id, tag(&one, "Name").to_string()))

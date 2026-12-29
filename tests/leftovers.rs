@@ -140,7 +140,8 @@ fn in_amazon(cloud: &Aws, others: &HashSet<String>) -> Vec<Left> {
             _ => vec![one],
         });
         for one in found {
-            let is_gone = one["instanceState"]["name"] == "terminated";
+            let is_gone =
+                one["instanceState"]["name"] == "terminated" || one["status"] == "deleting";
             let is_fixed = one["groupName"] == "default";
             let is_wanted = is_test(&one) || (one["vpcId"].is_string() && is_inside(&one));
             if is_wanted && !is_gone && !is_fixed {

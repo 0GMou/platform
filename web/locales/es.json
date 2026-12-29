@@ -794,7 +794,7 @@
   "connection.cloud:aws.step-2": "En «Usuarios», crea un usuario sin acceso a la consola. En sus permisos, elige «Adjuntar políticas directamente» y marca «{name}».",
   "connection.cloud:aws.step-3": "Abre el usuario. En «Credenciales de seguridad», elige «Crear clave de acceso» y, como caso de uso, «Otro».",
   "connection.cloud:aws.step-4": "Copia aquí las dos partes de la clave antes de cerrar esa página, porque la secreta no se vuelve a mostrar.",
-  "connection.cloud:aws.limits": "La aplicación apaga las máquinas al llegar al tope al mes que elijas, que al principio es de 5 dólares. No puede contar todo: para un aviso de Amazon, crea además un presupuesto en su consola, que es gratis. Si este equipo deja de responder, las máquinas se apagan solas a la media hora, y sus discos se pagan hasta que borres el laboratorio.",
+  "connection.cloud:aws.limits": "La aplicación apaga las máquinas al llegar al tope al mes que elijas, que al principio es de 5 dólares. No puede contar todo: para un aviso de Amazon, crea además un presupuesto en su consola, que es gratis. Si este equipo deja de responder, las máquinas se apagan solas a la media hora. Su dirección IP se paga hasta que vuelvas a abrir la aplicación, y sus discos, hasta que borres el laboratorio.",
   "connection.cloud:aws.forget": "La clave se borra de este equipo. Si no vas a usarla más, borra también en IAM el usuario y la política que creaste.",
   "connection.cloud:aws.id": "ID de la clave de acceso",
   "connection.cloud:aws.key": "Clave de acceso secreta",
