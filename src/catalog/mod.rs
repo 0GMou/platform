@@ -2,7 +2,6 @@
 
 use std::fs;
 
-use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use crate::activity::Task;
@@ -45,21 +44,25 @@ pub fn list(store: &Store) -> Result<Vec<Catalog>> {
     Ok(catalogs.collect::<rusqlite::Result<_>>()?)
 }
 
+fn is_linked(store: &Store, key: &str) -> Result<bool> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached("SELECT 1 FROM catalogs WHERE key = ?")?;
+    Ok(query.exists([key])?)
+}
+
 /// Links a catalog after checking that it can be read.
 pub fn link(store: &Store, paths: &Paths, written: &str, check: Check) -> Result<()> {
     let (address, source) = source::parse(written)?;
     let key = key(&[&address]);
-    let known: Option<i64> = store
-        .lock()
-        .query_row("SELECT 1 FROM catalogs WHERE key = ?", [&key], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    if known.is_some() {
+    if is_linked(store, &key)? {
         return Err(Error::new(Code::AlreadyLinked, address));
     }
-    download(paths, &key, &address, &source, check).inspect_err(|_| forget(paths, &key))?;
-    remember(store, &address, Some(now()))
+    let read = download(paths, &key, &address, &source, check);
+    if read.is_ok() {
+        remember(store, &address, Some(now()))?;
+    }
+    forget(store, paths, &key)?;
+    read
 }
 
 /// Writes down a catalog without reading it yet.
@@ -79,23 +82,25 @@ pub fn unlink(store: &Store, paths: &Paths, key: &str) -> Result<()> {
     if removed == 0 {
         return Err(Error::new(Code::NotFound, key));
     }
-    forget(paths, key);
-    Ok(())
+    forget(store, paths, key)
 }
 
-/// Deletes the copy of a catalog. If something of it is in use, it goes in the next start.
-fn forget(paths: &Paths, key: &str) {
-    let _ = remove_folder(&paths.cache.join(key));
+/// Deletes the copy of a catalog, unless it is linked. If something of it is in use, it goes in the next
+/// start.
+fn forget(store: &Store, paths: &Paths, key: &str) -> Result<()> {
+    if !is_linked(store, key)? {
+        let _ = remove_folder(&paths.cache.join(key));
+    }
+    Ok(())
 }
 
 /// Deletes the copies of the catalogs that are not linked.
 pub fn sweep(store: &Store, paths: &Paths) -> Result<()> {
-    let linked = list(store)?;
     for entry in fs::read_dir(&paths.cache)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         // What is called in another way is not the copy of a catalog.
-        if is_unique(&name) && !linked.iter().any(|catalog| catalog.key == name) {
-            forget(paths, &name);
+        if is_unique(&name) {
+            forget(store, paths, &name)?;
         }
     }
     Ok(())
@@ -109,32 +114,35 @@ pub fn refresh(store: &Store, paths: &Paths, task: &Task, check: Check) -> Resul
         check()?;
         task.progress(done, catalogs.len());
         task.log(&catalog.address);
-        if let Err(error) = read_again(store, paths, catalog, check) {
-            failure = Some(error);
+        match read_again(store, paths, catalog, check) {
+            // It is this one that is no longer wanted, or all of them.
+            Err(error) if error.code == Code::Cancelled => check()?,
+            Err(error) => failure = Some(error),
+            Ok(()) => {}
         }
     }
     failure.map_or(Ok(()), Err)
 }
 
-/// Reads a catalog again, and remembers how it went.
+/// Reads a catalog again, and remembers how it went. It stops if it is unlinked meanwhile.
 pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog, check: Check) -> Result<()> {
-    let result = source::parse(&catalog.address)
-        .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source, check));
+    let Catalog { key, address, .. } = catalog;
+    let check = || match is_linked(store, key)? {
+        true => check(),
+        false => Err(Code::Cancelled.into()),
+    };
+    let result = source::parse(address)
+        .and_then(|(_, source)| download(paths, key, address, &source, &check));
     let problem = result.as_ref().err().map(|error| error.code);
-    if problem == Some(Code::Cancelled) {
-        // That says nothing of the catalog.
-        return result;
+    // Stopping says nothing of the catalog.
+    if problem != Some(Code::Cancelled) {
+        store.lock().execute(
+            "UPDATE catalogs SET problem = ?1,
+             refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
+            (problem.map(Code::name), now(), key),
+        )?;
     }
-    let problem = problem.map(Code::name);
-    let known = store.lock().execute(
-        "UPDATE catalogs SET problem = ?1,
-         refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
-        (problem, now(), &catalog.key),
-    )?;
-    if known == 0 {
-        // It was unlinked meanwhile.
-        forget(paths, &catalog.key);
-    }
+    forget(store, paths, key)?;
     result
 }
 

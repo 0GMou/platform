@@ -518,8 +518,27 @@ fn nothing_is_left_of_a_catalog_that_is_unlinked() {
     app.refresh().unwrap();
     thread::sleep(Duration::from_secs(1));
     app.unlink(&key).unwrap();
-    server.silent.store(false, Ordering::Relaxed);
+    // Nobody waits for a server that says nothing, and there is nothing wrong in the others.
+    let start = Instant::now();
     wait(&app);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!copy.exists());
+    let refresh = &activity::list(&app.store).unwrap()[1];
+    assert_eq!(
+        (&refresh["kind"], &refresh["state"]),
+        (&json!("refresh"), &json!("done"))
+    );
+
+    // It is linked again while another page had begun to, and stops.
+    server.silent.store(false, Ordering::Relaxed);
+    let link = |check| catalog::link(&app.store, &app.paths, &server.address, check);
+    let error = link(&|| {
+        link(&|| Ok(())).unwrap();
+        Err(Code::Cancelled.into())
+    });
+    assert_eq!(error.unwrap_err().code, Code::Cancelled);
+    assert!(copy.is_dir());
+    app.unlink(&key).unwrap();
     assert!(!copy.exists());
 
     // When it could not be deleted then, it is in the next start.
