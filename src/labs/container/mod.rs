@@ -34,6 +34,9 @@ const PROGRAMS: &str = "2048";
 /// Time that the programs of a container have to end by themselves.
 const GRACE: &str = "3";
 
+/// Held while the record of a container changes. A lab that needs room changes those of the others.
+static RECORDS: Mutex<()> = Mutex::new(());
+
 pub struct Containers {
     labs: PathBuf,
     /// The program with which the new labs are made, once it has answered.
@@ -281,9 +284,17 @@ impl Home {
     }
 
     fn find(&self, name: &str) -> Result<Container> {
-        let record = fs::read(Container::path(&self.folder, name));
+        let record = patiently(|| fs::read(Container::path(&self.folder, name)));
         let record = record.map_err(|_| Error::new(Code::MissingMachine, name))?;
         Ok(serde_json::from_slice(&record)?)
+    }
+
+    /// Changes the record of a container, as it is now.
+    fn change(&self, container: &mut Container, change: impl FnOnce(&mut Container)) -> Result<()> {
+        let _turn = RECORDS.lock().unwrap_or_else(|broken| broken.into_inner());
+        *container = self.find(&container.name)?;
+        change(container);
+        container.save(&self.folder)
     }
 
     fn create(&self, container: &Container) -> Result<()> {
@@ -372,8 +383,7 @@ impl Home {
             // What it runs could have already ended.
             let process = process(&facts).ok_or_else(|| wrong(Code::NoAnswer))?;
             self.engine.arrange(process, &orders)?;
-            container.process = Some(process);
-            container.save(&self.folder)?;
+            self.change(container, |container| container.process = Some(process))?;
         }
         if memory(&facts) != container.memory_mib {
             self.give_memory(container)?;
@@ -408,11 +418,12 @@ impl Home {
         let mut container = self.find(machine)?;
         let image = container.point(point);
         let is_used = container.image == image;
-        container.stale.retain(|stale| stale != point);
-        if is_used {
-            container.stale.push(point.to_string());
-        }
-        container.save(&self.folder)?;
+        self.change(&mut container, |container| {
+            container.stale.retain(|stale| stale != point);
+            if is_used {
+                container.stale.push(point.to_string());
+            }
+        })?;
         if is_used {
             return Ok(());
         }
@@ -685,7 +696,9 @@ impl Provider for Containers {
         if facts.first().map(power) != Some(Power::Off) {
             home.give_memory(&container)?;
         }
-        container.save(&home.folder)
+        home.change(&mut container, |container| {
+            container.memory_mib = memory_mib
+        })
     }
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
@@ -711,8 +724,9 @@ impl Provider for Containers {
             for name in machines {
                 let mut container = home.find(name)?;
                 engine.remove(name)?;
-                container.image = container.point(point);
-                container.save(folder)?;
+                home.change(&mut container, |container| {
+                    container.image = container.point(point);
+                })?;
                 // They are the same files, because the container could be reading them.
                 for file in engine.own_files() {
                     let kept = container.file_of(folder, point, file);
@@ -985,6 +999,30 @@ mod tests {
         assert!(is_found(&second));
         assert!(bench.containers.list(&first.prefix()).is_err());
         assert!(bench.containers.promised_memory().is_ok());
+    }
+
+    #[test]
+    fn what_is_changed_at_once_in_a_record_is_not_lost() {
+        let bench = Bench::new();
+        pretended::install(Engine::Docker);
+        let lab = bench.make(None);
+        let home = Home::read(&lab.folder(&bench.paths)).unwrap().unwrap();
+        let container = home.find(&bench.name(&lab, "box")).unwrap();
+        let repeat = |change: fn(&mut Container, u64)| {
+            let (home, mut container) = (&home, container.clone());
+            move || {
+                for number in 1..=50 {
+                    home.change(&mut container, |container| change(container, number))
+                        .unwrap();
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(repeat(|container, number| container.memory_mib = number));
+            scope.spawn(repeat(|container, number| container.process = Some(number)));
+        });
+        let container = home.find(&container.name).unwrap();
+        assert_eq!((container.memory_mib, container.process), (50, Some(50)));
     }
 
     #[test]
