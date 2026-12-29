@@ -14,7 +14,7 @@ use super::files::{
     create_disk, create_disk_over, facts, has_moment, protect, text, write_settings,
 };
 use super::machine::{Card, Machine, SAVED, SCREEN, SERIAL};
-use super::programs::{failed, newest_model, reap, run, version, viewer};
+use super::programs::{failed, newest_model, reap, run, run_while, version, viewer};
 use super::{
     DISK_TOOL, EMULATOR, ENTER_OPTION, Kvm, OLDEST, PATIENCE_TO_CONNECT, VIEWER, firmware,
     new_number, open_socket, socket,
@@ -86,7 +86,7 @@ impl Provider for Kvm {
         &self,
         disk: &Path,
         target: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("qcow2");
         let file = json!({ "driver": "file", "filename": disk });
@@ -101,7 +101,10 @@ impl Provider for Kvm {
         };
         let source = format!("json:{source}");
         let arguments = ["convert", "-O", "qcow2", &source, text(&target)?];
-        run(DISK_TOOL, &arguments).map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
+        run_while(DISK_TOOL, &arguments, || say(0, 0)).map_err(|error| match error.code {
+            Code::Hypervisor => Error::new(Code::InvalidImage, error.detail),
+            _ => error,
+        })?;
         protect(&target)?;
         Ok(target)
     }
@@ -229,7 +232,7 @@ impl Provider for Kvm {
         &self,
         machine: &str,
         target: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<Vec<PathBuf>> {
         let (folder, machine) = self.find(machine)?;
         let disks = machine.disks().into_iter();
@@ -238,10 +241,8 @@ impl Provider for Kvm {
             let copy = target.with_extension(format!("{name}.qcow2"));
             let disk = folder.join(file);
             let arguments = ["convert", "-f", "qcow2", "-O", "qcow2"];
-            run(
-                DISK_TOOL,
-                &[&arguments[..], &[text(&disk)?, text(&copy)?]].concat(),
-            )?;
+            let arguments = [&arguments[..], &[text(&disk)?, text(&copy)?]].concat();
+            run_while(DISK_TOOL, &arguments, || say(0, 0))?;
             protect(&copy)?;
             Ok(copy)
         });
