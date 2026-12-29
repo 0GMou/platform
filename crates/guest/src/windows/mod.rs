@@ -161,7 +161,7 @@ fn boot(name: &str) -> Result<String> {
     registry::create(&format!(r"SOFTWARE\{name}"), false)?;
     let path = format!(r"SOFTWARE\{name}\Boot");
     registry::create(&path, true)?;
-    if let Some(id) = registry::text(&path, "id") {
+    if let Some(id) = registry::text(registry::MACHINE, &path, "id") {
         return Ok(id);
     }
     let id = native::random()?;
