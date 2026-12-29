@@ -7,8 +7,10 @@ import { has, language, t } from "./i18n.js";
 export function reasonOf(code, facts) {
   const inside = `error.${code}.machines`;
   if (facts?.machines && has(inside)) return t(inside, { machines: facts.machines.join(", ") });
+  const made = `error.${code}.engine`;
+  if (facts?.engine && has(made)) return t(made, facts);
   const elsewhere = `error.${code}.elsewhere`;
-  return facts?.environment && has(elsewhere) ? t(elsewhere, { name: t(`environment.${facts.environment}`) }) : t(`error.${code}`, facts ?? {});
+  return facts?.environment && has(elsewhere) ? t(elsewhere, { name: t(`environment.${facts.environment}`) }) : t(`error.${code}`);
 }
 
 export class Failure extends Error {

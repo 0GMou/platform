@@ -102,6 +102,9 @@ fn every_text_that_is_used_exists() {
     for code in Code::ALL {
         let name = format!("error.{}", code.name());
         assert!(names.contains(name.as_str()), "{name}");
+        // The record of what has been done only keeps which error it was.
+        let left = placeholders(&english[&name]);
+        assert!(left.is_empty(), "{name}: {left:?}");
     }
     for kind in ACTIVITIES {
         assert!(

@@ -38,7 +38,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | **KVM or QEMU is missing** | Follow [the KVM steps](prepare.md#kvm) and check virtualization in the BIOS |
 | **Your user cannot use KVM** | Do steps 2 and 3 [of KVM](prepare.md#kvm), log out and back in |
 | **Creating containers requires Podman or Docker** | Install one of them, or open it if you already have it. With Docker on Linux, your user has to be in the `docker` group: see [Containers](prepare.md#containers) |
-| **This lab was made with Docker, which is not responding now** (or with Podman) | Each lab stays in the one that made it: open that one to use the lab. If it is no longer installed, the lab can only be deleted |
+| **This lab was made with Docker, which is not responding now** (or with Podman) | Each lab stays in the one that made it: open that one to use the lab. If Docker is already open on Linux, your user is not in the `docker` group: see [Containers](prepare.md#containers). If it is no longer installed, the lab can only be deleted |
 | **There is not enough free memory** | Save another lab, close programs or lower **Memory to keep free** in **Settings** |
 | **There is not enough free space on the disk** | Delete labs you do not use and, in **Images**, the ones that are unused |
 | **Hyper-V cannot provide it: its “Default Switch” network is missing** | It is the network through which Hyper-V gives internet. Restart the computer so that Windows creates it again |
