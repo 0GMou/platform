@@ -12,9 +12,9 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -38,12 +38,18 @@ const PATIENCE_TO_CONNECT: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(120);
 /// Converting a large image reads and writes it whole.
 const PATIENCE_WITH_IMAGES: Duration = Duration::from_secs(3600);
+/// Hyper-V deletes the half that it had written of a disk.
+const PATIENCE_TO_STOP: Duration = Duration::from_secs(30);
+/// How often it looks at whether what takes long is still wanted.
+const PAUSE: Duration = Duration::from_millis(200);
 /// What Hyper-V says when a machine does not fit in the memory.
 const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
 /// What Windows says of a disk that another program has open.
 const IN_USE: &str = "0x80070020";
 /// What the script says of a saved machine that does not go on.
 const LOST_MEMORY: &str = "LostMemory";
+
+type Say<'a> = &'a mut dyn FnMut(u64, u64) -> Result<()>;
 
 #[derive(Default)]
 pub struct HyperV {
@@ -52,7 +58,8 @@ pub struct HyperV {
 
 struct Worker {
     process: Child,
-    orders: ChildStdin,
+    /// Nothing once it has been told to end.
+    orders: Option<ChildStdin>,
     answers: Receiver<String>,
 }
 
@@ -108,12 +115,14 @@ impl Worker {
         });
         Ok(Worker {
             process,
-            orders,
+            orders: Some(orders),
             answers,
         })
     }
 
-    fn ask(&mut self, order: &Value, wait: Duration) -> Option<Value> {
+    /// `say` receives how much is done, and of how much, and stops it if it fails. Nothing is that it does
+    /// not answer or has ended.
+    fn ask(&mut self, order: &Value, wait: Duration, say: Say) -> Result<Option<Value>> {
         // Only ASCII, so that the code page of the console does not matter.
         let mut line = String::new();
         for unit in order.to_string().encode_utf16() {
@@ -123,8 +132,30 @@ impl Worker {
             }
         }
         line.push('\n');
-        self.orders.write_all(line.as_bytes()).ok()?;
-        serde_json::from_str(&self.answers.recv_timeout(wait).ok()?).ok()
+        let sent = self.orders.as_mut().map(|to| to.write_all(line.as_bytes()));
+        if !matches!(sent, Some(Ok(()))) {
+            return Ok(None);
+        }
+        let start = Instant::now();
+        let mut done = 0;
+        loop {
+            match self.answers.recv_timeout(PAUSE) {
+                Ok(line) => {
+                    let answer: Option<Value> = serde_json::from_str(&line).ok();
+                    match answer.as_ref().and_then(|answer| answer["done"].as_u64()) {
+                        Some(now) => done = now,
+                        None => return Ok(answer),
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) if start.elapsed() < wait => {}
+                Err(_) => return Ok(None),
+            }
+            if let Err(error) = say(done, 100) {
+                self.orders = None;
+                while self.answers.recv_timeout(PATIENCE_TO_STOP).is_ok() {}
+                return Err(error);
+            }
+        }
     }
 }
 
@@ -135,21 +166,25 @@ fn can_prepare() -> Value {
 }
 
 impl HyperV {
-    fn ask(&self, name: &str, mut order: Value, wait: Duration) -> Result<Value> {
+    fn ask(&self, name: &str, order: Value, wait: Duration) -> Result<Value> {
+        self.ask_while(name, order, wait, &mut |_, _| Ok(()))
+    }
+
+    fn ask_while(&self, name: &str, mut order: Value, wait: Duration, say: Say) -> Result<Value> {
         order["do"] = json!(name);
         let mut worker = self
             .worker
             .lock()
             .unwrap_or_else(|broken| broken.into_inner());
-        if worker.is_none() {
-            *worker = Some(Worker::start(SCRIPT)?);
-        }
-        let answer = worker.as_mut().and_then(|worker| worker.ask(&order, wait));
-        let Some(mut answer) = answer else {
-            // It does not answer or has ended. The next order starts another one.
-            *worker = None;
+        let mut one = match worker.take() {
+            Some(one) => one,
+            None => Worker::start(SCRIPT)?,
+        };
+        // If it does not answer or has ended, the next order starts another one.
+        let Some(mut answer) = one.ask(&order, wait, say)? else {
             return Err(Error::new(Code::Hypervisor, format!("{name}: no answer")));
         };
+        *worker = Some(one);
         match answer["error"].as_str() {
             Some(error) => Err(Error::new(Code::Hypervisor, format!("{name}: {error}"))),
             None => Ok(answer["result"].take()),
@@ -169,6 +204,11 @@ impl HyperV {
 /// for it.
 fn ask_apart(name: &str, order: Value, wait: Duration) -> Result<Value> {
     HyperV::default().ask(name, order, wait)
+}
+
+/// The same with an order that writes whole disks.
+fn copy(name: &str, order: Value, say: Say) -> Result<Value> {
+    HyperV::default().ask_while(name, order, PATIENCE_WITH_IMAGES, say)
 }
 
 /// Why a machine has not started. What it had in its memory is not to blame if something else can pass.
@@ -211,12 +251,14 @@ impl Provider for HyperV {
         &self,
         disk: &Path,
         target: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("vhdx");
         let order = json!({ "disk": disk, "target": target });
-        let imported = ask_apart("import", order, PATIENCE_WITH_IMAGES);
-        imported.map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
+        copy("import", order, say).map_err(|error| match error.code {
+            Code::Hypervisor => Error::new(Code::InvalidImage, error.detail),
+            _ => error,
+        })?;
         Ok(target)
     }
 
@@ -306,9 +348,14 @@ impl Provider for HyperV {
         true
     }
 
-    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+    fn keep(
+        &self,
+        machine: &str,
+        target: &Path,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
         let order = json!({ "name": machine, "target": target });
-        understand("keep", ask_apart("keep", order, PATIENCE_WITH_IMAGES)?)
+        understand("keep", copy("keep", order, say)?)
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -592,10 +639,14 @@ mod tests {
     /// The service of the disks takes the path of one as it is, and does the long work in a job.
     const DISKS: &str = r"
         function Get-CimInstance($Namespace, $ClassName, $InputObject) {
-            if ($InputObject) { return @{ JobState = 7 } }
+            if ($InputObject) { return $job }
             @{ Name = $ClassName }
         }
         function Invoke-CimMethod($InputObject, $MethodName, $Arguments) {
+            if ($MethodName -eq 'RequestStateChange') {
+                $job.JobState = 8
+                return [IO.File]::WriteAllText($place + '\ended', '')
+            }
             $given = @{}
             foreach ($property in ([xml]$Arguments.VirtualDiskSettingData).INSTANCE.PROPERTY) {
                 $given[$property.NAME] = $property.VALUE
@@ -610,8 +661,15 @@ mod tests {
             $size = '<PROPERTY NAME=''MaxInternalSize''><VALUE>1024</VALUE></PROPERTY>'
             @{ ReturnValue = 0; SettingData = '<INSTANCE>' + $size + '</INSTANCE>' }
         }
-        function New-VM { [pscustomobject]@{ Name = 'one'; Id = 'one' } }
-        function Get-VM { New-VM }
+        $job = @{ JobState = 7 }
+        $place = [IO.Path]::GetDirectoryName($given)
+        $memory = $place + '\Virtual Machines\one.VMRS'
+        function Get-VM { [pscustomobject]@{ Name = 'one'; Id = 'one'; Path = $place } }
+        function New-VM {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($memory))
+            [IO.File]::WriteAllText($memory, 'empty')
+            Get-VM
+        }
         function Get-VMHardDiskDrive { [pscustomobject]@{ Path = $given } }
         foreach ($name in 'Get-VMNetworkAdapter', 'Remove-VMNetworkAdapter', 'Get-VMDvdDrive',
             'Remove-VMDvdDrive', 'Add-VMHardDiskDrive', 'Set-VM', 'Set-VMFirmware', 'Set-VMComPort') {
@@ -640,6 +698,61 @@ mod tests {
             "extra_bases": [given],
         });
         hyperv.tell("create-machine", order).unwrap();
+        remove_folder(&root.join("Virtual Machines")).unwrap();
+        images::remove_all(&root).unwrap();
+    }
+
+    /// A new folder with a disk, and the orders with its service before them.
+    fn with_disks(more: &str) -> (PathBuf, PathBuf, HyperV) {
+        let root = std::env::temp_dir().join(unique());
+        fs::create_dir_all(&root).unwrap();
+        let given = root.join("mine.vhdx");
+        fs::write(&given, "disk").unwrap();
+        let script = format!("$given = '{}'\n{DISKS}\n{more}", given.display());
+        (root, given, after(&script))
+    }
+
+    #[test]
+    fn a_copy_that_is_not_wanted_ends_at_once() {
+        let (root, given, hyperv) = with_disks("$job = @{ JobState = 4; PercentComplete = 24 }");
+        let mut seen = 0;
+        let mut say = |done, total| {
+            seen = done;
+            match (done, total) {
+                (0, 100) => Ok(()),
+                _ => Err(Code::Cancelled.into()),
+            }
+        };
+        let order = json!({ "disk": given, "target": root.join("image.vhdx") });
+        let result = hyperv.ask_while("import", order, PATIENCE, &mut say);
+        assert_eq!((result.unwrap_err().code, seen), (Code::Cancelled, 24));
+        assert!(root.join("ended").is_file());
+        images::remove_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_memory_does_not_keep_a_machine_saved() {
+        let (root, given, hyperv) = with_disks(
+            r"
+            $saved = $place + '\saved'
+            function Get-CimInstance($ClassName, $InputObject) {
+                if ($InputObject) { return $job }
+                @{ Name = $ClassName; EnabledState = if ([IO.File]::Exists($saved)) { 6 } else { 3 } }
+            }
+            function Stop-VM {
+                if ([IO.File]::ReadAllText($memory) -eq 'damaged') { throw 'It cannot be read.' }
+                [IO.File]::Delete($saved)
+            }",
+        );
+        let order = json!({ "name": "one", "folder": root, "base": given, "disk_gib": 2 });
+        hyperv.tell("create-machine", order).unwrap();
+        let memory = root.join("Virtual Machines").join("one.VMRS");
+        fs::write(memory, "damaged").unwrap();
+        let saved = root.join("saved");
+        fs::write(&saved, "").unwrap();
+        hyperv.cut_power("one").unwrap();
+        assert!(!saved.exists());
+        remove_folder(&root.join("Virtual Machines")).unwrap();
         images::remove_all(&root).unwrap();
     }
 

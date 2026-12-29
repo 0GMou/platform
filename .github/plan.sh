@@ -69,11 +69,36 @@ kvm ubuntu-24.04 all 2 night
 podman ubuntu-24.04 all 4 night
 docker ubuntu-24.04 all 4 night
 kvm-windows ubuntu-26.04 all 1 night
+solutions ubuntu-26.04 crossroads 1 night
+solutions ubuntu-26.04 many-disks 1 night
+solutions ubuntu-26.04 rigging 1 night
+solutions ubuntu-26.04 bare-rack 1 night
+solutions ubuntu-26.04 far-harbour 1 night
+solutions ubuntu-26.04 night-shift 1 night
+solutions ubuntu-26.04 rest 1 night
 '
+
+# The certifications of a part of `solutions`. In `rough-sea` everything goes wrong on purpose, and the ones of
+# `broken-start` are already tried by `start`.
+solutions() {
+    local folder id
+    for folder in "$mocks"/certifications/*/exercises/; do
+        id=$(basename "$(dirname "$folder")")
+        case $id in
+            "$1") echo "$id" ;;
+            rough-sea | broken-start) ;;
+            *) [[ $1 != rest || $jobs == *" $id "* ]] || printf '%s ' "$id" ;;
+        esac
+    done
+}
 
 # What the programs of a part receive to run only its functions.
 filter() {
     local test=$1 os=$2 part=$3 other name
+    if [[ $test == solutions ]]; then
+        solutions "$part"
+        return
+    fi
     case $part in
         all | *of*) ;;
         rest)
@@ -110,9 +135,9 @@ brand/logo.
 brand/theme.css
 brand/typography
 src/labs/hyperv/         hyper-v
-src/labs/kvm/            kvm kvm-windows cml cml-machine
+src/labs/kvm/            kvm kvm-windows solutions cml cml-machine
 src/labs/proxmox/        proxmox
-src/labs/container/      podman docker
+src/labs/container/      podman docker solutions
 src/labs/cml/            cml cml-machine
 src/labs/aws/            cloud
 src/labs/oci/            cloud
@@ -151,7 +176,7 @@ mocks/servers/cml/       cml cml-machine
 # A certification changes the tests that name it.
 for folder in "$mocks"/certifications/*/; do
     id=$(basename "$folder")
-    named=
+    named=' solutions'
     while read -r file tests; do
         ! grep --quiet "\"${id}[\"/]" "$platform/tests/$file" || named+=" $tests"
     done << 'END'
@@ -215,6 +240,7 @@ while read -r test os part threads when; do
     of=${test/#lint/quick}
     [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
     functions=$(filter "$test" "$os" "$part")
+    [[ $test != solutions || $functions ]] || fail "There is no certification $part with exercises"
     mark=$(sha256sum <<< "${contents[$of]} $threads $functions" | cut -c 1-16)
     wanted+=("$test $os $part $threads passed-$test-$os-$part-$mark $functions")
 done <<< "$jobs"

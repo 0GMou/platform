@@ -192,7 +192,7 @@ jobs:
           ref: ${{ inputs.mocks }}
           path: mocks
       - uses: ./platform/.github/programs
-      - if: contains(fromJSON('["kvm", "kvm-windows", "cml-machine"]'), matrix.test)
+      - if: contains(fromJSON('["kvm", "kvm-windows", "solutions", "cml-machine"]'), matrix.test)
         run: |
           .github/packages.sh qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
@@ -201,6 +201,18 @@ jobs:
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
       - if: matrix.test == 'kvm'
         run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
+      # What the authors say that solves each exercise solves it, with the virtual machines and the containers of
+      # this computer. What needs something else, such as an account or an installer, is skipped, and it says so.
+      - if: matrix.test == 'solutions'
+        run: |
+          failed=0
+          for one in ${{ matrix.functions }}; do
+              echo "::group::$one"
+              target/debug/platform --folder "$RUNNER_TEMP/solutions" --test ../mocks --only "$one" | tee "$RUNNER_TEMP/said" || failed=1
+              echo '::endgroup::'
+              echo "$one: $(tail -n 1 "$RUNNER_TEMP/said"), $(grep --count ^skipped "$RUNNER_TEMP/said" || true) skipped"
+          done
+          exit $failed
       # The installers of Windows are the evaluations that Microsoft gives to anyone. Whoever has this repository
       # accepts their license, and they are never kept: neither they nor what is installed leave this computer.
       - if: matrix.test == 'kvm-windows'
@@ -232,12 +244,12 @@ jobs:
           .github/packages.sh xorriso
           ../mocks/servers/cml/files.sh "$CML_FILES"
           target/tests/test-cml --ignored --nocapture a_real_machine
-      # These two need the switch that gives internet, which a Windows Server does not have. A computer
-      # with Windows runs them, and the others do without it.
+      # The switch that gives internet is not in a Windows Server, so the machines do without it. That they only
+      # see the internet is tried in a computer with Windows.
       - if: matrix.test == 'hyper-v'
         env:
           WITHOUT_INTERNET: 1
-        run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_ --skip an_exam_from_beginning_to_end --skip two_labs_live_together
+        run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
       # The first one that answers is used.
       - if: matrix.test == 'docker'
         run: sudo mv /usr/bin/podman /usr/bin/podman-away

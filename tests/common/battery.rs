@@ -55,6 +55,11 @@ fn folder() -> PathBuf {
     env::var_os("TEST_FOLDER").map_or_else(own, PathBuf::from)
 }
 
+/// A Windows Server does not have the switch that gives it to the machines.
+fn can_have_internet() -> bool {
+    env::var_os("WITHOUT_INTERNET").is_none()
+}
+
 pub fn mocks() -> PathBuf {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
     repository.parent().unwrap().join("mocks")
@@ -1215,11 +1220,9 @@ fn what_takes_long_to_prepare_is_done_once() {
     let _turn = with_others();
     let folder = other_folder("kept");
     let lab = "small-network/labs/network.toml";
-    // A Windows Server does not have the switch that gives it, and what behaves like a cloud does not
-    // take the machines out of its networks.
-    let is_without = std::env::var_os("WITHOUT_INTERNET").is_some();
+    // What behaves like a cloud does not take the machines out of its networks.
     let goes_out = computer::ENVIRONMENT != "aws" || accounts::are_real();
-    let has_internet = !is_without && goes_out;
+    let has_internet = can_have_internet() && goes_out;
     let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
     let changes = [
         (
@@ -1400,17 +1403,15 @@ fn two_labs_live_together() {
     const LAB: &str = "single-server/labs/server.toml";
     const MINIMUM: u64 = 1024;
     let folder = other_folder("together");
+    let has_internet = can_have_internet();
+    let network = format!("cidr = \"10.30.0.0/24\"\ninternet = {has_internet}");
     let changes = [
         (
             LAB,
             "minimum = 512, ideal = 1024",
             "minimum = 1024, ideal = 4096",
         ),
-        (
-            LAB,
-            "cidr = \"10.30.0.0/24\"",
-            "cidr = \"10.30.0.0/24\"\ninternet = true",
-        ),
+        (LAB, "cidr = \"10.30.0.0/24\"", &network),
     ];
     let catalog = changed_catalog(&folder, &changes);
     let bench = Bench::open_with(&folder, &catalog, "single-server");
@@ -1448,21 +1449,25 @@ fn two_labs_live_together() {
     // Internet, and nothing else.
     let card = "ip -4 -o address show | awk '$4 !~ /^(127|10[.]30)[.]/ { print $4 }' | cut -d/ -f1";
     let addresses = [&first, &second].map(|view| bench.learner(view, card));
-    assert!(addresses.iter().all(|address| !address.is_empty()));
-    assert_eq!(addresses[0] != addresses[1], computer::SHARES_INTERNET);
+    let are_near = has_internet && computer::SHARES_INTERNET;
+    assert!(addresses.iter().all(|one| one.is_empty() != has_internet));
+    assert_eq!(addresses[0] != addresses[1], are_near);
     let tries = |address: &str, port: u16| {
         format!("timeout 3 bash -c '</dev/tcp/{address}/{port}' 2>/dev/null && echo yes || echo no")
     };
+    let goes_out = if has_internet { "yes" } else { "no" };
     let hidden = computer::hidden();
     for (view, other) in [(&first, &addresses[1]), (&second, &addresses[0])] {
-        assert_eq!(bench.learner(view, &tries("deb.debian.org", 443)), "yes");
-        if computer::SHARES_INTERNET {
+        assert_eq!(bench.learner(view, &tries("deb.debian.org", 443)), goes_out);
+        if are_near {
             assert_eq!(bench.learner(view, &tries(other, 22)), "no");
             let ping = format!("ping -c 2 -W 2 {other} > /dev/null && echo yes || echo no");
             assert_eq!(bench.learner(view, &ping), "no");
         }
-        let gateway = bench.learner(view, "ip route show default | awk '{ print $3 }'");
-        assert_eq!(bench.learner(view, &tries(&gateway, 445)), "no");
+        if has_internet {
+            let gateway = bench.learner(view, "ip route show default | awk '{ print $3 }'");
+            assert_eq!(bench.learner(view, &tries(&gateway, 445)), "no");
+        }
         for (address, port) in &hidden {
             assert_eq!(bench.learner(view, &tries(address, *port)), "no");
         }
@@ -1479,12 +1484,14 @@ fn two_labs_live_together() {
     }
     let first = bench.exercise("create-user");
     assert!(memory(&first) >= MINIMUM);
-    let wait = format!(
-        "for i in $(seq 20); do {}; sleep 1; done | grep -m1 yes",
-        tries("deb.debian.org", 443)
-    );
-    assert_eq!(bench.learner(&first, &wait), "yes");
-    if computer::SHARES_INTERNET {
+    if has_internet {
+        let wait = format!(
+            "for i in $(seq 20); do {}; sleep 1; done | grep -m1 yes",
+            tries("deb.debian.org", 443)
+        );
+        assert_eq!(bench.learner(&first, &wait), "yes");
+    }
+    if are_near {
         assert_eq!(bench.learner(&first, &tries(&addresses[1], 22)), "no");
     }
     assert_eq!(bench.grade("create-user")["points"], 0.0);
@@ -1932,10 +1939,12 @@ fn an_exam_from_beginning_to_end() {
         return;
     }
     let _turn = with_others();
+    let has_internet = can_have_internet();
+    let network = format!("cidr = \"10.30.0.0/24\"\ninternet = {has_internet}");
     let internet = (
         "single-server/labs/server.toml",
         "cidr = \"10.30.0.0/24\"",
-        "cidr = \"10.30.0.0/24\"\ninternet = true",
+        network.as_str(),
     );
     let exam = Exam::prepare("exam", "single-server", "accounts", &[internet]);
     let bench = &exam.bench;
