@@ -154,6 +154,8 @@ fn only_the_programs_that_an_exercise_asks_for_are_recorded() {
     let recorded = || bench.fake.state().machine("").inside.recorded.clone();
     bench.open("create-group");
     assert_eq!(recorded(), Vec::<Value>::new());
+    // A machine that has just started can be slow.
+    bench.fake.state().slowness = 60;
     bench.open("create-user");
     assert_eq!(recorded(), ["useradd"]);
 }

@@ -35,6 +35,9 @@ const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
 /// Seconds that something has to end, if the certification does not say it.
 pub const STEP_LIMIT: u64 = 60;
+/// Seconds for a machine to begin a record of the programs, which it proves first, or to look for what is
+/// in it, which can be a lot.
+pub const RECORD_LIMIT: u64 = 60;
 /// Time for a system that nobody has prepared to have what it needs.
 const SETUP_LIMIT: Duration = Duration::from_secs(180);
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
@@ -609,8 +612,8 @@ impl<'a> Guest<'a> {
         } else if !self.can_record()? {
             return Ok(());
         }
-        self.ask(&json!({ "do": "record", "programs": programs }), &[])
-            .map(drop)
+        let request = json!({ "do": "record", "programs": programs, "timeout": RECORD_LIMIT });
+        self.ask(&request, &[]).map(drop)
     }
 
     /// Ends the sessions of the learner and does not let new ones begin.

@@ -342,6 +342,8 @@ pub struct State {
     pub without_own_stop: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
+    /// Seconds that the machines take to begin a record.
+    pub slowness: u64,
     /// They are containers, and not whole computers.
     pub is_container: bool,
     /// Going back to a point stops what was running, as in a container or in a cloud.
@@ -1288,10 +1290,12 @@ impl Read for Line {
                 self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
                 return self.read(target);
             }
-            let (used, is_old) = {
+            let (used, is_old, slowness) = {
                 let state = self.fake.state();
-                (state.used_mib, state.is_old)
+                (state.used_mib, state.is_old, state.slowness)
             };
+            // What the program inside gives to everything, and what is asked for.
+            let given = guest::PATIENCE.as_secs() + request["timeout"].as_u64().unwrap_or_default();
             let answer = self.fake.change(&self.machine, |made| {
                 if command.contains("MemAvailable") {
                     let unused = made.memory_mib.saturating_sub(used);
@@ -1319,6 +1323,9 @@ impl Read for Line {
                     }),
                     Some("links" | "renew") => json!({}),
                     Some("procedure") if is_old => json!({ "error": "KeyError: 'procedure'" }),
+                    Some("record") if slowness > given => {
+                        json!({ "error": "it takes too long" })
+                    }
                     _ => made.inside.answer(&request),
                 }
             });

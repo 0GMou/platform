@@ -14,14 +14,11 @@ use crate::app::App;
 use crate::engine::procedure::{Record, Usage};
 use crate::engine::{checks, procedure};
 use crate::error::{Code, Result};
-use crate::labs::guest::{Guest, is_device};
+use crate::labs::guest::{Guest, RECORD_LIMIT, is_device};
 use crate::labs::lab::{Current, Lab, Machine};
 use crate::labs::{Silent, Work, clean};
 use crate::paths::now;
 use crate::{exam, exercise};
-
-/// Time for a machine to look for what has been used in it, which can be a lot.
-const RECORD_LIMIT: Duration = Duration::from_secs(60);
 
 /// What each machine knows of the programs that the learner has used.
 pub(in crate::labs) type Records = BTreeMap<String, Record>;
@@ -213,8 +210,7 @@ impl App {
         skips: impl Fn(&str) -> bool,
     ) -> Result<Records> {
         let folder = lab.folder(&self.paths);
-        let question =
-            json!({ "do": "procedure", "programs": programs, "timeout": RECORD_LIMIT.as_secs() });
+        let question = json!({ "do": "procedure", "programs": programs, "timeout": RECORD_LIMIT });
         let is_asked = |machine: &&Machine| {
             !programs.is_empty() && !skips(&machine.id) && !is_device(lab, machine)
         };
