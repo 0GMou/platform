@@ -98,7 +98,7 @@ impl App {
         for mut lab in self.exam_labs(id)? {
             self.settle_lab(&mut lab)?;
             if lab.current.is_some() {
-                self.turn_on(&mut lab, work)?;
+                self.turn_on_anyway(&mut lab, work)?;
             }
         }
         Ok(())

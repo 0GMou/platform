@@ -729,6 +729,33 @@ fn a_pause_stops_the_clock_and_the_machines() {
     assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
 }
 
+#[test]
+fn an_exam_goes_on_without_what_its_machines_had_in_their_memory() {
+    let pausable = (
+        ACCOUNTS,
+        "duration-minutes = 20",
+        "duration-minutes = 20\npausable = true",
+    );
+    let sitting = sit("exam-memory", "single-server", "accounts", &[pausable]);
+    let (app, bench) = (sitting.app(), &sitting.bench);
+    sitting.begin();
+    bench.fake.state().loses_memory = true;
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    assert_eq!(sitting.power(), ["saved"].into());
+    wait_until(|| !app.has_exam_running());
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-group");
+    assert_eq!(sitting.power(), ["on"].into());
+
+    // Nor does it wait for the learner if the application was killed after saving them.
+    bench.fake.state().machine("").power = Power::Saved;
+    let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+    again.go_on_with_exam().unwrap();
+    wait_until(|| bench.fake.state().machine("").power == Power::On);
+    wait(&again);
+}
+
 /// Two tabs, or the learner just when the time ends.
 #[test]
 fn asking_twice_to_end_a_part_does_not_skip_the_next_one() {
