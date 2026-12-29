@@ -86,7 +86,9 @@ impl Task {
                 (kind, subject, now()),
             )?;
             let id = connection.last_insert_rowid();
-            connection.execute("DELETE FROM activity WHERE id <= ?", [id - KEPT as i64])?;
+            // Those that are left over now go with the next one.
+            let old = "DELETE FROM activity WHERE id <= ?";
+            let _ = connection.execute(old, [id - KEPT as i64]);
             Ok(id)
         };
         let id = write().ok();

@@ -489,6 +489,21 @@ fn a_lab_is_deleted_although_there_is_no_room_to_write() {
 }
 
 #[test]
+fn an_operation_ends_although_the_old_ones_cannot_be_forgotten() {
+    let bench = bench("activity-full");
+    let store = &bench.app.store;
+    let full = "
+        INSERT INTO activity (kind, subject, state, log, started_at)
+            WITH RECURSIVE number(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM number WHERE n < 300)
+            SELECT 'refresh', '', 'done', '', 0 FROM number;
+        CREATE TRIGGER full BEFORE DELETE ON activity BEGIN SELECT RAISE(ABORT, 'full'); END";
+    store.lock().execute_batch(full).unwrap();
+    activity::Task::start(store, &bench.app.events, "refresh", "").finish(&Ok(()));
+    let all = activity::list(store).unwrap();
+    assert!(all.iter().all(|task| task["state"] == "done"));
+}
+
+#[test]
 fn a_new_machine_that_does_not_answer_is_made_again() {
     let bench = bench("mute");
     bench.fake.state().mute = 1;
