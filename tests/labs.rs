@@ -1447,7 +1447,7 @@ fn disc(names: &[&str]) -> Vec<u8> {
 fn bench_with_installer(name: &str) -> (Bench, String) {
     let source = "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
          url = \"https://example.com/\"\nformat = \"iso\"\ninstructions = \"Sign in.\"\n\
-         installation = { kickstart = \"files/system.ks\" }\n\n[[sources]]";
+         installation = { kickstart = \"files/system.ks\", disk-gib = 8 }\n\n[[sources]]";
     let changes = [
         (
             "certifications/single-server/files/system.ks",
