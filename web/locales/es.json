@@ -460,7 +460,7 @@
   "reason.used-this": "Has usado:",
   "reason.in-order": "Orden de los programas",
   "reason.unrecorded": "No se ha podido saber qué programas has usado, así que no cuenta como correcto",
-  "unrecorded.audit": "Durante un tiempo, el sistema no ha dicho qué programas se usaban. Pasa si se apaga su auditoría o se cambian sus reglas.",
+  "unrecorded.audit": "Durante un tiempo, el sistema no ha dicho qué programas se usaban. Pasa si se apaga su auditoría, se cambian sus reglas o se para el programa que las lee.",
   "unrecorded.disk": "Una parte del registro no se ha podido leer. Pasa si la máquina se queda sin corriente o sin disco mientras se escribe.",
   "unrecorded.log": "Windows ya no tiene todo lo que había escrito. Pasa si se vacían sus registros o se quedan sin sitio.",
   "unrecorded.room": "Ha habido demasiados usos para guardarlos todos.",

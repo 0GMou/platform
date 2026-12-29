@@ -7,6 +7,8 @@ mod netlink;
 mod record;
 mod renew;
 mod run;
+mod sessions;
+mod written;
 
 use std::ffi::CString;
 use std::fmt::Display;
@@ -19,8 +21,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
-use std::{env, mem, thread};
+use std::{env, mem, process, thread};
 
 use serde_json::{Value, json};
 
@@ -65,6 +68,7 @@ pub fn start() -> Result<()> {
         ["carry", port, place] => take(port.parse()?, Path::new(place)),
         // It is only started for the record to hear it.
         [record::PROBE, _] => Ok(()),
+        [sessions::REHEARSAL, user, way] => sessions::enter(user, way),
         // It is for the tests.
         ["ask", folder] => agent(Path::new(folder), None).ask(),
         _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place> | carry <port> <place>".into()),
@@ -122,7 +126,7 @@ impl System {
             "record" => {
                 match &request["programs"] {
                     Value::Null => self.record.stop()?,
-                    programs => self.record.start(programs)?,
+                    programs => self.record.start(programs, request["learner"].as_str())?,
                 }
                 Ok(json!({}))
             }
@@ -149,8 +153,39 @@ fn agent(folder: &Path, limit: Option<u64>) -> Agent {
     }
 }
 
+/// What the system writes in to say that this program has to end.
+static ENDING: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn end(_: i32) {
+    // SAFETY: it is one of the few things that can be done here, and the place lives until the call ends.
+    unsafe { libc::write(ENDING.load(Ordering::Relaxed), [0_u8].as_ptr().cast(), 1) };
+}
+
+/// Leaves the record whole when the system asks this program to end, whether the machine is turning off or
+/// goes on without it.
+fn end_well(record: Arc<Record>) -> io::Result<()> {
+    let mut ends = [-1; 2];
+    // SAFETY: the place lives until the call ends, the descriptors are new and the last one is never closed.
+    let mut asked = unsafe {
+        checked(libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC))?;
+        ENDING.store(ends[1], Ordering::Relaxed);
+        let end: extern "C" fn(i32) = end;
+        libc::signal(libc::SIGTERM, end as libc::sighandler_t);
+        File::from_raw_fd(ends[0])
+    };
+    thread::spawn(move || {
+        let _ = asked.read_exact(&mut [0]);
+        let state = Command::new("systemctl").arg("is-system-running").output();
+        let is_stopping = state.is_ok_and(|state| state.stdout.starts_with(b"stopping"));
+        record.close(!is_stopping);
+        process::exit(0);
+    });
+    Ok(())
+}
+
 fn serve(folder: &Path, place: &str, limit: Option<u64>) -> Result<()> {
     let agent = Arc::new(agent(folder, limit));
+    end_well(agent.system.record.clone())?;
     let next: Box<dyn Fn() -> io::Result<Option<UnixStream>>> = match place.parse() {
         Ok(port) => {
             let listener = listen_to_the_computer(port)?;

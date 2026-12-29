@@ -612,7 +612,10 @@ impl<'a> Guest<'a> {
         } else if !self.can_record()? {
             return Ok(());
         }
-        let request = json!({ "do": "record", "programs": programs, "timeout": RECORD_LIMIT });
+        let learner = &self.machine.learner;
+        let request = json!({
+            "do": "record", "programs": programs, "learner": learner, "timeout": RECORD_LIMIT
+        });
         self.ask(&request, &[]).map(drop)
     }
 
