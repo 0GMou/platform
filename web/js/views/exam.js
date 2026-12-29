@@ -176,7 +176,7 @@ function material(rules, language) {
   const list = rules["allowed-material"];
   if (!list.length) return null;
   const one = ({ kind, title, url, html }) => {
-    const link = url && h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url);
+    const link = url && h("a", { class: "address", href: url, target: "_blank", rel: "noopener noreferrer" }, url);
     if (html) return fold(`material ${title}`, {}, said(title, language), rich(html, language));
     return h("div", { class: "stack tight" }, h("span", { class: "name" }, said(title, language)), link ?? h("span", { class: "small soft" }, t(`exam.material.${kind}`)));
   };
