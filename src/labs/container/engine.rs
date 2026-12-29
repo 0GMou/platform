@@ -78,6 +78,14 @@ impl Engine {
         }
     }
 
+    /// What an image starts, with its arguments.
+    pub fn start_of(self, image: &str) -> Result<Vec<String>> {
+        let format = "[{{json .Config.Entrypoint}},{{json .Config.Cmd}}]";
+        let said = self.ask(&["image", "inspect", "--format", format, image])?;
+        let parts: [Option<Vec<String>>; 2] = serde_json::from_str(&said)?;
+        Ok(parts.into_iter().flatten().flatten().collect())
+    }
+
     /// Whether this computer has it, even if it does not answer.
     pub fn is_installed(self) -> bool {
         let said = run(self.command(&["--version"]), &[], PATIENCE);

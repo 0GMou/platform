@@ -267,6 +267,16 @@ impl Containers {
     }
 }
 
+/// Whether what an image starts needs someone to collect what ends in the container without anyone waiting for
+/// it. It would stay there until nothing else fits. Bash does it by itself, and small shells do not. What is
+/// not a shell is left as it is, because some have to be the first process.
+fn is_careless(start: &[String]) -> bool {
+    match start {
+        [only] => matches!(only.rsplit('/').next(), Some("sh" | "ash" | "dash")),
+        _ => false,
+    }
+}
+
 impl Home {
     /// Nothing has been made in a lab without it.
     fn read(folder: &Path) -> Result<Option<Self>> {
@@ -333,7 +343,13 @@ impl Home {
         let networks = engine.networks(&container.cards, container.is_open);
         arguments.extend(networks);
         arguments.push(container.image.clone());
-        engine.ask(&arguments)?;
+        let start = engine.start_of(&container.image).unwrap_or_default();
+        let mut collected = arguments.clone();
+        collected.insert(1, "--init".to_string());
+        // Podman can lack the program that does it.
+        if !is_careless(&start) || engine.ask(&collected).is_err() {
+            engine.ask(&arguments)?;
+        }
         for card in engine.later_networks(&container.cards) {
             let address = format!("--{}", card.option());
             let order = ["network", "connect", &address, card.host()];
@@ -1186,6 +1202,30 @@ mod tests {
         pretended::with(Engine::Podman, |podman| podman.memory_mib = 256);
         containers.check().unwrap();
         assert_eq!(left(), 2048);
+    }
+
+    #[test]
+    fn a_small_shell_has_who_collects_what_ends() {
+        let bench = Bench::new();
+        pretended::install(Engine::Podman);
+        let is_collected = |start: &[&str], can: bool| {
+            let start = start.iter().map(|word| word.to_string()).collect();
+            pretended::with(Engine::Podman, |podman| {
+                (podman.start, podman.can_collect) = (start, can);
+            });
+            let lab = bench.make(None);
+            let name = bench.name(&lab, "box");
+            pretended::with(Engine::Podman, |podman| {
+                podman.containers[&name].is_collected
+            })
+        };
+        assert!(is_collected(&["/bin/sh"], true));
+        // It is made all the same without the program that does it.
+        assert!(!is_collected(&["/bin/sh"], false));
+        // These do it by themselves, or have to be the first ones.
+        for start in [&["bash"][..], &["/init"], &["sh", "-c", "exec /init"], &[]] {
+            assert!(!is_collected(start, true), "{start:?}");
+        }
     }
 
     #[test]

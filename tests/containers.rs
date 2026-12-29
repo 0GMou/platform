@@ -429,6 +429,74 @@ fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
     bench.delete(&lab);
 }
 
+/// The smallest image, whose shell does not collect what others leave.
+const SMALL: &str = r#"
+title = "Alpine"
+os = "linux"
+architecture = "x86-64"
+
+[[sources]]
+kind = "container"
+reference = "docker.io/library/alpine:3.25.1@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1"
+size-mib = 4
+"#;
+
+const SMALL_LAB: &str = r#"
+title = "A small one"
+
+[[machines]]
+id = "small"
+image = "small-container"
+cpus = { minimum = 1, ideal = 1 }
+memory-mib = { minimum = 64, ideal = 128 }
+disk-gib = 1
+"#;
+
+const SMALL_SCENARIO: &str = r#"
+title = "A small one"
+lab = "small"
+"#;
+
+const ENDLESS: &str = r#"
+block = "container"
+title = "What never ends"
+scenario = "small"
+statement = "Create `/srv/end`."
+solution = "Run `touch /srv/end`."
+
+[[objectives]]
+id = "own"
+title = "With a session of its own"
+checks = [{ kind = "command", run = "[ -e /srv/end ] || setsid sleep 1000", timeout-seconds = 1 }]
+
+[[objectives]]
+id = "other"
+title = "As someone else"
+checks = [{ kind = "command", run = "[ -e /srv/end ] || su - student -c 'sleep 1000'", timeout-seconds = 1 }]
+"#;
+
+#[test]
+#[ignore = "needs Podman or Docker"]
+fn nothing_is_left_of_what_is_checked() {
+    let files = [
+        ("images/small-container.toml", SMALL),
+        ("labs/small.toml", SMALL_LAB),
+        ("scenarios/small.toml", SMALL_SCENARIO),
+        ("exercises/endless.toml", ENDLESS),
+    ];
+    let bench = bench("container-small", &files);
+    let view = bench.open("endless");
+    let lab = view["lab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(bench.grade("endless")["points"], 0.0);
+    bench.learner(&view, 0, "touch /srv/end");
+    let graded = bench.grade("endless");
+    assert_eq!(graded["points"], graded["maximum"], "{graded}");
+    // What `timeout` leaves there takes a second to end.
+    let dead = "sleep 3; cat /proc/[0-9]*/stat | grep -c ') Z '; pgrep sleep";
+    assert_eq!(bench.learner(&view, 0, dead), "0");
+    bench.delete(&lab);
+}
+
 fn own_addresses() -> Vec<String> {
     let output = Command::new("hostname").arg("-I").output();
     let said = output.map(|output| output.stdout).unwrap_or_default();

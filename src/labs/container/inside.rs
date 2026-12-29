@@ -44,7 +44,7 @@ trap 'rm -rf \"$folder\"' EXIT
 if [ \"$1\" = script ]; then shift; cat > \"$folder/script\"; set -- \"$@\" \"$folder/script\"; fi
 cd ~ 2>/dev/null || cd /
 {
-  trap 'kill \"$!\"; exit' TERM
+  trap 'kill \"$!\"; wait \"$!\"; exit' TERM
   sleep \"$limit\" &
   wait \"$!\" || exit
   trap '' TERM
