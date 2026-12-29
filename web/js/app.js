@@ -101,6 +101,8 @@ async function paint(turn) {
   } finally {
     clearTimeout(waiting);
   }
+  // The application has been closed while this screen was loading.
+  if (isOver) return;
   // Another screen has been asked for while this one was loading.
   if (turn !== drawing) return latest;
   main.ariaBusy = null;
@@ -327,6 +329,8 @@ function announce(tasks) {
 
 // Stops listening to the application.
 let leave;
+// Nothing else is drawn once the page says that the application is closed.
+let isOver = false;
 
 // What is done with each thing that the application tells.
 const HEARD = {
@@ -335,6 +339,7 @@ const HEARD = {
   progress: ({ id, done, total }) => announced.get(id)?.element?.lastChild.replaceWith(bar(done, total, t("activity.state.running"))),
   stage: updateStage,
   closed: () => {
+    isOver = true;
     leave();
     showAlone(t("closed.title"), t("closed.text", { name: state.brand.name }));
   },
