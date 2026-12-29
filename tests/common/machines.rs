@@ -327,6 +327,10 @@ pub struct State {
     pub routers: Option<Duration>,
     /// What has been written in the consoles of the routers.
     pub typed: Vec<String>,
+    /// The last configuration that was received from each device.
+    pub configurations: BTreeMap<String, String>,
+    /// Another name for its environment.
+    pub renamed: Option<&'static str>,
     pub without_network_start: bool,
     pub without_ipv6: bool,
     /// It goes on saying that a machine that turned itself off is on.
@@ -669,6 +673,9 @@ impl Provider for Fake {
 
     fn name(&self) -> &'static str {
         let state = self.state();
+        if let Some(name) = state.renamed {
+            return name;
+        }
         match state.is_container {
             _ if state.server.is_some() => "proxmox",
             _ if state.account.is_some() => "cloud:aws",
@@ -861,6 +868,10 @@ impl Provider for Fake {
                     fake: self.clone(),
                     ready: made.started + start,
                     is_ready: Instant::now() >= made.started + start,
+                    prompt: match made.inside.is_locked {
+                        true => b"Password: ",
+                        false => PROMPT,
+                    },
                     is_closed: false,
                     said: Vec::new(),
                     line: Vec::new(),
@@ -961,6 +972,12 @@ impl Provider for Fake {
                 made.power = Power::Saved;
             })?;
         }
+        Ok(())
+    }
+
+    fn keep_configuration(&self, machine: &str, written: &str, _: Option<&str>) -> Result<()> {
+        let configurations = &mut self.state().configurations;
+        configurations.insert(machine.to_string(), written.to_string());
         Ok(())
     }
 
@@ -1171,6 +1188,7 @@ struct Cable {
     fake: Fake,
     ready: Instant,
     is_ready: bool,
+    prompt: &'static [u8],
     /// It waits for a key, because its session has ended.
     is_closed: bool,
     said: Vec<u8>,
@@ -1193,7 +1211,7 @@ impl Write for Cable {
                     if *byte == b'\r' && !line.is_empty() {
                         self.fake.state().typed.push(line);
                     }
-                    self.said.extend([b"\r\n", PROMPT].concat());
+                    self.said.extend([b"\r\n", self.prompt].concat());
                 }
                 _ if self.is_closed => {}
                 _ => {
@@ -1214,7 +1232,7 @@ impl Read for Cable {
     fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
         if !self.is_ready && Instant::now() >= self.ready {
             self.is_ready = true;
-            self.said.extend(PROMPT);
+            self.said.extend(self.prompt);
         }
         if self.said.is_empty() {
             thread::sleep(Duration::from_millis(20));

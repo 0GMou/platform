@@ -181,6 +181,9 @@ impl App {
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(in crate::labs) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         self.check_budget(lab)?;
+        if !std::mem::take(&mut lab.lost).is_empty() {
+            lab.save(&self.paths)?;
+        }
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
@@ -478,34 +481,74 @@ impl App {
         }
     }
 
+    /// Fails if there is a device that could not be kept, once the others are.
     pub(in crate::labs) fn save_machines(&self, lab: &Lab) -> Result<()> {
+        let left = self.keep_machines(lab)?.into_iter().next();
+        left.map_or(Ok(()), |(_, error)| Err(error))
+    }
+
+    /// Saves the machines that are on. It returns the devices that go on as they were, because what they
+    /// have could not be kept.
+    pub(super) fn keep_machines(&self, lab: &Lab) -> Result<Vec<(String, Error)>> {
         // It can also be saved with all that it has.
         let _ = self.shrink_machines(lab);
         self.stop_nested(lab)?;
         let found = self.found(lab)?;
         let is_on = |found: &&Found| matches!(found.power, Power::On | Power::Moving);
-        let on: Vec<_> = found
+        let mut on: Vec<_> = found
             .iter()
             .filter(is_on)
             .map(|found| found.name.as_str())
             .collect();
-        if on.is_empty() {
-            return Ok(());
-        }
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
-        let is_on = |machine: &&Machine| on.contains(&machine.name.as_str());
-        let forgetful = lab.machines.iter().filter(is_on);
-        let forgetful = forgetful.filter(|machine| is_forgetful(provider, lab, machine));
-        let guests = forgetful.map(|machine| Guest::new(provider, lab, machine, &folder));
-        let guests: Vec<_> = guests.collect();
         // What the learner of an exam has left in a task is already in a point.
         let is_kept = lab.exam.is_some() && lab.current.is_none();
-        guests.iter().try_for_each(|guest| match guest.sync() {
-            Err(error) if error.code == Code::Locked && is_kept => Ok(()),
-            result => result,
-        })?;
-        provider.save(&on)?;
-        guests.iter().try_for_each(Guest::end_saving)
+        let (mut kept, mut left) = (Vec::new(), Vec::new());
+        let forgetful = |machine: &&Machine| is_forgetful(provider, lab, machine);
+        for machine in lab.machines.iter().filter(forgetful) {
+            let Some(place) = on.iter().position(|name| *name == machine.name) else {
+                continue;
+            };
+            let guest = Guest::new(provider, lab, machine, &folder);
+            match guest.sync() {
+                Err(error) if error.code != Code::Locked || !is_kept => {
+                    on.remove(place);
+                    left.push((machine.id.clone(), error));
+                }
+                _ => kept.push(guest),
+            }
+        }
+        if !on.is_empty() {
+            provider.save(&on)?;
+        }
+        kept.iter().try_for_each(Guest::end_saving)?;
+        Ok(left)
+    }
+
+    /// Saves a lab whose machines go off with the application, whatever happens. What could not be kept is
+    /// told to the learner when they open it again.
+    pub(super) fn keep_or_tell(&self, lab: &Lab) -> Result<()> {
+        let left = match self.keep_machines(lab) {
+            // Nobody knows how they are.
+            Err(error) if error.code == Code::Unreachable => {
+                let all = lab.machines.iter();
+                all.map(|machine| (machine.id.clone(), error.clone()))
+                    .collect()
+            }
+            left => left?,
+        };
+        let Some((_, first)) = left.first() else {
+            return Ok(());
+        };
+        let views = left.iter().map(|(id, error)| {
+            let mut view = error.view();
+            view["facts"]["machines"] = json!([id]);
+            view
+        });
+        let mut own = self.lab(&lab.id)?;
+        own.lost = views.collect();
+        own.save(&self.paths)?;
+        Err(first.clone())
     }
 }

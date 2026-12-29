@@ -121,6 +121,10 @@ pub struct Lab {
     /// Cloud in whose account a lost one has something. The others have it in their content.
     #[serde(default)]
     pub account: Option<String>,
+    /// Why some of its devices could not be kept when the application was closed. The learner is told until
+    /// they turn it on again.
+    #[serde(default)]
+    pub lost: Vec<Value>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.

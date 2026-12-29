@@ -18,9 +18,9 @@ use common::machines::{
 use common::wait;
 use platform::app::App;
 use platform::error::Code;
-use platform::labs::cml::Cml;
+use platform::labs::cml::{self, Cml};
 use platform::labs::environments::Environments;
-use platform::labs::lab::Card;
+use platform::labs::lab::{Card, Lab};
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
@@ -2224,6 +2224,94 @@ fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
     assert_eq!(fake.state().typed, Vec::<String>::new());
     app.delete_lab(&id).unwrap();
     bench.assert_nothing_left();
+}
+
+#[test]
+fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
+    let bench = bench_with_routers("kept-routers", &[]);
+    let fake = bench.fake.clone();
+    fake.state().is_forgetful = true;
+    bench.open("clear-note");
+    let id = bench.lab();
+    // Another one like it, before it.
+    let mut own = bench.app.lab(&id).unwrap();
+    let mut fence = own.machines[0].clone();
+    let gate = std::mem::replace(&mut fence.name, format!("{}fence", own.prefix()));
+    let made = fake.state().machines[&gate].clone();
+    fake.state().machines.insert(fence.name.clone(), made);
+    fence.id = "fence".into();
+    own.machines.insert(0, fence);
+    let declared = own.content["lab"]["machines"].as_array_mut().unwrap();
+    let mut another = declared[0].clone();
+    another["id"] = json!("fence");
+    declared.push(another);
+    own.save(&bench.app.paths).unwrap();
+    let kept = || -> Vec<String> {
+        let mut state = fake.state();
+        let names = std::mem::take(&mut state.configurations).into_keys();
+        names
+            .map(|name| name.rsplit('-').next().unwrap().to_string())
+            .collect()
+    };
+    // The first one cannot be entered.
+    fake.state().machine("-fence").inside.is_locked = true;
+    kept();
+    bench.app.change_power(&id, "saved").unwrap();
+    wait(&bench.app);
+    let problem = |app: &App| {
+        let labs = app.labs().unwrap()["labs"].clone();
+        let mut labs = labs.as_array().unwrap().iter();
+        labs.find(|lab| lab["id"] == *id).unwrap()["problem"].clone()
+    };
+    let left = problem(&bench.app);
+    assert_eq!(left["error"], "locked");
+    assert_eq!(left["facts"]["machines"], json!(["fence"]));
+    assert_eq!(kept(), ["gate"]);
+    assert_eq!(fake.state().machine("-fence").power, Power::On);
+    assert_eq!(fake.state().machine("-gate").power, Power::Saved);
+
+    // Where they are is turned off with the application, so what that one had is lost.
+    bench.app.change_power(&id, "on").unwrap();
+    wait(&bench.app);
+    let simulator = Lab {
+        content: json!({ "lab": {} }),
+        complete: true,
+        ..Lab::lost("51312111", "hyper-v", &[])
+    };
+    simulator.save(&bench.app.paths).unwrap();
+    let mut own = bench.app.lab(&id).unwrap();
+    own.environment = cml::NAME.to_string();
+    own.save(&bench.app.paths).unwrap();
+    fake.state().renamed = Some(cml::NAME);
+    let reopen = || {
+        let all: Vec<Arc<dyn Provider>> = vec![Arc::new(Fake::default()), Arc::new(fake.clone())];
+        reopen_with(&bench.folder, Environments::new(all), &bench.desk)
+    };
+    let app = reopen();
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Locked);
+    assert_eq!(kept(), ["gate"]);
+    for name in ["-fence", "-gate"] {
+        fake.state().machine(name).power = Power::Off;
+    }
+    for _ in 0..2 {
+        let told = problem(&reopen());
+        assert_eq!(told["error"], "not-kept");
+        assert_eq!(told["facts"]["machines"], json!(["fence"]));
+        assert_eq!(told["facts"]["why"][0]["error"], "locked");
+    }
+    // Once it is on again, it is known.
+    own = bench.app.lab(&id).unwrap();
+    own.environment = "hyper-v".to_string();
+    own.save(&bench.app.paths).unwrap();
+    fake.state().renamed = None;
+    bench.app.change_power(&id, "on").unwrap();
+    wait(&bench.app);
+    let app = reopen_with(
+        &bench.folder,
+        Environments::new(vec![Arc::new(fake.clone())]),
+        &bench.desk,
+    );
+    assert!(problem(&app).is_null());
 }
 
 #[test]
