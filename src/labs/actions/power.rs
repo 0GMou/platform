@@ -181,9 +181,6 @@ impl App {
     /// Turns on what is not, if the computer has room for it, and waits until it answers.
     pub(in crate::labs) fn turn_on(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         self.check_budget(lab)?;
-        if !std::mem::take(&mut lab.lost).is_empty() {
-            lab.save(&self.paths)?;
-        }
         // A previous version could have written it in another way.
         self.write_access(lab)?;
         work.stage("start");
@@ -199,6 +196,10 @@ impl App {
                 return Err(error);
             }
         };
+        // The learner sees now what each one has.
+        if !std::mem::take(&mut lab.lost).is_empty() {
+            lab.save(&self.paths)?;
+        }
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         // In an exam nobody works before it is ready, because the clock is stopped. If the learner has

@@ -2299,19 +2299,19 @@ fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
         assert_eq!(told["facts"]["machines"], json!(["fence"]));
         assert_eq!(told["facts"]["why"][0]["error"], "locked");
     }
-    // Once it is on again, it is known.
+    // Once it is on again, it is known. Trying it is not enough.
     own = bench.app.lab(&id).unwrap();
     own.environment = "hyper-v".to_string();
     own.save(&bench.app.paths).unwrap();
     fake.state().renamed = None;
-    bench.app.change_power(&id, "on").unwrap();
-    wait(&bench.app);
-    let app = reopen_with(
-        &bench.folder,
-        Environments::new(vec![Arc::new(fake.clone())]),
-        &bench.desk,
-    );
-    assert!(problem(&app).is_null());
+    for (memory, wanted) in [(Some(0), json!("not-kept")), (None, Value::Null)] {
+        fake.state().memory_mib = memory;
+        bench.app.change_power(&id, "on").unwrap();
+        wait(&bench.app);
+        let all = Environments::new(vec![Arc::new(fake.clone())]);
+        let app = reopen_with(&bench.folder, all, &bench.desk);
+        assert_eq!(problem(&app)["error"], wanted);
+    }
 }
 
 #[test]
