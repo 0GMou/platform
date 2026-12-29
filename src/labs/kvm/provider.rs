@@ -11,9 +11,9 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::files::{
-    create_disk, create_disk_over, facts, has_moment, protect, text, write_settings,
+    create_disk, create_disk_over, facts, free_memory, has_moment, protect, text, write_settings,
 };
-use super::machine::{Card, Machine, SAVED, SCREEN, SERIAL};
+use super::machine::{Card, MEMORY, Machine, SAVED, SCREEN, SERIAL};
 use super::programs::{failed, newest_model, reap, run, version, viewer};
 use super::{
     DISK_TOOL, EMULATOR, ENTER_OPTION, Kvm, OLDEST, PATIENCE_TO_CONNECT, VIEWER, firmware,
@@ -214,7 +214,7 @@ impl Provider for Kvm {
             windows: new.is_windows,
         };
         machine.save(new.folder)?;
-        let disk = new.folder.join(machine.file("disk.qcow2"));
+        let disk = new.folder.join(machine.file(&format!("{MEMORY}.qcow2")));
         create_disk(text(&disk)?, new.disk_gib)?;
         let settings = new.folder.join(machine.file("settings.qcow2"));
         write_settings(&firmware.settings, text(&settings)?)?;
@@ -327,10 +327,13 @@ impl Provider for Kvm {
         Self::cut(&folder, &machine)?;
         if let Some(moment) = &machine.resume {
             // It has nothing newer than that, but turning it on could have stopped with its disk bigger.
-            for (_, file) in machine.disks() {
+            for (name, file) in machine.disks() {
                 let disk = folder.join(file);
                 if has_moment(&disk, moment)? {
                     run(DISK_TOOL, &["snapshot", "-a", moment, text(&disk)?])?;
+                    if name == MEMORY {
+                        free_memory(&disk, machine.memory_limit_mib * 1024 * 1024)?;
+                    }
                 }
             }
         }
