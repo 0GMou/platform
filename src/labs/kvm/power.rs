@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 use std::{io, thread};
 
-use super::machine::{LINE, MEMORY, Machine, SERIAL};
-use super::programs::{failed, is_leaving, kill, reap};
+use super::machine::{LINE, MEMORY, Machine, NUMBER, SERIAL};
+use super::programs::{failed, kill, reap};
 use super::qmp::Control;
 use super::{EMULATOR, Kvm, PATIENCE, PAUSE, network, once_free, open_socket};
 use crate::error::{Code, Error, Result};
@@ -34,6 +34,14 @@ impl Kvm {
             .process_group(0)
             .spawn()
             .map_err(|error| failed(EMULATOR, error))?;
+        // QEMU can write it too, but it deletes it before its memory is free.
+        let number = folder.join(machine.file(NUMBER));
+        if let Err(error) = fs::write(number, process.id().to_string()) {
+            // Without it, nobody would know that this machine is on.
+            process.kill()?;
+            process.wait()?;
+            return Err(error.into());
+        }
         let start = Instant::now();
         let control = loop {
             match Self::control(folder, machine) {
@@ -82,7 +90,6 @@ impl Kvm {
     /// Waits until the process of a machine ends, and otherwise kills it.
     pub(super) fn end(folder: &Path, machine: &Machine) -> Result<()> {
         let start = Instant::now();
-        let last = machine.last_process(folder);
         while let Some(process) = machine.process(folder) {
             if start.elapsed() > PATIENCE {
                 return Err(failed(&machine.name, "it does not end"));
@@ -93,7 +100,7 @@ impl Kvm {
             thread::sleep(PAUSE);
         }
         // Whatever comes next could need the memory that it had.
-        while last.is_some_and(is_leaving) && start.elapsed() < PATIENCE {
+        while machine.is_leaving(folder) && start.elapsed() < PATIENCE {
             thread::sleep(PAUSE);
         }
         Ok(())

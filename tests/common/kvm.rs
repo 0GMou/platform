@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use platform::labs::kvm::Kvm;
-use platform::labs::provider::{Firmware, NewMachine, Provider};
+use platform::labs::provider::{Firmware, NewMachine, Power, Provider};
 use platform::paths::{Paths, unique};
 use serde_json::Value;
 
@@ -131,6 +131,29 @@ fn a_saved_machine_that_is_turned_off_keeps_nothing_of_its_memory() {
         bench.kvm.restore_point(&[NAME], POINT).unwrap();
         bench.kvm.start(&[NAME], false).unwrap();
     }
+}
+
+/// A system that turns itself off ends QEMU. Whoever waits for it to be off can need its memory at once.
+#[test]
+#[ignore = "needs real machines"]
+fn a_machine_that_turns_itself_off_is_known_until_its_memory_is_free() {
+    let _others = with_others();
+    let bench = Bench::new();
+    let power = || bench.kvm.list(NAME).unwrap().machines[0].power;
+    let written = bench.disk.with_file_name(format!("{NAME}.pid"));
+    let number = fs::read_to_string(&written).unwrap();
+    assert_eq!(power(), Power::On);
+    // With this signal it ends in order, as when its system does it.
+    let asked = Command::new("kill").arg(&number).status().unwrap();
+    assert!(asked.success());
+    let start = Instant::now();
+    while power() != Power::Off {
+        assert!(start.elapsed().as_secs() < 30);
+    }
+    // Without its number, nobody would see that it is still leaving.
+    assert_eq!(fs::read_to_string(&written).unwrap(), number);
+    bench.kvm.start(&[NAME], false).unwrap();
+    assert_eq!(power(), Power::On);
 }
 
 /// The computer can go off while a machine that is being turned on has its disk bigger.

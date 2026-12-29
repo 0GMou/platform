@@ -250,6 +250,8 @@ impl Provider for Kvm {
                 (Some(_), None) if !machine.frozen => Power::On,
                 (Some(_), _) => Power::Moving,
                 (None, Some(_)) => Power::Saved,
+                // Whoever waits for it to be off can need its memory.
+                (None, None) if machine.is_leaving(&folder) => Power::Moving,
                 (None, None) => Power::Off,
             },
             id: machine.number.to_string(),

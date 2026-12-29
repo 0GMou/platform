@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::firmware::File;
+use super::programs;
 use crate::error::Result;
 use crate::labs::lab::written_hardware;
 use crate::paths::write_whole;
 
 const RECORD: &str = "machine";
+/// The number of its process.
+pub const NUMBER: &str = "pid";
 
 /// The sockets of its serial ports, that of its console and the one for the agent of QEMU, and that of its
 /// screen.
@@ -192,7 +195,6 @@ impl Machine {
         add("m", self.memory_limit_mib.to_string());
         add("rtc", "base=utc".into());
         add("display", "none".into());
-        add("pidfile", text(&folder.join(self.file("pid"))));
         if let Some(firmware) = &self.firmware {
             add(
                 "blockdev",
@@ -344,7 +346,7 @@ impl Machine {
 
     /// Number of its process, if it lives.
     pub fn process(&self, folder: &Path) -> Option<i32> {
-        let process = self.last_process(folder)?;
+        let process = self.number(folder)?;
         let order = fs::read(format!("/proc/{process}/cmdline")).ok()?;
         // The number could now belong to any other program.
         let mut words = order.split(|byte| *byte == 0);
@@ -353,9 +355,14 @@ impl Machine {
             .then_some(process)
     }
 
+    /// Whether its process has ended, but its memory is not free yet.
+    pub fn is_leaving(&self, folder: &Path) -> bool {
+        self.number(folder).is_some_and(programs::is_leaving)
+    }
+
     /// The number that its process has, or had.
-    pub fn last_process(&self, folder: &Path) -> Option<i32> {
-        let written = fs::read_to_string(folder.join(self.file("pid"))).ok()?;
+    fn number(&self, folder: &Path) -> Option<i32> {
+        let written = fs::read_to_string(folder.join(self.file(NUMBER))).ok()?;
         written.trim().parse().ok()
     }
 
@@ -390,7 +397,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::labs::kvm::{EMULATOR, Kvm};
+    use crate::labs::kvm::{EMULATOR, Kvm, PATIENCE, PAUSE};
+    use crate::labs::provider::{Power, Provider};
+    use crate::paths::{Paths, unique};
 
     fn machine() -> Machine {
         Machine {
@@ -425,31 +434,43 @@ mod tests {
 
     /// A process that ends loses its order at once, and gives back its memory later.
     #[test]
-    fn a_machine_has_ended_when_it_gives_back_its_memory() {
-        let folder = std::env::temp_dir().join(crate::paths::unique());
+    fn a_machine_is_off_when_it_gives_back_its_memory() {
+        let root = std::env::temp_dir().join(unique());
+        let paths = Paths::create(&root).unwrap();
+        let folder = paths.labs.join("lab");
         fs::create_dir(&folder).unwrap();
+        let machine = machine();
+        machine.save(&folder).unwrap();
+        let kvm = Kvm::with_program(&paths, PathBuf::new());
+        let power = || kvm.list(&machine.name).unwrap().machines[0].power;
+        assert_eq!(power(), Power::Off);
         // One without an order, which ends when nobody writes to it.
-        let program = folder.join(EMULATOR);
+        let program = root.join(EMULATOR);
         std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
         let mut process = Command::new(&program)
             .arg0("")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
-        let machine = machine();
-        fs::write(folder.join(machine.file("pid")), process.id().to_string()).unwrap();
-        assert_eq!(machine.process(&folder), None);
+        fs::write(folder.join(machine.file(NUMBER)), process.id().to_string()).unwrap();
+        // It has its name a little after it starts.
+        let start = Instant::now();
+        while power() != Power::Moving {
+            assert!(start.elapsed() < PATIENCE);
+            thread::sleep(PAUSE);
+        }
         let input = process.stdin.take();
         let time = Duration::from_millis(300);
+        let start = Instant::now();
         thread::spawn(move || {
             thread::sleep(time);
             drop(input);
         });
-        let start = Instant::now();
         Kvm::end(&folder, &machine).unwrap();
         // Nobody has asked yet how it ended, and that does not matter.
         assert!(start.elapsed() >= time && process.try_wait().unwrap().is_some());
-        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(power(), Power::Off);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
