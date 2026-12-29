@@ -408,7 +408,7 @@ pub struct Space {
     pub keys: BTreeMap<String, bool>,
     /// The key of a lab cannot manage anything of the certification.
     pub is_refused: bool,
-    /// Name of what is not made until this changes.
+    /// Name of what is not made until this changes. The key of a lab is called like that.
     pub stuck: Option<String>,
     /// How the list fails once the application makes something, one each time that it is asked.
     pub lag: Vec<Lag>,
@@ -585,6 +585,7 @@ impl Account for Fake {
     }
 
     fn enter(&self, prefix: &str) -> Result<Entry> {
+        self.wait_stuck("key")?;
         self.space(|space| assert!(space.keys[&self.key(prefix)]))?;
         Ok(Entry {
             address: String::new(),
@@ -633,9 +634,7 @@ impl Account for Fake {
     }
 
     fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
-        while self.space(|space| space.stuck.as_deref() == Some(name))? {
-            thread::sleep(Duration::from_millis(5));
-        }
+        self.wait_stuck(name)?;
         self.space(|space| {
             assert!(space.keys[&self.key(prefix)]);
             space.lags = std::mem::take(&mut space.lag);
@@ -656,6 +655,13 @@ impl Account for Fake {
 }
 
 impl Fake {
+    fn wait_stuck(&self, name: &str) -> Result<()> {
+        while self.space(|space| space.stuck.as_deref() == Some(name))? {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
     fn space<T>(&self, work: impl FnOnce(&mut Space) -> T) -> Result<T> {
         let mut state = self.state();
         match state.is_unreachable {

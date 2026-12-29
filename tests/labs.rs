@@ -2680,6 +2680,33 @@ fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
 }
 
 #[test]
+fn a_page_knows_while_a_lab_is_entered_and_when_it_ends() {
+    let (bench, cloud) = bench_with_account("events-in-account", &[]);
+    let app = &bench.app;
+    let lab = begin(&bench, "create-network");
+    let stuck = |name: Option<&str>| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().stuck = name.map(str::to_string);
+    };
+    let page = app.events.listen();
+    // How the lab is once a page has been told of everything that has changed.
+    let told = || {
+        let is_told = page.next(Duration::from_secs(5)).is_ok();
+        while page.next(Duration::from_millis(200)).is_ok() {}
+        let labs = app.labs().unwrap()["labs"].clone();
+        is_told.then(|| labs[0]["busy"] == true)
+    };
+    stuck(Some("key"));
+    thread::scope(|scope| {
+        let entered = scope.spawn(|| app.enter_space(&lab).map(drop));
+        let during = told();
+        stuck(None);
+        entered.join().unwrap().unwrap();
+        assert_eq!((during, told()), (Some(true), Some(false)));
+    });
+}
+
+#[test]
 fn what_the_account_shows_late_is_told_although_nobody_had_its_key() {
     let (bench, cloud) = bench_with_account("late-in-account", &[]);
     // The connection is lost once it is made, and the list does not have it yet when its lab is deleted.

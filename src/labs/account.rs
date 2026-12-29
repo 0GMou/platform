@@ -575,17 +575,24 @@ impl App {
     /// A key for the learner, which lasts for an hour.
     pub fn enter_space(self: &Arc<Self>, id: &str) -> Result<Entry> {
         let lab = self.lab(id)?;
-        let _turn = self.reserve(&lab.place())?;
-        if !lab.complete || self.space(&lab)?.is_none() {
-            return Err(Error::new(Code::NotFound, id));
+        let turn = self.reserve(&lab.place())?;
+        // It can have to wait until another one is closed, and the learner can cancel it.
+        self.events.changed("labs");
+        let entry = self.lend_key(&lab);
+        drop(turn);
+        self.events.changed("labs");
+        entry
+    }
+
+    fn lend_key(&self, lab: &Lab) -> Result<Entry> {
+        if !lab.complete || self.space(lab)?.is_none() {
+            return Err(Error::new(Code::NotFound, &lab.id));
         }
         let goes_on = || self.check_cancelled(&lab.place());
-        let _turns = self.turns_in_account(&lab, goes_on)?;
-        self.open_space(&lab, goes_on)?;
-        self.change_space(&lab, |space| space.lent = Some(now() + KEY_LIFE))?;
-        // Another one could have been closed.
-        self.events.changed("labs");
-        self.account(&lab)?.enter(&lab.prefix())
+        let _turns = self.turns_in_account(lab, goes_on)?;
+        self.open_space(lab, goes_on)?;
+        self.change_space(lab, |space| space.lent = Some(now() + KEY_LIFE))?;
+        self.account(lab)?.enter(&lab.prefix())
     }
 
     /// What the learner has made, as it was the last time that it was looked at.
