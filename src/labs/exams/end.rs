@@ -158,7 +158,7 @@ impl App {
                         (silent, is_new || has_consoles)
                     }
                 };
-                let records = self.records(&lab, &limited, |id| silent.contains_key(id))?;
+                let records = self.records(&lab, &limited, |id| silent.contains_key(id), work)?;
                 let restarts = has_to_restart && !is_restarted;
                 let answers = attempt.state.answers.get(&position).unwrap_or(&Value::Null);
                 let (result, points, maximum) = self.examine(

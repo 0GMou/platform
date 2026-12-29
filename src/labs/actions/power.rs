@@ -11,7 +11,7 @@ use serde_json::json;
 use super::{at_once, in_each};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::labs::guest::{Guest, is_forgetful, is_nested, is_unattended};
+use crate::labs::guest::{Guest, is_by_console, is_forgetful, is_nested, is_unattended};
 use crate::labs::lab::{Lab, Machine};
 use crate::labs::provider::{Found, Power};
 use crate::labs::{Silent, Work, seed, windows};
@@ -177,8 +177,9 @@ impl App {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
+        // Opening one that only has its console does not need its answer.
         let can_enter = |machine: &&Machine| {
-            !consoles.contains(&machine.id)
+            (!consoles.contains(&machine.id) || is_by_console(lab, machine))
                 && seed::declared(lab, machine)["learner-access"] != false
         };
         let is_silent = AtomicBool::new(false);
@@ -282,10 +283,22 @@ impl App {
             let held = held.lock().unwrap().clone();
             held.iter().for_each(hold);
         };
-        repeating(HELD_AGAIN, hold_again, get_ready)?;
+        let is_ready = repeating(HELD_AGAIN, hold_again, get_ready);
+        let open: Vec<_> = match &is_ready {
+            Ok(()) => lab.systems().cloned().collect(),
+            // The others open by themselves, except those that only have their console.
+            Err(error) if self.goes_on_without(lab, error) => {
+                let mut open = held.into_inner().unwrap();
+                let consoles = lab.systems().filter(|machine| is_by_console(lab, machine));
+                open.extend(consoles.cloned());
+                open
+            }
+            Err(_) => Vec::new(),
+        };
         if lab.exam.is_some() {
-            self.give_access(lab, &answering().cloned().collect::<Vec<_>>())?;
+            self.give_access(lab, &open)?;
         }
+        is_ready?;
         let is_connected = !lab.offline;
         self.renew_expiry(lab, |machine| {
             ready.contains(&machine.name) || (is_connected && machine.internet.is_some())
