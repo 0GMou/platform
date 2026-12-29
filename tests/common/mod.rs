@@ -299,7 +299,11 @@ pub fn cookie(address: &str) -> String {
     let address = address.trim().strip_prefix("http://").unwrap();
     let (host, entry) = address.split_once('/').unwrap();
     let mut stream = TcpStream::connect(host).unwrap();
-    write!(stream, "GET /{entry} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "GET /{entry} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     let mut headers = answer.lines();

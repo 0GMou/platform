@@ -1,7 +1,7 @@
 //! What the page asks.
 
 use std::cell::RefCell;
-use std::io::{self, Cursor, Read};
+use std::io::{self, Cursor, Read, Take};
 use std::net::TcpStream;
 use std::rc::Rc;
 
@@ -11,8 +11,12 @@ use crate::{Error, Result};
 
 /// With room for the cookies that other programs of this computer leave in the same address.
 const HEAD_LIMIT: usize = 64 * 1024;
-/// What is left unread up to here is read before closing, or the page could lose the answer.
+/// What is left unread up to here is read before answering, or the page could lose the answer.
 const LEFT_LIMIT: u64 = 1024 * 1024;
+/// With two of any of these, each one who reads the request could understand another thing.
+const ALONE: [&str; 3] = ["host", "origin", "content-length"];
+/// Those whose answers always have the size that they say.
+const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 pub struct Request {
     pub method: String,
@@ -27,14 +31,15 @@ pub struct Request {
 /// another page cannot fill the memory.
 pub struct Content {
     size: u64,
-    left: RefCell<Box<dyn Read>>,
+    left: RefCell<Take<Box<dyn Read>>>,
 }
 
 impl Content {
     fn new(size: u64, source: impl Read + 'static) -> Self {
+        let source: Box<dyn Read> = Box::new(source);
         Content {
             size,
-            left: RefCell::new(Box::new(source.take(size))),
+            left: RefCell::new(source.take(size)),
         }
     }
 
@@ -51,9 +56,11 @@ impl Content {
         }
     }
 
-    pub(crate) fn discard(&self) -> io::Result<()> {
+    /// Reads what nobody has wanted. It says whether that was all of it.
+    pub(crate) fn finish(&self) -> io::Result<bool> {
         let mut left = self.left.borrow_mut();
-        io::copy(&mut (&mut *left).take(LEFT_LIMIT), &mut io::sink()).map(drop)
+        io::copy(&mut (&mut *left).take(LEFT_LIMIT), &mut io::sink())?;
+        Ok(left.limit() == 0)
     }
 }
 
@@ -76,9 +83,13 @@ impl Read for Shared {
 
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
-        let mut headers = self.headers.iter();
-        let found = headers.find(|(known, _)| known.eq_ignore_ascii_case(name))?;
-        Some(&found.1)
+        self.all(name).next()
+    }
+
+    fn all(&self, name: &str) -> impl Iterator<Item = &str> {
+        let headers = self.headers.iter();
+        let own = headers.filter(move |(known, _)| known.eq_ignore_ascii_case(name));
+        own.map(|(_, value)| value.as_str())
     }
 
     pub fn query(&self, name: &str) -> Option<&str> {
@@ -94,7 +105,8 @@ impl Request {
             .map(|(_, value)| value)
     }
 
-    pub(crate) fn read(stream: &Rc<TcpStream>) -> io::Result<Result<Self>> {
+    /// The next one of a connection, and whether there can be another one after it.
+    pub(crate) fn read(stream: &Rc<TcpStream>) -> io::Result<Result<(Self, bool)>> {
         let invalid = |part| Ok(Err(Error::Invalid(part)));
         let mut received = Vec::new();
         let mut chunk = [0; 4096];
@@ -128,16 +140,40 @@ impl Request {
                 headers: headers.collect(),
                 content: Vec::new().into(),
             };
-            let size = match request.header("content-length").map(str::parse) {
+            if let Some(name) = ALONE.into_iter().find(|name| request.all(name).count() > 1) {
+                return invalid(name);
+            }
+            // No browser sends it to this server, and the end of what comes would be somewhere else.
+            if request.header("transfer-encoding").is_some() {
+                return invalid("transfer-encoding");
+            }
+            let size = match request.header("content-length").map(number) {
                 None => 0,
-                Some(Ok(size)) => size,
-                Some(Err(_)) => return invalid("content-length"),
+                Some(Some(size)) => size,
+                Some(None) => return invalid("content-length"),
             };
-            let begun = Cursor::new(received[end..].to_vec());
-            request.content = Content::new(size, begun.chain(Shared(stream.clone())));
-            return Ok(Ok(request));
+            let begun = received[end..].to_vec();
+            let keeps = parsed.version == Some(1)
+                && METHODS.contains(&request.method.as_str())
+                && !request.all("connection").any(ends)
+                && begun.len() as u64 <= size;
+            let source = Cursor::new(begun).chain(Shared(stream.clone()));
+            request.content = Content::new(size, source);
+            return Ok(Ok((request, keeps)));
         }
     }
+}
+
+/// Whether the connection ends with this answer, for whoever has written this.
+fn ends(asked: &str) -> bool {
+    let mut asked = asked.split(',');
+    asked.any(|one| one.trim().eq_ignore_ascii_case("close"))
+}
+
+/// Only with digits. What Rust admits as a number can also have a sign.
+fn number(written: &str) -> Option<u64> {
+    let is_plain = written.bytes().all(|one| one.is_ascii_digit());
+    written.parse().ok().filter(|_| is_plain)
 }
 
 fn pairs(query: &str) -> Option<Vec<(String, String)>> {

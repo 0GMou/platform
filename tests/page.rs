@@ -30,7 +30,7 @@ use platform::labs::environments::Environments;
 use platform::labs::lab::Lab;
 use platform::labs::own;
 use platform::labs::provider::{Cost, Power, Provider};
-use platform::routes::{HEARTBEAT, Server};
+use platform::routes::Server;
 use platform::system::keys::Secret;
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
@@ -175,7 +175,8 @@ fn serve(app: &Arc<App>, between: Box<Between>) -> String {
         app: app.clone(),
         port: listener.local_addr().unwrap().port(),
         session: "secret".into(),
-        heartbeat: HEARTBEAT,
+        // How soon it finds out that a tab has been closed.
+        heartbeat: Duration::from_secs(1),
     };
     let address = server.entry();
     let answer = move |request: &Request| {
@@ -1980,4 +1981,9 @@ fn rare(browser: &Browser, name: &str) {
     });
     page.reload();
     page.finds("document.querySelector('main input[type=text]').value === 'junio'");
+
+    // The browser goes on, with the connections that it keeps, but there is nobody using the application.
+    is_so("somebody listens", || bench.app.events.are_listened());
+    page.close();
+    is_so("nobody listens", || !bench.app.events.are_listened());
 }

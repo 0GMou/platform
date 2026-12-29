@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Arc;
@@ -665,7 +665,7 @@ fn only_the_page_of_the_application_can_use_it() {
         let mut stream = TcpStream::connect(&own).unwrap();
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{extra}\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{extra}\r\n"
         )
         .unwrap();
         let mut answer = String::new();
@@ -741,6 +741,94 @@ fn only_the_page_of_the_application_can_use_it() {
     assert!(!ask("GET", "/?session=wrong", &own, "").contains("Set-Cookie"));
 }
 
+/// Asks for something in a connection that is only kept open if it is admitted, and gives the status of the answer.
+fn ask_there(stream: &mut BufReader<TcpStream>, request: &str) -> String {
+    stream.get_mut().write_all(request.as_bytes()).unwrap();
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        assert!(
+            stream.read_line(&mut head).unwrap() > 0,
+            "{request}: {head}"
+        );
+    }
+    let status = head.split(' ').nth(1).unwrap().to_string();
+    let next = if status == "200" {
+        "keep-alive"
+    } else {
+        "close"
+    };
+    let next = format!("\r\nConnection: {next}\r\n");
+    assert!(head.contains(&next), "{head}");
+    let size = head.split("Content-Length: ").nth(1).unwrap();
+    let size = size.lines().next().unwrap().parse().unwrap();
+    stream.read_exact(&mut vec![0; size]).unwrap();
+    status
+}
+
+#[test]
+fn each_request_of_a_connection_is_admitted_by_itself() {
+    let app = open(&workspace("admitted").join("app"));
+    let listener = web_server::bind(0).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = Server {
+        app,
+        port,
+        session: "secret".to_string(),
+        heartbeat: HEARTBEAT,
+    };
+    let name = server.cookie();
+    thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
+    let own = format!("127.0.0.1:{port}");
+    let host = format!("Host: {own}\r\n");
+    let cookie = format!("Cookie: {name}=secret\r\n");
+    let origin = format!("Origin: http://{own}\r\n");
+    let state = "GET /api/state";
+    let change = "PATCH /api/settings";
+    let good = [host.as_str(), &cookie, &origin];
+    let ask = |stream: &mut BufReader<TcpStream>, asked: &str, headers: &[&str]| {
+        let body = if asked == change {
+            r#"{"theme":"dark"}"#
+        } else {
+            ""
+        };
+        let (headers, size) = (headers.concat(), body.len());
+        let head = format!("{asked} HTTP/1.1\r\n{headers}Content-Length: {size}\r\n\r\n");
+        ask_there(stream, &(head + body))
+    };
+    for (asked, headers) in [
+        (state, vec!["Host: example.org\r\n", &cookie, &origin]),
+        (state, vec![&host]),
+        (state, vec![&host, "Cookie: session=secret\r\n"]),
+        (state, vec![&cookie]),
+        (
+            state,
+            vec![&host, &cookie, "Sec-Fetch-Site: cross-site\r\n"],
+        ),
+        (
+            "GET /api/events",
+            vec![&host, &cookie, "Sec-Fetch-Site: same-site\r\n"],
+        ),
+        (change, vec![&host, &cookie]),
+        (change, vec![&host, &origin]),
+        (
+            change,
+            vec![&host, &cookie, "Origin: https://example.org\r\n"],
+        ),
+        (change, vec!["Host: example.org\r\n", &cookie, &origin]),
+    ] {
+        // What the ones before were allowed to do is not of the next one.
+        let mut stream = BufReader::new(TcpStream::connect(&own).unwrap());
+        assert_eq!(ask(&mut stream, state, &good), "200");
+        assert_eq!(ask(&mut stream, change, &good), "200");
+        assert_eq!(
+            ask(&mut stream, asked, &headers),
+            "403",
+            "{asked} {headers:?}"
+        );
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+    }
+}
+
 #[test]
 fn a_browser_only_keeps_the_last_cookie_of_a_folder() {
     let folder = workspace("cookies");
@@ -795,6 +883,10 @@ fn closing_the_last_page_is_noticed_without_any_event() {
             thread::sleep(Duration::from_millis(5));
         }
     };
+    // The browser keeps some of its connections although no page uses them.
+    let mut kept = BufReader::new(TcpStream::connect(("127.0.0.1", port)).unwrap());
+    let look = format!("GET /locales HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    assert_eq!(ask_there(&mut kept, &look), "200");
     let (first, second) = (page(), page());
     becomes(true);
     drop(first);
@@ -802,6 +894,7 @@ fn closing_the_last_page_is_noticed_without_any_event() {
     assert!(app.events.are_listened());
     drop(second);
     becomes(false);
+    assert_eq!(ask_there(&mut kept, &look), "200");
 }
 
 #[test]
@@ -826,7 +919,7 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
         let session = format!("Cookie: {name}=secret\r\nOrigin: http://{own}");
         write!(
             stream,
-            "POST /api/hyper-v HTTP/1.1\r\nHost: {own}\r\n{session}\r\n\r\n"
+            "POST /api/hyper-v HTTP/1.1\r\nHost: {own}\r\nConnection: close\r\n{session}\r\n\r\n"
         )
         .unwrap();
         let mut answer = String::new();
