@@ -1627,6 +1627,9 @@ fn connections(browser: &Browser, name: &str) {
     server.state().fails = Some("--remove".into());
     page.press("labs.delete");
     page.press("labs.delete");
+    page.sees("labs.gone.help");
+    // Also in its own screen, and not only in the notice.
+    page.finds("document.querySelector('main .message.bad') !== null");
     page.sees("error.not-released");
     page.go("/labs");
     page.sees("error.not-released");
