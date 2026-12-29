@@ -192,7 +192,7 @@ function showAlone(title, text) {
 document.addEventListener("click", (event) => {
   const link = event.target.closest?.("a[href]");
   const special = event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-  if (!link || special || link.target || link.hasAttribute("download") || link.origin !== location.origin) return;
+  if (!link || special || event.defaultPrevented || link.target || link.hasAttribute("download") || link.origin !== location.origin) return;
   if (link.pathname === location.pathname && link.hash) {
     // Two texts of a screen can have the same heading, and the browser only looks at the first one.
     const own = link.closest(".text")?.querySelector(`#${CSS.escape(nameIn(link))}`);

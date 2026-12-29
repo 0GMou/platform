@@ -240,6 +240,8 @@ function gaps(item, result) {
   const known = new Map(item.gaps.map((gap) => [gap.id, gap]));
   const marks = [...element.querySelectorAll("[data-gap]")].filter((mark) => known.has(mark.dataset.gap));
   marks.forEach((mark, index) => mark.replaceWith(gap(known.get(mark.dataset.gap), index + 1, item, result)));
+  // One can be inside a link, which is not opened by answering.
+  element.addEventListener("click", (event) => event.target.closest("[name]") && event.preventDefault());
   const fields = () => [...element.querySelectorAll("[name]")].filter((one) => one.value !== "");
   return { element, value: () => Object.fromEntries(fields().map((one) => [one.name, one.value])) };
 }
