@@ -149,9 +149,10 @@ pub fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// An empty folder for one test.
+/// An empty folder for one test. Each program has its own, because several of them run at the same time.
 pub fn workspace(name: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(env!("CARGO_CRATE_NAME"));
+    let folder = program.join(name);
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     folder

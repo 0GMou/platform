@@ -27,6 +27,11 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.only }}-${{ inputs.name }}
   cancel-in-progress: true
 
+# With its name, a failure before a pipe also counts.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # What is pending, and with which commit of mocks.
   plan:

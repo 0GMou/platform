@@ -16,3 +16,5 @@ jq --raw-output --arg root "$root" '
         cp "$program" "$tests/$name"
         printf '%s\t%s\n' "$name" "$folder" >> "$tests/folders"
     done
+# Cargo says them in another order each time, and quick.sh shares them out by their place.
+LC_ALL=C sort --output "$tests/folders" "$tests/folders"

@@ -2,6 +2,7 @@
 # Runs the quick tests that programs.sh has compiled, several programs at the same time: `quick.sh 1of2` runs the
 # first half of them, and `quick.sh 1of1` all. What each one says is shown when it ends.
 set -euo pipefail
+[[ ${1:-} =~ ^[1-9][0-9]*of[1-9][0-9]*$ ]] || { echo "::error::There is no part ${1:-}"; exit 1; }
 part=${1%of*} parts=${1#*of}
 tests=$PWD/target/tests
 said=$(mktemp -d)
@@ -19,7 +20,7 @@ run() {
     printf '%s\n' "::group::$state: $name, $((SECONDS - start)) s
 $(< "$said/$name")
 ::endgroup::"
-    [[ $state == ok ]] || touch "$said/failed-$name"
+    [[ $state != ok ]] || touch "$said/passed-$name"
 }
 
 all() {
@@ -35,7 +36,7 @@ for name in "${names[@]}"; do
     run "$name" &
 done
 wait
-failed=$(find "$said" -name 'failed-*' -printf '%f\n' | sed 's/^failed-//' | sort | xargs)
+failed=$(for name in "${names[@]}"; do [[ -e $said/passed-$name ]] || echo "$name"; done | sort | xargs)
 if [[ $failed ]]; then
     echo "::error::Failed: $failed"
     exit 1

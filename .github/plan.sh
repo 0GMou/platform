@@ -15,6 +15,7 @@ declare -A groups=(
     [stops]=a_forced_close_while_it_stops_or_is_deleted_leaves_it_whole_or_gone
     [back]='a_forced_close_while_it_goes_back_leaves_it_whole a_forced_close_leaves_nothing'
     [author]='what_an_author_writes_is_tried_and_seen the_exercises_of_several_machines_are_linked'
+    [once]=what_takes_long_to_prepare_is_done_once
     [life]='the_life_of_a_lab an_exam_of_several_machines_is_graded_after_a_restart'
     [exams]='an_exam_from_beginning_to_end an_exam_on_the_same_machine a_start_is_repaired_from_its_console an_empty_machine_is_installed_by_the_network'
     # It waits for a machine that never ends its start, and the quick tests already do it without machines.
@@ -24,38 +25,39 @@ declare -A groups=(
 )
 
 # Test, system, part, how many of its functions run at the same time, and `night` if it is only for it: the same
-# in an older system, or what is not worth its time in each change. The slowest ones go first, because GitHub
-# does not run all of them at once.
+# in an older system, or what is not worth its time in each change. In each system, those that take longest go
+# first, because GitHub does not run all of them at once.
 jobs='
 lint ubuntu-26.04 all 1
 lint windows-2025 all 1
 quick ubuntu-26.04 1of1 8
 quick windows-2025 1of2 8
 quick windows-2025 2of2 8
-hyper-v windows-2022 again 1
+hyper-v windows-2022 life 2
 hyper-v windows-2022 stops 1
 hyper-v windows-2022 back 2
-hyper-v windows-2022 author 2
-hyper-v windows-2022 life 2
-hyper-v windows-2022 exams 3
 hyper-v windows-2022 rest 3
-proxmox ubuntu-26.04 back 2
-proxmox ubuntu-26.04 author 2
-proxmox ubuntu-26.04 stops 1
-proxmox ubuntu-26.04 life 2
-proxmox ubuntu-26.04 again 1
-proxmox ubuntu-26.04 exams 3
+hyper-v windows-2022 author 2
+hyper-v windows-2022 again 1
+hyper-v windows-2022 exams 3
 proxmox ubuntu-26.04 rest 3
-cloud ubuntu-26.04 again_life 2
+proxmox ubuntu-26.04 again_once 1
+proxmox ubuntu-26.04 author 2
+kvm ubuntu-26.04 rest 2
+kvm ubuntu-26.04 again_stops_life 2
+proxmox ubuntu-26.04 stops 1
+cml ubuntu-24.04 rest 1
+cloud ubuntu-26.04 back 2
+proxmox ubuntu-26.04 life 2
 cloud ubuntu-26.04 stops 1
 cloud ubuntu-26.04 author 2
-cloud ubuntu-26.04 rest 2
-cloud ubuntu-26.04 back 2
+cloud ubuntu-26.04 again 1
+proxmox ubuntu-26.04 back 2
 cml ubuntu-24.04 devices 1
-cml ubuntu-24.04 rest 1
-kvm ubuntu-26.04 again_stops_life 2
+proxmox ubuntu-26.04 exams 3
+cloud ubuntu-26.04 rest 2
+cloud ubuntu-26.04 life 2
 kvm ubuntu-26.04 back_author 2
-kvm ubuntu-26.04 rest 2
 cml-machine ubuntu-24.04 all 1
 podman ubuntu-26.04 all 4
 docker ubuntu-26.04 all 4
@@ -179,10 +181,12 @@ fail() {
     exit 1
 }
 if [[ ${ONLY:-} ]]; then
-    grep --quiet "^$ONLY " <<< "$jobs" || fail "There is no test $ONLY: $(cut -d ' ' -f 1 <<< "$jobs" | sort -u | xargs)"
+    names=$(cut -d ' ' -f 1 <<< "$jobs" | sort -u)
+    grep --quiet --line-regexp --fixed-strings -- "$ONLY" <<< "$names" || fail "There is no test $ONLY:$(tr '\n' ' ' <<< "$names")"
 fi
 if [[ ${NAME:-} ]]; then
     [[ ${ONLY:-} && $NAME =~ ^[a-z0-9_]+$ ]] || fail 'A name needs its test, and only has letters, digits and _'
+    [[ $ONLY != quick && $ONLY != lint ]] || fail "$ONLY has no names: it always runs whole"
 fi
 
 # shellcheck disable=SC2048
@@ -207,12 +211,14 @@ while read -r test os part threads when; do
     wanted+=("$test $os $part $threads passed-$test-$os-$part-$mark $functions")
 done <<< "$jobs"
 
-# Those that have passed. A fork can also leave files here, and they do not count.
+# Those that have passed. A fork can also leave files here, and they do not count. If GitHub does not answer about
+# one of them, it runs again.
 passed=
 if [[ ${ALL:-} != true ]]; then
     passed=$(printf '%s\n' "${wanted[@]}" | cut -d ' ' -f 5 | { grep passed || true; } |
         xargs --no-run-if-empty --max-procs 8 -I {} gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name={}" --jq '.artifacts[]
-            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id).name')
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id).name') ||
+        echo '::warning::GitHub has not said everything that has passed' >&2
 fi
 
 pending=$(for one in "${wanted[@]}"; do
