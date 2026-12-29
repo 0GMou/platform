@@ -44,8 +44,9 @@ const PATIENCE_TO_STOP: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_millis(200);
 /// What Hyper-V says when a machine does not fit in the memory.
 const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
-/// What Windows says of a disk that another program has open.
-const IN_USE: &str = "0x80070020";
+/// What Windows says of a disk that another program has open, or had it when a machine asked for it. The
+/// second is for one on which its own depends.
+const IN_USE: [&str; 2] = ["0x80070020", "0xC03A0019"];
 /// What the script says of a saved machine that does not go on.
 const LOST_MEMORY: &str = "LostMemory";
 
@@ -211,13 +212,15 @@ fn copy(name: &str, order: Value, say: Say) -> Result<Value> {
     HyperV::default().ask_while(name, order, PATIENCE_WITH_IMAGES, say)
 }
 
-/// Why a machine has not started. What it had in its memory is not to blame if something else can pass.
+/// Why some machines have not started or gone back. What they had in their memory is not to blame if something
+/// else can pass.
 fn why(error: Error) -> Error {
     let says = |sign: &str| error.detail.contains(sign);
-    let code = match says(LOST_MEMORY) {
+    let code = match error.code {
         _ if NO_MEMORY.into_iter().any(says) => Code::NotEnoughMemory,
-        true if !says(IN_USE) => Code::LostMemory,
-        _ => error.code,
+        _ if IN_USE.into_iter().any(says) => Code::DiskInUse,
+        _ if says(LOST_MEMORY) => Code::LostMemory,
+        other => other,
     };
     Error::new(code, error.detail)
 }
@@ -424,7 +427,9 @@ impl Provider for HyperV {
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
         let order = json!({ "names": machines, "point": point });
-        ask_apart("restore-point", order, PATIENCE_WITH_MEMORY).map(drop)
+        ask_apart("restore-point", order, PATIENCE_WITH_MEMORY)
+            .map(drop)
+            .map_err(why)
     }
 
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
@@ -480,7 +485,8 @@ impl Provider for HyperV {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, File};
+    use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
     use crate::labs::images;
@@ -544,6 +550,53 @@ mod tests {
         assert_eq!(hyperv.list("Running").unwrap().machines.len(), 1);
     }
 
+    #[test]
+    fn going_back_with_a_disk_in_use_leaves_everything_as_it_was() {
+        let root = std::env::temp_dir().join(unique());
+        fs::create_dir_all(&root).unwrap();
+        let hyperv = after(&format!(
+            r"
+            $root = '{}\'
+            function Get-CimInstance($ClassName, $Filter) {{
+                if ($Filter) {{ @{{ EnabledState = [IO.File]::ReadAllText($root + $Filter.Split('''')[1]) }} }}
+                else {{ @{{ Name = $ClassName }} }}
+            }}
+            # Below the disk of each point there is another one.
+            function Invoke-CimMethod($Arguments) {{
+                $under = if ($Arguments.Path.EndsWith('.over')) {{ $Arguments.Path.Replace('.over', '.under') }}
+                $value = '<PROPERTY NAME=''ParentPath''><VALUE>' + $under + '</VALUE></PROPERTY>'
+                @{{ ReturnValue = 0; SettingData = '<INSTANCE>' + $value + '</INSTANCE>' }}
+            }}
+            function Get-VM {{ foreach ($name in 'one', 'two') {{ [pscustomobject]@{{ Name = $name; Id = $name }} }} }}
+            function Stop-VM($VM) {{ [IO.File]::WriteAllText($root + $VM.Name, '3') }}
+            function Get-VMCheckpoint {{ process {{ [pscustomobject]@{{ Name = 'before'; Of = $_.Name }} }} }}
+            function Get-VMHardDiskDrive {{ process {{ [pscustomobject]@{{ Path = $root + $_.Of + '.over' }} }} }}
+            function Restore-VMCheckpoint {{ process {{ [IO.File]::WriteAllText($root + $_.Of, '6') }} }}",
+            root.display()
+        ));
+        let names = ["one", "two"];
+        for name in names {
+            fs::write(root.join(name), "2").unwrap();
+            for disk in ["over", "under"] {
+                fs::write(root.join(name).with_extension(disk), "").unwrap();
+            }
+        }
+        let order = json!({ "names": names, "point": "before" });
+        let look = || names.map(|name| fs::read_to_string(root.join(name)).unwrap());
+
+        for disk in ["two.over", "two.under"] {
+            let options = File::options().read(true).share_mode(0).clone();
+            let in_use = options.open(root.join(disk)).unwrap();
+            let refused = hyperv.tell("restore-point", order.clone()).map_err(why);
+            assert_eq!(refused.unwrap_err().code, Code::DiskInUse);
+            drop(in_use);
+            assert_eq!(look(), ["2", "2"]);
+        }
+        hyperv.tell("restore-point", order).unwrap();
+        assert_eq!(look(), ["6", "6"]);
+        remove_folder(&root).unwrap();
+    }
+
     /// What takes long is done by another PowerShell, and the orders of this one take some seconds to say it.
     #[test]
     fn what_another_program_does_to_a_machine_is_known_at_once() {
@@ -580,11 +633,16 @@ mod tests {
 
     #[test]
     fn only_what_cannot_pass_loses_the_memory_of_a_machine() {
+        let disk = std::env::temp_dir().join(unique());
+        fs::write(&disk, "").unwrap();
         let start = |state: u16, failure: &str, is_present: bool| {
             let hyperv = after(&format!(
                 "function Get-VM {{ [pscustomobject]@{{ Name = 'one'; Id = 'one' }} }}
+                function Get-VMHardDiskDrive {{ [pscustomobject]@{{ Path = '{}' }} }}
+                function Invoke-CimMethod {{ @{{ SettingData = '<INSTANCE></INSTANCE>' }} }}
                 function Start-VM {{ throw '{failure}' }}
-                function Get-CimInstance {{ @{{ HypervisorPresent = ${is_present}; EnabledState = {state} }} }}"
+                function Get-CimInstance {{ @{{ HypervisorPresent = ${is_present}; EnabledState = {state} }} }}",
+                disk.display()
             ));
             let order = json!({ "names": ["one"] });
             why(hyperv.tell("start", order).unwrap_err()).code
@@ -595,10 +653,20 @@ mod tests {
         assert_eq!(start(saved, other, false), Code::Hypervisor);
         assert_eq!(start(off, other, true), Code::Hypervisor);
         let in_use = "Its disk is in use (0x80070020).";
-        assert_eq!(start(saved, in_use, true), Code::Hypervisor);
+        assert_eq!(start(saved, in_use, true), Code::DiskInUse);
+        assert_eq!(start(off, in_use, true), Code::DiskInUse);
+        let below = "Something is wrong further up the chain (0xC03A0019).";
+        assert_eq!(start(saved, below, true), Code::DiskInUse);
+        let options = File::options().read(true).share_mode(0).clone();
+        let held = options.open(&disk).unwrap();
+        assert_eq!(start(saved, other, true), Code::DiskInUse);
+        assert_eq!(start(off, other, true), Code::DiskInUse);
+        drop(held);
         let full = "It does not fit (0x8007000E).";
         assert_eq!(start(saved, full, true), Code::NotEnoughMemory);
         assert_eq!(start(off, full, true), Code::NotEnoughMemory);
+        fs::remove_file(&disk).unwrap();
+        assert_eq!(start(saved, other, true), Code::Hypervisor);
     }
 
     /// The service of the disks takes the path of one as it is, and does the long work in a job.
