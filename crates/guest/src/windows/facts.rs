@@ -211,6 +211,7 @@ pub fn service(request: &Value) -> Result<Value> {
     }
     let is_running = status.dwCurrentState == SERVICE_RUNNING;
     let start = registry::number(
+        registry::MACHINE,
         &format!(r"SYSTEM\CurrentControlSet\Services\{name}"),
         "Start",
     );

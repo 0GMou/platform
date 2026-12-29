@@ -116,6 +116,10 @@ fn every_text_that_is_used_exists() {
     for stage in STAGES {
         assert!(names.contains(format!("stage.{stage}").as_str()), "{stage}");
     }
+    for cause in guest::gap::ALL {
+        let name = format!("unrecorded.{cause}");
+        assert!(names.contains(name.as_str()), "{name}");
+    }
     for reason in REASONS {
         assert!(
             names.contains(format!("unsupported.{reason}").as_str()),

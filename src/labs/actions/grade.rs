@@ -1,23 +1,34 @@
 //! Grading an exercise: each check, in its machine, and what it says.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use standard::certification::list;
 
 use super::power::PAUSE;
 use crate::app::App;
-use crate::engine::procedure::Usage;
+use crate::engine::procedure::{Record, Usage};
 use crate::engine::{checks, procedure};
 use crate::error::{Code, Result};
-use crate::labs::guest::{Guest, is_device};
+use crate::labs::guest::{Guest, RECORD_LIMIT, is_device};
 use crate::labs::lab::{Current, Lab, Machine};
 use crate::labs::{Silent, Work, clean};
 use crate::paths::now;
 use crate::{exam, exercise};
+
+/// What each machine knows of the programs that the learner has used.
+pub(in crate::labs) type Records = BTreeMap<String, Record>;
+
+/// What is known of the programs in the machines of an exercise.
+struct Known {
+    records: Records,
+    /// Machines that did not record anything when the exercise began.
+    unable: BTreeSet<String>,
+}
 
 impl App {
     /// Grades the current exercise by how the machines are now.
@@ -77,21 +88,26 @@ impl App {
         silent: &mut Silent,
         work: &Work,
     ) -> Result<(Value, f64, f64)> {
-        let mut exercise = lab.exercise(id).clone();
-        checks::fill(&mut exercise, &lab.lookup(&lab.values_for(Some(id))));
+        let exercise = lab.filled(id);
         let unable = match procedure::is_needed(&exercise) {
             true => self.without_record(lab, silent)?,
             false => BTreeSet::new(),
         };
-        let usage = self.usage(lab, &exercise["tool-limits"], |id| {
+        // It is of what the learner has done, so it is read before anything changes the machines.
+        let records = self.records(lab, &procedure::programs(&exercise), |id| {
             silent.contains_key(id) || unable.contains(id)
         })?;
-        let breaches = json!(procedure::breaches(&exercise["tool-limits"], &usage));
+        let mut usage = Usage::default();
+        for (machine, record) in &records {
+            usage.add(machine, record);
+        }
+        let breaches = procedure::breaches(&exercise["tool-limits"], &usage);
+        let known = Known { records, unable };
         let mut results = match clean::is_needed(&exercise) {
             true => self.in_clean(lab, id, silent, work, |lab, silent, failure| {
-                self.check_all(lab, id, &exercise, restarts, silent, &unable, failure, work)
+                self.check_all(lab, id, &exercise, restarts, silent, &known, failure, work)
             })?,
-            false => self.check_all(lab, id, &exercise, restarts, silent, &unable, None, work)?,
+            false => self.check_all(lab, id, &exercise, restarts, silent, &known, None, work)?,
         };
         for (objective, reasons) in list(&exercise["objectives"]).iter().zip(&mut results) {
             // It does not say what was expected, because the learner can go on looking for it.
@@ -108,7 +124,8 @@ impl App {
         let achieved = |reasons: &Option<Vec<Value>>| reasons.as_ref().map(Vec::is_empty);
         let achieved: Vec<_> = results.iter().map(achieved).collect();
         let (mut points, maximum) = checks::score(&exercise, &achieved);
-        if procedure::fails(&breaches) {
+        // Nobody gains anything by leaving it unknown.
+        if procedure::fails(&breaches) != Some(false) {
             points = 0.0;
         }
         let objectives = achieved.iter().zip(&results).map(|(achieved, reasons)| {
@@ -133,7 +150,7 @@ impl App {
         exercise: &Value,
         restarts: bool,
         silent: &mut Silent,
-        unable: &BTreeSet<String>,
+        known: &Known,
         failure: Option<Value>,
         work: &Work,
     ) -> Result<Vec<Option<Vec<Value>>>> {
@@ -149,7 +166,7 @@ impl App {
                 .flat_map(|check| [&check["machine"], &check["from"]])
                 .find_map(|machine| silent.get_key_value(machine.as_str()?));
             // What the learner did was not recorded when the exercise began.
-            let is_unknown = procedure::looks_in(objective, |id| unable.contains(id));
+            let is_unknown = procedure::looks_in(objective, |id| known.unable.contains(id));
             let result = match lost {
                 _ if is_unknown || !checks::is_supported(objective) => None,
                 _ if failure.is_some() => Some(failure.clone().into_iter().collect()),
@@ -165,7 +182,7 @@ impl App {
                     }
                     Some(vec![reason])
                 }
-                None => Some(self.check_objective(lab, id, objective, work)?),
+                None => Some(self.check_objective(lab, id, objective, &known.records, work)?),
             };
             results.push(result);
         }
@@ -185,38 +202,41 @@ impl App {
         Ok(unable)
     }
 
-    /// In which machines of a lab the programs of some limits have been used. Those of `skips` are not
-    /// asked.
-    pub(in crate::labs) fn usage(
+    /// What the machines of a lab know of the use of some programs. Those of `skips` are not asked.
+    pub(in crate::labs) fn records(
         &self,
         lab: &Lab,
-        limits: &Value,
+        programs: &BTreeSet<String>,
         skips: impl Fn(&str) -> bool,
-    ) -> Result<Usage> {
-        let mut usage = Usage::new();
-        let programs: Vec<_> = list(limits).iter().map(|limit| &limit["program"]).collect();
-        if programs.is_empty() {
-            return Ok(usage);
-        }
+    ) -> Result<Records> {
         let folder = lab.folder(&self.paths);
-        let answers = |machine: &&Machine| !skips(&machine.id) && !is_device(lab, machine);
-        for machine in lab.systems().filter(answers) {
+        let question = json!({ "do": "procedure", "programs": programs, "timeout": RECORD_LIMIT });
+        let is_asked = |machine: &&Machine| {
+            !programs.is_empty() && !skips(&machine.id) && !is_device(lab, machine)
+        };
+        let ask = |machine: &Machine| {
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
-            let facts = guest.ask(&json!({ "do": "procedure", "programs": programs }), &[])?;
-            for used in list(&facts["used"]) {
-                let program = used["program"].as_str().unwrap_or_default().to_string();
-                let machines = usage.entry(program).or_default();
-                machines.insert(machine.id.clone());
-            }
-        }
-        Ok(usage)
+            let record = match guest.ask(&question, &[]) {
+                Ok(facts) => Record::deserialize(&facts)
+                    .unwrap_or_else(|error| Record::unknown(error.to_string())),
+                // Everything else can still be graded.
+                Err(error) if guest.goes_on_after(&error) => Record::unknown(error.detail),
+                Err(error) => return Err(error),
+            };
+            Ok((machine.id.clone(), record))
+        };
+        lab.systems().filter(is_asked).map(ask).collect()
     }
 
-    /// Begins the record of the programs in every machine, or deletes it if it is not needed.
-    pub(in crate::labs) fn record_procedure(&self, lab: &Lab, on: bool) -> Result<()> {
+    /// Begins the record of some programs in every machine, or deletes it if there are none.
+    pub(in crate::labs) fn record_procedure(
+        &self,
+        lab: &Lab,
+        programs: &BTreeSet<String>,
+    ) -> Result<()> {
         let folder = lab.folder(&self.paths);
         for machine in lab.systems() {
-            Guest::new(self.provider_of(lab)?, lab, machine, &folder).record(on)?;
+            Guest::new(self.provider_of(lab)?, lab, machine, &folder).record(programs)?;
         }
         Ok(())
     }
@@ -244,6 +264,7 @@ impl App {
         lab: &Lab,
         exercise: &str,
         objective: &Value,
+        records: &Records,
         work: &Work,
     ) -> Result<Vec<Value>> {
         let folder = lab.folder(&self.paths);
@@ -265,6 +286,13 @@ impl App {
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder).during(work);
             let limit = Duration::from_secs(check["retry-seconds"].as_u64().unwrap_or(0));
             let start = Instant::now();
+            let unanswered = |found: String| {
+                vec![checks::Reason {
+                    property: "answer".into(),
+                    expected: String::new(),
+                    found,
+                }]
+            };
             let name_machines = |reason: &mut Value| {
                 // With only one it is known.
                 if lab.machines.len() > 1 {
@@ -274,18 +302,20 @@ impl App {
             };
             let reasons = loop {
                 work.check()?;
+                if check["kind"] == "procedure" {
+                    // It has already been read, and it does not change.
+                    let record = records.get(&machine.id);
+                    break record.map_or_else(
+                        || unanswered(String::new()),
+                        |record| procedure::judge(check, record),
+                    );
+                }
                 let facts = match check["kind"].as_str() {
                     Some("command" | "script") => guest.run(check, &values, &[]),
                     _ => guest.ask(&question, &[]),
                 };
                 let reasons = match facts {
                     Ok(facts) => checks::judge(check, &facts),
-                    // The machine answers that it cannot, such as with a user that does not exist.
-                    Err(error) if error.code == Code::StepFailed => vec![checks::Reason {
-                        property: "answer".into(),
-                        expected: String::new(),
-                        found: error.detail,
-                    }],
                     // Nothing else can be looked at in it, and it is something of the learner.
                     Err(error) if error.code == Code::Locked => {
                         let mut reason = reason("locked", "");
@@ -293,6 +323,8 @@ impl App {
                         wrong.push(reason);
                         return Ok(wrong);
                     }
+                    // It cannot say it, such as with a user that does not exist or a file that never ends.
+                    Err(error) if guest.goes_on_after(&error) => unanswered(error.detail),
                     Err(error) => return Err(error),
                 };
                 if reasons.is_empty() || start.elapsed() >= limit {

@@ -78,8 +78,7 @@ impl App {
         let _held = self.hold_consoles(lab)?;
         let (before, ..) = self.look(lab, id, &Value::Null, work)?;
         let exercise = lab.exercise(id).clone();
-        let mut filled = exercise.clone();
-        checks::fill(&mut filled, &lab.lookup(&lab.values_for(Some(id))));
+        let filled = lab.filled(id);
         let mut objectives = list(&exercise["objectives"]).iter();
         // What only has to be found out needs no step to be solved.
         let is_written = objectives.all(|objective| list(&objective["checks"]).is_empty());

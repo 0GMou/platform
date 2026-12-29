@@ -40,6 +40,9 @@ pub struct Inside {
     pub owners: BTreeMap<String, Value>,
     /// Programs that the learner has used, with their arguments. Without it, they are not recorded.
     pub record: Option<Vec<[String; 2]>>,
+    /// The programs that are recorded, and why the record is not whole, if it is not.
+    pub recorded: Vec<Value>,
+    pub gap: Value,
     /// The learner cannot enter anymore.
     pub is_closed: bool,
     /// When its system says that it stops working, if it is not when they all do.
@@ -194,7 +197,10 @@ impl Inside {
                 json!({})
             }
             "record" => {
-                self.record = (request["on"] == true).then(Vec::new);
+                let programs = request["programs"].as_array();
+                self.record = programs.map(|_| Vec::new());
+                self.recorded = programs.cloned().unwrap_or_default();
+                self.gap = Value::Null;
                 json!({})
             }
             "procedure" => {
@@ -204,7 +210,10 @@ impl Inside {
                 let used = used.map(
                     |[program, arguments]| json!({ "program": program, "arguments": arguments }),
                 );
-                json!({ "used": used.collect::<Vec<_>>() })
+                match self.record.is_some() {
+                    true => json!({ "used": used.collect::<Vec<_>>(), "gap": self.gap }),
+                    false => json!({ "error": "there is no record" }),
+                }
             }
             "service" => {
                 let [running, enabled] = match self.services.contains(text("name")) {
@@ -333,6 +342,8 @@ pub struct State {
     pub without_own_stop: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
+    /// Seconds that the machines take to begin a record.
+    pub slowness: u64,
     /// They are containers, and not whole computers.
     pub is_container: bool,
     /// Going back to a point stops what was running, as in a container or in a cloud.
@@ -377,6 +388,8 @@ pub struct State {
     pub fails: Option<String>,
     /// This command does not end by itself while its machine is on.
     pub stuck: Option<String>,
+    /// Whoever looks at this file does not receive any answer.
+    pub endless: Option<String>,
     /// Each command, with what the learner gave to it.
     pub given: Vec<(String, Value)>,
     /// Seconds that the last of them had to end.
@@ -504,7 +517,9 @@ impl Fake {
         assert_eq!(code, 0, "{command}");
         if let Some(record) = &mut machine.inside.record {
             let (program, arguments) = command.split_once(' ').unwrap_or((command, ""));
-            record.push([program, arguments].map(str::to_string));
+            if machine.inside.recorded.iter().any(|one| one == program) {
+                record.push([program, arguments].map(str::to_string));
+            }
         }
     }
 
@@ -1245,6 +1260,10 @@ impl Read for Line {
                 drop(state);
                 return self.read(target);
             }
+            let endless = self.fake.state().endless.clone();
+            if endless.is_some_and(|path| request["path"] == path) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
             let own = &request["environment"]["LEARNER_ACTIVATION_KEY"];
             if command.contains("registration-tool") {
                 let mut state = self.fake.state();
@@ -1271,10 +1290,12 @@ impl Read for Line {
                 self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
                 return self.read(target);
             }
-            let (used, is_old) = {
+            let (used, is_old, slowness) = {
                 let state = self.fake.state();
-                (state.used_mib, state.is_old)
+                (state.used_mib, state.is_old, state.slowness)
             };
+            // What the program inside gives to everything, and what is asked for.
+            let given = guest::PATIENCE.as_secs() + request["timeout"].as_u64().unwrap_or_default();
             let answer = self.fake.change(&self.machine, |made| {
                 if command.contains("MemAvailable") {
                     let unused = made.memory_mib.saturating_sub(used);
@@ -1302,6 +1323,9 @@ impl Read for Line {
                     }),
                     Some("links" | "renew") => json!({}),
                     Some("procedure") if is_old => json!({ "error": "KeyError: 'procedure'" }),
+                    Some("record") if slowness > given => {
+                        json!({ "error": "it takes too long" })
+                    }
                     _ => made.inside.answer(&request),
                 }
             });

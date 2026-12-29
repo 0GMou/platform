@@ -2,7 +2,7 @@
 //! only keeps its own changes.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use codes::hexadecimal;
@@ -266,8 +266,8 @@ fn bring(
         (Format::Vhd, _) => "vhd",
     });
     match format {
-        "raw" => disk::unpack(&packed, packaging, |read| {
-            disk::from_raw(read, &disk, wanted, check)
+        "raw" => disk::unpack(&packed, packaging, check, |read| {
+            Ok(disk::from_raw(read, &disk, wanted)?)
         })?,
         "vhd" | "vhdx" | "qcow2" => {
             let is_wanted = (format == "qcow2") == (wanted == Format::Qcow2);
@@ -275,7 +275,12 @@ fn bring(
                 true => disk.clone(),
                 false => staging.join("unpacked"),
             };
-            copy_unpacked(&packed, packaging, &unpacked, check)?;
+            disk::unpack(&packed, packaging, check, |read| {
+                let mut file = BufWriter::with_capacity(1024 * 1024, File::create(&unpacked)?);
+                io::copy(read, &mut file)?;
+                file.flush()?;
+                Ok::<_, Error>(file.get_ref().sync_all()?)
+            })?;
             // It could depend on another file, of this computer or of another one.
             match format {
                 "qcow2" => disk::check_qcow2(&unpacked)?,
@@ -296,25 +301,6 @@ fn bring(
         work.check()
     };
     keep(provider.import(&disk, &staging.join(own), &mut say)?)
-}
-
-fn copy_unpacked(
-    packed: &Path,
-    packaging: &str,
-    target: &Path,
-    check: impl Fn() -> Result<()>,
-) -> Result<()> {
-    disk::unpack(packed, packaging, |read| {
-        let mut file = File::create(target)?;
-        let mut chunk = vec![0; 1024 * 1024];
-        loop {
-            check()?;
-            match read.read(&mut chunk)? {
-                0 => return Ok(file.sync_all()?),
-                size => file.write_all(&chunk[..size])?,
-            }
-        }
-    })
 }
 
 /// Saves what there is in a place while it verifies it.

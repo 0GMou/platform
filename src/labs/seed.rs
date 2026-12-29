@@ -34,33 +34,43 @@ pub fn folder() -> String {
     format!("/usr/local/lib/{}", name())
 }
 
+/// Socket by which the learner enters, and file that says who will open it again.
+fn door() -> (String, String) {
+    let name = name();
+    (format!("{name}-access.socket"), format!("/run/{name}-held"))
+}
+
 /// Command that ends the sessions of the learner, and does not let new ones begin even if the machine
 /// starts again.
 pub fn close_access() -> String {
-    let name = name();
+    let ((socket, held), name) = (door(), name());
     format!(
-        "systemctl disable --now {name}-access.socket && systemctl stop '{name}-access@*.service'"
+        "rm -f {held}; systemctl disable --now {socket} && systemctl stop '{name}-access@*.service'"
     )
 }
 
 /// Command that does not let the learner enter for a moment, nor stay if they already have. If nobody
-/// opens it again, it does it by itself, unless it has been closed for good.
+/// opens it again, it does it by itself, unless it has been closed for good or held again: a machine
+/// that is saved meanwhile goes on waiting when it continues. The mark goes first, because whoever still
+/// waits from the time before could open it while this ends the sessions.
 pub fn hold_access() -> String {
-    let name = name();
-    let socket = format!("{name}-access.socket");
+    let ((socket, held), name) = (door(), name());
     format!(
-        "systemctl stop {socket}; systemctl stop '{name}-access@*.service'; \
-         (sleep 60; systemctl --quiet is-enabled {socket} && systemctl start {socket}) > /dev/null 2>&1 &"
+        "mark=$(cat /proc/sys/kernel/random/uuid); echo $mark > {held}; \
+         systemctl stop {socket}; systemctl stop '{name}-access@*.service'; \
+         (sleep 60; grep -qx $mark {held} && systemctl start {socket}) > /dev/null 2>&1 &"
     )
 }
 
-/// Command that undoes it.
+/// Command that undoes it, also when it was closed for good.
 pub fn open_access() -> String {
-    format!("systemctl enable --now {}-access.socket", name())
+    let (socket, held) = door();
+    format!("systemctl enable --now {socket} && rm -f {held}")
 }
 
 pub fn give_access() -> String {
-    format!("systemctl start {}-access.socket", name())
+    let (socket, held) = door();
+    format!("systemctl start {socket} && rm -f {held}")
 }
 
 /// What the program of a machine asks for before obeying.
@@ -400,4 +410,37 @@ pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> S
             )
         });
     hosts.collect()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::fs;
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn a_machine_is_only_opened_for_the_last_time_that_it_was_held() {
+        let folder = std::env::temp_dir().join(format!("held-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let said = folder.join("said");
+        // Ending the sessions takes here longer than what is left of the wait of the time before.
+        let system = "sleep() { command sleep 1; }\n\
+             systemctl() { [ \"$1\" != stop ] || command sleep 0.7; echo \"$1\" >> \"$SAID\"; }";
+        let opened = |orders: [String; 2]| {
+            fs::write(&said, "").unwrap();
+            let orders = orders.join("\n");
+            let orders = orders.replace("/run/", &format!("{}/", folder.display()));
+            let script = format!("{system}\n{orders}\ncommand sleep 2");
+            let mut shell = Command::new("/bin/sh");
+            let ended = shell.args(["-c", &script]).env("SAID", &said).status();
+            assert!(ended.unwrap().success());
+            let said = fs::read_to_string(&said).unwrap();
+            said.lines().filter(|order| *order == "start").count()
+        };
+        assert_eq!(opened([hold_access(), hold_access()]), 1);
+        assert_eq!(opened([hold_access(), give_access()]), 1);
+        assert_eq!(opened([hold_access(), close_access()]), 0);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

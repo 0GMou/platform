@@ -305,7 +305,11 @@ mod tests {
         let machine = |id: &str, image: &str| json!({ "id": id, "image": image });
         let both = json!({ "machines": [machine("desk", "debian"), machine("gate", "wrt")] });
         let alone = json!({ "machines": [machine("gate", "wrt")] });
-        let asks = |machine: &str| json!({ "objectives": [{ "checks": [{ "kind": "procedure", "machine": machine }] }] });
+        let asks = |machine: &str| {
+            let check =
+                json!({ "kind": "procedure", "machine": machine, "used": [{ "program": "vi" }] });
+            json!({ "objectives": [{ "checks": [check] }] })
+        };
         let limited = json!({ "tool-limits": [{ "program": "vi" }] });
         let nothing =
             json!({ "objectives": [{ "checks": [{ "kind": "command", "machine": "gate" }] }] });

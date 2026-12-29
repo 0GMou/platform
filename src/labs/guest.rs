@@ -1,5 +1,6 @@
 //! Talks with the program that each machine has inside, and runs the steps of the certification.
 
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -17,8 +18,8 @@ use super::{AGENT_PORT, Work, agent, console, container, images, plain, windows}
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
-/// Extra time to answer, apart from what each order takes.
-const PATIENCE: Duration = Duration::from_secs(30);
+/// Extra time to answer, apart from what each order takes. The machine says before that it cannot.
+const PATIENCE: Duration = agent::PATIENCE.saturating_add(Duration::from_secs(10));
 /// Time to send its program to a machine that does not have it, by any connection to the internet.
 const INSTALL_LIMIT: Duration = Duration::from_secs(300);
 pub const START_LIMIT: Duration = Duration::from_secs(300);
@@ -34,8 +35,9 @@ const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
 /// Seconds that something has to end, if the certification does not say it.
 pub const STEP_LIMIT: u64 = 60;
-/// Longest answer. The program that answers never says so much, but the machine could change it.
-const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
+/// Seconds for a machine to begin a record of the programs, which it proves first, or to look for what is
+/// in it, which can be a lot.
+pub const RECORD_LIMIT: u64 = 60;
 /// Time for a system that nobody has prepared to have what it needs.
 const SETUP_LIMIT: Duration = Duration::from_secs(180);
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
@@ -212,6 +214,15 @@ impl<'a> Guest<'a> {
         }
     }
 
+    /// Whether what it was asked is the only thing that failed, so it can still be asked the rest.
+    pub fn goes_on_after(&self, error: &Error) -> bool {
+        match error.code {
+            Code::StepFailed => true,
+            Code::NoAnswer => self.boot().is_ok(),
+            _ => false,
+        }
+    }
+
     fn silent(&self, detail: &dyn std::fmt::Display) -> Error {
         Error::new(Code::NoAnswer, format!("{}: {detail}", self.machine.id))
     }
@@ -231,7 +242,8 @@ impl<'a> Guest<'a> {
         let (sender, answer) = mpsc::channel();
         thread::spawn(move || {
             let mut answer = String::new();
-            let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
+            // Its program never says more, but the machine could change it.
+            let read = BufReader::new(stream.take(agent::ANSWER_LIMIT)).read_line(&mut answer);
             let _ = sender.send(read.map(|_| answer));
         });
         let answer = loop {
@@ -589,18 +601,19 @@ impl<'a> Guest<'a> {
         Ok(())
     }
 
-    /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
-    pub fn record(&self, on: bool) -> Result<()> {
+    /// Begins a new record of the uses of some programs, or deletes the one that there is if there are none.
+    pub fn record(&self, programs: &BTreeSet<String>) -> Result<()> {
         if self.is_device() {
             return Ok(());
         }
-        if on {
+        let programs = (!programs.is_empty()).then_some(programs);
+        if programs.is_some() {
             self.update()?;
         } else if !self.can_record()? {
             return Ok(());
         }
-        self.ask(&json!({ "do": "record", "on": on }), &[])
-            .map(drop)
+        let request = json!({ "do": "record", "programs": programs, "timeout": RECORD_LIMIT });
+        self.ask(&request, &[]).map(drop)
     }
 
     /// Ends the sessions of the learner and does not let new ones begin.

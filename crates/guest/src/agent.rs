@@ -1,9 +1,13 @@
 //! The questions of the application and their answers: a line with what it asks, what goes with it, and
 //! another line with what is answered.
 
+use std::fmt::Display;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
+use guest::{ANSWER_LIMIT, PATIENCE};
 use serde_json::{Value, json};
 
 use crate::Result;
@@ -17,7 +21,7 @@ pub struct Agent {
     /// What only the application knows. Any user of the computer could reach the internal channel.
     pub secret: String,
     pub lease: Arc<Lease>,
-    pub system: System,
+    pub system: Arc<System>,
 }
 
 /// Something that the application says about what it asks.
@@ -58,9 +62,13 @@ impl Agent {
         if content.len() as u64 != size {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let answer = self.answer(&request, &content);
+        let mut answer = format!("{}\n", self.answer(request, content));
+        // Half of it would be as if the machine had not answered.
+        if answer.len() as u64 > ANSWER_LIMIT {
+            answer = format!("{}\n", wrong(&"the answer is too large"));
+        }
         let stream = stream.get_mut();
-        stream.write_all(format!("{answer}\n").as_bytes())?;
+        stream.write_all(answer.as_bytes())?;
         stream.flush()
     }
 
@@ -69,26 +77,47 @@ impl Agent {
     pub fn ask(&self) -> Result<()> {
         for line in io::stdin().lines() {
             let request: Value = serde_json::from_str(&line?)?;
-            let content = request["content"].as_str().unwrap_or_default();
-            println!("{}", self.answer(&request, content.as_bytes()));
+            let content = request["content"].as_str().unwrap_or_default().into();
+            println!("{}", self.answer(request, content));
         }
         Ok(())
     }
 
-    pub fn answer(&self, request: &Value, content: &[u8]) -> Value {
+    pub fn answer(&self, request: Value, content: Vec<u8>) -> Value {
         let using = self.lease.enter();
-        let answer = match text(request, "do") {
+        let answer = match text(&request, "do") {
             // It lasts until something else is asked.
             Ok("hold") => {
                 drop(using);
                 self.lease.hold();
                 return json!({});
             }
-            Ok(action) => self.system.answer(action, request, content),
+            Ok(action) => {
+                let (action, system) = (action.to_string(), self.system.clone());
+                let limit = Duration::from_secs(request["timeout"].as_u64().unwrap_or(0));
+                within(limit.saturating_add(PATIENCE), move || {
+                    system.answer(&action, &request, &content)
+                })
+            }
             Err(error) => Err(error),
         };
-        answer.unwrap_or_else(|error| json!({ "error": error.to_string() }))
+        answer.unwrap_or_else(|error| wrong(&error))
     }
+}
+
+/// Does something without waiting for it beyond a limit. What is looked at can be in a network folder whose
+/// server does not answer, and nothing can cut that: it stays behind, and nobody uses the machine for it.
+fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (sender, done) = mpsc::channel();
+    thread::Builder::new().spawn(move || sender.send(work()))?;
+    done.recv_timeout(limit).map_err(|_| "it takes too long")?
+}
+
+fn wrong(error: &dyn Display) -> Value {
+    json!({ "error": error.to_string() })
 }
 
 #[cfg(test)]
@@ -119,27 +148,60 @@ mod tests {
         }
     }
 
+    /// What an agent with this secret says when it is asked something.
+    fn asked(secret: &str, request: &Value) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let agent = Agent {
+            secret: secret.into(),
+            lease: Lease::new(None, || {}),
+            system: Arc::new(system()),
+        };
+        near.write_all(format!("{request}\n").as_bytes()).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| agent.attend(listener.accept().unwrap().0).unwrap());
+            io::read_to_string(near).unwrap()
+        })
+    }
+
     #[test]
     fn without_the_secret_nobody_is_answered() {
-        let answers = |secret: &str, request: Value| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let mut near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-            let agent = Agent {
-                secret: secret.into(),
-                lease: Lease::new(None, || {}),
-                system: system(),
-            };
-            near.write_all(format!("{request}\n").as_bytes()).unwrap();
-            agent.attend(listener.accept().unwrap().0).unwrap();
-            let mut said = String::new();
-            near.read_to_string(&mut said).unwrap();
-            !said.is_empty()
-        };
+        let answers = |secret: &str, request: Value| !asked(secret, &request).is_empty();
         let ask = |secret: &str| json!({ "do": "hold", "secret": secret });
         let without = || json!({ "do": "hold" });
         assert!(answers("abc", ask("abc")));
         assert!(!answers("abc", ask("abd")) && !answers("abc", without()));
         // Its own could be lost.
         assert!(!answers("", ask("")) && !answers("", without()));
+    }
+
+    #[test]
+    fn what_does_not_end_is_not_waited_for() {
+        let wait = |time: Duration| {
+            move || {
+                thread::sleep(time);
+                Ok(())
+            }
+        };
+        let (short, long) = (Duration::from_millis(1), Duration::from_secs(5));
+        assert!(within(long, wait(short)).is_ok() && within(short, wait(long)).is_err());
+        assert!(within(long, || Err::<(), _>("wrong".into())).is_err());
+    }
+
+    #[test]
+    fn what_does_not_fit_in_an_answer_is_said() {
+        let path = std::env::temp_dir().join(format!("answer-{}", std::process::id()));
+        let look = |size: usize| -> Value {
+            // Each of these bytes takes six in the answer.
+            std::fs::write(&path, vec![1; size]).unwrap();
+            let request = json!({ "do": "file", "path": path, "content": true, "secret": "abc" });
+            let answer = asked("abc", &request);
+            assert!(answer.len() as u64 <= ANSWER_LIMIT);
+            serde_json::from_str(&answer).unwrap()
+        };
+        let [small, large] = [10, 3 * 1024 * 1024].map(look);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(small["content"].as_str().unwrap().len(), 10);
+        assert_eq!(large, json!({ "error": "the answer is too large" }));
     }
 }

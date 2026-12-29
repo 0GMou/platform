@@ -120,16 +120,38 @@ pub fn group(request: &Value) -> Result<Value> {
 
 pub fn service(request: &Value) -> Result<Value> {
     let name = text(request, "name")?;
-    let ask = |question: &str| -> Result<String> {
+    let ask = |question: &[&str]| -> Result<String> {
         // It also says it with how it ends, which is not a failure.
         let done = Command::new("systemctl")
-            .args([question, "--", name])
+            .args(question)
+            .args(["--", name])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()?;
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_string())
     };
-    Ok(json!({ "running": ask("is-active")?, "enabled": ask("is-enabled")? }))
+    let mut enabled = ask(&["is-enabled"])?;
+    // It says the same of what is lost when the machine is turned off and of what is made in every start.
+    if enabled == "enabled-runtime" {
+        let names = ask(&["show", "-p", "Names"])?;
+        let names = names.trim_start_matches("Names=").split_whitespace();
+        if is_generated(Path::new("/run/systemd"), names) {
+            enabled = "generated".into();
+        }
+    }
+    Ok(json!({ "running": ask(&["is-active"])?, "enabled": enabled }))
+}
+
+/// Whether a program that the system asks in every start makes something else start a service, which can
+/// have several names.
+fn is_generated<'a>(folder: &Path, mut names: impl Iterator<Item = &'a str>) -> bool {
+    let places = ["generator", "generator.early", "generator.late"];
+    let starts = places.iter().map(|place| fs::read_dir(folder.join(place)));
+    let starts: Vec<_> = starts.flatten().flatten().flatten().collect();
+    names.any(|name| {
+        let mut starts = starts.iter();
+        starts.any(|starts| starts.path().join(name).is_symlink())
+    })
 }
 
 pub fn write(request: &Value, content: &[u8]) -> Result<Value> {
@@ -229,6 +251,8 @@ pub fn reach(request: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::super::temporary;
     use super::*;
 
@@ -241,5 +265,22 @@ mod tests {
         let facts = file(&request).unwrap();
         fs::remove_file(&path).unwrap();
         assert_eq!(facts["mode"], "6750");
+    }
+
+    #[test]
+    fn what_a_generator_starts_is_told_apart() {
+        let folder = temporary().unwrap();
+        for (place, name) in [
+            ("generator/multi-user.target.wants", "made.service"),
+            ("system/multi-user.target.wants", "lost.service"),
+        ] {
+            let place = folder.join(place);
+            fs::create_dir_all(&place).unwrap();
+            symlink("/usr/lib/systemd/system/some.service", place.join(name)).unwrap();
+        }
+        let is_generated = |names: &str| is_generated(&folder, names.split(' '));
+        assert!(is_generated("made.service") && is_generated("other.service made.service"));
+        assert!(!is_generated("lost.service"));
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

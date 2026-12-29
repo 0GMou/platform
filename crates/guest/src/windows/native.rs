@@ -17,10 +17,7 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
-use windows_sys::Win32::Security::{
-    LOGON32_LOGON_NETWORK_CLEARTEXT, LOGON32_PROVIDER_DEFAULT, LogonUserW, PSID,
-    SECURITY_ATTRIBUTES,
-};
+use windows_sys::Win32::Security::{PSID, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::JobObjects::{
@@ -37,7 +34,9 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOW, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{LoadUserProfileW, PROFILEINFOW, UnloadUserProfile};
+use windows_sys::core::GUID;
 
+use super::logon;
 use crate::Result;
 
 /// As Windows wants a text: wide, and with its end.
@@ -107,6 +106,19 @@ pub fn random() -> io::Result<String> {
     }
 }
 
+/// An identifier as Windows writes it.
+pub fn identifier(id: &GUID) -> String {
+    let [first, second, rest @ ..] = id.data4;
+    let rest: String = rest.iter().map(|byte| format!("{byte:02X}")).collect();
+    let GUID {
+        data1,
+        data2,
+        data3,
+        ..
+    } = id;
+    format!("{{{data1:08X}-{data2:04X}-{data3:04X}-{first:02X}{second:02X}-{rest}}}")
+}
+
 /// # Safety
 /// It has to be an identifier of an account.
 pub unsafe fn account(id: PSID) -> io::Result<String> {
@@ -141,13 +153,16 @@ pub fn create_folder(path: impl AsRef<OsStr>, rights: &str) -> io::Result<()> {
     }
 }
 
-/// The registry of the machine.
+/// The registry. What is written goes to that of the machine.
 pub mod registry {
     use super::*;
 
-    pub fn text(path: &str, name: &str) -> Option<String> {
+    pub const MACHINE: HKEY = HKEY_LOCAL_MACHINE;
+
+    pub fn text(root: HKEY, path: &str, name: &str) -> Option<String> {
         let mut value = [0_u16; 512];
         get(
+            root,
             path,
             name,
             RRF_RT_REG_SZ,
@@ -158,9 +173,10 @@ pub mod registry {
         Some(String::from_utf16_lossy(&value[..size]))
     }
 
-    pub fn number(path: &str, name: &str) -> Option<u32> {
+    pub fn number(root: HKEY, path: &str, name: &str) -> Option<u32> {
         let mut value = 0_u32;
         get(
+            root,
             path,
             name,
             RRF_RT_REG_DWORD,
@@ -170,12 +186,19 @@ pub mod registry {
         Some(value)
     }
 
-    fn get(path: &str, name: &str, kind: u32, value: *mut c_void, size: usize) -> Option<()> {
+    fn get(
+        root: HKEY,
+        path: &str,
+        name: &str,
+        kind: u32,
+        value: *mut c_void,
+        size: usize,
+    ) -> Option<()> {
         let mut size = size as u32;
         // SAFETY: the texts live until the call ends, and the size is the one of the place of the value.
         let code = unsafe {
             RegGetValueW(
-                HKEY_LOCAL_MACHINE,
+                root,
                 wide(path).as_ptr(),
                 wide(name).as_ptr(),
                 kind,
@@ -212,7 +235,7 @@ pub mod registry {
         // SAFETY: the texts live until the call ends, and the size is the one of the value.
         right(unsafe {
             RegSetKeyValueW(
-                HKEY_LOCAL_MACHINE,
+                MACHINE,
                 wide(path).as_ptr(),
                 wide(name).as_ptr(),
                 kind,
@@ -232,7 +255,7 @@ pub mod registry {
         // SAFETY: the text lives until the call ends, and the key is closed once.
         unsafe {
             right(RegCreateKeyExW(
-                HKEY_LOCAL_MACHINE,
+                MACHINE,
                 wide(path).as_ptr(),
                 0,
                 null(),
@@ -286,25 +309,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// With its password, so that it can also go to other machines. It has no window.
     pub fn open(name: &str, password: &str) -> io::Result<Self> {
-        let enter = |domain: *const u16| {
-            let mut token = null_mut();
-            // SAFETY: the texts live until the call ends, and the token belongs to nobody else.
-            unsafe {
-                checked(LogonUserW(
-                    wide(name).as_ptr(),
-                    domain,
-                    wide(password).as_ptr(),
-                    LOGON32_LOGON_NETWORK_CLEARTEXT,
-                    LOGON32_PROVIDER_DEFAULT,
-                    &raw mut token,
-                ))?;
-                io::Result::Ok(OwnedHandle::from_raw_handle(token))
-            }
-        };
-        // The users of this machine first, and then those of its domain.
-        let token = enter(wide(".").as_ptr()).or_else(|_| enter(null()))?;
+        let token = logon::enter(name, password)?;
         let mut user = wide(name);
         // SAFETY: a structure of numbers and places can be empty, and the name lives until the call ends.
         let profile = unsafe {
@@ -317,6 +323,11 @@ impl Session {
             profile.hProfile
         };
         Ok(Session { token, profile })
+    }
+
+    /// Its part of the registry.
+    pub fn registry(&self) -> HKEY {
+        self.profile
     }
 
     pub fn environment(&self) -> io::Result<Environment> {
@@ -456,5 +467,16 @@ impl Child {
     pub fn end(&self) {
         // SAFETY: the job is still open.
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_identifier_is_written_as_windows_does() {
+        let id = GUID::from_u128(0x0cce922b_69ae_11d9_bed3_505054503030);
+        assert_eq!(identifier(&id), "{0CCE922B-69AE-11D9-BED3-505054503030}");
     }
 }

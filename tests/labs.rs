@@ -149,6 +149,100 @@ fn what_an_old_machine_did_not_record_does_not_count() {
 }
 
 #[test]
+fn only_the_programs_that_an_exercise_asks_for_are_recorded() {
+    let bench = bench("recorded");
+    let recorded = || bench.fake.state().machine("").inside.recorded.clone();
+    bench.open("create-group");
+    assert_eq!(recorded(), Vec::<Value>::new());
+    // A machine that has just started can be slow.
+    bench.fake.state().slowness = 60;
+    bench.open("create-user");
+    assert_eq!(recorded(), ["useradd"]);
+}
+
+#[test]
+fn what_a_record_does_not_know_is_only_a_failure_of_its_objective() {
+    let bench = bench("gap");
+    let grade = |has_used: bool, change: &dyn Fn(&mut common::machines::Inside)| {
+        bench.open("create-user");
+        bench.create_user();
+        {
+            let mut state = bench.fake.state();
+            let inside = &mut state.machine("").inside;
+            if !has_used {
+                inside.record = Some(Vec::new());
+            }
+            change(inside);
+        }
+        let graded = bench.grade("create-user");
+        let reason = graded["objectives"][2]["result"]["reasons"][0].clone();
+        assert_eq!(graded["maximum"], 4.0, "{graded}");
+        (graded["points"].as_f64().unwrap(), reason)
+    };
+    let turned_off = |inside: &mut common::machines::Inside| inside.gap = json!("audit");
+    let (points, reason) = grade(false, &turned_off);
+    assert_eq!(points, 3.0);
+    assert_eq!(
+        (&reason["property"], &reason["found"]),
+        (&json!("unrecorded"), &json!("audit"))
+    );
+    // What is there is enough.
+    assert_eq!(grade(true, &turned_off), (4.0, Value::Null));
+    // It cannot even say what it knows.
+    let (points, reason) = grade(true, &|inside| inside.record = None);
+    assert_eq!(points, 3.0);
+    assert_eq!(
+        (&reason["property"], &reason["found"]),
+        (&json!("unrecorded"), &json!("server: there is no record"))
+    );
+}
+
+#[test]
+fn a_limit_that_may_have_been_broken_gives_no_points() {
+    let bench = bench_with("limit-gap", "small-network", &[]);
+    let grade = || {
+        let view = bench.open("name-server");
+        let web = view["lab"]["machines"][1]["addresses"]["front"].as_str();
+        let host = &bench.app.lab(&bench.lab()).unwrap().values["notice"]["host"];
+        let name = format!("echo '{} {host}' >> /etc/hosts", web.unwrap());
+        bench.fake.learner_in("-client", &name);
+        bench.fake.state().machine("-client").inside.gap = json!("log");
+        bench.grade("name-server")
+    };
+    let unknown = grade();
+    assert_eq!(unknown["points"], 0.0, "{unknown}");
+    let breach = &unknown["breaches"][0];
+    assert_eq!(
+        (&breach["machines"], &breach["causes"]),
+        (&json!(["client"]), &json!(["log"]))
+    );
+    assert_eq!(
+        unknown["objectives"][0]["result"]["achieved"], true,
+        "{unknown}"
+    );
+}
+
+#[test]
+fn what_cannot_be_looked_at_is_only_a_failure_of_its_objective() {
+    let bench = bench("endless");
+    bench.open("create-user");
+    bench.create_user();
+    let home = format!("/home/{}", bench.value("user"));
+    bench.fake.state().endless = Some(home);
+    let failed = bench.grade("create-user");
+    // The one with the folder gives two points, and the others are right.
+    assert_eq!(
+        (&failed["points"], &failed["maximum"]),
+        (&json!(2.0), &json!(4.0))
+    );
+    let reasons = &failed["objectives"][0]["result"]["reasons"];
+    assert_eq!(
+        (reasons.as_array().unwrap().len(), &reasons[0]["property"]),
+        (1, &json!("answer"))
+    );
+}
+
+#[test]
 fn the_exercises_of_a_scenario_follow_their_order() {
     let bench = bench("order");
     let first = bench.open("create-user");

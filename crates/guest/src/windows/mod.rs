@@ -4,6 +4,7 @@
 mod access;
 mod channel;
 mod facts;
+mod logon;
 mod native;
 pub mod record;
 mod run;
@@ -146,11 +147,11 @@ impl Settings {
         Ok(Agent {
             secret: text(&self.content, "secret")?.into(),
             lease: Lease::new(lease.map(Duration::from_secs), turn_off),
-            system: System {
+            system: Arc::new(System {
                 boot: boot(text(&self.content, "name")?)?,
                 record: Record::new(self.folder.clone()),
                 access,
-            },
+            }),
         })
     }
 }
@@ -161,7 +162,7 @@ fn boot(name: &str) -> Result<String> {
     registry::create(&format!(r"SOFTWARE\{name}"), false)?;
     let path = format!(r"SOFTWARE\{name}\Boot");
     registry::create(&path, true)?;
-    if let Some(id) = registry::text(&path, "id") {
+    if let Some(id) = registry::text(registry::MACHINE, &path, "id") {
         return Ok(id);
     }
     let id = native::random()?;
@@ -258,17 +259,13 @@ impl System {
             "port" => facts::port(request)?,
             "reach" => facts::reach(request)?,
             "record" => {
-                match request["on"] == true {
-                    true => self.record.start()?,
-                    false => self.record.stop()?,
+                match request["programs"].is_null() {
+                    true => self.record.stop()?,
+                    false => self.record.start()?,
                 }
                 done
             }
-            "procedure" => {
-                let programs = request["programs"].as_array();
-                let used = self.record.read(programs.map_or(&[], Vec::as_slice))?;
-                json!({ "used": used })
-            }
+            "procedure" => self.record.read(&request["programs"])?,
             "access" => {
                 if let Some(access) = &self.access {
                     access.change(text(request, "state")?)?;
