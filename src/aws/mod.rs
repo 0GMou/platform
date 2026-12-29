@@ -166,6 +166,10 @@ impl Aws {
             let answer = self.send(service, action, &[("content-type", kind)], &body)?;
             let content = xml::read(&answer.text, &PARTS);
             if answer.status == 200 {
+                // This one admits a quarter of an hour, and those that come later only five minutes.
+                if answer.is_clock_wrong && service.name == SESSIONS.name {
+                    return Err(Error::new(Code::WrongClock, action));
+                }
                 return content.ok_or_else(|| answer.wrong(action, "answer", &answer.text));
             }
             let content = content.unwrap_or_default();
@@ -450,6 +454,13 @@ pub(crate) mod tests {
             refused(3600, "UnauthorizedOperation"),
             Code::NoCloudPermission
         );
+        // The first one that is asked admits more than the others.
+        let known = "<Answer><GetCallerIdentityResult><Account>1</Account></GetCallerIdentityResult></Answer>";
+        let entered = |late: i64| cloud_at(now() + late, &[(200, known)]).0.identity();
+        assert_eq!(entered(-240).unwrap().0, "1");
+        for late in [-600, 600] {
+            assert_eq!(entered(late).unwrap_err().code, Code::WrongClock);
+        }
     }
 
     #[test]
