@@ -531,6 +531,41 @@ mod tests {
         assert_eq!(look().power, Power::On);
     }
 
+    /// The application was killed while a point was being made, and the service goes on with it.
+    #[test]
+    fn what_is_still_being_done_to_a_machine_is_waited_for() {
+        let halfway = |order: &str| {
+            let hyperv = after(
+                r"
+            $id = [string](New-Guid)
+            $one = @{ ElementName = 'one'; Name = $id; EnabledState = 9; HealthState = 5 }
+            $script:asked = 0
+            $script:refused = 0
+            $points = [Collections.ArrayList]@()
+            function Get-CimInstance($Namespace, $ClassName, $Filter) {
+                if ($ClassName -ne 'Msvm_ComputerSystem') { return }
+                if ($Filter) { $script:asked++ }
+                $one.OperationalStatus = if ($script:asked -lt 3) { 11, 32768 } else { 2 }
+                if ($script:asked -eq 3) { $points.Add([pscustomobject]@{ Name = 'halfway' }) | Out-Null }
+                $one
+            }
+            function Get-VM { [pscustomobject]@{ Name = 'one'; Id = $id } }
+            filter Get-VMCheckpoint { $points }
+            filter Remove-VMCheckpoint([switch]$Confirm) { $one.EnabledState = 3 }
+            function Resume-VM {
+                if ($script:asked -lt 3 -or $script:refused++ -lt 1) { throw 'It cannot be done in this state.' }
+                $one.EnabledState = 2
+            }",
+            );
+            let given = json!({ "names": ["one"], "name": "one", "point": "halfway" });
+            hyperv.tell(order, given).unwrap();
+            hyperv.list("one").unwrap().machines.remove(0).power
+        };
+        assert_eq!(halfway("start"), Power::On);
+        // Turning it off is how the point says here that it has been deleted.
+        assert_eq!(halfway("remove-point"), Power::Off);
+    }
+
     #[test]
     fn only_what_cannot_pass_loses_the_memory_of_a_machine() {
         let start = |state: u16, failure: &str, is_present: bool| {

@@ -10,6 +10,9 @@ $hyperv = @{ Namespace = 'root/virtualization/v2' }
 # How each machine is, as its service says it. The rest are on their way to another state.
 $states = @{ on = 2; off = 3; saved = 6; paused = 9 }
 $powers = @{ 2 = 'on'; 3 = 'off'; 6 = 'saved'; 32779 = 'saved' }
+$steady = @($powers.Keys) + $states.paused
+# What its service is doing with a point of a machine: making it, going back to it or deleting it.
+$pointing = 32768, 32769, 32770
 # The rest have been left without their disk, or without room in it.
 $healthy = 5
 
@@ -25,8 +28,26 @@ function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $
 # What the orders for machines say of the state and the memory of one can be from five seconds before, if another
 # program has changed them. Here that is another PowerShell, which does what takes long. Its service says them as
 # they are, and does with that what it is told.
-function Get-State($machine) {
-    (Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''')).EnabledState
+function Get-System($machine) {
+    Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''')
+}
+function Get-State($machine) { (Get-System $machine).EnabledState }
+# The service goes on with the last order of an application that was killed, and refuses any other one until it
+# ends.
+function Wait-Machine($machine) {
+    for ($left = 200; $left -gt 0; $left--) {
+        $found = Get-System $machine
+        $changes = @($found.OperationalStatus | Where-Object { $_ -in $pointing })
+        if (-not $found -or ($found.EnabledState -in $steady -and -not $changes)) { return }
+        Start-Sleep -Milliseconds 500
+    }
+}
+# Another PowerShell can be doing the same.
+function Resume-Machine($machine) {
+    for ($left = 60; (Get-State $machine) -eq $states.paused; $left--) {
+        try { Resume-VM -VM $machine; return } catch { if ($left -le 0) { throw } }
+        Start-Sleep -Seconds 1
+    }
 }
 # It is refused while the machine goes from one state to another.
 function Stop-Machine($name) {
@@ -38,7 +59,11 @@ function Stop-Machine($name) {
     }
 }
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
-function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
+function Find-Machines {
+    foreach ($name in $order.names) {
+        foreach ($machine in @(Find-Machine $name)) { Wait-Machine $machine; $machine }
+    }
+}
 function Get-Reason($failure) { $failure.Exception.Message.Trim() + ' [' + $failure.FullyQualifiedErrorId + ']' }
 
 # The orders for an existing disk read its path as a pattern, although their help does not say it. One with
@@ -291,7 +316,7 @@ $orders = @{
                 Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
             }
         }
-        foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.paused) { Resume-VM -VM $machine } }
+        foreach ($machine in $machines) { Resume-Machine $machine }
     }
     'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
     save = {
@@ -317,7 +342,7 @@ $orders = @{
             foreach ($machine in $running) { Suspend-VM -VM $machine }
             foreach ($machine in $machines) { Checkpoint-VM -VM $machine -SnapshotName $order.point }
         } finally {
-            foreach ($machine in $running) { if ((Get-State $machine) -eq $states.paused) { Resume-VM -VM $machine } }
+            foreach ($machine in $running) { Resume-Machine $machine }
         }
     }
     'restore-point' = {
@@ -330,6 +355,8 @@ $orders = @{
         }
     }
     'remove-point' = {
+        # One that is still being made is not there yet.
+        foreach ($machine in @(Find-Machine $order.name)) { Wait-Machine $machine }
         Find-Point $order.name | Remove-VMCheckpoint -Confirm:$false
     }
     'remove-machine' = {
