@@ -12,6 +12,8 @@ use super::engine::{Engine, Said};
 #[derive(Default)]
 pub struct Pretended {
     pub is_closed: bool,
+    /// What its containers run ends by itself at once.
+    pub is_brief: bool,
     pub processors: u64,
     pub memory_mib: u64,
     pub containers: BTreeMap<String, Made>,
@@ -157,15 +159,18 @@ impl Pretended {
             ["image", "inspect", _] if self.images.contains(&last) => {}
             ["start", name] => {
                 self.processes += 1;
-                let process = self.processes;
+                let (status, process) = match self.is_brief {
+                    true => ("exited", 0),
+                    false => ("running", self.processes),
+                };
                 let made = self.made(name)?;
-                made.status = "running";
-                made.process = process;
+                (made.status, made.process) = (status, process);
                 made.first_networks = made.networks.clone();
             }
             ["unshare", "nsenter", "--target", process, ..] => {
                 self.arranged.insert(process.parse().unwrap());
             }
+            ["kill", name] if self.made(name)?.process == 0 => return Err("not running".into()),
             ["stop", "--time", _, names @ ..] | ["kill", names @ ..] => {
                 for name in names {
                     let made = self.made(name)?;

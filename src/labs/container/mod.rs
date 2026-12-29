@@ -354,11 +354,12 @@ impl Home {
         // It only has it once it cannot reach the network of the learner.
         self.connect_outside(container, facts, false)?;
         engine.ask(&["start", &name])?;
-        self.arrange(container).or_else(|error| {
-            // Nobody else is going to end it.
-            engine.ask(&["kill", &name])?;
-            Err(error)
-        })
+        let arranged = self.arrange(container);
+        if arranged.is_err() {
+            // Nobody else is going to end it, if it has not done it by itself.
+            let _ = engine.ask(&["kill", &name]);
+        }
+        arranged
     }
 
     /// Gives a container that has just started what the engine does not.
@@ -984,6 +985,18 @@ mod tests {
         assert!(is_found(&second));
         assert!(bench.containers.list(&first.prefix()).is_err());
         assert!(bench.containers.promised_memory().is_ok());
+    }
+
+    #[test]
+    fn one_that_ends_at_once_says_so() {
+        let bench = Bench::new();
+        pretended::install(Engine::Podman);
+        let lab = bench.make(Some("10.9.9.2/24"));
+        let name = bench.name(&lab, "box");
+        bench.containers.cut_power(&name).unwrap();
+        pretended::with(Engine::Podman, |podman| podman.is_brief = true);
+        let failed = bench.containers.start(&[&name], false).unwrap_err();
+        assert_eq!((failed.code, failed.detail), (Code::NoAnswer, name));
     }
 
     #[test]
