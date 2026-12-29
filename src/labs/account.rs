@@ -400,21 +400,26 @@ impl App {
         let kind = text("resource").to_string();
         let account = self.account(lab)?;
         let made = account.make(&lab.prefix(), &kind, text("name"), &step["properties"]);
-        if made.is_err() {
+        let is_there = made.and_then(|id| self.find_made(lab, &(kind, id)));
+        if is_there.is_err() {
             // It can appear all the same.
             self.change_space(lab, |space| space.lent = space.lent.max(Some(now())))?;
         }
-        let made = (kind, made?);
+        is_there
+    }
+
+    /// Waits until the list has what the application has just made for a lab.
+    fn find_made(&self, lab: &Lab, made: &Name) -> Result<()> {
         let start = Instant::now();
         loop {
             let mut is_new = false;
-            let own = self.look_at_space(lab, |space| is_new = space.keep(&made))?;
+            let own = self.look_at_space(lab, |space| is_new = space.keep(made))?;
             if !is_new {
                 let detail = format!("{} {}: it already existed", made.0, made.1);
                 return Err(Error::new(Code::Cloud, detail));
             }
             // The list can take a while to have it, and until then nobody would know of whom it is.
-            if own.iter().any(|resource| name(resource) == made) {
+            if own.iter().any(|resource| name(resource) == *made) {
                 return Ok(());
             }
             if start.elapsed() > LIST_LIMIT {

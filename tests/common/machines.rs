@@ -410,6 +410,17 @@ pub struct Space {
     pub is_refused: bool,
     /// Name of what is not made until this changes.
     pub stuck: Option<String>,
+    /// How the list fails once the application makes something, one each time that it is asked.
+    pub lag: Vec<Lag>,
+    lags: Vec<Lag>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Lag {
+    /// There is no answer.
+    Cut,
+    /// It does not have the last thing yet.
+    Late,
 }
 
 impl Space {
@@ -597,10 +608,17 @@ impl Account for Fake {
 
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
         self.space(|space| {
+            let lag = (!space.lags.is_empty()).then(|| space.lags.remove(0));
+            let missing = match lag {
+                Some(Lag::Cut) => return Err(Code::Unreachable.into()),
+                Some(Lag::Late) => 1,
+                None => 0,
+            };
             let all = space.resources.iter().map(|(_, resource)| resource);
+            let all = all.take(space.resources.len() - missing);
             let found = all.filter(|resource| kinds.contains(&resource.kind));
-            found.cloned().collect()
-        })
+            Ok(found.cloned().collect())
+        })?
     }
 
     fn find(&self, resources: &[Resource], kind: &str, name: &str) -> Result<Option<Resource>> {
@@ -620,6 +638,7 @@ impl Account for Fake {
         }
         self.space(|space| {
             assert!(space.keys[&self.key(prefix)]);
+            space.lags = std::mem::take(&mut space.lag);
             space.make(kind, name, properties)
         })
     }

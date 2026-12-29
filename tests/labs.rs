@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench,
-    bench_with, bench_with_routers, reopen, reopen_with,
+    ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, Lag, ROUTER, SERVER, START, Space, WRITTEN,
+    bench, bench_with, bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
 use platform::app::App;
@@ -2677,6 +2677,20 @@ fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
     for id in ["add-room", "set-clock"] {
         assert!(bench.exercise(id)["problem"].is_null());
     }
+}
+
+#[test]
+fn what_the_account_shows_late_is_told_although_nobody_had_its_key() {
+    let (bench, cloud) = bench_with_account("late-in-account", &[]);
+    // The connection is lost once it is made, and the list does not have it yet when its lab is deleted.
+    let lag = vec![Lag::Cut, Lag::Late, Lag::Late, Lag::Late];
+    cloud.state().account.as_mut().unwrap().lag = lag;
+    let id = "create-network";
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    assert_eq!(bench.exercise(id)["problem"]["error"], "unreachable");
+    let made = json!([{ "kind": "AWS::EC2::VPC", "id": "warehouse-2" }]);
+    assert_eq!(bench.labs()[0]["space"]["unclear"], made);
 }
 
 #[test]
