@@ -109,6 +109,8 @@ const WRITTEN = ":is(input:not([type=checkbox], [type=radio], [type=file]), text
 // Fields in which the learner has written. What is in one of them can be again what it had when it was drawn.
 const touched = new WeakSet();
 document.addEventListener("input", (event) => touched.add(event.target), true);
+// Some programs that fill in forms do not say that they have written.
+const isWritten = (field) => touched.has(field) || field.value !== field.defaultValue;
 
 // What an element is called each time that it is drawn. The `name` of some fields is another one each time.
 const nameOf = (one) => one.id || one.getAttribute("href") || one.getAttribute("src") || [one.getAttribute("value"), one.getAttribute("aria-label"), one.textContent].join("\n");
@@ -148,7 +150,7 @@ export function redraw(element, ...children) {
   const find = active !== element && element.contains(active) && finder(element, active);
   const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = active;
   const goOn = playing(element);
-  const written = [...element.querySelectorAll(WRITTEN)].filter((one) => touched.has(one));
+  const written = [...element.querySelectorAll(WRITTEN)].filter(isWritten);
   const kept = [...element.querySelectorAll(KEPT)].map(({ id, value, checked }) => ({ id, value, checked }));
   element.replaceChildren(...children.flat(Infinity).filter(Boolean));
   for (const { id, value, checked } of kept) {
@@ -157,9 +159,7 @@ export function redraw(element, ...children) {
   }
   for (const { id, value } of written) {
     const same = document.getElementById(id);
-    if (!same?.matches(WRITTEN)) continue;
-    same.value = value;
-    if (value !== same.defaultValue) touched.add(same);
+    if (same?.matches(WRITTEN)) same.value = value;
   }
   goOn();
   if (!find) return;
