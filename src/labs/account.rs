@@ -26,6 +26,8 @@ use crate::paths::{now, write_whole};
 const RECORD: &str = "space.json";
 /// Seconds without looking after which what appears could be of someone else.
 const UNSEEN: i64 = 5 * 60;
+/// Seconds that the clock of the computer can go back without someone having changed it.
+const SETBACK: i64 = 60;
 const LIST_LIMIT: Duration = Duration::from_secs(60);
 
 /// Kind and identifier.
@@ -55,7 +57,7 @@ impl Space {
         self.own.retain(|name| found.contains(name));
         self.unclear.retain(|name| found.contains(name));
         self.deleted.retain(|name| found.contains(name));
-        let is_watched = now - self.seen <= UNSEEN;
+        let is_watched = (-SETBACK..=UNSEEN).contains(&(now - self.seen));
         for name in found {
             let is_known = [&self.others, &self.own, &self.unclear, &self.deleted]
                 .iter()
@@ -484,6 +486,22 @@ mod tests {
         space.take_in(&resources(&["before"]), 1020);
         space.take_in(&resources(&["before", "made"]), 1030);
         assert_eq!(ids(&space.own), ["made"]);
+    }
+
+    #[test]
+    fn with_another_clock_nobody_was_looking() {
+        let look = |now| {
+            let mut space = Space {
+                seen: 100_000,
+                ..Space::default()
+            };
+            space.take_in(&resources(&["one"]), now);
+            (space.own.len(), space.unclear.len())
+        };
+        // It could have been hours, and the clock put back meanwhile.
+        assert_eq!(look(10_000), (0, 1));
+        // The computer has only corrected it.
+        assert_eq!(look(99_999), (1, 0));
     }
 
     #[test]
