@@ -403,6 +403,19 @@ fn a_backup_recovers_everything_on_another_computer() {
         assert_eq!(other.import(&copy).unwrap_err().code, code);
         assert_eq!(other.certification(&key, "es").unwrap()["done"], 6);
     }
+
+    // One without settings is not data that was lost.
+    let mut bare = copy.clone();
+    bare["tables"]["settings"] = json!([]);
+    bare["tables"]["answers"] = json!([]);
+    other.import(&bare).unwrap();
+    drop(other);
+    let other = open(&folder.join("other"));
+    assert!(other.warnings().is_empty());
+    assert_eq!(
+        backup::export(&other.store).unwrap()["tables"]["answers"],
+        json!([])
+    );
 }
 
 #[test]

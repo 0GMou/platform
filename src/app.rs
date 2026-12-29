@@ -789,6 +789,8 @@ impl App {
         self.record("restore", "", |_| {
             backup::save(&self.store, &self.paths)?;
             backup::import(&self.store, copy)?;
+            // Without it, the next start would put another copy in its place.
+            self.store.set_setting(STARTED, &json!(now()))?;
             library::recover(&self.store, &self.paths)?;
             self.recover_exams()
         })?;
