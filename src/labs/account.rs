@@ -89,7 +89,7 @@ impl Space {
         self.seen = now;
     }
 
-    /// Something else can have later the name of what is no longer there. The answer is whether there was any.
+    /// Something else can have later the name of what is no longer there. The answer is whether it had any.
     fn forget(&mut self, is_gone: impl Fn(&Name) -> bool) -> bool {
         let mut had_any = false;
         for names in [&mut self.own, &mut self.unclear, &mut self.deleted] {
@@ -267,8 +267,8 @@ impl App {
         }
     }
 
-    /// Each kind of things of its account, for one lab at a time. Opening one closes those that share some, and
-    /// what is being made in them would stop halfway.
+    /// Each kind of things of its account, for one lab at a time. Opening one closes those that share some,
+    /// and what is being made in them would stop halfway.
     fn turns_in_account(
         &self,
         lab: &Lab,

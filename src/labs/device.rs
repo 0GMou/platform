@@ -143,8 +143,8 @@ pub struct Console<'a> {
     answered: usize,
     /// What the learner has left in it can be interrupted.
     interrupts: bool,
-    /// It can be writing by itself, so a notice can hide something new that it waits for. In any other one, what
-    /// goes on is what it was asked for.
+    /// It can be writing by itself, so a notice can hide something new that it waits for. In any other one,
+    /// what goes on is what it was asked for.
     is_noisy: bool,
     user_expression: Regex,
     password_expression: Regex,
@@ -329,8 +329,8 @@ impl<'a> Console<'a> {
         let _ = self.write(INTERRUPT);
     }
 
-    /// Reads until it has nothing else to say, or until it is clear that it writes by itself. The answer is whether
-    /// it does.
+    /// Reads until it has nothing else to say, or until it is clear that it writes by itself. The answer is
+    /// whether it does.
     fn listen(&mut self) -> Result<bool> {
         let start = Instant::now();
         while self.read()? {
