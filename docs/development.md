@@ -45,7 +45,7 @@ These others only run when they are asked for, and what is in `servers/` belongs
 
 | Test | What it uses |
 | --- | --- |
-| `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both |
+| `cargo test --test real -- --ignored --nocapture` | Real machines, in Hyper-V or in KVM. They are the same tests in both, and KVM has some more of its own |
 | `cargo test --test containers -- --ignored --nocapture` | Real containers, with Podman or Docker |
 | `cargo test --test proxmox -- --ignored --nocapture --test-threads=1` | A server of Proxmox VE, with the variables that `servers/proxmox/start.sh .` says. That script makes one in Docker |
 | `CML=https://127.0.0.1:9443 cargo test --test cml -- --ignored --test-threads=1` | Something that behaves like Cisco Modeling Labs, with real routers of FRR. `sudo python3 servers/cml/server.py <folder> 9443` starts it, on Linux |

@@ -158,6 +158,7 @@ tests/
 tests/common/            hyper-v kvm kvm-windows proxmox cloud podman docker cml cml-machine
 tests/common/accounts.rs cloud
 tests/common/battery.rs  hyper-v kvm kvm-windows proxmox cloud
+tests/common/browser.
 tests/common/computer.rs hyper-v kvm kvm-windows
 tests/common/kvm.rs      kvm
 tests/common/server.rs   proxmox
