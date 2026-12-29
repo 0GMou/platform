@@ -1432,11 +1432,13 @@ fn two_labs_live_together() {
         assert_eq!(host, "0");
     }
 
-    // Saved and turned on again, it still has internet, and the other one is still hidden.
+    // Saved and turned on again, it still has internet, and the other one is still hidden. The other one does
+    // not lose it either, even if the network had the address of the card that goes away.
     let id = first["lab"]["id"].as_str().unwrap();
     for power in ["saved", "on"] {
         bench.app.change_power(id, power).unwrap();
         bench.wait();
+        assert_eq!(bench.learner(&second, &tries("deb.debian.org", 443)), "yes");
     }
     let first = bench.exercise("create-user");
     assert!(memory(&first) >= MINIMUM);
@@ -1457,6 +1459,7 @@ fn two_labs_live_together() {
         .delete_lab(second["lab"]["id"].as_str().unwrap())
         .unwrap();
     bench.wait();
+    assert_eq!(bench.learner(&first, &tries("deb.debian.org", 443)), "yes");
     let had = memory(&bench.exercise("create-user"));
     let reserve = json!({ "memory-reserve-mib": free });
     bench.app.change_settings(&reserve).unwrap();

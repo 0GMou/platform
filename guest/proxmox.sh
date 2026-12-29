@@ -13,6 +13,9 @@ user="$name@pve"
 folder="/var/lib/$name"
 rules="/etc/$name.nft"
 gate=172.29.0.1
+# Of its network card. Without one of its own, a network takes that of one of its machines, and another one when
+# that machine goes off: the others would go on looking for the internet where it was.
+card=02:00:ac:1d:00:01
 unit="$name-network.service"
 comment="Labs of $name"
 
@@ -128,11 +131,15 @@ END
 cat > "/etc/systemd/system/$unit" <<END
 [Unit]
 After=networking.service pve-firewall.service
+PartOf=networking.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/sysctl -q -w net.ipv4.ip_forward=1
+ExecStart=/usr/sbin/ip link set dev labsout address $card
 ExecStart=/usr/sbin/nft -f $rules
+ExecReload=/usr/sbin/ip link set dev labsout address $card
+ExecReload=/usr/sbin/nft -f $rules
 ExecStop=/usr/sbin/nft delete table inet labs
 ExecStop=/usr/sbin/nft delete table bridge labs
 [Install]
@@ -140,7 +147,8 @@ WantedBy=multi-user.target
 END
 systemctl daemon-reload
 systemctl enable --quiet "$unit"
-systemctl restart "$unit"
+# The labs that there are go on: if the rules were taken away first, what goes out meanwhile would be lost.
+systemctl reload-or-restart "$unit"
 
 quietly pveum user add "$user"
 quietly pveum user token remove "$user" "$token"
