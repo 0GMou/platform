@@ -370,6 +370,18 @@ mod tests {
     }
 
     #[test]
+    fn what_whoever_administers_the_machine_has_is_left_if_it_is_enough() {
+        let state = |is_on: u32, waiting: u32| {
+            let numbers = [0, is_on, 1, 0, 0, waiting, 0, 0, 0, 15000];
+            audit::is_enough(numbers.map(u32::to_ne_bytes).as_flattened())
+        };
+        assert!(state(1, 8192) && state(1, 16384) && state(2, 8192));
+        // Without a limit.
+        assert!(state(1, 0));
+        assert!(!state(0, 8192) && !state(1, 64));
+    }
+
+    #[test]
     fn the_changes_that_turn_it_off_are_known() {
         let said = |content: &str| audit::turns_off(content);
         assert_eq!(

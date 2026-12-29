@@ -105,6 +105,18 @@ impl Kernel {
         Ok(())
     }
 
+    /// Asks for something that comes in one message, of the same kind as the request.
+    pub fn look(&self, kind: u16) -> io::Result<Vec<u8>> {
+        self.send(kind, &[])?;
+        loop {
+            // That the request has ended can be said before.
+            let (_, message) = self.answer()?;
+            if message.kind == kind {
+                return Ok(message.content);
+            }
+        }
+    }
+
     /// Asks for a list, whose parts are of the same kind as the request.
     pub fn list(&self, kind: u16) -> io::Result<Vec<Vec<u8>>> {
         self.send(kind, &[])?;

@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use super::netlink::{Kernel, number};
 
 // The orders and the messages of the audit of the kernel, from linux/audit.h.
+const GET: u16 = 1000;
 const SET: u16 = 1001;
 const ADD_RULE: u16 = 1011;
 const DELETE_RULE: u16 = 1012;
@@ -24,6 +25,8 @@ const EXIT: u32 = 4;
 const FIRST: u32 = 0x10;
 const NEVER: u32 = 0;
 const ALWAYS: u32 = 2;
+/// Programs that can wait to be told, which without a limit is written as zero.
+const WAITING: u32 = 8192;
 /// Two at once would leave the same rule twice.
 static INSISTING: Mutex<()> = Mutex::new(());
 /// Those that start a program.
@@ -44,11 +47,14 @@ fn open() -> io::Result<Kernel> {
 /// Makes the kernel tell the programs, and returns whether its rules were already right.
 pub fn insist() -> io::Result<bool> {
     let _only = INSISTING.lock().unwrap_or_else(PoisonError::into_inner);
-    // Turned on, with room for many programs at once and without making them wait.
-    match open()?.ask(SET, &whole(&[0x31, 1, 0, 0, 0, 8192, 0, 0, 0, 0])) {
-        // It is locked until the machine starts again, so it is on.
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
-        done => done?,
+    // What is already enough is left as whoever administers the machine wants it.
+    if !is_enough(&open()?.look(GET)?) {
+        // Turned on, with room for many programs at once and without making them wait.
+        match open()?.ask(SET, &whole(&[0x31, 1, 0, 0, 0, WAITING, 0, 0, 0, 0])) {
+            // It is locked until the machine starts again, so it is on.
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
+            done => done?,
+        }
     }
     let rules = open()?.list(LIST_RULES)?;
     let of = |list: u32| {
@@ -77,6 +83,12 @@ pub fn insist() -> io::Result<bool> {
 /// Nobody needs to know the programs anymore.
 pub fn leave() -> io::Result<()> {
     open()?.ask(DELETE_RULE, &rule(EXIT))
+}
+
+/// Whether it is on, with room for many programs at once.
+pub fn is_enough(state: &[u8]) -> bool {
+    let [is_on, waiting] = [4, 20].map(|place| number(state, place) as u32);
+    is_on != 0 && !(1..WAITING).contains(&waiting)
 }
 
 /// Whether what is told of a change is that nothing more will be told, or nothing if it is another kind of
