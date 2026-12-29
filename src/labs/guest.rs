@@ -17,8 +17,8 @@ use super::{AGENT_PORT, Work, agent, console, container, images, plain, windows}
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
-/// Extra time to answer, apart from what each order takes.
-const PATIENCE: Duration = Duration::from_secs(30);
+/// Extra time to answer, apart from what each order takes. The machine says before that it cannot.
+const PATIENCE: Duration = agent::PATIENCE.saturating_add(Duration::from_secs(10));
 /// Time to send its program to a machine that does not have it, by any connection to the internet.
 const INSTALL_LIMIT: Duration = Duration::from_secs(300);
 pub const START_LIMIT: Duration = Duration::from_secs(300);
@@ -207,6 +207,15 @@ impl<'a> Guest<'a> {
                 format!("{}: {error}", self.machine.id),
             )),
             None => Ok(answer),
+        }
+    }
+
+    /// Whether what it was asked is the only thing that failed, so it can still be asked the rest.
+    pub fn goes_on_after(&self, error: &Error) -> bool {
+        match error.code {
+            Code::StepFailed => true,
+            Code::NoAnswer => self.boot().is_ok(),
+            _ => false,
         }
     }
 

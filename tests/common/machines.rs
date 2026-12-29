@@ -377,6 +377,8 @@ pub struct State {
     pub fails: Option<String>,
     /// This command does not end by itself while its machine is on.
     pub stuck: Option<String>,
+    /// Whoever looks at this file does not receive any answer.
+    pub endless: Option<String>,
     /// Each command, with what the learner gave to it.
     pub given: Vec<(String, Value)>,
     /// Seconds that the last of them had to end.
@@ -1244,6 +1246,10 @@ impl Read for Line {
                 ));
                 drop(state);
                 return self.read(target);
+            }
+            let endless = self.fake.state().endless.clone();
+            if endless.is_some_and(|path| request["path"] == path) {
+                return Err(io::ErrorKind::TimedOut.into());
             }
             let own = &request["environment"]["LEARNER_ACTIVATION_KEY"];
             if command.contains("registration-tool") {

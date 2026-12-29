@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-pub use guest::{ANSWER_LIMIT, VERSION};
+pub use guest::{ANSWER_LIMIT, PATIENCE, VERSION};
 
 use super::provider::Channel;
 use super::seed::{folder, name};

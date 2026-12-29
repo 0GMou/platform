@@ -280,12 +280,6 @@ impl App {
                 };
                 let reasons = match facts {
                     Ok(facts) => checks::judge(check, &facts),
-                    // The machine answers that it cannot, such as with a user that does not exist.
-                    Err(error) if error.code == Code::StepFailed => vec![checks::Reason {
-                        property: "answer".into(),
-                        expected: String::new(),
-                        found: error.detail,
-                    }],
                     // Nothing else can be looked at in it, and it is something of the learner.
                     Err(error) if error.code == Code::Locked => {
                         let mut reason = reason("locked", "");
@@ -293,6 +287,12 @@ impl App {
                         wrong.push(reason);
                         return Ok(wrong);
                     }
+                    // It cannot say it, such as with a user that does not exist or a file that never ends.
+                    Err(error) if guest.goes_on_after(&error) => vec![checks::Reason {
+                        property: "answer".into(),
+                        expected: String::new(),
+                        found: error.detail,
+                    }],
                     Err(error) => return Err(error),
                 };
                 if reasons.is_empty() || start.elapsed() >= limit {

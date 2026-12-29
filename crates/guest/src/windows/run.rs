@@ -4,8 +4,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use guest::PATIENCE;
 use serde_json::{Value, json};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 
@@ -51,6 +52,7 @@ pub fn script(request: &Value, content: &[u8]) -> Result<Value> {
 }
 
 fn run(request: &Value, content: &[u8], folder: &Path) -> Result<Value> {
+    let start = Instant::now();
     let path = folder.join("script.ps1");
     let content = content.strip_prefix(MARK.as_bytes()).unwrap_or(content);
     fs::write(&path, [MARK.as_bytes(), content].concat())?;
@@ -83,6 +85,10 @@ fn run(request: &Value, content: &[u8], folder: &Path) -> Result<Value> {
         ["input", "output", "errors"].map(|name| inherited(&folder.join(name)));
     let (input, output, errors) = (input?, output?, errors?);
     let files = [&input, &output, &errors].map(AsRawHandle::as_raw_handle);
+    // Nobody waits anymore for what it would do.
+    if start.elapsed() > PATIENCE {
+        return Err("it could not begin in time".into());
+    }
     let child = Child::start(session.as_ref(), &command, &home, &environment, Some(files))?;
     let code = child.wait(Duration::from_secs(number(request, "timeout")?))?;
     Ok(json!({ "code": code, "output": read(output)?, "errors": read(errors)? }))

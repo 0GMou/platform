@@ -149,6 +149,26 @@ fn what_an_old_machine_did_not_record_does_not_count() {
 }
 
 #[test]
+fn what_cannot_be_looked_at_is_only_a_failure_of_its_objective() {
+    let bench = bench("endless");
+    bench.open("create-user");
+    bench.create_user();
+    let home = format!("/home/{}", bench.value("user"));
+    bench.fake.state().endless = Some(home);
+    let failed = bench.grade("create-user");
+    // The one with the folder gives two points, and the others are right.
+    assert_eq!(
+        (&failed["points"], &failed["maximum"]),
+        (&json!(2.0), &json!(4.0))
+    );
+    let reasons = &failed["objectives"][0]["result"]["reasons"];
+    assert_eq!(
+        (reasons.as_array().unwrap().len(), &reasons[0]["property"]),
+        (1, &json!("answer"))
+    );
+}
+
+#[test]
 fn the_exercises_of_a_scenario_follow_their_order() {
     let bench = bench("order");
     let first = bench.open("create-user");

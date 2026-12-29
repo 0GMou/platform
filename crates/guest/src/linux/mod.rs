@@ -138,7 +138,7 @@ fn agent(folder: &Path, limit: Option<u64>) -> Agent {
     Agent {
         secret: fs::read_to_string(folder.join("secret")).unwrap_or_default(),
         lease: Lease::new(limit.map(Duration::from_secs), turn_off),
-        system: System::new(folder),
+        system: Arc::new(System::new(folder)),
     }
 }
 

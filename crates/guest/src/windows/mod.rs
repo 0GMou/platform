@@ -146,11 +146,11 @@ impl Settings {
         Ok(Agent {
             secret: text(&self.content, "secret")?.into(),
             lease: Lease::new(lease.map(Duration::from_secs), turn_off),
-            system: System {
+            system: Arc::new(System {
                 boot: boot(text(&self.content, "name")?)?,
                 record: Record::new(self.folder.clone()),
                 access,
-            },
+            }),
         })
     }
 }

@@ -9,9 +9,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use guest::interpreter;
+use guest::{PATIENCE, interpreter};
 use serde_json::{Value, json};
 
 use super::facts::User;
@@ -45,6 +45,7 @@ pub fn script(request: &Value, content: &[u8]) -> Result<Value> {
 }
 
 fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
+    let start = Instant::now();
     let mut environment: BTreeMap<String, String> = [
         ("PATH", PATH),
         ("LANG", "C.UTF-8"),
@@ -96,6 +97,10 @@ fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
             }
             Ok(())
         });
+    }
+    // Nobody waits anymore for what it would do.
+    if start.elapsed() > PATIENCE {
+        return Err("it could not begin in time".into());
     }
     let mut child = command
         .spawn()

@@ -1,10 +1,15 @@
 //! What the application also uses of the program that goes inside the machines.
 
+use std::time::Duration;
+
 /// The one of the application and the one of a machine have to be the same.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The longest answer, with the end of its line. What is after it is not read.
 pub const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Time to answer, apart from what each order takes. The application waits for a little longer.
+pub const PATIENCE: Duration = Duration::from_secs(30);
 
 /// What says if a password is the one of an account. It is part of how almost every Linux checks them, with
 /// all the ways in which they are kept.
