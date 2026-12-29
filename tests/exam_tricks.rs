@@ -3,6 +3,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,11 @@ use serde_json::{Value, json};
 use web_server::{Body, Request};
 
 const HOUR: i64 = 3600;
+const OFFLINE: (&str, &str, &str) = (
+    "certifications/single-server/exams/accounts.toml",
+    "\"lab-offline\"",
+    "\"computer-offline\"",
+);
 
 fn sit(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, i64) {
     let bench = match changes {
@@ -46,6 +52,28 @@ fn move_clock(app: &App, id: i64, seconds: i64) {
 fn deadline(app: &App, id: i64) -> i64 {
     let clock = exam::clock(&app.store, id).unwrap().unwrap();
     clock.deadline.unwrap()
+}
+
+/// As with the disk full: these tables cannot be written, not even by whoever opens the data again.
+fn fill(app: &App, tables: &[&str]) {
+    for table in tables {
+        for change in ["INSERT", "UPDATE", "DELETE"] {
+            let full = format!(
+                "CREATE TRIGGER full_{table}_{change} BEFORE {change} ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            );
+            app.store.lock().execute_batch(&full).unwrap();
+        }
+    }
+}
+
+fn make_room(app: &App, tables: &[&str]) {
+    for table in tables {
+        for change in ["INSERT", "UPDATE", "DELETE"] {
+            let room = format!("DROP TRIGGER full_{table}_{change}");
+            app.store.lock().execute_batch(&room).unwrap();
+        }
+    }
 }
 
 fn until(mut is_ready: impl FnMut() -> bool) {
@@ -142,23 +170,14 @@ fn a_full_disk_does_not_keep_the_application_closed() {
     exam::change(store, id, Attempt::hold).unwrap();
     Task::start(store, &bench.app.events, "refresh", "").unwrap();
     let tables = ["attempts", "activity"];
-    for table in tables {
-        let full = format!(
-            "CREATE TRIGGER full_{table} BEFORE UPDATE ON {table}
-             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
-        );
-        store.lock().execute_batch(&full).unwrap();
-    }
+    fill(&bench.app, &tables);
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
     let is_held = || exam::clock(&app.store, id).unwrap().unwrap().held.is_some();
     assert!(is_held());
 
     // Once there is room, the clock goes on by itself.
-    for table in tables {
-        let room = format!("DROP TRIGGER full_{table}");
-        app.store.lock().execute_batch(&room).unwrap();
-    }
+    make_room(&app, &tables);
     until(|| !is_held());
 }
 
@@ -247,12 +266,7 @@ fn the_answers_cannot_be_looked_up_during_the_exam() {
 
 #[test]
 fn beginning_twice_changes_nothing() {
-    let computer = (
-        "certifications/single-server/exams/accounts.toml",
-        "\"lab-offline\"",
-        "\"computer-offline\"",
-    );
-    let bench = bench_with("trick-twice", "single-server", &[computer]);
+    let bench = bench_with("trick-twice", "single-server", &[OFFLINE]);
     let app = &bench.app;
     let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
     wait(app);
@@ -264,11 +278,88 @@ fn beginning_twice_changes_nothing() {
     assert!(app.begin_exam(id, false, 100).is_err());
     let state = exam::read(&app.store, id).unwrap().state;
     assert!(state.whole_computer && state.extra == 0);
-    assert!(bench.desk.is_cut.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(bench.desk.is_cut.load(Ordering::Relaxed));
     app.hand_in(id).unwrap();
-    assert!(!bench.desk.is_cut.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!bench.desk.is_cut.load(Ordering::Relaxed));
     until(|| exam::clock(&app.store, id).unwrap().is_none());
     wait(app);
+}
+
+fn offline(name: &str) -> (Bench, i64) {
+    let bench = bench_with(name, "single-server", &[OFFLINE]);
+    let id = bench
+        .app
+        .open_exam(&bench.key, "accounts", "es", None)
+        .unwrap();
+    wait(&bench.app);
+    (bench, id)
+}
+
+/// The question of the system can stay open for minutes, and the time goes on.
+#[test]
+fn internet_is_not_cut_for_an_exam_that_ends_while_it_is_asked() {
+    let (bench, id) = offline("trick-cut-late");
+    let (app, desk) = (&bench.app, &bench.desk);
+    app.begin_exam(id, true, 0).unwrap();
+    wait(app);
+    // As when the application is opened again, without what cut it.
+    desk.is_cut.store(false, Ordering::Relaxed);
+    let asked = desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        let cut = scope.spawn(|| app.cut_again(id));
+        until(|| desk.asked.load(Ordering::Relaxed) > asked);
+        app.hand_in(id).unwrap();
+        assert_eq!(cut.join().unwrap().unwrap_err().code, Code::NotFound);
+    });
+    assert!(!desk.is_cut.load(Ordering::Relaxed));
+    until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(app);
+}
+
+/// A task that is being got ready stops the clock, but the exam goes on.
+#[test]
+fn internet_is_cut_although_the_clock_is_stopped_meanwhile() {
+    let (bench, id) = offline("trick-cut-held");
+    let (app, desk) = (&bench.app, &bench.desk);
+    app.begin_exam(id, true, 0).unwrap();
+    wait(app);
+    desk.is_cut.store(false, Ordering::Relaxed);
+    let asked = desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        let cut = scope.spawn(|| app.cut_again(id));
+        until(|| desk.asked.load(Ordering::Relaxed) > asked);
+        exam::change(&app.store, id, Attempt::hold).unwrap();
+        cut.join().unwrap().unwrap();
+    });
+    assert!(desk.is_cut.load(Ordering::Relaxed));
+}
+
+#[test]
+fn an_exam_that_does_not_get_to_begin_gives_internet_back() {
+    let (bench, id) = offline("trick-cut-early");
+    let (app, desk) = (&bench.app, &bench.desk);
+    // The first one is written before the task is opened, and the other one with it.
+    for tables in [["attempts"], ["activity"]] {
+        let asked = desk.asked.load(Ordering::Relaxed);
+        fill(app, &tables);
+        let _ = app.begin_exam(id, true, 0);
+        wait(app);
+        assert_eq!(desk.asked.load(Ordering::Relaxed), asked + 1);
+        assert!(!desk.is_cut.load(Ordering::Relaxed), "{tables:?}");
+        make_room(app, &tables);
+    }
+    // From another page it is discarded while the learner is asked.
+    let asked = desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        let begun = scope.spawn(|| app.begin_exam(id, true, 0));
+        until(|| desk.asked.load(Ordering::Relaxed) > asked);
+        app.discard_exam(id).unwrap();
+        assert!(begun.join().unwrap().is_err());
+    });
+    wait(app);
+    assert!(!desk.is_cut.load(Ordering::Relaxed));
+    assert!(exam::open(&app.store).unwrap().is_none());
+    bench.assert_nothing_left();
 }
 
 /// Everything that a page can ask, with anything inside, in each phase.

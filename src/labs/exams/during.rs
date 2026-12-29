@@ -11,6 +11,30 @@ use crate::exam::{self, Attempt, Phase};
 use crate::labs::Work;
 use crate::labs::lab::{Lab, Task, exam_place};
 
+/// An exam that is about to begin. Unless it does, the computer has its internet again.
+struct Beginning {
+    app: Arc<App>,
+    id: i64,
+    has_begun: bool,
+}
+
+impl Beginning {
+    fn run(mut self) -> Result<()> {
+        exam::change(&self.app.store, self.id, Attempt::run)?;
+        self.has_begun = true;
+        self.app.watch_exam(self.id);
+        Ok(())
+    }
+}
+
+impl Drop for Beginning {
+    fn drop(&mut self) {
+        if !self.has_begun {
+            self.app.restore_internet();
+        }
+    }
+}
+
 impl App {
     /// Starts the clock, with the first task ready. `whole_computer` is what the learner accepts if
     /// the exam asks for it.
@@ -35,8 +59,15 @@ impl App {
         let asks = attempt.content["internet"] == "computer-offline";
         let cuts = whole_computer && asks && self.can_cut(Some(id))?;
         if cuts {
-            self.cut_internet()?;
+            self.cut_internet(id)?;
         }
+        let beginning = Beginning {
+            app: self.clone(),
+            id,
+            has_begun: false,
+        };
+        // It can be being discarded from another page.
+        let turn = self.reserve(&place)?;
         exam::change(&self.store, id, |attempt| {
             attempt.state.whole_computer = cuts;
             attempt.state.extra = extra;
@@ -45,27 +76,14 @@ impl App {
         let first = attempt.content["items"][0]["id"]
             .as_str()
             .map(str::to_string);
-        let app = self.clone();
-        let run = move || {
-            exam::change(&app.store, id, Attempt::run)?;
-            app.watch_exam(id);
-            Ok(())
-        };
         let Some(first) = first else {
-            return run();
+            return beginning.run();
         };
-        let app = self.clone();
-        let asked = self.operate_exam("exam-task", &attempt, move |own, work| {
-            let opened = own.open_task(id, &first, true, work);
-            if opened.is_err() {
-                app.restore_internet();
-            }
-            opened.and_then(|()| run())
-        });
-        if asked.is_err() {
-            self.restore_internet();
-        }
-        asked
+        drop(turn);
+        self.operate_exam("exam-task", &attempt, move |app, work| {
+            app.open_task(id, &first, true, work)?;
+            beginning.run()
+        })
     }
 
     /// Whether the computer can be left without internet. The machines of other computers would be out
@@ -78,8 +96,8 @@ impl App {
         Ok(self.desktop.can_cut() && !labs.iter().any(|lab| self.is_remote(lab)))
     }
 
-    /// Leaves the whole computer without internet, if it is not already.
-    pub(super) fn cut_internet(&self) -> Result<()> {
+    /// Leaves the whole computer without internet for an exam, if it is not already.
+    fn cut_internet(&self, id: i64) -> Result<()> {
         // Two pages can ask for it at once, and the learner has to be asked only once.
         let _turn = self
             .cutting
@@ -90,6 +108,12 @@ impl App {
             // The learner can take a while to answer, and meanwhile the page asks how it is.
             let cut = self.desktop.cut_internet()?;
             *self.cut.lock().unwrap() = Some(cut);
+            // It can have ended meanwhile, and whoever ended it had nothing to give back yet.
+            let goes_on = |clock: exam::Clock| clock.phase != Phase::Grading;
+            if !exam::clock(&self.store, id).is_ok_and(|clock| clock.is_some_and(goes_on)) {
+                self.restore_internet();
+                return Err(Error::new(Code::NotFound, id));
+            }
         }
         Ok(())
     }
@@ -108,7 +132,7 @@ impl App {
         let attempt = exam::read(&self.store, id)?;
         attempt.check_running()?;
         if attempt.state.whole_computer {
-            self.cut_internet()?;
+            self.cut_internet(id)?;
             self.events.changed("exam");
         }
         Ok(())

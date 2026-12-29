@@ -406,11 +406,17 @@ impl App {
 
     /// Deletes an attempt that has not begun, with its labs.
     pub fn discard_exam(self: &Arc<Self>, id: i64) -> Result<()> {
-        let attempt = exam::read(&self.store, id)?;
-        if attempt.state.phase != Phase::Ready {
-            return Err(Error::new(Code::InvalidRequest, id));
-        }
+        let unbegun = move |app: &App| {
+            let attempt = exam::read(&app.store, id)?;
+            match attempt.state.phase {
+                Phase::Ready => Ok(attempt),
+                _ => Err(Error::new(Code::InvalidRequest, id)),
+            }
+        };
+        let attempt = unbegun(self)?;
         self.operate_exam("exam-discard", &attempt, move |app, work| {
+            // Another page can have begun it just before.
+            unbegun(app)?;
             app.discard(id, work)
         })
     }
