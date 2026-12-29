@@ -21,6 +21,7 @@ use platform::app::App;
 use platform::error::Code;
 use platform::labs::cml::{self, Cml};
 use platform::labs::environments::Environments;
+use platform::labs::images;
 use platform::labs::lab::{Card, Lab};
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
@@ -945,6 +946,60 @@ fn several_environments_share_the_work() {
     bench.app = reopen_with(&bench.folder, only, &bench.desk);
     assert_eq!(problems(&bench, &key, "write-note"), json!([]));
     assert_ne!(problems(&bench, &bench.key, "create-user"), json!([]));
+}
+
+/// An exercise can need another environment. The lab of before stays until there is where to make the
+/// new one, and until the learner knows what it costs.
+#[test]
+fn a_lab_is_not_deleted_for_another_that_cannot_be_made() {
+    let mut bench = bench("elsewhere");
+    let key = bench.catalog.key("far-harbour");
+    bench.app.install(&key).unwrap();
+    wait(&bench.app);
+    let content = bench.app.content(&key, "es").unwrap();
+    let sources = content.resolved["images"]["anywhere"]["sources"].clone();
+    for source in sources.as_array().unwrap() {
+        let image = bench.app.paths.images.join(images::id(source, "hyper-v"));
+        fs::write(image.with_extension("base"), "disk").unwrap();
+        fs::write(image.with_extension("json"), r#"{"title":"Small"}"#).unwrap();
+    }
+    let containers = Fake::default();
+    containers.state().is_container = true;
+    let both: Vec<Arc<dyn Provider>> =
+        vec![Arc::new(bench.fake.clone()), Arc::new(containers.clone())];
+    bench.app = reopen_with(&bench.folder, Environments::new(both), &bench.desk);
+    let preferred = json!({ "environment": "container" });
+    bench.app.change_settings(&preferred).unwrap();
+    let ask = |id: &str| {
+        let opened = bench.app.open_exercise(&key, id, "es", None, false);
+        opened.unwrap();
+        wait(&bench.app);
+        bench.app.exercise(&key, id, "es").unwrap()
+    };
+    let view = ask("hang-notice");
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    assert_eq!(view["lab"]["environment"], "container");
+    let refused = |code: &str| {
+        let problem = ask("sound-horn")["problem"].clone();
+        assert_eq!(problem["error"], code);
+        let now = bench.app.exercise(&key, "hang-notice", "es").unwrap();
+        assert_eq!(now["lab"]["id"], view["lab"]["id"]);
+        assert_eq!(now["attempt"]["id"], view["attempt"]["id"]);
+        assert_eq!(containers.names().len(), 1);
+        problem["facts"].clone()
+    };
+
+    bench.fake.state().is_missing = true;
+    refused("no-containers");
+    bench.fake.state().is_missing = false;
+    bench.fake.state().account = Some(Space::default());
+    let facts = refused("cost-not-accepted");
+    // What there was did not cost anything, so nothing has changed.
+    assert_eq!(facts["changed"], false);
+    bench.fake.state().account = None;
+    let view = ask("sound-horn");
+    assert_eq!(view["lab"]["environment"], "hyper-v");
+    assert_eq!(containers.names(), Vec::<String>::new());
 }
 
 #[test]

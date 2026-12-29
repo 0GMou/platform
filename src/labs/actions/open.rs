@@ -180,30 +180,32 @@ impl App {
         if let Some(found) = &mut lab {
             let is_paid = self.is_paid(found);
             let same = !is_other && values.as_ref().is_none_or(|values| *values == found.values);
-            let mut is_current = true;
-            if found.complete && same {
-                self.wake_simulator(self.provider_of(found)?, work)?;
-                self.settle_kept(found, work)?;
-                returned = self.leave_exercise(found, id, work)?;
-                values = Some(found.values.clone());
-                is_current = self.renew(found, content, accepts_cost)?;
-            }
-            let again = || {
-                order::plan(&found.content["exercises"], &found.done, &drawn, id)
-                    .map(|plan| plan.again)
-            };
             // Not all the environments can do the same exercises.
             let declared = &content.resolved["exercises"][id];
-            let fits = support::problems_in(
-                &content.resolved,
-                declared,
-                self.provider_of(found)?,
-                &self.environments,
-            );
-            let fits = declared.is_null() || fits.is_empty();
-            if !found.complete || !same || !is_current || !fits || again()? {
-                if is_paid && !accepts_cost {
-                    values = Some(self.accept_again(found, content, id, values)?);
+            let provider = self.provider_of(found)?;
+            let fits = declared.is_null()
+                || support::problems_in(&content.resolved, declared, provider, &self.environments)
+                    .is_empty();
+            if found.complete && same {
+                values = Some(found.values.clone());
+            }
+            let mut goes_on = found.complete && same && fits;
+            if goes_on {
+                self.wake_simulator(provider, work)?;
+                self.settle_kept(found, work)?;
+                returned = self.leave_exercise(found, id, work)?;
+                goes_on = self.renew(found, content, accepts_cost)?
+                    && !order::plan(&found.content["exercises"], &found.done, &drawn, id)?.again;
+            }
+            if !goes_on {
+                // Nothing of it is touched if there is nowhere to make the other one.
+                let preferred = &self.settings()?["environment"];
+                let next = self
+                    .environments
+                    .choose(&content.resolved, declared, preferred)?;
+                if (is_paid || next.is_paid()) && !accepts_cost {
+                    let before = is_paid.then(|| found.offer.clone().unwrap_or_default());
+                    values = Some(self.accept_again(before, content, id, values, next)?);
                     accepts_cost = true;
                 }
                 self.close_lab(found, work)?;
