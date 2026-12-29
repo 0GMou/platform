@@ -214,7 +214,6 @@ fn found_after(
         data("ParentProcessName"),
         data("SubjectUserSid"),
         data("SubjectLogonId"),
-        data("TargetUserSid"),
         data("TargetLogonId"),
         data("LogonType"),
     ];
@@ -223,8 +222,8 @@ fn found_after(
         let text = |place: usize| values[place].text();
         let number = |place: usize| values[place].number();
         // Only a session has a kind.
-        if let Known::Number(kind) = values[10] {
-            return starts.open(number(9), kind);
+        if let Known::Number(kind) = values[9] {
+            return starts.open(number(8), kind);
         }
         let start = Start {
             time: number(0),
@@ -235,8 +234,7 @@ fn found_after(
             starter: text(5),
             who: text(6),
             session: number(7),
-            given: text(8),
-            given_session: number(9),
+            given: number(8),
         };
         if starts.is_asked(&start) {
             add(start.time, start.program, rest(start.command));

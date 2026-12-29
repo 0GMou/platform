@@ -13,12 +13,21 @@ use super::record::bare;
 const SCHEDULER: &str = "Schedule";
 /// The system and its own services.
 pub const OWN: [&str; 3] = ["S-1-5-18", "S-1-5-19", "S-1-5-20"];
-/// What an event says when a program goes on with the identity of whoever starts it.
-const SAME: &str = "S-1-0-0";
+/// Their sessions, which have the same numbers in every machine.
+const OWN_SESSIONS: [u64; 3] = [0x3e7, 0x3e5, 0x3e4];
+/// When a program goes on in the session of whoever starts it.
+const SAME: u64 = 0;
 /// The kinds of session in which there is nobody, because a task or a service opens them.
 const EMPTY: [u64; 2] = [4, 5];
 /// What the system gets ready for whoever enters is started by one of these.
-const DOORS: [&str; 5] = ["services", "sshd", "sshd-session", "svchost", "winlogon"];
+const DOORS: [&str; 6] = [
+    "services",
+    "sshd",
+    "sshd-session",
+    "svchost",
+    "wininit",
+    "winlogon",
+];
 /// They do things of the system inside, and what someone opens can also begin from them.
 const HOSTS: [&str; 2] = ["sihost", "taskhostw"];
 
@@ -33,9 +42,8 @@ pub struct Start<'a> {
     /// Who starts it, and in which session.
     pub who: &'a str,
     pub session: u64,
-    /// The same of the identity that it is given, if it is another one.
-    pub given: &'a str,
-    pub given_session: u64,
+    /// The session that it is given, if it is another one. Windows does not say well whose it is.
+    pub given: u64,
     pub program: &'a str,
     pub command: &'a str,
 }
@@ -81,15 +89,15 @@ impl Starts {
     pub fn is_asked(&mut self, start: &Start) -> bool {
         let is_own = OWN.contains(&start.who);
         // As administrator, it is the system that starts it, for whoever has asked.
-        let is_given = is_own && !["", SAME].contains(&start.given) && !OWN.contains(&start.given);
+        let is_given = is_own && start.given != SAME && !OWN_SESSIONS.contains(&start.given);
         if is_own && is_scheduler(start) {
             self.scheduler = start.process;
         }
         if is_given && start.starter.eq_ignore_ascii_case(&self.own) {
-            self.empty.insert(start.given_session);
+            self.empty.insert(start.given);
         }
         let session = match is_given {
-            true => start.given_session,
+            true => start.given,
             false => start.session,
         };
         let program = bare(start.program);
@@ -153,7 +161,6 @@ mod tests {
             starter: r"C:\Windows\explorer.exe",
             who: LEARNER,
             session: 7,
-            given: SAME,
             program,
             ..Start::default()
         }
@@ -166,8 +173,7 @@ mod tests {
             starter,
             who: SYSTEM,
             session: 0x3e7,
-            given: LEARNER,
-            given_session: 7,
+            given: 7,
             ..typed(process, program)
         }
     }
@@ -196,6 +202,11 @@ mod tests {
             ..given(14, 4, r"C:\Windows\System32\cmd.exe", "net.exe")
         };
         assert!(!starts.is_asked(&own));
+        let service = Start {
+            given: 0x3e4,
+            ..own
+        };
+        assert!(!starts.is_asked(&service));
     }
 
     #[test]
@@ -203,7 +214,7 @@ mod tests {
         let mut starts = Starts::new(CLOCK).unwrap();
         starts.open(9, 4);
         let task = Start {
-            given_session: 9,
+            given: 9,
             ..given(10, CLOCK, r"C:\Windows\System32\svchost.exe", "cmd.exe")
         };
         let inside = |process, parent, program| Start {
@@ -250,7 +261,7 @@ mod tests {
         let mut starts = Starts::new(CLOCK).unwrap();
         let own = starts.own.to_uppercase();
         let check = Start {
-            given_session: 9,
+            given: 9,
             ..given(10, 5, &own, "powershell.exe")
         };
         assert!(!starts.is_asked(&check));
