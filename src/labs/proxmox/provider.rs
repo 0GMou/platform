@@ -259,8 +259,7 @@ impl Provider for Proxmox {
         });
         Ok(Inventory {
             machines: machines.collect(),
-            networks: Vec::new(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 

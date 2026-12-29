@@ -815,6 +815,28 @@ fn several_environments_share_the_work() {
 }
 
 #[test]
+fn a_lab_is_seen_and_deleted_without_what_made_it() {
+    let bench = bench("silent");
+    bench.open("create-user");
+    let id = bench.lab();
+    bench.fake.state().is_missing = true;
+    let power = |lab: &Value| lab["machines"][0]["power"].clone();
+    assert_eq!(power(&bench.labs()[0]), "silent");
+    assert_eq!(power(&bench.exercise("create-user")["lab"]), "silent");
+    // The other labs are also asked for to show what has gone wrong.
+    bench.app.change_power(&id, "off").unwrap();
+    wait(&bench.app);
+    let view = bench.exercise("create-user");
+    assert_eq!(view["problem"]["error"], Code::NoContainers.name());
+    assert_eq!(power(&view["lab"]), "silent");
+    // It is no longer installed, so nobody is going to answer.
+    bench.fake.state().is_absent = true;
+    bench.app.delete_lab(&id).unwrap();
+    assert_eq!(bench.labs(), Vec::<Value>::new());
+    assert!(!bench.app.paths.labs.join(&id).exists());
+}
+
+#[test]
 fn it_is_said_whose_processor_cannot_run_a_system() {
     let other = |own: &str, other: &str| {
         let changes = [(IMAGE, own, other)];

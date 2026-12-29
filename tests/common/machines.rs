@@ -677,7 +677,7 @@ impl Provider for Fake {
         }
     }
 
-    fn is_absent(&self) -> bool {
+    fn is_absent(&self, _: &Path) -> bool {
         self.state().is_absent
     }
 
@@ -905,7 +905,7 @@ impl Provider for Fake {
                 .filter(|name| name.starts_with(prefix))
                 .cloned()
                 .collect(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 

@@ -37,7 +37,7 @@ impl App {
     pub fn labs(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
         let found = match labs.iter().any(|lab| self.shows_machines(lab)) {
-            true => self.inventory(&labs)?,
+            true => self.inventory(&labs),
             false => Inventory::default(),
         };
         let used = self.images_in_use()?;
@@ -84,7 +84,7 @@ impl App {
         let place = lab.place();
         let folder = lab.folder(&self.paths);
         let provider = self.provider_of(lab).ok();
-        let is_silent = found.silent.iter().any(|name| *name == lab.environment);
+        let is_silent = found.silent.contains(&lab.id);
         let absent = if is_silent { "silent" } else { "missing" };
         let consoles = lab.consoles();
         let machines = lab.machines.iter().map(|machine| {
@@ -288,8 +288,8 @@ impl App {
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let inventory = match &lab {
             // The other labs can be what does not let it go on.
-            _ if has_problem => self.inventory(&lab::all(&self.paths)?)?,
-            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab)?,
+            _ if has_problem => self.inventory(&lab::all(&self.paths)?),
+            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab),
             _ => Inventory::default(),
         };
         let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));

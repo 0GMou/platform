@@ -357,8 +357,9 @@ pub trait Provider: Send + Sync {
         let machines = found.machines.into_iter().map(|machine| machine.name);
         Ok(machines.chain(found.networks).collect())
     }
-    /// Whether what makes its machines is not even installed, so there cannot be any.
-    fn is_absent(&self) -> bool {
+    /// Whether what makes the machines of a lab, whose folder it receives, is not even installed. Then
+    /// nobody can say that there are none, nor use or delete them.
+    fn is_absent(&self, _folder: &Path) -> bool {
         false
     }
     /// Gives back what is paid for although the machines of a lab are off.
@@ -586,9 +587,12 @@ pub struct NewCard<'a> {
 pub struct Inventory {
     pub machines: Vec<Found>,
     pub networks: Vec<String>,
-    /// Environments that have not answered, so nothing is known of what they have.
+    /// Labs of which nothing is known, by their identifiers, because what makes them has not answered.
     #[serde(skip)]
-    pub silent: Vec<&'static str>,
+    pub silent: Vec<String>,
+    /// Why the first one of those has not.
+    #[serde(skip)]
+    pub problem: Option<Error>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

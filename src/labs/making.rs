@@ -490,17 +490,24 @@ impl App {
             // The account can take minutes, and the machines of a cloud cost money until they are deleted.
             // Each part is deleted although the other one cannot be.
             let space = sealed.and_then(|()| self.remove_space(lab));
-            machines?;
-            for network in &lab.networks {
-                provider.remove_network(&network.name)?;
-            }
-            provider.remove_rest(&prefix)?;
-            let left = provider.list(&prefix)?;
-            let machines = left.machines.into_iter().map(|machine| machine.name);
-            let left: Vec<_> = machines.chain(left.networks).collect();
-            match left.is_empty() {
-                true => space,
-                false => Err(Error::new(Code::Hypervisor, left.join(", "))),
+            let rest = || {
+                for network in &lab.networks {
+                    provider.remove_network(&network.name)?;
+                }
+                provider.remove_rest(&prefix)?;
+                let left = provider.list(&prefix)?;
+                let machines = left.machines.into_iter().map(|machine| machine.name);
+                let left: Vec<_> = machines.chain(left.networks).collect();
+                match left.is_empty() {
+                    true => Ok(()),
+                    false => Err(Error::new(Code::Hypervisor, left.join(", "))),
+                }
+            };
+            match machines.and_then(|()| rest()) {
+                // What could delete them is not in this computer, so only the files are left.
+                Err(_) if provider.is_absent(&folder) => space,
+                Err(error) => Err(error),
+                Ok(()) => space,
             }
         };
         // What an interrupted creation was asking for can appear after it ended.

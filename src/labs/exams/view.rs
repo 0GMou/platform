@@ -35,7 +35,7 @@ impl App {
         let is_shown = view["phase"] == json!(Phase::Running) && current.is_some();
         // Asking how they are would wait for what the environment is doing.
         let found = match !is_held && (is_shown || has_problem) {
-            true => self.inventory(&labs)?,
+            true => self.inventory(&labs),
             false => Inventory::default(),
         };
         let operation = self.operation(&place, &found);

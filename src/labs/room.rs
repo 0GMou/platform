@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::cloud::{SETTLING, insist_for};
 use super::guest::{Guest, is_nested};
-use super::lab::{self, Lab, Machine, mark, minimum};
+use super::lab::{self, Lab, Machine, minimum};
 use super::provider::{Found, Power, Provider};
 use super::{Work, seed, windows};
 use crate::app::App;
@@ -191,10 +191,12 @@ impl App {
 
     /// The machines of some labs that could give up memory now.
     fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder<'_>>> {
-        let found = self
-            .environments
-            .list(&lab::environments(labs), &mark())?
-            .machines;
+        let found = self.inventory(labs);
+        // Without knowing what any of them has, it would seem that there is no room.
+        if let Some(error) = found.problem.filter(|_| found.silent.len() == labs.len()) {
+            return Err(error);
+        }
+        let found = found.machines;
         let mut holders = Vec::new();
         for lab in labs {
             let provider = self.provider_of(lab)?;

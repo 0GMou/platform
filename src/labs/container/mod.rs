@@ -389,7 +389,7 @@ impl Provider for Containers {
         Ok(container.name)
     }
 
-    fn is_absent(&self) -> bool {
+    fn is_absent(&self, _: &Path) -> bool {
         !Engine::is_any_installed()
     }
 
@@ -428,7 +428,7 @@ impl Provider for Containers {
         Ok(Inventory {
             machines: machines.collect(),
             networks,
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 

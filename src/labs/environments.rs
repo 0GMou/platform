@@ -1,13 +1,13 @@
 //! The environments that this computer can use, from the one that is preferred to the last one. Each
 //! lab stays in the one in which it was made.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::lab::{self, Lab};
 use super::provider::{Inventory, Kind, Provider};
-use super::{lab, support};
+use super::support;
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
@@ -128,34 +128,26 @@ impl Environments {
         }))
     }
 
-    /// Everything whose name starts like this in some of the environments. One that does not answer
+    /// Everything whose name starts like this in the environments of some labs. One that does not answer
     /// does not hide what the others have.
-    pub fn list(&self, names: &BTreeSet<&str>, prefix: &str) -> Result<Inventory> {
+    pub fn list(&self, labs: &[Lab], prefix: &str) -> Inventory {
         let mut all = Inventory::default();
-        let mut problem = None;
-        let mut answered = false;
-        let providers = self.0.iter();
-        for provider in providers.filter(|one| names.contains(one.name())) {
-            match provider.list(prefix) {
-                Ok(found) => {
-                    answered = true;
-                    all.machines.extend(found.machines);
-                    all.networks.extend(found.networks);
-                }
-                // It is normal that another computer cannot be reached.
-                Err(_) if provider.is_remote() => {
-                    answered = true;
-                    all.silent.push(provider.name());
-                }
-                Err(error) => {
-                    all.silent.push(provider.name());
-                    problem = problem.or(Some(error));
-                }
+        for provider in &self.0 {
+            let own = labs.iter().filter(|lab| lab.environment == provider.name());
+            let own: Vec<_> = own.map(|lab| lab.id.clone()).collect();
+            if own.is_empty() {
+                continue;
             }
+            let found = provider.list(prefix).unwrap_or_else(|error| Inventory {
+                silent: own,
+                problem: Some(error),
+                ..Inventory::default()
+            });
+            all.machines.extend(found.machines);
+            all.networks.extend(found.networks);
+            all.silent.extend(found.silent);
+            all.problem = all.problem.or(found.problem);
         }
-        match problem {
-            Some(error) if !answered => Err(error),
-            _ => Ok(all),
-        }
+        all
     }
 }

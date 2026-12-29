@@ -96,10 +96,12 @@ impl App {
     }
 
     fn all_machines(&self) -> Result<Inventory> {
-        match self.lab_problems.lock().unwrap().is_empty() {
-            true => Ok(Inventory::default()),
-            false => self.inventory(&lab::all(&self.paths)?),
-        }
+        // Nobody else waits for what the environments take to answer.
+        let has_problems = !self.lab_problems.lock().unwrap().is_empty();
+        Ok(match has_problems {
+            true => self.inventory(&lab::all(&self.paths)?),
+            false => Inventory::default(),
+        })
     }
 
     fn exam_problems(&self, content: &Content, declared: &Value) -> Vec<&'static str> {
