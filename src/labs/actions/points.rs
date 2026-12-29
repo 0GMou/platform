@@ -94,9 +94,6 @@ impl App {
             }
         }
         if !locked.is_empty() && !tolerates {
-            if lab.exam.is_some() {
-                self.give_access(lab, &on)?;
-            }
             let machines = json!({ "machines": locked });
             return Err(Error::new(Code::Locked, locked.join(", ")).with(machines));
         }

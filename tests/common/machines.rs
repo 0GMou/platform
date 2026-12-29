@@ -348,8 +348,12 @@ pub struct State {
     /// The program inside ends when it is next asked for this, and starts again after a moment.
     pub ends_at: Option<&'static str>,
     pub ended: Option<Instant>,
+    /// Its machine goes off then, instead of starting it again.
+    pub ends_off: bool,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
+    /// There is no room for the points of the machines.
+    pub without_points: bool,
     /// What the computer takes to save each machine.
     pub saving: Duration,
     /// Seconds that the machines take to begin a record.
@@ -1117,6 +1121,9 @@ impl Provider for Fake {
         let mut state = self.state();
         let eaten = std::mem::take(&mut state.eaten_mib);
         state.memory_mib = state.memory_mib.map(|memory| memory - eaten);
+        if state.without_points {
+            return Err(Code::NotEnoughDisk.into());
+        }
         drop(state);
         let keeps_nested = self.keeps_nested();
         for machine in machines {
@@ -1404,7 +1411,10 @@ impl Read for Line {
                 let mut state = self.fake.state();
                 if state.ends_at.is_some_and(|asked| request["do"] == asked) {
                     state.ends_at = None;
-                    state.ended = Some(Instant::now());
+                    match state.ends_off {
+                        true => state.machine(&self.machine).power = Power::Off,
+                        false => state.ended = Some(Instant::now()),
+                    }
                     return Err(io::ErrorKind::ConnectionReset.into());
                 }
             }

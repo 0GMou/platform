@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase};
-use crate::labs::lab::exam_place;
+use crate::labs::Work;
+use crate::labs::lab::{Lab, exam_place};
 use crate::paths::now;
 
 /// How often it is looked at whether the time has ended.
@@ -76,16 +77,40 @@ impl App {
             None => resume(),
             Some(mut lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
                 app.settle_lab(&mut lab)?;
-                match app.turn_on_anyway(&mut lab, work) {
-                    // The learner can have broken it, and there may be other tasks or a way back.
-                    Err(error) if error.code == Code::NoAnswer => {
-                        resume()?;
-                        Err(error)
-                    }
-                    turned => turned.and_then(|()| resume()),
-                }
+                let resumed = match app.turn_on_anyway(&mut lab, work) {
+                    Err(error) if !app.goes_on_without(&lab, &error) => Err(error),
+                    turned => resume().and(turned),
+                };
+                app.save_after(id, resumed, work)
             }),
         }
+    }
+
+    /// Whether the clock of an exam goes on, or is about to, although the machines of a lab could not be
+    /// got ready. The learner can have broken one so that it does not answer, and there may be other tasks
+    /// or a way back.
+    pub(in crate::labs) fn goes_on_without(&self, lab: &Lab, error: &Error) -> bool {
+        let clock = self.exam_of(lab).ok().flatten();
+        match clock.map(|(_, clock)| clock.phase) {
+            Some(Phase::Running) => true,
+            Some(Phase::Paused) => error.code == Code::NoAnswer,
+            _ => false,
+        }
+    }
+
+    /// If what had to be done before the clock goes on has failed, nobody can work in the machines that it
+    /// has left on, so they are saved.
+    pub(super) fn save_after(&self, id: i64, done: Result<()>, work: &Work) -> Result<()> {
+        let is_stopped = |attempt: Attempt| {
+            [Phase::Ready, Phase::Paused, Phase::Resting].contains(&attempt.state.phase)
+        };
+        if done.is_err()
+            && exam::read(&self.store, id).is_ok_and(is_stopped)
+            && let Err(error) = self.save_exam(id)
+        {
+            work.log(&error.to_string());
+        }
+        done
     }
 
     pub(super) fn save_exam(&self, id: i64) -> Result<()> {

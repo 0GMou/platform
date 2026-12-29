@@ -994,6 +994,186 @@ fn an_exam_goes_on_although_its_machine_does_not_answer_after_a_pause() {
     assert_eq!(sitting.running()["task"], "create-group");
 }
 
+/// An exam of two machines that can be paused, with its clock running.
+fn sit_with_two(name: &str, changes: &[(&str, &str, &str)]) -> Sitting {
+    let pausable = (
+        NETWORK,
+        "duration-minutes = 45",
+        "duration-minutes = 45\npausable = true",
+    );
+    let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
+    let sitting = sit(
+        name,
+        "small-network",
+        "network",
+        &[&[pausable, tasks], changes].concat(),
+    );
+    sitting.begin();
+    sitting
+}
+
+/// What the learner has done in one of the machines does not let it start anymore.
+fn break_one(sitting: &Sitting) {
+    let mut state = sitting.bench.fake.state();
+    let made = state.machine("-client");
+    (made.power, made.hangs) = (Power::Off, 9);
+}
+
+#[test]
+fn the_machines_that_answer_open_although_another_one_does_not() {
+    let sitting = sit_with_two("exam-one-mute", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    assert!(fake.state().machine("-web").inside.is_closed);
+    break_one(&sitting);
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "running");
+    assert!(!fake.state().machine("-web").inside.is_closed);
+
+    // The same when a task goes back to its start.
+    {
+        let mut state = fake.state();
+        let client = state.machine("-client");
+        client.points.values_mut().for_each(|point| point.1 = true);
+        client.hangs = 9;
+    }
+    app.restart_task(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "running");
+    assert!(fake.state().machine("-client").is_mute);
+    assert!(!fake.state().machine("-web").inside.is_closed);
+}
+
+/// How many consoles have the learner out until someone opens them.
+fn closed_consoles(app: &App) -> usize {
+    let labs = lab::all(&app.paths).unwrap();
+    let files = labs.iter().flat_map(|lab| {
+        let files = fs::read_dir(lab.folder(&app.paths)).unwrap();
+        files.map(|file| file.unwrap().file_name().into_string().unwrap())
+    });
+    files.filter(|name| name.ends_with(".closed")).count()
+}
+
+#[test]
+fn the_consoles_open_although_a_machine_does_not_answer() {
+    let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
+    let image = "certifications/small-network/images/debian.toml";
+    let bare = (image, "initialization = \"cloud-init\"", bare);
+    let sitting = sit_with_two("exam-one-mute-bare", &[bare]);
+    let app = sitting.app();
+    let closed = || closed_consoles(app);
+    assert_eq!(closed(), 0);
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    assert!(closed() > 0);
+    break_one(&sitting);
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "running");
+    // The one that does not start is only repaired from there.
+    assert_eq!(closed(), 0);
+    wait_until(|| sitting.view()["busy"] == false);
+}
+
+#[test]
+fn a_machine_that_only_has_its_console_is_open_in_the_task_that_asks_for_it() {
+    let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
+    let image = "certifications/broken-start/images/debian.toml";
+    let changes = [
+        (image, "initialization = \"cloud-init\"", bare),
+        (
+            "certifications/broken-start/exams/start.toml",
+            "\"recover-root\", ",
+            "",
+        ),
+    ];
+    let sitting = sit("exam-console-bare", START, "start", &changes);
+    sitting.begin();
+    assert_eq!(closed_consoles(sitting.app()), 0);
+}
+
+#[test]
+fn a_task_that_cannot_be_left_goes_on_open() {
+    let sitting = sit_with_two("exam-not-left", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    fake.state().without_points = true;
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    let view = sitting.view();
+    assert_eq!(view["problem"]["error"], "not-enough-disk", "{view}");
+    assert_eq!(view["phase"], "running");
+    assert!(!fake.state().machine("-web").inside.is_closed);
+}
+
+#[test]
+fn nobody_can_work_in_a_break_although_the_task_could_not_be_left() {
+    let sections = "exercises = [\"create-group\"]\nbreak-minutes = 2\nduration-minutes = 5\n\n\
+                    [[sections]]\nid = \"last\"\ntitle = \"Last\"\nexercises = [\"create-user\"]";
+    let tasks = "exercises = [\"create-group\", \"create-user\", \"share-folder\"]";
+    let rules = "feedback = \"full\"\nnavigation = \"by-section\"\nshared-machines = true";
+    let changes = [
+        (ACCOUNTS, "feedback = \"full\"", rules),
+        (ACCOUNTS, tasks, sections),
+    ];
+    let sitting = sit("exam-break-failed", "single-server", "accounts", &changes);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    sitting.begin();
+    fake.state().without_points = true;
+    sitting.leave_seconds(1);
+    wait_until(|| sitting.view()["phase"] == "resting");
+    wait_until(|| sitting.power() == ["saved"].into());
+    fake.state().without_points = false;
+    app.end_rest(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-user");
+    assert_eq!(sitting.power(), ["on"].into());
+    assert!(!fake.state().machine("").inside.is_closed);
+}
+
+#[test]
+fn nobody_can_work_with_the_clock_stopped_after_cancelling() {
+    let sitting = sit_with_two("exam-cancelled", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    let place = || app.labs().unwrap()["labs"][0]["place"].clone();
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    fake.state().silent = true;
+    app.resume_exam(sitting.id).unwrap();
+    wait_until(|| sitting.power().contains("on"));
+    app.cancel(place().as_str().unwrap());
+    let view = sitting.view();
+    assert_eq!(view["phase"], "paused", "{view}");
+    assert_eq!(sitting.power(), ["saved"].into());
+    fake.state().silent = false;
+    app.resume_exam(sitting.id).unwrap();
+    sitting.running();
+    assert!(!fake.state().machine("-web").inside.is_closed);
+}
+
+#[test]
+fn nobody_can_work_before_the_clock_begins() {
+    let shared = "feedback = \"full\"\nshared-machines = true";
+    begin_twice("exam-not-begun", &[]);
+    begin_twice(
+        "exam-not-begun-shared",
+        &[(ACCOUNTS, "feedback = \"full\"", shared)],
+    );
+}
+
+fn begin_twice(name: &str, changes: &[(&str, &str, &str)]) {
+    let sitting = sit(name, "single-server", "accounts", changes);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    fake.state().silent = true;
+    app.begin_exam(sitting.id, false, 0).unwrap();
+    wait_until(|| sitting.power().contains("on"));
+    let place = app.labs().unwrap()["labs"][0]["place"].clone();
+    app.cancel(place.as_str().unwrap());
+    let view = sitting.view();
+    assert_eq!(view["phase"], "ready", "{view}");
+    assert_eq!(sitting.power(), ["saved"].into());
+    fake.state().silent = false;
+    assert_eq!(sitting.begin()["task"], "create-group");
+    assert_eq!(sitting.power(), ["on"].into());
+    assert!(!fake.state().machine("").inside.is_closed);
+}
+
 #[test]
 fn no_machine_stays_open_while_another_one_is_waited_for() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
