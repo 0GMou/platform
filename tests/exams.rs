@@ -729,6 +729,42 @@ fn a_pause_stops_the_clock_and_the_machines() {
     assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
 }
 
+/// Then nobody closes the application, nor has anyone to do it after it.
+#[test]
+fn an_exam_that_can_be_paused_does_not_go_on_with_the_computer_off() {
+    let sitting = sit("exam-off", "single-server", "accounts", &[PAUSABLE]);
+    let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);
+    sitting.begin();
+    app.close();
+    wait_until(|| !app.has_exam_running());
+    exam::change(&app.store, id, |attempt| {
+        let state = &mut attempt.state;
+        let anchor = state.anchor.as_mut().unwrap();
+        anchor.run = "another".into();
+        anchor.seen -= 10 * 3600;
+        state.deadline = Some(anchor.seen + 600);
+        Ok(())
+    })
+    .unwrap();
+
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    let view = app.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["left"]),
+        (&json!("paused"), &json!(600))
+    );
+    // Without going off, as when signing out, its machines are still on.
+    wait_until(|| sitting.power() == ["saved"].into());
+    wait(&app);
+    app.resume_exam(id).unwrap();
+    wait(&app);
+    let view = app.exam_attempt(id).unwrap();
+    let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+    assert_eq!(view["phase"], "running");
+    assert!((595..=600).contains(&left), "{left}");
+}
+
 #[test]
 fn a_task_that_is_being_got_ready_is_not_paused_halfway() {
     let sitting = sit("exam-pause-busy", "single-server", "accounts", &[PAUSABLE]);

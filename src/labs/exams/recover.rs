@@ -10,7 +10,8 @@ use crate::app::App;
 use crate::error::Result;
 use crate::exam::{self, Attempt, Phase};
 use crate::labs::Work;
-use crate::labs::lab::{self, exam_place};
+use crate::labs::lab::{self, Lab, exam_place};
+use crate::labs::provider::Power;
 
 impl App {
     /// Forgets the exams that were being prepared, or that have lost their labs. With the disk full nothing
@@ -95,7 +96,28 @@ impl App {
                 self.grade_when_free(attempt);
                 Ok(())
             }
+            Phase::Paused => {
+                let app = self.clone();
+                thread::spawn(move || app.save_paused(attempt));
+                Ok(())
+            }
             _ => Ok(()),
+        }
+    }
+
+    /// Stops the machines of a paused exam that are still on, as when nobody closed the application before
+    /// signing out.
+    fn save_paused(self: &Arc<Self>, attempt: Attempt) {
+        let id = attempt.id;
+        let is_on = |lab: &Lab| {
+            let found = self.inventory_of(lab).unwrap_or_default();
+            found.machines.iter().any(|made| made.power == Power::On)
+        };
+        if self.exam_labs(id).unwrap_or_default().iter().any(is_on) {
+            self.operate_when_free("exam-pause", attempt, move |app, work| {
+                work.stage("stop");
+                app.save_exam(id)
+            });
         }
     }
 

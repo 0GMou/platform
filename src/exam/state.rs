@@ -89,13 +89,16 @@ pub struct Anchor {
 
 impl State {
     /// If the clock of the system has been put at another time, the moments of the attempt move with it,
-    /// so nobody gains nor loses time.
-    pub fn follow_clock(&mut self) {
+    /// so nobody gains nor loses time. If it was another run that changed it, this says the last moment in
+    /// which that one was open.
+    fn follow_clock(&mut self) -> Option<i64> {
         let mut anchor = Anchor {
             run: RUN.clone(),
             offset: clock_offset(),
             seen: now(),
         };
+        let old = self.anchor.as_ref().filter(|old| old.run != anchor.run);
+        let left = old.map(|old| old.seen.min(anchor.seen));
         let moved = match &self.anchor {
             Some(old) if old.run == anchor.run => {
                 let moved = (anchor.offset - old.offset) / 1000;
@@ -112,6 +115,7 @@ impl State {
             *moment += moved;
         }
         self.anchor = Some(anchor);
+        left
     }
 
     fn is_sound(&self) -> bool {
@@ -133,10 +137,11 @@ impl State {
     }
 }
 
-pub fn read(text: &str) -> Result<State> {
+/// A state as it is now, and when it was left if this run has not changed it yet.
+pub fn read(text: &str) -> Result<(State, Option<i64>)> {
     let mut state: State = serde_json::from_str(text)?;
-    state.follow_clock();
-    Ok(state)
+    let left = state.follow_clock();
+    Ok((state, left))
 }
 
 /// Whether an attempt that comes from outside can be read, with its content and its state as texts.
