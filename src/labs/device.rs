@@ -143,6 +143,9 @@ pub struct Console<'a> {
     answered: usize,
     /// What the learner has left in it can be interrupted.
     interrupts: bool,
+    /// It can be writing by itself, so a notice can hide something new that it waits for. In any other one, what
+    /// goes on is what it was asked for.
+    is_noisy: bool,
     user_expression: Regex,
     password_expression: Regex,
     waiting_expression: Regex,
@@ -166,6 +169,7 @@ impl<'a> Console<'a> {
             seen: None,
             answered: 0,
             interrupts: false,
+            is_noisy: false,
             user_expression: expression(r"(?i)(login|user ?name|user)\s*:\s*$"),
             password_expression: expression(r"(?i)password[^:]*:\s*$"),
             waiting_expression: expression(r"(?i)login:|\b(press|hit)\b.*\b(key|enter|return)\b"),
@@ -175,7 +179,7 @@ impl<'a> Console<'a> {
     /// Goes on until it admits commands, wherever the learner has left it.
     pub fn enter(&mut self, limit: Duration) -> Result<()> {
         let end = Instant::now() + limit;
-        self.interrupts = true;
+        (self.interrupts, self.is_noisy) = (true, true);
         self.write(ERASE)?;
         self.write(ENTER)?;
         self.reach_prompt(end)?;
@@ -207,11 +211,14 @@ impl<'a> Console<'a> {
             }
         }
         self.turn = 0;
+        // What is not quiet now will not be while it is asked for things.
+        self.is_noisy = self.listen()?;
         Ok(())
     }
 
     /// The same with one that is starting, which nothing should interrupt.
     pub fn greet(&mut self, limit: Duration) -> Result<()> {
+        self.is_noisy = !self.shell.tells;
         self.write(ERASE)?;
         self.write(ENTER)?;
         self.reach_prompt(Instant::now() + limit)?;
@@ -317,11 +324,16 @@ impl<'a> Console<'a> {
         let _ = self.write(INTERRUPT);
     }
 
-    /// Reads until it has nothing else to say, or until it is clear that it writes by itself.
-    fn listen(&mut self) -> Result<()> {
+    /// Reads until it has nothing else to say, or until it is clear that it writes by itself. The answer is whether
+    /// it does.
+    fn listen(&mut self) -> Result<bool> {
         let start = Instant::now();
-        while self.read()? && start.elapsed() < NUDGE {}
-        Ok(())
+        while self.read()? {
+            if start.elapsed() >= NUDGE {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Writes something, so that what comes next is its answer.
@@ -442,9 +454,9 @@ impl<'a> Console<'a> {
                 true => silence = Instant::now(),
                 false => heard = Instant::now(),
             }
-            // It writes by itself, so what it waits for is only seen between notices.
-            let is_noisy = silence.elapsed() >= NUDGE;
-            if is_noisy && let Some(found) = self.find_hidden() {
+            // What it waits for could only be seen between notices.
+            let goes_on = silence.elapsed() >= NUDGE;
+            if goes_on && let Some(found) = self.find_hidden() {
                 return Ok(found);
             }
             if Instant::now() >= end {
@@ -458,7 +470,7 @@ impl<'a> Console<'a> {
                 has_more && (!self.shell.tells || self.seems_to_wait(&line))
             };
             if (is_silent && (is_waiting() || heard.elapsed() >= ANSWER_NUDGE))
-                || (is_noisy && self.interrupts)
+                || (goes_on && self.interrupts)
             {
                 self.seen = None;
                 nudges += 1;
@@ -469,7 +481,7 @@ impl<'a> Console<'a> {
                 self.is_nudged = true;
                 heard = Instant::now();
             }
-            if is_noisy {
+            if goes_on {
                 silence = Instant::now();
             }
         }
@@ -489,8 +501,12 @@ impl<'a> Console<'a> {
             self.recognize(line)
                 .or_else(|| self.recognize(&format!("{line} ")))
         };
-        let found = |line: &&str| recognize(line).map(|found| (line.to_string(), found));
-        let (line, found) = lines.iter().rev().find_map(found)?;
+        let mut lines = lines.iter().rev();
+        let (line, found) = lines.find_map(|line| {
+            let is_believed = self.is_noisy || self.is_known(line);
+            let found = recognize(line).filter(|_| is_believed)?;
+            Some((line.to_string(), found))
+        })?;
         if found == Wait::Command {
             self.prompts.insert(line);
         }
@@ -783,6 +799,13 @@ mod tests {
                     self.say("! Last change at 10:00:01\r\nhostname S1\r\n");
                     self.say(&format!("{notice}ip address 10.0.0.1\r\nend\r\n"));
                 }
+                // It takes longer than what a noisy one is given to be quiet.
+                (Some("#"), "show log") => {
+                    for line in LOG {
+                        self.say(&format!("{line}\r\n"));
+                        thread::sleep(SILENCE / 2);
+                    }
+                }
                 (Some("#"), "sleep") => {
                     self.say("wait");
                     thread::sleep(Duration::from_secs(4));
@@ -850,7 +873,51 @@ mod tests {
         })
     }
 
+    /// Lines of something long, in which some look like what a device writes when it waits.
+    const LOG: [&str; 20] = {
+        let mut lines = ["it goes on"; 20];
+        (lines[8], lines[9], lines[10]) = ("S9#", "User:", "Password:");
+        lines
+    };
+
     const LIMIT: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_long_answer_is_not_cut_by_what_it_says() {
+        let shell = shell(&[["admin", "right"]]);
+        let mut console = Console::new(switch(|_| ()), &shell);
+        console.enter(LIMIT).unwrap();
+        let facts = console.run("show log\nshow name", LIMIT).unwrap();
+        let output = LOG.map(|line| format!("{line}\n")).concat() + "S1\n";
+        assert_eq!(facts["output"], output);
+    }
+
+    #[test]
+    fn one_that_tells_how_it_starts_has_not_started_until_it_ends() {
+        let mut shell = shell(&[]);
+        shell.tells = true;
+        let (typed, keys) = channel();
+        let (said, heard) = channel();
+        let left = Vec::new();
+        let starting = thread::spawn(move || {
+            for line in LOG.into_iter().chain(["S1>"]) {
+                said.send(format!("\r\n{line}").into_bytes()).unwrap();
+                thread::sleep(SILENCE / 2);
+            }
+            // Its console is there until nobody writes in it.
+            while keys.recv().is_ok() {}
+        });
+        let cable = Cable {
+            typed,
+            said: heard,
+            left,
+        };
+        let mut console = Console::new(Box::new(cable), &shell);
+        console.greet(LIMIT).unwrap();
+        assert_eq!(console.screen.line(), "S1>");
+        drop(console);
+        starting.join().unwrap();
+    }
 
     #[test]
     fn each_line_is_a_command_and_its_answer_is_what_it_says() {
