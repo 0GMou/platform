@@ -25,6 +25,11 @@ use web_server::{Body, Request};
 const ACCOUNTS: &str = "certifications/single-server/exams/accounts.toml";
 const NETWORK: &str = "certifications/small-network/exams/network.toml";
 const PARTS: &str = "certifications/paper-exams/exams/parts.toml";
+const PAUSABLE: (&str, &str, &str) = (
+    ACCOUNTS,
+    "duration-minutes = 20",
+    "duration-minutes = 20\npausable = true",
+);
 const TASKS: &str =
     "\"copy-notice\", \"publish-notice\", \"name-server\", \"retire-notice\"]\ncount = 3";
 
@@ -702,12 +707,7 @@ allowed-material = []
 
 #[test]
 fn a_pause_stops_the_clock_and_the_machines() {
-    let pausable = (
-        ACCOUNTS,
-        "duration-minutes = 20",
-        "duration-minutes = 20\npausable = true",
-    );
-    let sitting = sit("exam-pause", "single-server", "accounts", &[pausable]);
+    let sitting = sit("exam-pause", "single-server", "accounts", &[PAUSABLE]);
     let app = sitting.app();
     sitting.begin();
     sitting.leave_seconds(600);
@@ -727,6 +727,23 @@ fn a_pause_stops_the_clock_and_the_machines() {
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     again.go_on_with_exam().unwrap();
     assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
+}
+
+#[test]
+fn a_task_that_is_being_got_ready_is_not_paused_halfway() {
+    let sitting = sit("exam-pause-busy", "single-server", "accounts", &[PAUSABLE]);
+    let (app, bench) = (sitting.app(), &sitting.bench);
+    sitting.begin();
+    let restoring = slow(bench, "restore_point");
+    let turn = restoring.lock().unwrap();
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    // The one before has been left, and nobody is in the next one yet.
+    let labs = || lab::all(&app.paths).unwrap();
+    wait_until(|| labs().iter().all(|lab| lab.current.is_none()));
+    let asked = app.pause_exam(sitting.id);
+    drop(turn);
+    assert_eq!(asked.unwrap_err().code, Code::Busy);
+    assert_eq!(sitting.running()["task"], "create-user");
 }
 
 /// Two tabs, or the learner just when the time ends.
@@ -1103,12 +1120,12 @@ fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
     bench.assert_nothing_left();
 }
 
-/// Lets no machine be deleted while its lock is held.
-fn slow_deletion(bench: &Bench) -> Arc<Mutex<()>> {
+/// Lets nothing of a kind happen in a machine while its lock is held.
+fn slow(bench: &Bench, kind: &'static str) -> Arc<Mutex<()>> {
     let turn = Arc::new(Mutex::new(()));
     let wanted = turn.clone();
     bench.fake.state().moment = Some(Arc::new(move |what| {
-        if what == "remove_machine" {
+        if what == kind {
             drop(wanted.lock());
         }
     }));
@@ -1128,7 +1145,7 @@ fn deleting_what_is_left_of_an_exam_does_not_stop_the_next_one() {
     let (sitting, left) = sit_after_another("exam-meanwhile");
     let (bench, app) = (&sitting.bench, sitting.app());
     sitting.begin();
-    let deletion = slow_deletion(bench);
+    let deletion = slow(bench, "remove_machine");
     let turn = deletion.lock().unwrap();
     app.delete_lab(&left).unwrap();
     app.visit_exam(sitting.id, 1, false).unwrap();
@@ -1150,7 +1167,7 @@ fn an_exam_goes_on_in_the_start_that_deletes_what_is_left_of_another() {
     own.unsettled = Some(own.current.as_ref().unwrap().start.clone());
     own.save(&sitting.app().paths).unwrap();
 
-    let deletion = slow_deletion(bench);
+    let deletion = slow(bench, "remove_machine");
     let turn = deletion.lock().unwrap();
     let app = open_again(bench);
     app.finish_labs().unwrap();
