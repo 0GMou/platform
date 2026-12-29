@@ -1,9 +1,11 @@
 //! The questions of the application and their answers: a line with what it asks, what goes with it, and
 //! another line with what is answered.
 
+use std::fmt::Display;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::Arc;
 
+use guest::ANSWER_LIMIT;
 use serde_json::{Value, json};
 
 use crate::Result;
@@ -58,9 +60,13 @@ impl Agent {
         if content.len() as u64 != size {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let answer = self.answer(&request, &content);
+        let mut answer = format!("{}\n", self.answer(&request, &content));
+        // Half of it would be as if the machine had not answered.
+        if answer.len() as u64 > ANSWER_LIMIT {
+            answer = format!("{}\n", wrong(&"the answer is too large"));
+        }
         let stream = stream.get_mut();
-        stream.write_all(format!("{answer}\n").as_bytes())?;
+        stream.write_all(answer.as_bytes())?;
         stream.flush()
     }
 
@@ -87,13 +93,18 @@ impl Agent {
             Ok(action) => self.system.answer(action, request, content),
             Err(error) => Err(error),
         };
-        answer.unwrap_or_else(|error| json!({ "error": error.to_string() }))
+        answer.unwrap_or_else(|error| wrong(&error))
     }
+}
+
+fn wrong(error: &dyn Display) -> Value {
+    json!({ "error": error.to_string() })
 }
 
 #[cfg(test)]
 mod tests {
     use std::net::{TcpListener, TcpStream};
+    use std::thread;
 
     use super::*;
 
@@ -119,27 +130,47 @@ mod tests {
         }
     }
 
+    /// What an agent with this secret says when it is asked something.
+    fn asked(secret: &str, request: &Value) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let agent = Agent {
+            secret: secret.into(),
+            lease: Lease::new(None, || {}),
+            system: system(),
+        };
+        near.write_all(format!("{request}\n").as_bytes()).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| agent.attend(listener.accept().unwrap().0).unwrap());
+            io::read_to_string(near).unwrap()
+        })
+    }
+
     #[test]
     fn without_the_secret_nobody_is_answered() {
-        let answers = |secret: &str, request: Value| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let mut near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-            let agent = Agent {
-                secret: secret.into(),
-                lease: Lease::new(None, || {}),
-                system: system(),
-            };
-            near.write_all(format!("{request}\n").as_bytes()).unwrap();
-            agent.attend(listener.accept().unwrap().0).unwrap();
-            let mut said = String::new();
-            near.read_to_string(&mut said).unwrap();
-            !said.is_empty()
-        };
+        let answers = |secret: &str, request: Value| !asked(secret, &request).is_empty();
         let ask = |secret: &str| json!({ "do": "hold", "secret": secret });
         let without = || json!({ "do": "hold" });
         assert!(answers("abc", ask("abc")));
         assert!(!answers("abc", ask("abd")) && !answers("abc", without()));
         // Its own could be lost.
         assert!(!answers("", ask("")) && !answers("", without()));
+    }
+
+    #[test]
+    fn what_does_not_fit_in_an_answer_is_said() {
+        let path = std::env::temp_dir().join(format!("answer-{}", std::process::id()));
+        let look = |size: usize| -> Value {
+            // Each of these bytes takes six in the answer.
+            std::fs::write(&path, vec![1; size]).unwrap();
+            let request = json!({ "do": "file", "path": path, "content": true, "secret": "abc" });
+            let answer = asked("abc", &request);
+            assert!(answer.len() as u64 <= ANSWER_LIMIT);
+            serde_json::from_str(&answer).unwrap()
+        };
+        let [small, large] = [10, 3 * 1024 * 1024].map(look);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(small["content"].as_str().unwrap().len(), 10);
+        assert_eq!(large, json!({ "error": "the answer is too large" }));
     }
 }

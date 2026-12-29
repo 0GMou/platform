@@ -34,8 +34,6 @@ const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
 /// Seconds that something has to end, if the certification does not say it.
 pub const STEP_LIMIT: u64 = 60;
-/// Longest answer. The program that answers never says so much, but the machine could change it.
-const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
 /// Time for a system that nobody has prepared to have what it needs.
 const SETUP_LIMIT: Duration = Duration::from_secs(180);
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
@@ -231,7 +229,8 @@ impl<'a> Guest<'a> {
         let (sender, answer) = mpsc::channel();
         thread::spawn(move || {
             let mut answer = String::new();
-            let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
+            // Its program never says more, but the machine could change it.
+            let read = BufReader::new(stream.take(agent::ANSWER_LIMIT)).read_line(&mut answer);
             let _ = sender.send(read.map(|_| answer));
         });
         let answer = loop {
