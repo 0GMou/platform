@@ -214,12 +214,32 @@ impl<'a> Guest<'a> {
         }
     }
 
-    /// Whether what it was asked is the only thing that failed, so it can still be asked the rest.
+    /// Whether what it was asked is the only thing that failed, so it can still be asked the rest. Its
+    /// program can be starting again, by itself or because someone has asked for it.
     pub fn goes_on_after(&self, error: &Error) -> bool {
+        let start = Instant::now();
         match error.code {
             Code::StepFailed => true,
-            Code::NoAnswer => self.boot().is_ok(),
+            Code::NoAnswer => loop {
+                match self.boot() {
+                    Ok(_) => break true,
+                    Err(error) if error.code != Code::NoAnswer => break false,
+                    Err(_) if start.elapsed() > PATIENCE => break false,
+                    Err(_) => thread::sleep(PAUSE),
+                }
+            },
             _ => false,
+        }
+    }
+
+    /// Asks again something that changes nothing if the program of the machine has started again meanwhile.
+    /// What has been waited for in vain would not answer the second time either.
+    pub fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+        let start = Instant::now();
+        let is_cut = |error: &Error| error.code == Code::NoAnswer && start.elapsed() < PATIENCE;
+        match ask() {
+            Err(error) if is_cut(&error) && self.goes_on_after(&error) => ask(),
+            answer => answer,
         }
     }
 
@@ -567,7 +587,8 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Ok(false);
         }
-        Ok(self.ask(&json!({ "do": "hello" }), &[])?["records"] == true)
+        let known = self.insist(|| self.ask(&json!({ "do": "hello" }), &[]))?;
+        Ok(known["records"] == true)
     }
 
     /// Puts the program of this version in a machine that was made with another one.
@@ -612,7 +633,10 @@ impl<'a> Guest<'a> {
         } else if !self.can_record()? {
             return Ok(());
         }
-        let request = json!({ "do": "record", "programs": programs, "timeout": RECORD_LIMIT });
+        let learner = &self.machine.learner;
+        let request = json!({
+            "do": "record", "programs": programs, "learner": learner, "timeout": RECORD_LIMIT
+        });
         self.ask(&request, &[]).map(drop)
     }
 

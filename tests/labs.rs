@@ -203,6 +203,23 @@ fn what_a_record_does_not_know_is_only_a_failure_of_its_objective() {
 }
 
 #[test]
+fn a_program_that_starts_again_while_it_is_asked_is_asked_again() {
+    let bench = bench("ended");
+    // Beginning its record asks it too.
+    bench.fake.state().ends_at = Some("hello");
+    bench.open("create-user");
+    assert_eq!(bench.fake.state().machine("").inside.recorded, ["useradd"]);
+    for asked in ["procedure", "user", "file"] {
+        bench.open("create-user");
+        bench.create_user();
+        bench.fake.state().ends_at = Some(asked);
+        let graded = bench.grade("create-user");
+        assert!(bench.fake.state().ends_at.is_none(), "{asked}");
+        assert_eq!(graded["points"], 4.0, "{asked}: {graded}");
+    }
+}
+
+#[test]
 fn a_limit_that_may_have_been_broken_gives_no_points() {
     let bench = bench_with("limit-gap", "small-network", &[]);
     let grade = || {

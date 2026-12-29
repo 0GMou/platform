@@ -114,9 +114,14 @@ impl Uses {
     pub fn lines(&self) -> &str {
         &self.lines
     }
+
+    #[cfg(target_os = "linux")]
+    pub fn has_programs(&self) -> bool {
+        !self.programs.is_empty()
+    }
 }
 
-fn names(programs: &Value) -> impl Iterator<Item = &str> {
+pub fn names(programs: &Value) -> impl Iterator<Item = &str> {
     let programs = programs.as_array().into_iter().flatten();
     programs.filter_map(Value::as_str)
 }

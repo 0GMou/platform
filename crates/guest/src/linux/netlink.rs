@@ -72,9 +72,11 @@ impl Kernel {
         let mut content = vec![0; 64 * 1024];
         // SAFETY: both places live until the calls end, and the size is the one of the place.
         let size = unsafe {
-            if checked(libc::poll(&raw mut place, 1, wait))? == 0 {
-                return Ok(None);
-            }
+            match checked(libc::poll(&raw mut place, 1, wait)) {
+                Ok(0) => return Ok(None),
+                Err(error) if error.kind() == ErrorKind::Interrupted => return Ok(None),
+                ready => ready?,
+            };
             libc::recv(place.fd, content.as_mut_ptr().cast(), content.len(), 0)
         };
         if size < 0 {

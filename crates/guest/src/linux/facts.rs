@@ -1,6 +1,7 @@
 //! What there is in the machine. The users are asked to the tools of the system, which know the ones that
 //! are in other places, such as a directory.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpStream};
@@ -15,6 +16,13 @@ use super::said;
 use crate::Result;
 use crate::agent::{number, text};
 
+/// Where the system looks for how to start its services.
+const UNITS: [&str; 4] = [
+    "/etc/systemd/system",
+    "/run/systemd/system",
+    "/usr/lib/systemd/system",
+    "/lib/systemd/system",
+];
 const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 /// Whoever tries to reach something waits this long.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -24,7 +32,7 @@ pub struct User {
     pub uid: u32,
     pub gid: u32,
     pub home: String,
-    shell: String,
+    pub shell: String,
 }
 
 /// A line of what the system knows, by a name or by a number.
@@ -118,28 +126,79 @@ pub fn group(request: &Value) -> Result<Value> {
     Ok(json!({ "exists": true, "gid": gid }))
 }
 
+/// What the system says of a service. It also says it with how it ends, which is not a failure.
+fn ask_of(name: &str, question: &[&str]) -> Result<String> {
+    let done = Command::new("systemctl")
+        .args(question)
+        .args(["--", name])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    Ok(String::from_utf8_lossy(&done.stdout).trim().to_string())
+}
+
 pub fn service(request: &Value) -> Result<Value> {
     let name = text(request, "name")?;
-    let ask = |question: &[&str]| -> Result<String> {
-        // It also says it with how it ends, which is not a failure.
-        let done = Command::new("systemctl")
-            .args(question)
-            .args(["--", name])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()?;
-        Ok(String::from_utf8_lossy(&done.stdout).trim().to_string())
-    };
+    let ask = |question: &[&str]| ask_of(name, question);
     let mut enabled = ask(&["is-enabled"])?;
+    // It only says that it is another name of a service, which can be enabled or not.
+    let own = match enabled.as_str() {
+        "alias" => ask(&["show", "-p", "Id"])?.replacen("Id=", "", 1),
+        _ => String::new(),
+    };
+    if !own.is_empty() {
+        enabled = ask_of(&own, &["is-enabled"])?;
+    }
+    // It does not matter to the system that what has to start it does not exist.
+    if enabled == "enabled" {
+        let names = names(&ask)?;
+        let mut starters = starters(&UNITS.map(Path::new), &names);
+        let is_missing = |starter: &String| {
+            ask_of(starter, &["show", "-p", "LoadState"])
+                .is_ok_and(|state| state.ends_with("=not-found"))
+        };
+        if !starters.is_empty() && starters.iter().all(is_missing) {
+            enabled = format!(
+                "{enabled} ({}: not-found)",
+                starters.pop_first().unwrap_or_default()
+            );
+        }
+    }
     // It says the same of what is lost when the machine is turned off and of what is made in every start.
     if enabled == "enabled-runtime" {
-        let names = ask(&["show", "-p", "Names"])?;
-        let names = names.trim_start_matches("Names=").split_whitespace();
-        if is_generated(Path::new("/run/systemd"), names) {
+        let names = names(&ask)?;
+        if is_generated(Path::new("/run/systemd"), names.iter().map(String::as_str)) {
             enabled = "generated".into();
         }
     }
     Ok(json!({ "running": ask(&["is-active"])?, "enabled": enabled }))
+}
+
+/// All the names of a service.
+fn names(ask: &impl Fn(&[&str]) -> Result<String>) -> Result<Vec<String>> {
+    let names = ask(&["show", "-p", "Names"])?;
+    let names = names.trim_start_matches("Names=").split_whitespace();
+    Ok(names.map(str::to_string).collect())
+}
+
+/// What has to start a service, which is what the folders where its links are belong to.
+fn starters(folders: &[&Path], names: &[String]) -> BTreeSet<String> {
+    let all = folders
+        .iter()
+        .filter_map(|folder| fs::read_dir(folder).ok());
+    let has_it = |folder: &Path| names.iter().any(|name| folder.join(name).is_symlink());
+    let all = all
+        .flatten()
+        .flatten()
+        .filter(|entry| has_it(&entry.path()));
+    let starter = |entry: fs::DirEntry| {
+        let name = entry.file_name().into_string().ok()?;
+        let (starter, how) = name.rsplit_once('.')?;
+        ["wants", "requires"]
+            .contains(&how)
+            .then(|| starter.to_string())
+    };
+    all.filter_map(starter).collect()
 }
 
 /// Whether a program that the system asks in every start makes something else start a service, which can
@@ -265,6 +324,36 @@ mod tests {
         let facts = file(&request).unwrap();
         fs::remove_file(&path).unwrap();
         assert_eq!(facts["mode"], "6750");
+    }
+
+    #[test]
+    fn what_starts_a_service_is_what_has_its_link() {
+        let folder = temporary().unwrap();
+        for (place, name) in [
+            ("etc/multiuser.target.wants", "lost.service"),
+            ("etc/multi-user.target.wants", "own.service"),
+            ("run/other.service.requires", "nick.service"),
+            // It is only a change of the service.
+            ("etc/lost.service.d", "lost.service"),
+        ] {
+            let place = folder.join(place);
+            fs::create_dir_all(&place).unwrap();
+            symlink("/usr/lib/systemd/system/some.service", place.join(name)).unwrap();
+        }
+        // It has no link.
+        fs::create_dir_all(folder.join("etc/timers.target.wants")).unwrap();
+        fs::write(folder.join("etc/timers.target.wants/lost.service"), "").unwrap();
+        let [etc, run, none] = ["etc", "run", "none"].map(|name| folder.join(name));
+        let starters = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
+            let found = starters(&[&etc, &run, &none], &names);
+            found.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(starters(&["lost.service"]), ["multiuser.target"]);
+        let both = ["multi-user.target", "other.service"];
+        assert_eq!(starters(&["own.service", "nick.service"]), both);
+        assert!(starters(&["unknown.service"]).is_empty());
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

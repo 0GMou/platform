@@ -1,5 +1,6 @@
 //! The uses of programs in the disk of the machine, so that they go back with it and are deleted with it.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -9,10 +10,17 @@ use serde_json::{Value, json};
 
 use crate::uses::Uses;
 
+/// What goes at the end if this program has been asked to end while the machine goes on.
+const LEFT: &str = "{\"left\":true}\n";
+/// What each shell starts by itself when it begins, with its arguments.
+type Starts = BTreeMap<String, Vec<(String, String)>>;
+
 pub struct Journal {
     path: PathBuf,
-    /// The first line: the programs that are asked for, and who writes it since which start of the machine.
+    /// The first line: the programs that are asked for, who writes it since which start of the machine, and
+    /// what nobody has to ask for.
     about: String,
+    pub starts: Starts,
     uses: Uses,
     /// Bytes that are already in the disk. What does not fit in it waits here for the next time.
     written: usize,
@@ -20,17 +28,19 @@ pub struct Journal {
 
 impl Journal {
     /// A new one, in the place of any other.
-    pub fn new(path: &Path, programs: &Value, boot: &str) -> Self {
+    pub fn new(path: &Path, programs: &Value, boot: &str, starts: Starts) -> Self {
         // If it cannot be taken away, it is written over it.
         let _ = fs::remove_file(path);
-        Journal::of(path, programs, boot)
+        Journal::of(path, programs, boot, starts)
     }
 
-    fn of(path: &Path, programs: &Value, boot: &str) -> Self {
-        let about = json!({ "programs": programs, "boot": boot, "version": VERSION });
+    fn of(path: &Path, programs: &Value, boot: &str, starts: Starts) -> Self {
+        let about =
+            json!({ "programs": programs, "boot": boot, "version": VERSION, "starts": starts });
         Journal {
             path: path.into(),
             about: format!("{about}\n"),
+            starts,
             uses: Uses::of(programs),
             written: 0,
         }
@@ -45,12 +55,14 @@ impl Journal {
         let content = String::from_utf8_lossy(&content);
         let (first, lines) = content.split_once('\n').unwrap_or_default();
         let about: Value = serde_json::from_str(first).unwrap_or_default();
-        let mut journal = Journal::of(path, &about["programs"], boot);
-        journal.uses = Uses::read(&about["programs"], lines);
+        let starts = serde_json::from_value(about["starts"].clone()).unwrap_or_default();
+        let mut journal = Journal::of(path, &about["programs"], boot, starts);
+        let was_left = lines.contains(LEFT);
+        journal.uses = Uses::read(&about["programs"], &lines.replace(LEFT, ""));
         if about.is_null() {
             journal.uses.lose(gap::DISK);
         }
-        if about["boot"] == boot && about["version"] == VERSION {
+        if (about["boot"] == boot || was_left) && about["version"] == VERSION {
             // The machine went on while nobody was writing. With another version, it has only been the
             // moment in which the application has put this one.
             journal.uses.lose(gap::AUDIT);
@@ -68,8 +80,30 @@ impl Journal {
         self.save()
     }
 
+    /// Whether its first line could be read, which says what to write.
+    #[cfg(target_os = "linux")]
+    pub fn knows_programs(&self) -> bool {
+        self.uses.has_programs()
+    }
+
     pub fn answer(&self, programs: &Value) -> Value {
         self.uses.answer(programs)
+    }
+
+    /// The last thing that is done with it. If the machine goes on, nobody will write what is used.
+    pub fn close(&mut self, goes_on: bool) -> io::Result<()> {
+        self.save()?;
+        if goes_on {
+            let mut file = OpenOptions::new().append(true).open(&self.path)?;
+            file.write_all(LEFT.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Waits until the disk has it, whatever happens to the machine after.
+    #[cfg(target_os = "linux")]
+    pub fn sync(&mut self) -> io::Result<()> {
+        File::open(&self.path)?.sync_data()
     }
 
     pub fn save(&mut self) -> io::Result<()> {
@@ -142,12 +176,14 @@ mod tests {
         let path = folder.join("procedure");
         let open = |boot: &str| Journal::open(&path, boot).unwrap().unwrap();
         assert!(Journal::open(&path, "a").unwrap().is_none());
-        let mut journal = Journal::new(&path, &json!(["ls"]), "a");
+        let starts = Starts::from([("login".into(), vec![("ls".into(), "-d /".into())])]);
+        let mut journal = Journal::new(&path, &json!(["ls"]), "a", starts.clone());
         journal.save().unwrap();
         journal.add("ls", "-l").unwrap();
         journal.add("df", "").unwrap();
         let mut journal = open("b");
         assert_eq!(answer(&journal), (1, Value::Null));
+        assert_eq!(journal.starts, starts);
         journal.save().unwrap();
         journal.add("ls", "-a").unwrap();
         assert_eq!(answer(&open("c")), (2, Value::Null));
@@ -157,6 +193,12 @@ mod tests {
         fs::write(&path, written.replacen(VERSION, "another", 1)).unwrap();
         assert_eq!(answer(&open("b")), (2, Value::Null));
         fs::write(&path, written).unwrap();
+        // It ended with the machine.
+        journal.close(false).unwrap();
+        assert_eq!(answer(&open("c")), (2, Value::Null));
+        // The machine went on without it, although it has started again since then.
+        journal.close(true).unwrap();
+        assert_eq!(answer(&open("c")), (2, json!(gap::AUDIT)));
         journal.lose(gap::DISK).unwrap();
         assert_eq!(answer(&open("c")), (2, json!(gap::DISK)));
         fs::remove_dir_all(folder).unwrap();
@@ -166,7 +208,7 @@ mod tests {
     fn what_does_not_fit_in_the_disk_waits_for_the_next_time() {
         let folder = folder();
         let path = folder.join("procedure");
-        let mut journal = Journal::new(&path, &json!(["ls"]), "a");
+        let mut journal = Journal::new(&path, &json!(["ls"]), "a", Starts::new());
         journal.add("ls", "-l").unwrap();
         // Half a line, as a disk without room leaves it.
         let whole = fs::read(&path).unwrap();
@@ -188,6 +230,7 @@ mod tests {
             &folder.join("nowhere").join("procedure"),
             &json!(["ls"]),
             "a",
+            Starts::new(),
         );
         assert!(lost.add("ls", "").is_err());
         assert_eq!(answer(&lost), (1, Value::Null));

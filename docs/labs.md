@@ -67,7 +67,7 @@ If the certification asks for internet, its machines go out without seeing anyth
 
 **A machine has others inside.** In KVM and Proxmox, what it had running cannot be saved. When you save the lab or create a point, that machine turns off, and then it starts again. What is in its disk is still there.
 
-**The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down when you use the ones that the exercise asks about, with everything you type after their name. That record does not leave the lab and is deleted with it. If the record is not whole, for example because you have turned off the audit of the system or cleared its logs, what cannot be known does not count as right, and the result says why. A network device writes nothing down: the exercise says so before you start, and what it asks about programs does not count there.
+**The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down when you use the ones that the exercise asks about, with everything you type after their name. What the system, its scheduled tasks or the session when it opens start by themselves does not count. That record does not leave the lab and is deleted with it. If the record is not whole, for example because you have turned off the audit of the system or cleared its logs, what cannot be known does not count as right, and the result says why. A network device writes nothing down: the exercise says so before you start, and what it asks about programs does not count there.
 
 <br>
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::guest::is_by_console;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
-use super::{AGENT_PORT, agent, keys, plain, windows};
+use super::{ACCESS_PORT, AGENT_PORT, agent, keys, plain, windows};
 use crate::embedded::BRAND;
 use crate::paths::random_bytes;
 
@@ -71,6 +71,24 @@ pub fn open_access() -> String {
 pub fn give_access() -> String {
     let (socket, held) = door();
     format!("systemctl start {socket} && rm -f {held}")
+}
+
+/// Command that opens the way in for the first time. Some systems do not know how to listen to the computer
+/// that runs the machine, as those before systemd 234, or do not let theirs do it, as RHEL 8. There, the
+/// program of the application takes to the socket whoever comes.
+fn open_or_carry(socket: &str) -> String {
+    let (carrier, place) = (carrier(), format!("{}/{ACCESS_PORT}", agent::sockets()));
+    format!(
+        "systemctl enable --now {socket} || {{ \
+         sed -i 's|^ListenStream=.*|ListenStream={place}|' /etc/systemd/system/{socket}; \
+         systemctl daemon-reload; systemctl reset-failed {socket}; \
+         systemctl enable --now {socket} {carrier}; }}"
+    )
+}
+
+/// The service that takes to the way in whoever comes from the computer that runs the machine.
+fn carrier() -> String {
+    format!("{}-carrier.service", name())
 }
 
 /// What the program of a machine asks for before obeying.
@@ -167,6 +185,7 @@ fn user_data(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
     }
     let mut commands = Vec::new();
     let mut units = vec![agent::unit()];
+    let mut way_in = None;
     if channel == Channel::Line {
         let unit = format!("{name}-line.service");
         files.push(file(
@@ -233,6 +252,15 @@ fn user_data(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         ]);
         units.extend([way, application]);
     }
+    if has_access && matches!(channel, Channel::Direct(_)) {
+        // It is only started where it is needed.
+        let place = format!("{}/{ACCESS_PORT}", agent::sockets());
+        files.push(file(
+            format!("/etc/systemd/system/{}", carrier()),
+            "0644",
+            agent::service(&format!("carry {ACCESS_PORT} {place}")),
+        ));
+    }
     if let Channel::Direct(Some(module)) = channel {
         let path = format!("/etc/modules-load.d/{name}.conf");
         files.push(file(path, "0644", format!("{module}\n")));
@@ -294,7 +322,7 @@ fn user_data(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
                 ),
             ),
         ]);
-        units.push(format!("{name}-access.socket"));
+        way_in = Some(format!("{name}-access.socket"));
     }
     let enable: Vec<&str> = ["systemctl", "enable", "--now"]
         .into_iter()
@@ -302,6 +330,13 @@ fn user_data(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
         .collect();
     commands.push(vec!["systemctl", "daemon-reload"]);
     commands.push(enable);
+    let open = way_in.map(|socket| match channel {
+        Channel::Direct(_) => open_or_carry(&socket),
+        _ => format!("systemctl enable --now {socket}"),
+    });
+    if let Some(open) = &open {
+        commands.push(vec!["sh", "-c", open]);
+    }
     json!({
         "users": [user],
         "ssh_pwauth": false,
@@ -418,6 +453,42 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[test]
+    fn someone_is_taken_to_the_way_in_only_if_it_cannot_be_heard_from_outside() {
+        let folder = std::env::temp_dir().join(format!("carried-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let [said, unit] = ["said", "one.socket"].map(|name| folder.join(name));
+        let place = format!("ListenStream={}/{ACCESS_PORT}\n", agent::sockets());
+        let outside = format!("ListenStream=vsock::{ACCESS_PORT}\n");
+        // The system starts it only when it listens where it can.
+        let system = |can: &str| {
+            format!("systemctl() {{ echo \"$*\" >> \"$SAID\"; [ \"$1\" != enable ] || {can}; }}")
+        };
+        let open = |can: &str| {
+            fs::write(&said, "").unwrap();
+            fs::write(&unit, format!("[Socket]\n{outside}Accept=yes\n")).unwrap();
+            let order = open_or_carry("one.socket");
+            let order = order.replace("/etc/systemd/system", &folder.display().to_string());
+            let mut shell = Command::new("/bin/sh");
+            let script = format!("{}\n{order}", system(can));
+            let ended = shell
+                .args(["-c", &script])
+                .env("SAID", &said)
+                .env("UNIT", &unit)
+                .status();
+            let files = [&said, &unit].map(|path| fs::read_to_string(path).unwrap());
+            (ended.unwrap().success(), files)
+        };
+        let (is_open, [said_then, unit_then]) = open("true");
+        assert!(is_open && !said_then.contains("carrier") && unit_then.contains(&outside));
+        let (is_open, [said_then, unit_then]) = open("grep -q =/ \"$UNIT\"");
+        assert!(is_open && said_then.contains(&format!("one.socket {}", carrier())));
+        assert_eq!(unit_then, format!("[Socket]\n{place}Accept=yes\n"));
+        // Making the machine has to fail if nothing works.
+        assert!(!open("false").0);
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_machine_is_only_opened_for_the_last_time_that_it_was_held() {

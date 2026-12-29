@@ -461,7 +461,7 @@
   "reason.used-this": "You used:",
   "reason.in-order": "Order of programs",
   "reason.unrecorded": "It could not be known which programs you used, so it does not count as right",
-  "unrecorded.audit": "For some time, the system did not say which programs were used. This happens if its audit is turned off or its rules are changed.",
+  "unrecorded.audit": "For some time, the system did not say which programs were used. This happens if its audit is turned off, its rules are changed or the program that reads them is stopped.",
   "unrecorded.disk": "Part of the record could not be read. This happens if the machine loses its power or its disk while it is written.",
   "unrecorded.log": "Windows no longer has everything it had written. This happens if its logs are cleared or run out of room.",
   "unrecorded.room": "There were too many uses to keep them all.",

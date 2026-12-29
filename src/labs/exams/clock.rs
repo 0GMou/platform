@@ -76,17 +76,22 @@ impl App {
             None => resume(),
             Some(mut lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
                 app.settle_lab(&mut lab)?;
-                // Nothing else could be done with an exam that cannot go on.
-                app.turn_on_anyway(&mut lab, work)?;
-                resume()
+                match app.turn_on_anyway(&mut lab, work) {
+                    // The learner can have broken it, and there may be other tasks or a way back.
+                    Err(error) if error.code == Code::NoAnswer => {
+                        resume()?;
+                        Err(error)
+                    }
+                    turned => turned.and_then(|()| resume()),
+                }
             }),
         }
     }
 
     pub(super) fn save_exam(&self, id: i64) -> Result<()> {
         for lab in self.exam_labs(id)? {
-            self.hold_access(&lab, &self.machines_on(&lab)?)?;
-            self.save_machines(&lab)?;
+            let on = self.machines_on(&lab)?;
+            self.while_held(&lab, &on, || self.save_machines(&lab))?;
         }
         Ok(())
     }

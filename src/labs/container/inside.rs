@@ -31,13 +31,14 @@ echo $(((limit - used + ${files:-0}) / 1048576))";
 /// own, which `timeout` would leave. It is stopped first, because then it cannot start anything more.
 /// `timeout` gives the action a group of its own, if it knows how to, so it can end it by itself.
 ///
-/// What it writes goes to the memory only if the disk is full, because it could never end to write.
+/// What it writes goes to the memory only if the disk is full, because it could never end to write. The
+/// action is told it too, because some shells write there what an order reads.
 const RUN: &str = "\
 limit=$1; size=$2; shift 2
 free() { df -P -k \"$1\" | { while read -r name all used left rest; do free=$left; done; echo \"${free:-4096}\"; }; }
 folder=$(mktemp -d) && (cd \"$folder\" && touch script output errors start) || full=yes
 if [ -n \"$full\" ] || [ \"$(free \"$folder\")\" -lt 4096 ]; then
-  other=$(mktemp -d -p /dev/shm) && { rm -rf \"$folder\"; folder=$other; }
+  other=$(mktemp -d -p /dev/shm) && { rm -rf \"$folder\"; folder=$other; export TMPDIR=/dev/shm; }
 fi
 [ -n \"$folder\" ] || exit 1
 trap 'rm -rf \"$folder\"' EXIT
@@ -536,8 +537,15 @@ mod tests {
         // What it writes only goes to the memory with a full disk.
         let full = "df() { echo 'overlay 100 98 2 98% /'; }";
         let is_in_memory = |disk: &str| {
-            let place = run(disk, "60", "readlink /proc/self/fd/1");
-            place["output"].as_str().unwrap().starts_with("/dev/shm/")
+            let place = run(
+                disk,
+                "60",
+                "readlink /proc/self/fd/1; echo \"${TMPDIR:-none}\"",
+            );
+            let place = place["output"].as_str().unwrap();
+            let is_told = place.ends_with("\n/dev/shm\n");
+            assert_eq!(place.starts_with("/dev/shm/"), is_told, "{place}");
+            is_told
         };
         assert!(is_in_memory(full) && !is_in_memory(""));
         // It is as if it had been killed by someone else, because nobody looks at the time here.

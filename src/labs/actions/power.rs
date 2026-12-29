@@ -1,7 +1,8 @@
 //! Turning the machines on and off, and what has to be done around it.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,9 +24,28 @@ const WINDOWS_STOP_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The same for one in which there may be nothing that listens to its button.
 const BUTTON_LIMIT: Duration = Duration::from_secs(20);
 
+/// How often the machines that nobody can enter yet are told again, before they open by themselves.
+const HELD_AGAIN: Duration = Duration::from_secs(20);
+
 /// How many times one of those is asked to stop. The first one, it could have just gone on.
 const CONSOLE_TRIES: usize = 3;
 pub(in crate::labs) const PAUSE: Duration = Duration::from_millis(500);
+
+/// Does something each time that this passes, until the work ends.
+fn repeating<T>(every: Duration, again: impl Fn() + Sync, work: impl FnOnce() -> T) -> T {
+    let (end, ended) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let ended = ended;
+            while ended.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
+                again();
+            }
+        });
+        let result = work();
+        drop(end);
+        result
+    })
+}
 
 impl App {
     /// Opens the screen of a machine in the desktop of the learner.
@@ -135,6 +155,21 @@ impl App {
         })
     }
 
+    /// Does something for which nobody can enter meanwhile in some machines of an exam. Each one opens by
+    /// itself after a while, and a busy computer can take longer to freeze them.
+    pub(in crate::labs) fn while_held<T>(
+        &self,
+        lab: &Lab,
+        machines: &[Machine],
+        work: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.hold_access(lab, machines)?;
+        let again = || {
+            let _ = self.hold_access(lab, machines);
+        };
+        repeating(HELD_AGAIN, again, work)
+    }
+
     /// Lets the learner enter in the machines that go on in an exam. Those that were already on could
     /// be held, if the application was killed before they were ready. If the learner has broken what
     /// this needs, that is not a failure. Returns whether all of them have done it.
@@ -212,28 +247,42 @@ impl App {
                 && started.contains(&machine.name)
                 && seed::declared(lab, machine)["learner-access"] != false
         };
-        // All at once: one that waited for its turn would be open meanwhile.
-        in_each(answering(), |machine| {
-            let guest = Guest::new(provider, lab, machine, &folder);
-            guest.wait_on(work, off.contains(&machine.name))?;
-            if is_held(machine) {
-                let _ = guest.hold_access();
-            }
-            if !provider.keeps_clock() && started.contains(&machine.name) {
-                // What it does with the time also depends on what the learner has done with it.
-                let _ = guest.set_clock();
-            }
-            Ok(())
-        })?;
         let ready = |name: &String| answering().any(|machine| machine.name == *name);
         let ready: Vec<_> = started.iter().filter(|name| ready(name)).cloned().collect();
-        self.wait_links(lab, &ready, work)?;
-        for machine in answering() {
-            if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
-                // The learner may have changed its network. That is not a failure.
-                let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
-            }
-        }
+        let held = Mutex::new(Vec::new());
+        let hold = |machine: &Machine| {
+            let _ = Guest::new(provider, lab, machine, &folder).hold_access();
+        };
+        let get_ready = || {
+            // All at once: one that waited for its turn would be open meanwhile.
+            in_each(answering(), |machine| {
+                let guest = Guest::new(provider, lab, machine, &folder);
+                guest.wait_on(work, off.contains(&machine.name))?;
+                if is_held(machine) {
+                    hold(machine);
+                    held.lock().unwrap().push(machine.clone());
+                }
+                if !provider.keeps_clock() && started.contains(&machine.name) {
+                    // What it does with the time also depends on what the learner has done with it.
+                    let _ = guest.set_clock();
+                }
+                Ok(())
+            })?;
+            self.wait_links(lab, &ready, work)?;
+            in_each(answering(), |machine| {
+                if machine.internet.is_some() && !lab.offline && started.contains(&machine.name) {
+                    // The learner may have changed its network. That is not a failure.
+                    let _ = Guest::new(provider, lab, machine, &folder).wait_internet();
+                }
+                Ok(())
+            })
+        };
+        // Each one opens by itself after a while, and the others can take longer.
+        let hold_again = || {
+            let held = held.lock().unwrap().clone();
+            held.iter().for_each(hold);
+        };
+        repeating(HELD_AGAIN, hold_again, get_ready)?;
         if lab.exam.is_some() {
             self.give_access(lab, &answering().cloned().collect::<Vec<_>>())?;
         }
@@ -601,5 +650,29 @@ impl App {
         own.lost = views.collect();
         own.save(&self.paths)?;
         Err(first.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn something_is_repeated_only_while_the_work_lasts() {
+        let times = Mutex::new(0);
+        let every = Duration::from_millis(20);
+        let count = || *times.lock().unwrap() += 1;
+        repeating(every, count, || {
+            while *times.lock().unwrap() < 3 {
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let ended = *times.lock().unwrap();
+        thread::sleep(every * 3);
+        assert_eq!(*times.lock().unwrap(), ended);
+        // It is not waited for when there is nothing left to do.
+        let start = Instant::now();
+        repeating(Duration::from_secs(60), count, || ());
+        assert!(start.elapsed() < Duration::from_secs(30));
     }
 }

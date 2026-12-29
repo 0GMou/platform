@@ -7,6 +7,8 @@ mod netlink;
 mod record;
 mod renew;
 mod run;
+mod sessions;
+mod written;
 
 use std::ffi::CString;
 use std::fmt::Display;
@@ -19,8 +21,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
-use std::{env, mem, thread};
+use std::{env, mem, process, thread};
 
 use serde_json::{Value, json};
 
@@ -61,11 +64,14 @@ pub fn start() -> Result<()> {
         }
         ["line", folder] => carry(Path::new(folder)),
         ["pipe", place] => join(Path::new(place)),
+        // For a system that cannot hear the computer by itself.
+        ["carry", port, place] => take(port.parse()?, Path::new(place)),
         // It is only started for the record to hear it.
         [record::PROBE, _] => Ok(()),
+        [sessions::REHEARSAL, user, way] => sessions::enter(user, way),
         // It is for the tests.
         ["ask", folder] => agent(Path::new(folder), None).ask(),
-        _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place>".into()),
+        _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place> | carry <port> <place>".into()),
     }
 }
 
@@ -120,7 +126,7 @@ impl System {
             "record" => {
                 match &request["programs"] {
                     Value::Null => self.record.stop()?,
-                    programs => self.record.start(programs)?,
+                    programs => self.record.start(programs, request["learner"].as_str())?,
                 }
                 Ok(json!({}))
             }
@@ -147,8 +153,39 @@ fn agent(folder: &Path, limit: Option<u64>) -> Agent {
     }
 }
 
+/// What the system writes in to say that this program has to end.
+static ENDING: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn end(_: i32) {
+    // SAFETY: it is one of the few things that can be done here, and the place lives until the call ends.
+    unsafe { libc::write(ENDING.load(Ordering::Relaxed), [0_u8].as_ptr().cast(), 1) };
+}
+
+/// Leaves the record whole when the system asks this program to end, whether the machine is turning off or
+/// goes on without it.
+fn end_well(record: Arc<Record>) -> io::Result<()> {
+    let mut ends = [-1; 2];
+    // SAFETY: the place lives until the call ends, the descriptors are new and the last one is never closed.
+    let mut asked = unsafe {
+        checked(libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC))?;
+        ENDING.store(ends[1], Ordering::Relaxed);
+        let end: extern "C" fn(i32) = end;
+        libc::signal(libc::SIGTERM, end as libc::sighandler_t);
+        File::from_raw_fd(ends[0])
+    };
+    thread::spawn(move || {
+        let _ = asked.read_exact(&mut [0]);
+        let state = Command::new("systemctl").arg("is-system-running").output();
+        let is_stopping = state.is_ok_and(|state| state.stdout.starts_with(b"stopping"));
+        record.close(!is_stopping);
+        process::exit(0);
+    });
+    Ok(())
+}
+
 fn serve(folder: &Path, place: &str, limit: Option<u64>) -> Result<()> {
     let agent = Arc::new(agent(folder, limit));
+    end_well(agent.system.record.clone())?;
     let next: Box<dyn Fn() -> io::Result<Option<UnixStream>>> = match place.parse() {
         Ok(port) => {
             let listener = listen_to_the_computer(port)?;
@@ -239,6 +276,37 @@ fn accept_from_the_computer(listener: &OwnedFd) -> io::Result<Option<UnixStream>
     Ok((computer == libc::VMADDR_CID_HOST).then(|| UnixStream::from(connection)))
 }
 
+/// Joins each one that comes from the computer with a program of the machine that listens in a file.
+fn take(port: u32, place: &Path) -> Result<()> {
+    let listener = listen_to_the_computer(port)?;
+    loop {
+        if let Some(outside) = accept_from_the_computer(&listener)? {
+            let place = place.to_path_buf();
+            thread::spawn(move || {
+                if let Err(error) = join_both(&outside, &place) {
+                    complain(&error);
+                }
+            });
+        }
+    }
+}
+
+fn join_both(outside: &UnixStream, place: &Path) -> io::Result<()> {
+    let inside = &UnixStream::connect(place)?;
+    let carry = |mut from: &UnixStream, mut to: &UnixStream| {
+        let _ = io::copy(&mut from, &mut to);
+        // It has nothing more to say, but the other one can.
+        let _ = to.shutdown(Shutdown::Write);
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| carry(outside, inside));
+        carry(inside, outside);
+        // Nobody listens anymore to what comes from outside.
+        let _ = outside.shutdown(Shutdown::Both);
+    });
+    Ok(())
+}
+
 /// `folder` is where the programs of the application listen, each one in a file with the number of its port.
 fn carry(folder: &Path) -> Result<()> {
     let folder = folder.to_path_buf();
@@ -317,7 +385,31 @@ fn random() -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
+
+    #[test]
+    fn whoever_comes_is_joined_with_a_program_until_it_ends() {
+        let place = PathBuf::from(format!("/tmp/joined-{}", std::process::id()));
+        let program = listen_in(&place).unwrap();
+        let (mut learner, outside) = UnixStream::pair().unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| join_both(&outside, &place).unwrap());
+            let mut inside = program.accept().unwrap().0;
+            learner.write_all(b"question").unwrap();
+            let mut said = [0; 8];
+            inside.read_exact(&mut said).unwrap();
+            assert_eq!(&said, b"question");
+            inside.write_all(b"answer").unwrap();
+            // It ends although the learner has not said that they have nothing more to say.
+            drop(inside);
+            let mut answer = String::new();
+            learner.read_to_string(&mut answer).unwrap();
+            assert_eq!(answer, "answer");
+        });
+        fs::remove_file(place).unwrap();
+    }
 
     #[test]
     fn a_place_without_room_is_known() {
