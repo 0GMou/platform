@@ -100,6 +100,9 @@ impl Control {
     pub fn work(&mut self, order: &str, mut arguments: Value) -> Result<()> {
         let id = format!("job-{}", crate::paths::unique());
         arguments["job-id"] = json!(id);
+        // It does not answer anything while it reads or writes the memory of the machine.
+        let stream = self.stream.get_ref();
+        stream.set_read_timeout(Some(PATIENCE_WITH_MEMORY))?;
         self.ask(order, arguments)?;
         let start = Instant::now();
         loop {
@@ -125,6 +128,7 @@ impl Control {
 
     /// Ends the machine at once. It does not always have time to answer.
     pub fn quit(mut self) {
+        let _ = self.stream.get_ref().set_read_timeout(Some(PATIENCE));
         let _ = self.ask("quit", json!({}));
     }
 }
