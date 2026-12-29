@@ -30,6 +30,7 @@ function Stop-Machine($name) {
 }
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
 function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
+function Get-Reason($failure) { $failure.Exception.Message.Trim() + ' [' + $failure.FullyQualifiedErrorId + ']' }
 # The orders for an existing disk read its path as a pattern, although their help does not say it. This is
 # the one that only finds that disk. Those for machines take the path as it is.
 function Get-Pattern($path) { $path.Replace('[', '[[]') }
@@ -217,7 +218,13 @@ $orders = @{
             $found = if ($order.internet) { Find-Card $machine }
             if ($found) { Update-Rules $found }
             $continues = $powers[$machine.State.ToString()] -eq 'saved'
-            if ($machine.State -notin (@('Running') + $paused)) { Start-VM -VM $machine }
+            if ($machine.State -notin (@('Running') + $paused)) {
+                try { Start-VM -VM $machine } catch {
+                    # Without the hypervisor nothing starts, and it can come back.
+                    if (-not $continues -or -not (Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { throw }
+                    throw 'LostMemory: ' + (Get-Reason $_)
+                }
+            }
             # As with a cable, it asks for its address again, which could no longer be valid.
             if ($found -and $continues) {
                 Disconnect-VMNetworkAdapter -VMNetworkAdapter $found
@@ -281,7 +288,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $order = ConvertFrom-Json $line
         $answer = @{ result = (& $orders[$order.do]) }
     } catch {
-        $answer = @{ error = $_.Exception.Message.Trim() + ' [' + $_.FullyQualifiedErrorId + ']' }
+        $answer = @{ error = Get-Reason $_ }
     }
     $json = ConvertTo-Json $answer -Compress -Depth 6
     # Only ASCII, so that the code page of the console does not matter.

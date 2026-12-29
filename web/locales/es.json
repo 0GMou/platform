@@ -238,6 +238,7 @@
   "error.hypervisor": "El programa que hace las máquinas no ha podido hacer la operación.",
   "error.invalid-image": "La imagen del sistema no se puede usar o no es la que anuncia la certificación.",
   "error.labs-exist": "Hay laboratorios que lo usan. Bórralos antes.",
+  "error.lost-memory": "Ya no se puede recuperar lo que las máquinas tenían en memoria. Elige «Apagar» y después «Encender»: sus discos se conservan, y solo se pierde lo que no se había escrito en ellos.",
   "error.missing-machine": "Falta una máquina. Borra el laboratorio y empieza de nuevo.",
   "error.no-access-tool": "Falta el cliente OpenSSH, que se usa para entrar en las máquinas.",
   "error.no-answer": "Una máquina no responde.",

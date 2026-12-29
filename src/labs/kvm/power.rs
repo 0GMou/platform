@@ -65,7 +65,11 @@ impl Kvm {
         {
             control.quit();
             Self::end(folder, machine)?;
-            return Err(error);
+            // With a memory that is of no use to it, QEMU says so or ends.
+            return Err(match error.code {
+                Code::Hypervisor => Error::new(Code::LostMemory, error.detail),
+                _ => error,
+            });
         }
         Ok(control)
     }

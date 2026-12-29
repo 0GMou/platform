@@ -242,11 +242,13 @@ impl App {
     /// The same when nothing is lost without what the machines had in their memory, which cannot always be
     /// brought back: those of a point were kept some time ago.
     pub(in crate::labs) fn turn_on_anyway(&self, lab: &mut Lab, work: &Work) -> Result<()> {
-        let Err(error) = self.turn_on(lab, work) else {
-            return Ok(());
-        };
-        self.drop_memory(lab, error, work)?;
-        self.turn_on(lab, work)
+        match self.turn_on(lab, work) {
+            Err(error) if error.code == Code::LostMemory => {
+                self.drop_memory(lab, &error, work)?;
+                self.turn_on(lab, work)
+            }
+            result => result,
+        }
     }
 
     /// The same without waiting for them. Returns the names of those that it turns on, and of those that
@@ -254,26 +256,26 @@ impl App {
     pub(in crate::labs) fn start_anyway(&self, lab: &Lab, work: &Work) -> Result<[Vec<String>; 2]> {
         let off = self.off(lab)?;
         match self.start_machines(lab, work) {
-            Ok(started) => Ok([started, off]),
-            Err(error) => {
-                self.drop_memory(lab, error, work)?;
-                self.start_anyway(lab, work)
+            Err(error) if error.code == Code::LostMemory => {
+                self.drop_memory(lab, &error, work)?;
+                let off = self.off(lab)?;
+                Ok([self.start_machines(lab, work)?, off])
             }
+            started => Ok([started?, off]),
         }
     }
 
-    /// Leaves off the machines that are still saved after a failure to turn them on, if there is any. What
-    /// they had in their memory is only of use with the same processor, which an update of the computer can
-    /// change. Their disks are whole.
-    fn drop_memory(&self, lab: &Lab, error: Error, work: &Work) -> Result<()> {
-        let mut found = self.found(lab)?;
-        found.retain(|found| found.power == Power::Saved);
-        if error.code != Code::Hypervisor || found.is_empty() {
-            return Err(error);
-        }
+    /// Leaves off the machines that are still saved after a failure to turn them on. What they had in their
+    /// memory is only of use with the same processor, which an update of the computer can change. Their
+    /// disks are whole.
+    fn drop_memory(&self, lab: &Lab, error: &Error, work: &Work) -> Result<()> {
         work.log(&error.to_string());
         let provider = self.provider_of(lab)?;
-        found.iter().try_for_each(|found| {
+        let mut found = self.found(lab)?.into_iter();
+        found.try_for_each(|found| {
+            if found.power != Power::Saved {
+                return Ok(());
+            }
             work.log(&format!("{}: it starts from its disk", found.name));
             provider.cut_power(&found.name)
         })
@@ -436,8 +438,11 @@ impl App {
             match self.turn_on(lab, work) {
                 // Its power is cut, as with any other that does not stop by itself.
                 Err(error) if error.code == Code::NoAnswer => work.log(&error.to_string()),
-                Err(error) => self.drop_memory(lab, error, work)?,
-                Ok(()) => {}
+                // The learner knows that it can be lost, and there would be no other way out.
+                Err(error) if [Code::LostMemory, Code::Hypervisor].contains(&error.code) => {
+                    self.drop_memory(lab, &error, work)?;
+                }
+                result => result?,
             }
         }
         work.stage("stop");

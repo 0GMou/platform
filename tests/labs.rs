@@ -261,13 +261,29 @@ fn machines_whose_memory_cannot_come_back_go_on_from_their_disks() {
         assert_eq!(bench.fake.state().machine("").power, power);
     };
     let change = |wanted: &str| bench.app.change_power(&lab, wanted).unwrap();
+    let go_back = || {
+        let point = point.as_str().unwrap();
+        bench.app.restore_point(&lab, point).unwrap();
+    };
+    let problem = || bench.labs()[0]["problem"]["error"].clone();
+
+    // Something else that fails now can go well later, and then nothing is lost.
+    let starts = || bench.fake.state().machine("").starts;
+    let before = starts();
+    bench.fake.state().is_copying = true;
+    go_back();
+    assert_eq!(problem(), "hypervisor");
+    bench.fake.state().is_copying = false;
+    change("on");
+    after(Power::On);
+    assert_eq!(starts(), before);
     bench.fake.state().loses_memory = true;
 
     // Only the learner decides to lose what was not written yet.
     change("saved");
     after(Power::Saved);
     change("on");
-    assert_eq!(bench.labs()[0]["problem"]["error"], "hypervisor");
+    assert_eq!(problem(), "lost-memory");
     change("off");
     after(Power::Off);
     change("on");
@@ -277,11 +293,18 @@ fn machines_whose_memory_cannot_come_back_go_on_from_their_disks() {
     change("restart");
     after(Power::On);
 
+    // Nor is there another way out if nobody knows why it fails.
+    change("saved");
+    after(Power::Saved);
+    bench.fake.state().is_copying = true;
+    change("off");
+    after(Power::Off);
+    bench.fake.state().is_copying = false;
+    change("on");
+    after(Power::On);
+
     // A point also has what there was in their memory.
-    bench
-        .app
-        .restore_point(&lab, point.as_str().unwrap())
-        .unwrap();
+    go_back();
     after(Power::On);
     let last = activity::list(&bench.app.store).unwrap().remove(0);
     assert!(last["log"].as_str().unwrap().contains("from its disk"));

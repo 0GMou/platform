@@ -931,7 +931,7 @@ impl Provider for Fake {
                 (state.free_memory(), state.loses_memory)
             };
             if loses_memory && self.change(machine, |made| made.power == Power::Saved)? {
-                return Err(Error::new(Code::Hypervisor, *machine));
+                return Err(Error::new(Code::LostMemory, *machine));
             }
             self.alter("start", machine, |made| {
                 made.is_offline = !internet;

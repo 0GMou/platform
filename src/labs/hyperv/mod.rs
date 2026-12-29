@@ -40,6 +40,10 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const PATIENCE_WITH_IMAGES: Duration = Duration::from_secs(3600);
 /// What Hyper-V says when a machine does not fit in the memory.
 const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
+/// What Windows says of a disk that another program has open.
+const IN_USE: &str = "0x80070020";
+/// What the script says of a saved machine that does not go on.
+const LOST_MEMORY: &str = "LostMemory";
 
 #[derive(Default)]
 pub struct HyperV {
@@ -165,6 +169,17 @@ impl HyperV {
 /// for it.
 fn ask_apart(name: &str, order: Value, wait: Duration) -> Result<Value> {
     HyperV::default().ask(name, order, wait)
+}
+
+/// Why a machine has not started. What it had in its memory is not to blame if something else can pass.
+fn why(error: Error) -> Error {
+    let says = |sign: &str| error.detail.contains(sign);
+    let code = match says(LOST_MEMORY) {
+        _ if NO_MEMORY.into_iter().any(says) => Code::NotEnoughMemory,
+        true if !says(IN_USE) => Code::LostMemory,
+        _ => error.code,
+    };
+    Error::new(code, error.detail)
 }
 
 fn understand<T: DeserializeOwned>(name: &str, answer: Value) -> Result<T> {
@@ -315,14 +330,9 @@ impl Provider for HyperV {
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         let order = json!({ "names": machines, "internet": internet });
-        let started = ask_apart("start", order, PATIENCE_WITH_MEMORY);
-        started.map(drop).map_err(|error| {
-            let is_memory = NO_MEMORY.iter().any(|sign| error.detail.contains(sign));
-            match is_memory {
-                true => Error::new(Code::NotEnoughMemory, error.detail),
-                false => error,
-            }
-        })
+        ask_apart("start", order, PATIENCE_WITH_MEMORY)
+            .map(drop)
+            .map_err(why)
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
@@ -477,6 +487,28 @@ mod tests {
         let hyperv = after(&format!("{CRITICAL}\nfunction Stop-VM {{ throw 'No.' }}"));
         hyperv.remove_machine("Running", folder).unwrap_err();
         assert_eq!(hyperv.list("Running").unwrap().machines.len(), 1);
+    }
+
+    #[test]
+    fn only_what_cannot_pass_loses_the_memory_of_a_machine() {
+        let start = |state: &str, failure: &str, is_present: bool| {
+            let hyperv = after(&format!(
+                "function Get-VM {{ [pscustomobject]@{{ Name = 'one'; State = '{state}' }} }}
+                function Start-VM {{ throw '{failure}' }}
+                function Get-CimInstance {{ @{{ HypervisorPresent = ${is_present} }} }}"
+            ));
+            let order = json!({ "names": ["one"] });
+            why(hyperv.tell("start", order).unwrap_err()).code
+        };
+        let other = "Its processor is another one.";
+        assert_eq!(start("Saved", other, true), Code::LostMemory);
+        assert_eq!(start("Saved", other, false), Code::Hypervisor);
+        assert_eq!(start("Off", other, true), Code::Hypervisor);
+        let in_use = "Its disk is in use (0x80070020).";
+        assert_eq!(start("Saved", in_use, true), Code::Hypervisor);
+        let full = "It does not fit (0x8007000E).";
+        assert_eq!(start("Saved", full, true), Code::NotEnoughMemory);
+        assert_eq!(start("Off", full, true), Code::NotEnoughMemory);
     }
 
     /// The orders for disks read the path of one as a pattern.

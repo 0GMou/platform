@@ -48,7 +48,7 @@ impl Control {
                 return Ok(());
             }
             if start.elapsed() > PATIENCE_WITH_MEMORY {
-                return Err(Error::new(Code::Hypervisor, "query-jobs: no answer"));
+                return Err(Error::new(Code::NoAnswer, "query-jobs"));
             }
             thread::sleep(PAUSE);
         }
@@ -62,7 +62,13 @@ impl Control {
             _ => Ok(serde_json::from_str(&line)?),
         }) {
             Ok(value) => Ok(value),
-            Err(error) => Err(Error::new(Code::Hypervisor, format!("QEMU: {error}"))),
+            Err(error) => {
+                let code = match error.kind() {
+                    io::ErrorKind::WouldBlock => Code::NoAnswer,
+                    _ => Code::Hypervisor,
+                };
+                Err(Error::new(code, format!("QEMU: {error}")))
+            }
         }
     }
 
@@ -111,7 +117,7 @@ impl Control {
                 };
             }
             if start.elapsed() > PATIENCE_WITH_MEMORY {
-                return Err(Error::new(Code::Hypervisor, format!("{order}: no answer")));
+                return Err(Error::new(Code::NoAnswer, order));
             }
             thread::sleep(PAUSE);
         }
