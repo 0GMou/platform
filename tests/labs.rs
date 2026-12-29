@@ -2256,8 +2256,13 @@ fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
     // The first one cannot be entered.
     fake.state().machine("-fence").inside.is_locked = true;
     kept();
+    fake.state().typed.clear();
     bench.app.change_power(&id, "saved").unwrap();
     wait(&bench.app);
+    // Until it says the same twice, a notice could be in the middle of it.
+    let mut typed = fake.state().typed.clone();
+    typed.retain(|line| line == "uci export");
+    assert_eq!(typed.len(), 2);
     let problem = |app: &App| {
         let labs = app.labs().unwrap()["labs"].clone();
         let mut labs = labs.as_array().unwrap().iter();
