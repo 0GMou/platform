@@ -14,6 +14,7 @@ const MIB = 1024 * 1024;
 // Operations of the record that happen in a lab. Its own screens already show them.
 export const OPERATIONS = [
   "exam-discard",
+  "exam-give-up",
   "exam-grade",
   "exam-pause",
   "exam-prepare",
