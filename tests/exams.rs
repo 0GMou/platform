@@ -957,6 +957,28 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
 }
 
 #[test]
+fn an_exam_goes_on_although_its_machine_does_not_answer_after_a_pause() {
+    let sitting = sit("exam-mute", "single-server", "accounts", &[PAUSABLE]);
+    let app = sitting.app();
+    sitting.begin();
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    wait_until(|| !app.has_exam_running());
+    // It could not be saved, and what the learner has done in it does not let it start.
+    {
+        let mut state = sitting.bench.fake.state();
+        let made = state.machine("");
+        (made.power, made.hangs) = (Power::Off, 9);
+    }
+    app.resume_exam(sitting.id).unwrap();
+    wait_until(|| sitting.view()["phase"] == "running" && sitting.view()["busy"] == false);
+    // Going back to how it was is the way out.
+    sitting.bench.fake.state().machine("").hangs = 0;
+    app.restart_task(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-group");
+}
+
+#[test]
 fn no_machine_stays_open_while_another_one_is_waited_for() {
     let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
     let sitting = sit("exam-open", "small-network", "network", &[tasks]);
