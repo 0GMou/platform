@@ -207,7 +207,9 @@ mod tests {
             unusual(Path::new("/dev/shm/lab-1")).as_deref(),
             Some("/dev/shm")
         );
-        let request = json!({ "command": "echo \"$TMPDIR\"", "timeout": 20 });
+        let environment = json!({ "HOME": "/" });
+        let command = "echo \"$TMPDIR\"";
+        let request = json!({ "command": command, "timeout": 20, "environment": environment });
         let usual = super::command(&request).unwrap()["output"].clone();
         assert_eq!(usual, "\n");
     }
