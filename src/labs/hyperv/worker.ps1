@@ -3,6 +3,8 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
+# The learner can have programs with commands of the same names, and Windows looks first in their folders.
+$env:PSModulePath = $PSHOME + '\Modules'
 $powers = @{ Running = 'on'; Off = 'off'; Saved = 'saved'; FastSaved = 'saved' }
 
 # Reading fails if something that is not even of the application is deleted meanwhile. What a failed

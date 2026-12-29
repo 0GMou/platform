@@ -76,14 +76,14 @@ pub fn system_program(path: &str) -> PathBuf {
 }
 
 impl Worker {
-    fn start() -> Result<Self> {
+    fn start(script: &str) -> Result<Self> {
         let mut process = Command::new(system_program(r"WindowsPowerShell\v1.0\powershell.exe"))
             .args([
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                SCRIPT,
+                script,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -137,7 +137,7 @@ impl HyperV {
             .lock()
             .unwrap_or_else(|broken| broken.into_inner());
         if worker.is_none() {
-            *worker = Some(Worker::start()?);
+            *worker = Some(Worker::start(SCRIPT)?);
         }
         let answer = worker.as_mut().and_then(|worker| worker.ask(&order, wait));
         let Some(mut answer) = answer else {
@@ -408,5 +408,37 @@ impl Provider for HyperV {
             "\"{}\" nc -t vsock {machine} {port}",
             program.replace('\\', "/")
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::paths::{remove_folder, unique};
+
+    /// The orders with something before them.
+    fn after(script: &str) -> HyperV {
+        let worker = Worker::start(&format!("{script}\n{SCRIPT}")).unwrap();
+        HyperV {
+            worker: Mutex::new(Some(worker)),
+        }
+    }
+
+    #[test]
+    fn the_commands_are_those_of_windows() {
+        // Those of another program, whose folder goes first.
+        let root = std::env::temp_dir().join(unique());
+        let folder = root.join("Other");
+        fs::create_dir_all(&folder).unwrap();
+        let other = "function Get-CimInstance { throw 'It is not this one.' }";
+        fs::write(folder.join("Other.psm1"), other).unwrap();
+        let hyperv = after(&format!(
+            "$env:PSModulePath = '{};' + $env:PSModulePath",
+            root.display()
+        ));
+        hyperv.capacity(&root).unwrap();
+        remove_folder(&root).unwrap();
     }
 }
