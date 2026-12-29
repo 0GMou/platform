@@ -13,40 +13,50 @@ use crate::labs::Work;
 use crate::labs::lab::{self, exam_place};
 
 impl App {
-    /// Forgets the exams that were being prepared, or that have lost their labs.
+    /// Forgets the exams that were being prepared, or that have lost their labs. With the disk full nothing
+    /// can be written, and the learner has to open the application to make room.
     pub(crate) fn recover_exams(&self) -> Result<()> {
         while let Some(open) = exam::open(&self.store)? {
-            let Ok(attempt) = exam::read(&self.store, open.id) else {
-                // It is damaged, and nothing could be done with it.
-                exam::forget(&self.store, open.id)?;
-                continue;
-            };
-            let mut labs = self.exam_labs(open.id)?;
-            labs.retain(|lab| lab.complete);
-            let has_exercises = exam::exercises(&attempt.content).next().is_some();
-            let is_usable = match attempt.state.phase {
-                Phase::Preparing | Phase::Done => false,
-                Phase::Grading => true,
-                _ => !has_exercises || !labs.is_empty(),
-            };
-            if is_usable {
-                // It was killed while it got the machines ready. With the disk full it cannot be written,
-                // and the clock tries it again: the learner has to open the application to make room.
-                let _ = exam::change(&self.store, open.id, |attempt| {
-                    attempt.let_go();
-                    Ok(())
-                });
+            // Nothing could be done with one that is damaged.
+            let attempt = exam::read(&self.store, open.id).ok();
+            if let Some(attempt) = attempt
+                && self.is_usable(&attempt)?
+            {
+                if attempt.state.held.is_some() {
+                    // It was killed while it got the machines ready. If it cannot be written now, the clock
+                    // tries it again.
+                    let _ = exam::change(&self.store, open.id, |attempt| {
+                        attempt.let_go();
+                        Ok(())
+                    });
+                }
                 break;
             }
-            exam::forget(&self.store, open.id)?;
+            // If this cannot be written either, the learner can still discard it.
+            if exam::forget(&self.store, open.id).is_err() {
+                break;
+            }
         }
         // Those labs are deleted with everything that was left halfway.
         for lab in lab::all(&self.paths)? {
             if lab.exam.is_some() && self.exam_of(&lab)?.is_none() {
-                self.leave_behind(&lab.id)?;
+                let _ = self.leave_behind(&lab.id);
             }
         }
         Ok(())
+    }
+
+    fn is_usable(&self, attempt: &Attempt) -> Result<bool> {
+        let has_exercises = exam::exercises(&attempt.content).next().is_some();
+        let has_labs = || -> Result<bool> {
+            let labs = self.exam_labs(attempt.id)?;
+            Ok(labs.iter().any(|lab| lab.complete))
+        };
+        Ok(match attempt.state.phase {
+            Phase::Preparing | Phase::Done => false,
+            Phase::Grading => true,
+            _ => !has_exercises || has_labs()?,
+        })
     }
 
     /// Goes on with the exam that was open. Its clock has not stopped meanwhile.
@@ -81,7 +91,10 @@ impl App {
                 });
                 Ok(())
             }
-            Phase::Grading => self.hand_in(open.id),
+            Phase::Grading => {
+                self.grade_when_free(attempt);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

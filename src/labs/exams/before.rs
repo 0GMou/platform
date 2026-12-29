@@ -407,12 +407,13 @@ impl App {
         lab.save(&self.paths)
     }
 
-    /// Deletes an attempt that has not begun, with its labs.
+    /// Deletes an attempt that has not begun, with its labs. The preparation of one that could not be
+    /// forgotten has ended, and otherwise nothing else can be done with it.
     pub fn discard_exam(self: &Arc<Self>, id: i64) -> Result<()> {
         let unbegun = move |app: &App| {
             let attempt = exam::read(&app.store, id)?;
             match attempt.state.phase {
-                Phase::Ready => Ok(attempt),
+                Phase::Preparing | Phase::Ready => Ok(attempt),
                 _ => Err(Error::new(Code::InvalidRequest, id)),
             }
         };

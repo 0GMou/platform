@@ -58,7 +58,8 @@ impl App {
     /// Deletes what a previous run left halfway.
     pub(crate) fn recover_labs(self: &Arc<Self>) -> Result<()> {
         for id in lab::damaged(&self.paths)? {
-            self.find_again(&id)?;
+            // If it cannot be written, as with the disk full, it is found again in another start.
+            let _ = self.find_again(&id);
         }
         lab::sweep(&self.paths)?;
         for lab in lab::all(&self.paths)? {

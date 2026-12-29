@@ -508,6 +508,28 @@ fn an_interrupted_run_is_repaired() {
     assert_eq!(app.certification(&key, "es").unwrap()["done"], 5);
 }
 
+/// Whoever has no room left has to open the application to make some.
+#[test]
+fn what_could_not_be_written_down_with_the_disk_full_is_in_a_later_start() {
+    let (app, catalog, folder) = start("unwritten");
+    let key = catalog.key(THEORY);
+    bring(&app, &key);
+    let run = |app: &App, sql: &str| app.store.lock().execute_batch(sql).unwrap();
+    run(
+        &app,
+        "DELETE FROM certifications;
+         CREATE TRIGGER full BEFORE INSERT ON certifications
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+    );
+    drop(app);
+    let app = open(&folder.join("app"));
+    assert!(app.certification(&key, "es").is_err());
+    run(&app, "DROP TRIGGER full");
+    drop(app);
+    let app = open(&folder.join("app"));
+    assert_eq!(app.certification(&key, "es").unwrap()["done"], 0);
+}
+
 #[test]
 fn data_that_is_gone_comes_back_from_the_last_copy() {
     let (app, catalog, folder) = start("gone");

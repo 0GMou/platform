@@ -75,8 +75,8 @@ fn serve(root: &Path, options: &Options) -> Result<()> {
         heartbeat: HEARTBEAT,
     };
     let address = server.entry();
-    // The address gives access to the application.
-    paths::write_private(&address_file, address.as_bytes())?;
+    // The address gives access to the application. Without room for it there is still a page.
+    let _ = paths::write_private(&address_file, address.as_bytes());
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     show(&address);
     app.watch_remote();

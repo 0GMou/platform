@@ -12,7 +12,7 @@ use common::wait;
 use platform::activity::Task;
 use platform::app::App;
 use platform::error::Code;
-use platform::exam::{self, Attempt};
+use platform::exam::{self, Attempt, Phase};
 use platform::paths::now;
 use platform::routes::{HEARTBEAT, Server};
 use serde_json::{Value, json};
@@ -163,22 +163,70 @@ fn an_exam_ends_when_the_disk_has_room_again() {
 #[test]
 fn a_full_disk_does_not_keep_the_application_closed() {
     let (bench, id) = sit("trick-full-closed", &[]);
+    let tables = ["attempts", "activity"];
+    let mut app = bench.app.clone();
+    // However the exam was, and in the middle of something.
+    for phase in [
+        Phase::Ready,
+        Phase::Paused,
+        Phase::Resting,
+        Phase::Running,
+        Phase::Grading,
+    ] {
+        app.stop_labs().unwrap();
+        until(|| !app.has_exam_running());
+        exam::change(&app.store, id, |attempt| {
+            let state = &mut attempt.state;
+            state.phase = phase;
+            state.deadline = None;
+            state.left = Some(600);
+            state.rested = (phase == Phase::Resting).then(|| now() + 600);
+            // It waited for its machines.
+            state.held = (phase == Phase::Running).then(now);
+            Ok(())
+        })
+        .unwrap();
+        Task::start(&app.store, &app.events, "refresh", "").unwrap();
+        fill(&app, &tables);
+        app = reopen(&bench.folder, &bench.fake, &bench.desk);
+        app.go_on_with_exam().unwrap();
+        wait(&app);
+        let clock = || exam::clock(&app.store, id).unwrap().unwrap();
+        assert_eq!(clock().phase, phase);
+        make_room(&app, &tables);
+        // Once there is room, the clock goes on by itself.
+        until(|| clock().held.is_none());
+    }
+    app.hand_in(id).unwrap();
+    until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(&app);
+}
+
+#[test]
+fn an_exam_that_a_full_disk_did_not_let_forget_can_be_discarded() {
+    let bench = bench("trick-full-preparing");
+    let id = bench
+        .app
+        .open_exam(&bench.key, "accounts", "es", None)
+        .unwrap();
+    wait(&bench.app);
     bench.app.stop_labs().unwrap();
-    until(|| !bench.app.has_exam_running());
-    let store = &bench.app.store;
-    // It was killed in the middle of something, while the exam waited for its machines.
-    exam::change(store, id, Attempt::hold).unwrap();
-    Task::start(store, &bench.app.events, "refresh", "").unwrap();
+    // The disk filled up with its machines.
+    exam::change(&bench.app.store, id, |attempt| {
+        attempt.state.phase = Phase::Preparing;
+        Ok(())
+    })
+    .unwrap();
     let tables = ["attempts", "activity"];
     fill(&bench.app, &tables);
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
-    let is_held = || exam::clock(&app.store, id).unwrap().unwrap().held.is_some();
-    assert!(is_held());
-
-    // Once there is room, the clock goes on by itself.
+    assert!(exam::open(&app.store).unwrap().is_some());
     make_room(&app, &tables);
-    until(|| !is_held());
+    app.discard_exam(id).unwrap();
+    wait(&app);
+    assert!(exam::open(&app.store).unwrap().is_none());
+    assert!(bench.fake.state().machines.is_empty());
 }
 
 struct Page(Server);

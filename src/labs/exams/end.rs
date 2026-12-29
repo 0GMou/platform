@@ -39,11 +39,17 @@ impl App {
         if self.exam_labs(id)?.is_empty() {
             return self.finish_exam(id, &BTreeSet::new());
         }
-        // Something could be happening in the lab, such as going to another exercise.
+        self.grade_when_free(attempt);
+        Ok(())
+    }
+
+    /// Grades what has been handed in. Something could still be happening in its labs, such as going to
+    /// another exercise.
+    pub(super) fn grade_when_free(self: &Arc<Self>, attempt: Attempt) {
+        let id = attempt.id;
         self.operate_when_free("exam-grade", attempt, move |app, work| {
             app.grade_exam(id, work)
         });
-        Ok(())
     }
 
     /// Ends an exam whose machines cannot be graded, because they are broken or gone. What was graded
