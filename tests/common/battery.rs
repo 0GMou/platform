@@ -1653,9 +1653,13 @@ fn an_empty_machine_is_installed_by_the_network() {
         seen += &screen.seen;
     }
     bench.say(&format!("{seen}\n{}", said()));
-    let passed = bench.grade("install");
-    assert_eq!(passed["points"], passed["maximum"], "{passed}");
-    let told = said();
+    let check = || {
+        let passed = bench.grade("install");
+        let told = said();
+        assert_eq!(passed["points"], passed["maximum"], "{passed}\n{told}");
+        told
+    };
+    let told = check();
     assert!(told.contains("PXEClient") && told.contains("disk"));
 
     // From now on it only needs its disk, also after going back.
@@ -1666,16 +1670,14 @@ fn an_empty_machine_is_installed_by_the_network() {
         bench.app.change_power(&id, wanted).unwrap();
         bench.wait();
     }
-    let passed = bench.grade("install");
-    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    bench.say(&check());
     let point = bench.labs()[0]["points"][0]["id"]
         .as_str()
         .unwrap()
         .to_string();
     bench.app.restore_point(&id, &point).unwrap();
     bench.wait();
-    let passed = bench.grade("install");
-    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    check();
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
 }
