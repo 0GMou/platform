@@ -198,14 +198,17 @@ fn an_open_exam_only_makes_its_own_certification_wait() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    let page = app.events.listen();
+    let _page = app.events.listen();
     app.watch_folders();
     until(&other);
     assert!(!is_new(&bench.key));
     // What waits does not make everything be read again.
     wait(app);
-    while page.next(Duration::from_millis(500)).is_ok() {}
-    assert!(page.next(Duration::from_secs(4)).is_err());
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        assert!(!app.is_busy());
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     app.discard_exam(id).unwrap();
     until(&bench.key);
