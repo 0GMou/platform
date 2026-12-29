@@ -385,6 +385,9 @@ pub struct State {
     pub last_limit: u64,
     /// What had inside each machine that was kept.
     pub kept: Vec<Inside>,
+    /// Keeping a machine fails, but its disk goes on being copied for this long.
+    pub late_copy: Option<Duration>,
+    pub is_copying: bool,
     /// It is a cloud, which only has what is made in the account of the learner.
     pub account: Option<Space>,
     /// What its disk has free.
@@ -805,6 +808,17 @@ impl Provider for Fake {
         let mut state = self.state();
         state.kept.push(inside);
         fs::write(target, format!("kept {}", state.kept.len() - 1)).unwrap();
+        if let Some(time) = state.late_copy {
+            state.is_copying = true;
+            let copy = open_alone(target).unwrap();
+            let fake = self.clone();
+            thread::spawn(move || {
+                thread::sleep(time);
+                fake.state().is_copying = false;
+                drop(copy);
+            });
+            return Err(Error::new(Code::Hypervisor, machine));
+        }
         Ok(vec![target.to_path_buf()])
     }
 
@@ -899,6 +913,9 @@ impl Provider for Fake {
         for machine in machines {
             let (free, loses_memory) = {
                 let state = self.state();
+                if state.is_copying {
+                    return Err(Error::new(Code::Hypervisor, "its disk is in use"));
+                }
                 (state.free_memory(), state.loses_memory)
             };
             if loses_memory && self.change(machine, |made| made.power == Power::Saved)? {
@@ -1407,7 +1424,16 @@ pub const WRITTEN: (&str, &str, &str) = (
     "group = \"{{var.team}}\" } }]\naccepted = [\"{{var.team}} team\", \"the {{var.team}}\"]",
 );
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
+pub const NETWORK: &str = "certifications/small-network/labs/network.toml";
 pub const ROUTER: &str = "certifications/many-disks/images/openwrt.toml";
+
+/// Nobody else can use it meanwhile, where the system has a way.
+fn open_alone(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::File::options();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    options.read(true).open(path)
+}
 
 /// With that of a single server.
 pub fn bench(name: &str) -> Bench {

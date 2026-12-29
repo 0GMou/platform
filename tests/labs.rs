@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench, bench_with,
-    bench_with_routers, reopen, reopen_with,
+    APPLIED, Bench, Fake, IMAGE, Inside, NETWORK, ROUTER, SERVER, START, Space, WRITTEN, bench,
+    bench_with, bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
 use platform::error::Code;
@@ -1182,9 +1182,8 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
 
 #[test]
 fn a_machine_with_others_inside_is_turned_off_where_its_memory_cannot_be_kept() {
-    let lab = "certifications/small-network/labs/network.toml";
     let nested = "id = \"client\"\nnested-virtualization = true";
-    let changes = [(lab, "id = \"client\"", nested)];
+    let changes = [(NETWORK, "id = \"client\"", nested)];
     let bench = bench_with("nested", "small-network", &changes);
     let (fake, app) = (&bench.fake, &bench.app);
     let powers = || -> Vec<Value> {
@@ -1897,19 +1896,36 @@ fn only_windows_has_a_screen_and_a_password() {
     assert_eq!(refused.code, Code::NotFound);
 }
 
-#[test]
-fn what_takes_long_to_prepare_is_done_once() {
-    let lab = "certifications/small-network/labs/network.toml";
+/// A lab that is kept when it has been prepared.
+fn bench_that_keeps(name: &str) -> Bench {
     let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
     let steps = "[[prepare]]\nmachine = \"web\"\nrun = \"groupadd keepers\"";
-    let bench = bench_with(
-        "kept",
+    bench_with(
+        name,
         "small-network",
         &[
-            (lab, last, &format!("{last}\n\n{steps}")),
-            (lab, "variables =", "keep-prepared = true\nvariables ="),
+            (NETWORK, last, &format!("{last}\n\n{steps}")),
+            (NETWORK, "variables =", "keep-prepared = true\nvariables ="),
         ],
-    );
+    )
+}
+
+/// In Linux the copy ends with the program that makes it.
+#[cfg(windows)]
+#[test]
+fn a_lab_goes_on_when_its_copy_leaves_the_disks() {
+    let bench = bench_that_keeps("late-copy");
+    bench.fake.state().late_copy = Some(Duration::from_secs(8));
+    bench.open("copy-notice");
+    let machines = bench.fake.state().machines.clone();
+    assert!(machines.values().all(|made| made.power == Power::On));
+    let left = fs::read_dir(&bench.app.paths.staging).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+#[test]
+fn what_takes_long_to_prepare_is_done_once() {
+    let bench = bench_that_keeps("kept");
     let kept = || {
         let images = bench.app.labs().unwrap()["images"].clone();
         let mut kept = images.as_array().unwrap().clone();
@@ -1951,7 +1967,7 @@ fn what_takes_long_to_prepare_is_done_once() {
     bench.place_image_of(&bench.key, "debian");
     bench
         .catalog
-        .publish(lab, "groupadd keepers", "groupadd guards");
+        .publish(NETWORK, "groupadd keepers", "groupadd guards");
     bench.catalog.publish_later("small-network");
     bench.app.refresh().unwrap();
     wait(&bench.app);
@@ -1972,7 +1988,6 @@ fn what_takes_long_to_prepare_is_done_once() {
 /// One whose lab asks for something that only the learner has. `more` goes in the lab.
 fn bench_with_data(name: &str, more: &str) -> Bench {
     let about = "certifications/small-network/certification.toml";
-    let lab = "certifications/small-network/labs/network.toml";
     let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
     let steps = r#"
 [[prepare]]
@@ -1997,9 +2012,9 @@ pattern = "[A-Z]+-[0-9]+"
         "small-network",
         &[
             (about, "[[blocks]]", datum),
-            (lab, last, &format!("{last}\n{steps}")),
+            (NETWORK, last, &format!("{last}\n{steps}")),
             (
-                lab,
+                NETWORK,
                 "variables =",
                 &format!("learner-data = [\"activation-key\"]\n{more}\nvariables ="),
             ),

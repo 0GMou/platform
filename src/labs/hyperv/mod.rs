@@ -1,5 +1,5 @@
-//! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, and the
-//! conversations with the machines go through its internal channel.
+//! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, except those
+//! that take long, and the conversations with the machines go through its internal channel.
 
 mod pipe;
 pub mod prepare;
@@ -22,7 +22,8 @@ use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use super::provider::{
-    Capacity, Channel, Firmware, Installer, Inventory, Key, NewMachine, Provider, Stream,
+    Capacity, Channel, Firmware, Installer, Inventory, Key, NewMachine, PATIENCE_WITH_MEMORY,
+    Provider, Stream,
 };
 use crate::error::{Code, Error, Result};
 use crate::system::package;
@@ -156,10 +157,19 @@ impl HyperV {
     }
 
     fn read<T: DeserializeOwned>(&self, name: &str, order: Value) -> Result<T> {
-        let answer = self.ask(name, order, PATIENCE)?;
-        let wrong = |error| Error::new(Code::Hypervisor, format!("{name}: {error}"));
-        serde_json::from_value(answer).map_err(wrong)
+        understand(name, self.ask(name, order, PATIENCE)?)
     }
+}
+
+/// An order that can take minutes. It has a PowerShell of its own, so what the other labs ask does not wait
+/// for it.
+fn ask_apart(name: &str, order: Value, wait: Duration) -> Result<Value> {
+    HyperV::default().ask(name, order, wait)
+}
+
+fn understand<T: DeserializeOwned>(name: &str, answer: Value) -> Result<T> {
+    let wrong = |error| Error::new(Code::Hypervisor, format!("{name}: {error}"));
+    serde_json::from_value(answer).map_err(wrong)
 }
 
 impl Provider for HyperV {
@@ -190,9 +200,7 @@ impl Provider for HyperV {
     ) -> Result<PathBuf> {
         let target = target.with_extension("vhdx");
         let order = json!({ "disk": disk, "target": target });
-        // It can take minutes, and what the other labs ask does not wait for it.
-        let own = HyperV::default();
-        let imported = own.ask("import", order, PATIENCE_WITH_IMAGES);
+        let imported = ask_apart("import", order, PATIENCE_WITH_IMAGES);
         imported.map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
         Ok(target)
     }
@@ -284,7 +292,8 @@ impl Provider for HyperV {
     }
 
     fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
-        self.read("keep", json!({ "name": machine, "target": target }))
+        let order = json!({ "name": machine, "target": target });
+        understand("keep", ask_apart("keep", order, PATIENCE_WITH_IMAGES)?)
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -305,8 +314,9 @@ impl Provider for HyperV {
     }
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
-        let started = self.tell("start", json!({ "names": machines, "internet": internet }));
-        started.map_err(|error| {
+        let order = json!({ "names": machines, "internet": internet });
+        let started = ask_apart("start", order, PATIENCE_WITH_MEMORY);
+        started.map(drop).map_err(|error| {
             let is_memory = NO_MEMORY.iter().any(|sign| error.detail.contains(sign));
             match is_memory {
                 true => Error::new(Code::NotEnoughMemory, error.detail),
@@ -316,7 +326,8 @@ impl Provider for HyperV {
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
-        self.tell("save", json!({ "names": machines }))
+        let order = json!({ "names": machines });
+        ask_apart("save", order, PATIENCE_WITH_MEMORY).map(drop)
     }
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
@@ -350,14 +361,13 @@ impl Provider for HyperV {
     }
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
-        self.tell("add-point", json!({ "names": machines, "point": point }))
+        let order = json!({ "names": machines, "point": point });
+        ask_apart("add-point", order, PATIENCE_WITH_MEMORY).map(drop)
     }
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
-        self.tell(
-            "restore-point",
-            json!({ "names": machines, "point": point }),
-        )
+        let order = json!({ "names": machines, "point": point });
+        ask_apart("restore-point", order, PATIENCE_WITH_MEMORY).map(drop)
     }
 
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
@@ -453,7 +463,8 @@ mod tests {
     fn a_machine_in_a_critical_state_can_go_on_or_be_deleted() {
         let folder = Path::new(r"C:\lab");
         let hyperv = after(CRITICAL);
-        hyperv.start(&["PausedCritical"], false).unwrap();
+        let order = json!({ "names": ["PausedCritical"] });
+        hyperv.tell("start", order).unwrap();
         let paused = hyperv.list("PausedCritical").unwrap();
         assert_eq!(paused.machines[0].power, Power::On);
         hyperv.cut_power("OffCritical").unwrap();

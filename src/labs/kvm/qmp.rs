@@ -8,10 +8,9 @@ use std::{io, thread};
 use serde_json::{Value, json};
 
 use crate::error::{Code, Error, Result};
+use crate::labs::provider::PATIENCE_WITH_MEMORY;
 
 const PATIENCE: Duration = Duration::from_secs(120);
-/// Keeping or bringing back the memory of a machine reads or writes it whole.
-const PATIENCE_WITH_MEMORY: Duration = Duration::from_secs(900);
 const PAUSE: Duration = Duration::from_millis(20);
 
 pub struct Control {

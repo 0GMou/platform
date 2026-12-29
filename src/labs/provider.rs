@@ -17,6 +17,9 @@ use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
 use disk::Format;
 
+/// How long an environment of this computer has to write or read the memory of the machines.
+pub const PATIENCE_WITH_MEMORY: Duration = Duration::from_secs(900);
+
 pub trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
