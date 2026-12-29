@@ -30,10 +30,17 @@ echo $(((limit - used + ${files:-0}) / 1048576))";
 /// When its time ends, everything that hangs from it does too, also what has a group or a session of its
 /// own, which `timeout` would leave. It is stopped first, because then it cannot start anything more.
 /// `timeout` gives the action a group of its own, if it knows how to, so it can end it by itself.
+///
+/// What it writes goes to the memory only if the disk is full, because it could never end to write.
 const RUN: &str = "\
-folder=$(mktemp -d) || exit 1
-trap 'rm -rf \"$folder\"' EXIT
 limit=$1; size=$2; shift 2
+free() { df -P -k \"$1\" | { while read -r name all used left rest; do free=$left; done; echo \"${free:-4096}\"; }; }
+folder=$(mktemp -d) && (cd \"$folder\" && touch script output errors start) || full=yes
+if [ -n \"$full\" ] || [ \"$(free \"$folder\")\" -lt 4096 ]; then
+  other=$(mktemp -d -p /dev/shm) && { rm -rf \"$folder\"; folder=$other; }
+fi
+[ -n \"$folder\" ] || exit 1
+trap 'rm -rf \"$folder\"' EXIT
 if [ \"$1\" = script ]; then shift; cat > \"$folder/script\"; set -- \"$@\" \"$folder/script\"; fi
 cd ~ 2>/dev/null || cd /
 {
@@ -515,19 +522,27 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn nothing_of_an_action_outlives_its_time() {
-        let run = |limit: &str, action: &str| {
+    fn an_action_has_where_to_write_and_nothing_of_it_outlives_its_time() {
+        let run = |disk: &str, limit: &str, action: &str| {
             let mut command = std::process::Command::new("/bin/sh");
-            let said = command.args(["-c", RUN, "sh", limit, "100", "/bin/sh", "-c", action]);
-            let said = said.output().unwrap();
+            command.args(["-c", &format!("{disk}\n{RUN}"), "sh", limit, "100"]);
+            let said = command.args(["/bin/sh", "-c", action]).output().unwrap();
             outcome(&said.stdout, false).unwrap()
         };
         assert_eq!(
-            run("60", "echo one; echo two >&2; exit 3"),
+            run("", "60", "echo one; echo two >&2; exit 3"),
             json!({ "code": 3, "output": "one\n", "errors": "two\n" })
         );
+        // What it writes only goes to the memory with a full disk.
+        let full = "df() { echo 'overlay 100 98 2 98% /'; }";
+        let is_in_memory = |disk: &str| {
+            let place = run(disk, "60", "readlink /proc/self/fd/1");
+            place["output"].as_str().unwrap().starts_with("/dev/shm/")
+        };
+        assert!(is_in_memory(full) && !is_in_memory(""));
         // It is as if it had been killed by someone else, because nobody looks at the time here.
         let late = run(
+            "",
             "1",
             "echo half; setsid sleep 98764 & timeout 98765 sleep 98766",
         );

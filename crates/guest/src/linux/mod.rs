@@ -7,11 +7,13 @@ mod record;
 mod renew;
 mod run;
 
+use std::ffi::CString;
 use std::fmt::Display;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,6 +35,13 @@ pub type Talk = UnixStream;
 pub const CHUNK: usize = 512 * 1024;
 /// Where the one that believes to talk with the agent of QEMU does it.
 const PORT: &str = "/dev/virtio-ports/org.qemu.guest_agent.0";
+
+/// Where the temporary files go. The second place is in the memory, which something that never ends to
+/// write would fill, so it is only for when the first one is full.
+const TEMPORARY: [&str; 2] = ["/tmp", "/dev/shm"];
+/// Bytes and files that a place has to admit to be used.
+const ROOM: u64 = 4 * 1024 * 1024;
+const FILES: u64 = 16;
 
 pub struct System {
     record: Arc<Record>,
@@ -276,11 +285,42 @@ fn scratch() -> io::Result<File> {
 /// A name that nothing has, among the temporary files.
 fn temporary() -> io::Result<PathBuf> {
     let id = random()?;
-    Ok(Path::new("/tmp").join(format!("lab-{id}")))
+    let [first, second] = TEMPORARY.map(Path::new);
+    let place = match !has_room(first) && has_room(second) {
+        true => second,
+        false => first,
+    };
+    Ok(place.join(format!("lab-{id}")))
+}
+
+/// Whether anyone can write something more in a folder. The administrator can when others cannot.
+fn has_room(folder: &Path) -> bool {
+    let Ok(folder) = CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: it is only numbers, and all of them can be 0.
+    let mut about: libc::statvfs = unsafe { mem::zeroed() };
+    // SAFETY: the name and the place live until the call ends.
+    let asked = checked(unsafe { libc::statvfs(folder.as_ptr(), &raw mut about) });
+    // Some kinds of disks have no limit of files, and say that they have none.
+    let has_files = about.f_files == 0 || about.f_favail >= FILES;
+    asked.is_ok() && has_files && about.f_bavail.saturating_mul(about.f_frsize) >= ROOM
 }
 
 fn random() -> io::Result<String> {
     let mut bytes = [0; 8];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_without_room_is_known() {
+        assert!(has_room(Path::new("/tmp")));
+        // It is a disk without any size, and nowhere is none.
+        assert!(!has_room(Path::new("/proc")) && !has_room(Path::new("/nowhere")));
+    }
 }
