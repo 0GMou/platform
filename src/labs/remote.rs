@@ -79,15 +79,10 @@ impl App {
             cml::NAME => cml::try_settings(written)?,
             _ => proxmox::try_settings(written)?,
         };
-        let same = |old: &Value| {
-            ["address", "account", "region", "place"]
-                .iter()
-                .all(|place| old[place] == settings[place])
-        };
         self.refuse_home(name)?;
         let old = self.connections.settings(name);
         // Nobody would delete what is in the other one.
-        if !old.as_ref().is_none_or(same) {
+        if !old.is_none_or(|old| is_same_place(name, &old, &settings)) {
             self.refuse_labs(name)?;
         }
         self.connections.save(name, settings, &key)?;
@@ -263,4 +258,31 @@ impl App {
 /// Name of its reservation.
 fn place(name: &str) -> String {
     format!("connection/{name}")
+}
+
+/// Whether two connections with one of them see the same labs.
+fn is_same_place(name: &str, one: &Value, other: &Value) -> bool {
+    // It only shows to each user their own labs.
+    let user = (name == cml::NAME).then_some("user");
+    let parts = ["address", "account", "region", "place"].into_iter();
+    parts.chain(user).all(|part| one[part] == other[part])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_user_only_sees_other_labs_in_a_simulator() {
+        let of = |address: &str, user: &str| json!({ "address": address, "user": user });
+        let one = of("https://one", "one");
+        for (name, other, wanted) in [
+            (cml::NAME, of("https://one", "one"), true),
+            (cml::NAME, of("https://one", "other"), false),
+            (cml::NAME, of("https://other", "one"), false),
+            (oci::NAME, of("https://one", "other"), true),
+        ] {
+            assert_eq!(is_same_place(name, &one, &other), wanted, "{name} {other}");
+        }
+    }
 }

@@ -338,6 +338,17 @@ impl Transport for Secure {
     }
 }
 
+/// A server of this computer for the tests, which says what they want. Returns its address.
+#[cfg(test)]
+pub fn serve(
+    respond: impl Fn(&web_server::Request) -> web_server::Response + Send + Sync + 'static,
+) -> String {
+    let listener = web_server::bind(0).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || web_server::serve(listener, respond));
+    address
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
