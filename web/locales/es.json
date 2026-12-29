@@ -290,7 +290,7 @@
   "exercise.solution.show": "Ver la solución",
   "exercise.start": "Empezar",
   "exercise.elsewhere": "Has elegido {name} para los laboratorios, pero este ejercicio no se puede hacer ahí.",
-  "exercise.starts-over": "El laboratorio se creará de nuevo, porque este ejercicio va antes que otros que ya has hecho.",
+  "exercise.starts-over": "El laboratorio se creará de nuevo, porque en el que tienes ya has hecho este ejercicio u otro que va después.",
   "exercise.state.changed": "Ha cambiado: conviene repetirlo",
   "exercise.state.failed": "Sin superar",
   "exercise.state.new": "Pendiente",

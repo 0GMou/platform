@@ -290,7 +290,7 @@
   "exercise.solution.show": "Show the solution",
   "exercise.start": "Start",
   "exercise.elsewhere": "You chose {name} for the labs, but this exercise cannot be done there.",
-  "exercise.starts-over": "The lab will be created again, because this exercise comes before others you have already done.",
+  "exercise.starts-over": "The lab will be created again, because this exercise, or one that comes after it, is already done in the one you have.",
   "exercise.state.changed": "Changed: worth repeating",
   "exercise.state.failed": "Not passed",
   "exercise.state.new": "To do",
