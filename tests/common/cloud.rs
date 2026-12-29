@@ -1,19 +1,20 @@
-//! What the tests with real machines ask to what behaves like the cloud of Amazon.
+//! What the tests with real machines ask to the cloud of Amazon, or to what behaves like it.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{env, fs, thread};
+use std::{fs, thread};
 
 use platform::app::App;
-use platform::aws::{Aws, Key, tag};
+use platform::aws::{Aws, tag};
 use platform::error::Error;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
 use platform::paths::Paths;
 use platform::system::Own;
-use platform::system::keys::Secret;
 use serde_json::{Value, json};
+
+use super::common::accounts;
 
 #[path = "terminal.rs"]
 mod terminal;
@@ -30,26 +31,15 @@ pub const SHARES_INTERNET: bool = true;
 
 const REGION: &str = "eu-west-1";
 
-fn endpoint() -> String {
-    env::var("MOTO").expect("MOTO has the address of the server of the tests")
-}
-
 fn cloud() -> Aws {
-    let key = Key {
-        id: "AKIDEXAMPLE".into(),
-        secret: Secret::new("secret"),
-        session: None,
-    };
-    Aws::new(key, REGION, Some(&endpoint()))
+    accounts::amazon(REGION).aws()
 }
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
     let connections = super::common::shared_connections(folder);
-    let settings = json!({
-        "id": "AKIDEXAMPLE", "region": REGION, "endpoint": endpoint(), "account": "123456789012",
-    });
-    let saved = connections.save(NAME, settings, &Secret::new("secret"));
+    let account = accounts::amazon(REGION);
+    let saved = connections.save(NAME, account.settings, &account.key);
     saved.unwrap();
     let paths = Paths::create(folder).unwrap();
     let amazon = Amazon::with_program(&paths, connections.clone(), program);
@@ -119,18 +109,14 @@ pub fn remove_machine(_: &Path, name: &str) {
     while ask().is_err_and(|error| is_copying(&error) || panic!("{error:?}")) {
         thread::sleep(Duration::from_secs(1));
     }
+    while self::machines().iter().any(|(own, _)| own == name) {
+        thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// Nothing of this computer changes.
 pub fn networks() -> String {
     String::new()
-}
-
-pub fn free_memory_mib() -> u64 {
-    let facts = fs::read_to_string("/proc/meminfo").unwrap();
-    let free = facts.lines().find(|line| line.starts_with("MemAvailable"));
-    let free = free.unwrap().split_whitespace().nth(1).unwrap();
-    free.parse::<u64>().unwrap() / 1024
 }
 
 pub fn hidden() -> Vec<(String, u16)> {

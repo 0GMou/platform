@@ -3,57 +3,34 @@
 
 pub use system::*;
 
+#[cfg(windows)]
+#[path = "terminal.rs"]
+mod terminal;
+
 /// The machine of a lab that is on or saved, as the tests write it.
 pub const SAVED: &str = "Saved";
 
 #[cfg(windows)]
 mod system {
-    use std::os::windows::process::CommandExt;
     use std::path::Path;
-    use std::process::{Child, Command};
     use std::sync::Arc;
 
     use platform::app::App;
+
+    use super::terminal::powershell;
+    pub use super::terminal::{SSH, free_memory_mib, in_every_terminal, kill_all};
 
     pub fn open(folder: &Path) -> Arc<App> {
         App::open(folder).unwrap()
     }
 
     pub const ENVIRONMENT: &str = "hyperv";
-    pub const SSH: &str = r"C:\Windows\System32\OpenSSH\ssh.exe";
     /// Whether what is running goes on where it was.
     pub const KEEPS_MEMORY: bool = true;
     /// Whether what takes long to prepare can be kept.
     pub const KEEPS_LABS: bool = true;
     /// All the machines go to the internet by the same network, where each one has its address.
     pub const SHARES_INTERNET: bool = true;
-
-    fn powershell(script: &str) -> String {
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
-    }
-
-    /// The same command in each terminal, with the name of each one.
-    pub fn in_every_terminal(command: &str) -> Vec<(&'static str, Command)> {
-        let bash = r"C:\Program Files\Git\bin\bash.exe";
-        let terminals = [("powershell", "-Command"), ("cmd", "/c"), (bash, "-lc")];
-        let terminals = terminals
-            .into_iter()
-            .filter(|(terminal, _)| *terminal != bash || Path::new(bash).exists());
-        let all = terminals.map(|(terminal, option)| {
-            let mut program = Command::new(terminal);
-            match terminal {
-                // It does not read its arguments as the others.
-                "cmd" => program.raw_arg(format!("{option} \"{command}\"")),
-                _ => program.args([option, command]),
-            };
-            (terminal, program)
-        });
-        all.collect()
-    }
 
     /// The state of each machine of a folder, one in each line.
     pub fn states(folder: &Path) -> String {
@@ -82,23 +59,10 @@ mod system {
         )
     }
 
-    pub fn free_memory_mib() -> u64 {
-        let free = "[long]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)";
-        powershell(free).parse().unwrap()
-    }
-
     /// Something that answers in this computer or in its network, which no lab should reach.
     pub fn hidden() -> Vec<(String, u16)> {
         let router = "Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty NextHop";
         vec![(powershell(router), 80)]
-    }
-
-    /// Ends a program with everything that it has started, but not its machines.
-    pub fn kill_all(program: &Child) {
-        let id = program.id().to_string();
-        // Some of them end by themselves meanwhile, and it says so.
-        let mut kill = Command::new("taskkill");
-        kill.args(["/F", "/T", "/PID", &id]).output().unwrap();
     }
 }
 

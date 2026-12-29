@@ -860,7 +860,7 @@
   "error.proxmox-backup": "El servidor está haciendo una copia de seguridad de una máquina de los laboratorios, y hasta que acabe no se puede hacer nada con ella. Prueba más tarde.",
   "error.proxmox-lock": "El servidor ha dejado una máquina bloqueada. Ejecuta en su consola la orden del detalle técnico y prueba otra vez.",
   "error.cloud": "La nube no ha podido hacer la operación.",
-  "error.cloud-limit": "Tu cuenta no admite más máquinas o direcciones en esta región. Pide en ella que suban el límite o borra otras.",
+  "error.cloud-limit": "Tu cuenta no admite más máquinas, redes o direcciones en esta región. Pide en ella que suban el límite o borra otras.",
   "error.cloud-busy": "Oracle no tiene ahora máquinas Arm libres en tu región. Prueba más tarde.",
   "error.free-limit": "No cabe en lo que tu cuenta tiene gratis, y no se ha creado nada que se pague.",
   "error.no-quota": "Las cuotas con las que Oracle rechaza lo que se paga no están en tu cuenta o no son las de esta versión. No se ha creado nada. Cópialas en «Servidores y nube» y ponlas en Oracle Cloud. Si acabas de hacerlo, pueden tardar diez minutos en funcionar.",
