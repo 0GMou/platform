@@ -11,6 +11,13 @@ pub const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
 /// Time to answer, apart from what each order takes. The application waits for a little longer.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long an order can take, once it is known how long it has taken to begin: whoever enters for the first
+/// time waits for their folder to be made. Without anything, nobody waits anymore for what it would do.
+pub fn left(begun: Duration, timeout: Duration) -> Option<Duration> {
+    let left = PATIENCE.saturating_add(timeout).checked_sub(begun)?;
+    (!left.is_zero()).then(|| left.min(timeout))
+}
+
 /// Why the record of the programs that people use may not have them all. The page has words for each one.
 pub mod gap {
     /// The system did not tell which programs were used for some time.
@@ -60,6 +67,20 @@ pub fn is_open(sockets: &str, protocol: &str, port: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_order_that_begins_late_has_what_is_left() {
+        let left = |begun, timeout| {
+            let [begun, timeout] = [begun, timeout].map(Duration::from_secs);
+            super::left(begun, timeout).map(|left| left.as_secs())
+        };
+        assert_eq!(left(0, 60), Some(60));
+        assert_eq!(left(30, 60), Some(60));
+        assert_eq!(left(40, 60), Some(50));
+        assert_eq!([left(90, 60), left(100, 60)], [None, None]);
+        // It is asked for without waiting for it.
+        assert_eq!(left(1, 0), Some(0));
+    }
 
     #[test]
     fn a_script_says_who_reads_it() {

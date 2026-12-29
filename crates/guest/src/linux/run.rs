@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use guest::{PATIENCE, interpreter};
+use guest::{interpreter, left};
 use serde_json::{Value, json};
 
 use super::facts::User;
@@ -103,17 +103,14 @@ fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
             Ok(())
         });
     }
-    // Nobody waits anymore for what it would do.
-    if start.elapsed() > PATIENCE {
-        return Err("it could not begin in time".into());
-    }
+    let timeout = Duration::from_secs(number(request, "timeout")?);
+    let limit = left(start.elapsed(), timeout).ok_or("it could not begin in time")?;
     let mut child = command
         .spawn()
         .map_err(|error| format!("{}: {error}", arguments[0].as_ref()))?;
     let process = child.id() as i32;
     let (sender, ended) = mpsc::channel();
     thread::spawn(move || sender.send(child.wait()));
-    let limit = Duration::from_secs(number(request, "timeout")?);
     let code = match ended.recv_timeout(limit) {
         Ok(status) => {
             let status = status?;
