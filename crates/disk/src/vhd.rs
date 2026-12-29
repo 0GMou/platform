@@ -7,14 +7,14 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::{BLOCK, DEPENDS, Disk, Growing, MIB, Result, SECTOR, SIZE_LIMIT, TOO_LARGE};
-use crate::{fill, invalid, read_at, read_blocks};
+use crate::{cut, fill, invalid, read_at, read_blocks, read_table};
 
 const NO_BLOCK: u32 = u32::MAX;
 /// Sizes that a block can have.
 const BLOCKS: std::ops::RangeInclusive<u64> = SECTOR as u64..=256 * MIB;
 
 /// Fails if it depends on another one. Gives the bytes of the disk.
-pub fn check(file: &mut File, start: &[u8; SECTOR]) -> Result<u64> {
+fn look(file: &mut File, start: &[u8; SECTOR]) -> Result<u64> {
     let size = file.seek(SeekFrom::End(0))?;
     let mut end = [0; SECTOR];
     file.seek(SeekFrom::Start(size.saturating_sub(SECTOR as u64)))?;
@@ -53,19 +53,19 @@ struct Blocks {
 }
 
 impl Vhd {
-    /// `start` is its first sector.
+    /// `start` is its first sector. Fails if it is not whole by itself.
     pub fn open(mut file: File, start: &[u8; SECTOR]) -> Result<Self> {
-        let size = check(&mut file, start)?;
+        let size = look(&mut file, start)?;
+        let end = file.metadata()?.len();
         let mut vhd = Vhd {
             file,
             size,
             blocks: None,
         };
         if !start.starts_with(b"conectix") {
-            let has = vhd.file.metadata()?.len();
-            return match has >= size.saturating_add(SECTOR as u64) {
+            return match end >= size.saturating_add(SECTOR as u64) {
                 true => Ok(vhd),
-                false => Err(invalid("it is cut")),
+                false => Err(cut()),
             };
         }
         let large = |part: &[u8]| u64::from_be_bytes(part[..8].try_into().unwrap());
@@ -82,24 +82,28 @@ impl Vhd {
         {
             return Err(invalid("not a VHD disk"));
         }
-        let mut table = vec![0; size.div_ceil(block) as usize * 4];
-        read_at(&mut vhd.file, large(&header[16..]), &mut table)?;
-        vhd.blocks = Some(Blocks {
+        let table = read_table(
+            &mut vhd.file,
+            large(&header[16..]),
+            size.div_ceil(block) * 4,
+        )?;
+        let places = table.as_chunks::<4>().0.iter().map(|at| small(at));
+        let used = (block as usize)
+            .div_ceil(8 * SECTOR)
+            .next_multiple_of(SECTOR);
+        let blocks = Blocks {
             size: block,
-            table: table
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|at| small(at))
-                .collect(),
-            used: vec![
-                0;
-                (block as usize)
-                    .div_ceil(8 * SECTOR)
-                    .next_multiple_of(SECTOR)
-            ],
+            table: places.collect(),
+            used: vec![0; used],
             last: None,
-        });
+        };
+        for (index, place) in (0..).zip(&blocks.table) {
+            let needed = used as u64 + block.min(size - index * block);
+            if *place != NO_BLOCK && u64::from(*place) * SECTOR as u64 + needed > end {
+                return Err(cut());
+            }
+        }
+        vhd.blocks = Some(blocks);
         Ok(vhd)
     }
 }
@@ -333,7 +337,11 @@ pub mod tests {
         // One that is not whole is not taken for a disk with holes.
         let whole = std::fs::read(&fixed).unwrap();
         std::fs::write(&fixed, &whole[SECTOR..]).unwrap();
-        assert!(converted(&fixed).is_err());
+        assert!(converted(&fixed).is_err() && check_vhd(&fixed, false).is_err());
+        // One that grows also says what it is at its beginning, which is never missing.
+        let whole = std::fs::read(&growing).unwrap();
+        std::fs::write(&growing, &whole[..whole.len() - BLOCK]).unwrap();
+        assert!(check_vhd(&growing, false).is_err());
     }
 
     #[test]

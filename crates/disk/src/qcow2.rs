@@ -7,7 +7,7 @@ use std::path::Path;
 use flate2::read::DeflateDecoder;
 
 use crate::{BLOCK, DEPENDS, Disk, Growing, MIB, Result, SECTOR, SIZE_LIMIT, TOO_LARGE};
-use crate::{fill, invalid, read_blocks};
+use crate::{cut, fill, invalid, read_blocks, read_table};
 
 const CLUSTER_BITS: u32 = 16;
 const CLUSTER: usize = 1 << CLUSTER_BITS;
@@ -136,7 +136,16 @@ const OFFSET: u64 = 0x00ff_ffff_ffff_fe00;
 const COMPRESSED: u64 = 1 << 62;
 const ZERO: u64 = 1;
 
+/// Where the content of a cluster is in the file.
+enum Place {
+    Nowhere,
+    Whole(u64),
+    /// Compressed, with its size, which is only known in sectors.
+    Packed(u64, u64),
+}
+
 impl Qcow2 {
+    /// Fails if it is not whole by itself.
     pub fn open(path: &Path) -> Result<Self> {
         let mut file = File::open(path)?;
         let mut header = [0; 104];
@@ -166,48 +175,85 @@ impl Qcow2 {
             )));
         }
         let needed = size.div_ceil(1 << (2 * cluster_bits - 3));
-        let first = read_table(&mut file, large(40), needed as usize)?;
-        Ok(Qcow2 {
+        let first = read_numbers(&mut file, large(40), needed)?;
+        let mut disk = Qcow2 {
             file,
             size,
             cluster_bits,
             first,
             second: Vec::new(),
             second_at: 0,
-        })
+        };
+        disk.check()?;
+        Ok(disk)
+    }
+
+    /// Fails if something of the disk would be after the end of its file.
+    fn check(&mut self) -> Result<()> {
+        // Neither the last cluster nor the last sector has to be whole.
+        let end = self.file.metadata()?.len();
+        for index in 0..self.first.len() {
+            if !self.go_to(index)? {
+                continue;
+            }
+            let is_cut = |entry: &u64| match self.place(*entry) {
+                Place::Nowhere => false,
+                Place::Whole(at) => at >= end,
+                Place::Packed(at, size) => at + size > end.next_multiple_of(SECTOR as u64),
+            };
+            if self.second.iter().any(is_cut) {
+                return Err(cut());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads one of the second tables, if it is not the last one that was read. It returns false if there
+    /// is none.
+    fn go_to(&mut self, index: usize) -> Result<bool> {
+        let at = self.first.get(index).map_or(0, |entry| entry & OFFSET);
+        if at != 0 && at != self.second_at {
+            self.second = read_numbers(&mut self.file, at, 1 << (self.cluster_bits - 3))?;
+            self.second_at = at;
+        }
+        Ok(at != 0)
+    }
+
+    fn place(&self, entry: u64) -> Place {
+        if entry & COMPRESSED != 0 {
+            let split = 62 - (self.cluster_bits - 8);
+            let at = entry & ((1 << split) - 1);
+            let sectors = ((entry & !(3 << 62)) >> split) + 1;
+            Place::Packed(at, sectors * SECTOR as u64 - at % SECTOR as u64)
+        } else if entry & OFFSET != 0 && entry & ZERO == 0 {
+            Place::Whole(entry & OFFSET)
+        } else {
+            Place::Nowhere
+        }
     }
 
     /// `start` is where to begin in the cluster.
     fn read_cluster(&mut self, cluster: u64, start: u64, part: &mut [u8]) -> Result<bool> {
         part.fill(0);
-        let bits = self.cluster_bits;
-        let entries = bits - 3;
-        let Some(first) = self.first.get((cluster >> entries) as usize) else {
-            return Ok(false);
-        };
-        let second_at = first & OFFSET;
-        if second_at == 0 {
+        let entries = self.cluster_bits - 3;
+        if !self.go_to((cluster >> entries) as usize)? {
             return Ok(false);
         }
-        if second_at != self.second_at {
-            self.second = read_table(&mut self.file, second_at, 1 << entries)?;
-            self.second_at = second_at;
-        }
-        let entry = self.second[cluster as usize & ((1 << entries) - 1)];
-        if entry & COMPRESSED != 0 {
-            let split = 62 - (bits - 8);
-            let at = entry & ((1 << split) - 1);
-            let sectors = ((entry & !(3 << 62)) >> split) + 1;
-            self.file.seek(SeekFrom::Start(at))?;
-            let packed = (&self.file).take(sectors * SECTOR as u64 - at % SECTOR as u64);
-            let mut whole = DeflateDecoder::new(BufReader::new(packed));
-            io::copy(&mut (&mut whole).take(start), &mut io::sink())?;
-            fill(&mut whole, part)?;
-        } else if entry & OFFSET != 0 && entry & ZERO == 0 {
-            self.file.seek(SeekFrom::Start((entry & OFFSET) + start))?;
-            fill(&mut self.file, part)?;
-        } else {
-            return Ok(false);
+        match self.place(self.second[cluster as usize & ((1 << entries) - 1)]) {
+            Place::Nowhere => return Ok(false),
+            Place::Whole(at) => {
+                self.file.seek(SeekFrom::Start(at + start))?;
+                fill(&mut self.file, part)?;
+            }
+            Place::Packed(at, size) => {
+                self.file.seek(SeekFrom::Start(at))?;
+                let packed = (&self.file).take(size);
+                let mut whole = DeflateDecoder::new(BufReader::new(packed));
+                io::copy(&mut (&mut whole).take(start), &mut io::sink())?;
+                if fill(&mut whole, part)? != part.len() {
+                    return Err(cut());
+                }
+            }
         }
         Ok(true)
     }
@@ -226,12 +272,8 @@ impl Disk for Qcow2 {
     }
 }
 
-fn read_table(file: &mut File, at: u64, entries: usize) -> Result<Vec<u64>> {
-    let mut content = vec![0; entries * 8];
-    file.seek(SeekFrom::Start(at))?;
-    if fill(file, &mut content)? != content.len() {
-        return Err(invalid("a table is cut"));
-    }
+fn read_numbers(file: &mut File, at: u64, entries: u64) -> Result<Vec<u64>> {
+    let content = read_table(file, at, entries * 8)?;
     let (entries, _) = content.as_chunks();
     Ok(entries
         .iter()
@@ -244,7 +286,7 @@ mod tests {
     use super::*;
     use crate::tests::{Folder, nothing};
     use crate::vhd::tests::read_vhd;
-    use crate::{Error, Format, convert, from_raw};
+    use crate::{Error, Format, check_qcow2, convert, from_raw, recognise};
 
     #[test]
     fn a_raw_disk_is_the_same_as_one_of_qemu() {
@@ -276,10 +318,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_qcow2_disk_is_read_and_cannot_depend_on_another() {
+    /// A disk of four clusters as other programs write it, with its tables before what they lead to: one as
+    /// it is, one with nothing, one compressed at the end of the file, and one that is empty although it has
+    /// a place, which is not in the file.
+    fn sample() -> Vec<u8> {
         use flate2::{Compression, write::DeflateEncoder};
-        let cluster = 1usize << 16;
+        let cluster = CLUSTER;
         let mut header = vec![0; cluster];
         let mut put = |at: usize, value: &[u8]| header[at..at + value.len()].copy_from_slice(value);
         put(0, b"QFI\xfb");
@@ -302,17 +346,40 @@ mod tests {
             (3 * cluster as u64) | (1 << 63),
             0,
             COMPRESSED | (sectors << 54) | at,
-            (3 * cluster as u64) | ZERO,
+            (9 * cluster as u64) | ZERO,
         ];
         let mut second = vec![0; cluster];
         for (index, entry) in entries.iter().enumerate() {
             second[index * 8..index * 8 + 8].copy_from_slice(&entry.to_be_bytes());
         }
-        let mut last = vec![0; 100];
-        last.extend(packed);
-        last.resize(cluster, 0);
-        let mut content = [header, first, second, vec![5; cluster], last].concat();
+        let last = [vec![0; 100], packed].concat();
+        [header, first, second, vec![5; cluster], last].concat()
+    }
 
+    #[test]
+    fn a_qcow2_disk_that_is_not_whole_is_rejected() {
+        let folder = Folder::new();
+        let path = folder.0.join("disk.qcow2");
+        let whole = sample();
+        // It does not end in a whole sector, as those of some programs.
+        assert!(!whole.len().is_multiple_of(SECTOR));
+        let look = |content: &[u8]| {
+            std::fs::write(&path, content).unwrap();
+            let checked = check_qcow2(&path).is_ok();
+            assert_eq!(recognise(&path).is_ok(), checked);
+            checked
+        };
+        assert!(look(&whole));
+        // Without the end of what is compressed, without the first cluster, and without the second table.
+        for size in [4 * CLUSTER, 3 * CLUSTER, 2 * CLUSTER + SECTOR] {
+            assert!(!look(&whole[..size]), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_qcow2_disk_is_read_and_cannot_depend_on_another() {
+        let cluster = CLUSTER;
+        let mut content = sample();
         let folder = Folder::new();
         let (source, target) = (folder.0.join("disk.qcow2"), folder.0.join("disk.vhd"));
         std::fs::write(&source, &content).unwrap();

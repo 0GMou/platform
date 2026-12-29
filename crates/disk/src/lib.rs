@@ -92,6 +92,7 @@ trait Disk {
     fn read(&mut self, offset: u64, block: &mut [u8]) -> Result<bool>;
 }
 
+/// Fails if it is not whole by itself.
 fn open(source: &Path) -> Result<Box<dyn Disk>> {
     let mut file = File::open(source)?;
     let mut start = [0; SECTOR];
@@ -133,8 +134,23 @@ fn read_at(file: &mut File, at: u64, part: &mut [u8]) -> Result<()> {
     file.seek(SeekFrom::Start(at))?;
     match fill(file, part)? == part.len() {
         true => Ok(()),
-        false => Err(invalid("it is cut")),
+        false => Err(cut()),
     }
+}
+
+/// Reads a table whose size is only what the disk says of itself, so the file must have it before asking
+/// for the memory.
+fn read_table(file: &mut File, at: u64, size: u64) -> Result<Vec<u8>> {
+    if at.saturating_add(size) > file.metadata()?.len() {
+        return Err(cut());
+    }
+    let mut table = vec![0; size as usize];
+    read_at(file, at, &mut table)?;
+    Ok(table)
+}
+
+fn cut() -> Error {
+    invalid("it is cut")
 }
 
 /// Copies a disk without format, whose size is only known at its end.
@@ -250,10 +266,10 @@ pub fn check_vhd(disk: &Path, is_new: bool) -> Result<u64> {
     if start.starts_with(b"vhdxfile") != is_new {
         return Err(invalid("it is not of the format that it says"));
     }
-    match is_new {
-        true => vhdx::check(&mut file),
-        false => vhd::check(&mut file, &start),
-    }
+    Ok(match is_new {
+        true => Vhdx::open(file)?.size(),
+        false => Vhd::open(file, &start)?.size(),
+    })
 }
 
 /// Reads until the block is full or the source ends.
