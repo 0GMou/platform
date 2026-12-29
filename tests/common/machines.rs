@@ -446,6 +446,8 @@ pub struct Space {
     pub is_hidden: bool,
     /// Name of what is not made until this changes. The key of a lab is called like that.
     pub stuck: Option<String>,
+    /// Someone is already waiting for it.
+    pub is_waited: bool,
     /// How the list fails once the application makes something, one each time that it is asked.
     pub lag: Vec<Lag>,
     lags: Vec<Lag>,
@@ -702,7 +704,11 @@ impl Account for Fake {
 
 impl Fake {
     fn wait_stuck(&self, name: &str) -> Result<()> {
-        while self.space(|space| space.stuck.as_deref() == Some(name))? {
+        let waits = |space: &mut Space| {
+            space.is_waited = space.stuck.as_deref() == Some(name);
+            space.is_waited
+        };
+        while self.space(waits)? {
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())
