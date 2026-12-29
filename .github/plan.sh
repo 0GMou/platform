@@ -2,7 +2,8 @@
 # Says what of ci.yml is pending, as its outputs: `plan.sh <folder of platform> <folder of mocks>`. What has
 # passed with the same content does not run again, whatever the commit or the branch is. Each part that passes
 # leaves a file in GitHub, with the content in its name.
-#   ONLY   runs only this test, and NAME only those of its functions that have this in their name
+#   ONLY   runs only this test, with what of it is for the night, and NAME only those of its functions that have
+#          this in their name
 #   NIGHT  `true` also runs what is only for the night
 #   ALL    `true` also repeats what has passed, and what is only for the night
 set -euo pipefail
@@ -210,7 +211,7 @@ while read -r test os part threads when; do
         wanted=("$test $os $NAME 1 - $NAME")
         break
     fi
-    [[ ! $when || ${NIGHT:-} == true || ${ALL:-} == true ]] || continue
+    [[ ! $when || ${ONLY:-} || ${NIGHT:-} == true || ${ALL:-} == true ]] || continue
     of=${test/#lint/quick}
     [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
     functions=$(filter "$test" "$os" "$part")
