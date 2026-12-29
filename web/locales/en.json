@@ -235,6 +235,7 @@
   "player.download": "This browser cannot play “{name}”. Download it",
   "file.gone": "This file cannot be shown, because the version of the certification that had it is no longer installed.",
   "error.cancelled": "It was cancelled, and nothing was left half done.",
+  "error.disk-in-use": "Another program is using a disk of the lab, such as a backup or an antivirus. Nothing has been lost: wait until it ends or close it, and try again.",
   "error.hypervisor": "The virtualization software could not complete the operation.",
   "error.invalid-image": "The system image cannot be used, or it is not the one the certification expects.",
   "error.labs-exist": "Some labs are using it. Delete them first.",
