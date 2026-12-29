@@ -102,7 +102,14 @@ impl App {
     /// Freezes the labs, takes the learner out of them and grades each exercise as it was left. What
     /// is already graded stays, so it can go on where it stopped.
     fn grade_exam(&self, id: i64, work: &Work) -> Result<()> {
-        self.leave_task(id, None, true, work)?;
+        // If it goes on after stopping halfway, whoever was in the machines was the grading.
+        if !exam::read(&self.store, id)?.state.frozen {
+            self.leave_task(id, None, true, work)?;
+            exam::change(&self.store, id, |attempt| {
+                attempt.state.frozen = true;
+                Ok(())
+            })?;
+        }
         let attempt = exam::read(&self.store, id)?;
         let reboot = attempt.content["reboot"] == true;
         let limits = &attempt.content["tool-limits"];

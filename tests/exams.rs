@@ -3,7 +3,7 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1118,6 +1118,41 @@ fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
     assert_eq!(ids(bench.labs()), [own]);
     sitting.finish();
     bench.assert_nothing_left();
+}
+
+#[test]
+fn a_grading_that_stopped_halfway_goes_on_with_what_was_handed_in() {
+    let sitting = sit("exam-half-graded", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    sitting.visit(1);
+    let [number, user, team] = ["number", "user", "team"].map(|name| sitting.value(name));
+    bench
+        .fake
+        .learner(&format!("useradd -m -u {number} -G {team} {user}"));
+    // Its machines disappear once they are as they were handed in, to grade the second task.
+    let (fake, seen) = (bench.fake.clone(), AtomicUsize::new(0));
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        if what == "restore_point" && seen.fetch_add(1, Ordering::Relaxed) == 3 {
+            fake.state().is_missing = true;
+        }
+    }));
+    app.hand_in(sitting.id).unwrap();
+    let has_failed = |task: &Value| task["kind"] == "exam-grade" && task["state"] == "failed";
+    wait_until(|| activity::list(&app.store).unwrap().iter().any(has_failed));
+    wait(app);
+
+    // The power was cut, and with it goes what a restart takes away.
+    {
+        let mut state = bench.fake.state();
+        state.is_missing = false;
+        let made = state.machine("");
+        made.power = Power::Off;
+        made.inside.users.clear();
+    }
+    let result = sitting.finish();
+    let item = &result["items"][1];
+    assert_eq!(item["points"], item["maximum"], "{item}");
 }
 
 /// Lets nothing of a kind happen in a machine while its lock is held.

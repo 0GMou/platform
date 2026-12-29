@@ -66,6 +66,8 @@ pub struct State {
     pub restores: u64,
     /// The learner accepts that the whole computer is left without internet.
     pub whole_computer: bool,
+    /// Nobody is in the machines any more, and each one has a point with what was handed in.
+    pub frozen: bool,
     /// Grading of each exercise.
     pub results: BTreeMap<usize, Graded>,
     /// Machines in which each program with a limit in the exam has been used.
