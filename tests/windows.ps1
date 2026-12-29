@@ -156,6 +156,9 @@ $found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
 $programs = $found[0].used | ForEach-Object program
 Expect 'the record has the programs and the orders' ($programs -contains 'New-LocalGroup' -and $programs -contains 'ping')
 Expect 'the record is whole' (-not $found[0].error -and -not $found[0].gap)
+auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /failure:enable | Out-Null
+$found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
+Expect 'it still is when more things are written' (-not $found[0].error -and -not $found[0].gap)
 auditpol.exe /clear /y | Out-Null
 # The first question notices it, and the second one that it has been noticed although it is on again.
 $found = @(Ask-System @(@{ do = 'procedure'; programs = $asked }, @{ do = 'procedure'; programs = $asked }))

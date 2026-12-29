@@ -33,6 +33,9 @@ const ORDERED: u32 = 4103;
 const CHANGED: u32 = 4719;
 /// The creation of processes among what can be written, by the name that it has in every language.
 const CREATION: &str = "{0CCE922B-69AE-11D9-BED3-505054503030}";
+/// What an event says when something that worked is no longer written. Those that failed, or that it is
+/// written again, have another number.
+const REMOVED: &str = "%%8448";
 const AUDIT: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit";
 const POLICIES: &str = r"SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging";
 /// The system and its own services.
@@ -83,7 +86,7 @@ impl Record {
         let [programs, orders]: [Mark; 2] = serde_json::from_value(about["marks"].clone())?;
         // The probe is always done, because it also waits for what has just happened.
         let is_told = said(is_told());
-        let found = match is_told && !has_changed(programs)? {
+        let found = match is_told && !has_stopped(programs)? {
             false => Some(gap::AUDIT),
             true if !is_there(PROGRAMS, programs)? || !is_there(ORDERS, orders)? => Some(gap::LOG),
             true => None,
@@ -161,14 +164,19 @@ fn said(is_told: Result<bool>) -> bool {
     })
 }
 
-/// Whether someone has touched, after a mark, that the creation of processes is written.
-fn has_changed((number, _): Mark) -> Result<bool> {
-    let mut has_changed = false;
-    let asked = [data("SubcategoryGuid")];
+/// Whether at some moment after a mark the creation of processes was not written.
+fn has_stopped((number, _): Mark) -> Result<bool> {
+    let mut has_stopped = false;
+    let asked = [data("SubcategoryGuid"), data("AuditPolicyChanges")];
     each(PROGRAMS, &after(CHANGED, number), &asked, |values| {
-        has_changed |= values.iter().any(|value| value.text() == CREATION);
+        has_stopped |= is_stop(values);
     })?;
-    Ok(has_changed)
+    Ok(has_stopped)
+}
+
+/// Whether what an event says of a change, what it is of and how, is that programs are no longer written.
+fn is_stop(change: &[Known]) -> bool {
+    matches!(change, [what, how] if what.text() == CREATION && how.text().contains(REMOVED))
 }
 
 /// Whether a log still has everything since a mark. The oldest ones go when there is no more room, and all
@@ -438,6 +446,18 @@ mod tests {
              ParameterBinding(Get-Service): name=\"ErrorAction\"; value=\"Ignore\"\r\n\
              ParameterBinding(Get-Service): name=\"Name\"; value=\"Spooler\"\r\n";
         assert_eq!(invocations(typed).len(), 1);
+    }
+
+    #[test]
+    fn only_a_change_that_stops_the_programs_counts() {
+        let is_stop =
+            |what: &str, how: &str| is_stop(&[what, how].map(|one| Known::Text(one.into())));
+        assert!(is_stop(CREATION, "%%8448"));
+        assert!(is_stop(CREATION, "%%8448, %%8450"));
+        // As when everything is asked to be written, also what fails.
+        assert!(!is_stop(CREATION, "%%8451"));
+        assert!(!is_stop(CREATION, "%%8449, %%8451"));
+        assert!(!is_stop("{0CCE922C-69AE-11D9-BED3-505054503030}", "%%8448"));
     }
 
     #[test]
