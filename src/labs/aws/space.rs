@@ -2,6 +2,7 @@
 //! that only knows how to make those of the lab, and the application finds them, looks at them and
 //! deletes them.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(20 * 60);
 const DELETE_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// A new key takes a while to be known everywhere.
 const ROLE_LIMIT: Duration = Duration::from_secs(90);
+/// Between the first service that knows it and the last one.
+const SPREAD: Duration = Duration::from_secs(5);
 /// Start of the kinds of things among which are those of the machines of the labs.
 const NETWORKS: &str = "AWS::EC2::";
 const PORTAL: &str = "https://signin.aws.amazon.com/federation";
@@ -324,16 +327,25 @@ fn with(cloud: &Aws, given: &Value) -> Aws {
 /// for longer. So each try is with another one.
 fn key_of(cloud: &Aws, place: &str) -> Result<Value> {
     let fields = [("RoleArn", place), ("RoleSessionName", ROLE)];
-    when_known(|| {
+    let is_late = Cell::new(false);
+    let given = when_known(|| {
         let mut given = cloud.ask(SESSIONS, "AssumeRole", &fields)?;
         let given = given["AssumeRoleResult"]["Credentials"].take();
         let asked = json!({ "RequestToken": "00000000-0000-0000-0000-000000000000" });
         match with(cloud, &given).tell(RESOURCES, "GetResourceRequestStatus", &asked) {
-            Err(error) if error.code == Code::NoCloudPermission => Err(error),
+            Err(error) if error.code == Code::NoCloudPermission => {
+                is_late.set(true);
+                Err(error)
+            }
             // Only whoever can ask is told that there is no such request.
             _ => Ok(given),
         }
-    })
+    })?;
+    if is_late.get() {
+        // Some services know it a few seconds after the others.
+        thread::sleep(SPREAD);
+    }
+    Ok(given)
 }
 
 impl Amazon {
