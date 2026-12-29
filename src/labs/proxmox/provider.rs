@@ -302,9 +302,9 @@ impl Provider for Proxmox {
     fn cut_power(&self, machine: &str) -> Result<()> {
         let server = self.server()?;
         let machines = Self::find_all(&server, &[machine])?;
+        // One that is saved is already off once what it had in its memory is forgotten.
         if machines[0].power == Power::Saved {
-            // What it had in its memory is only forgotten when it goes on.
-            Self::run_all(&server, &machines, START, &[])?;
+            return Self::configure(&server, &machines[0], &[("delete", "vmstate")]);
         }
         Self::run_all(&server, &machines, STOP, &[])
     }

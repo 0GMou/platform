@@ -23,6 +23,8 @@ pub(super) struct Machine {
     pub(super) power: Power,
     /// Its memory was kept while it was frozen, and the server cannot make it go on from there.
     is_stuck: bool,
+    /// What it had in its memory was of no use, and the server leaves it waiting for ever.
+    is_hung: bool,
     /// The server gave up while it made it go on. It works, but the server does not let anything be
     /// done with it, not even turning it off.
     is_half_saved: bool,
@@ -100,6 +102,7 @@ impl Proxmox {
             name: facts["name"].as_str().unwrap_or_default().to_string(),
             power: power(facts),
             is_stuck: facts["qmpstatus"] == "finish-migrate",
+            is_hung: facts["qmpstatus"] == "prelaunch",
             is_half_saved: facts["status"] == "running" && facts["lock"] == "suspended",
             is_locked: !matches!(facts["lock"].as_str(), None | Some("" | "suspended")),
             in_backup: facts["lock"] == "backup",
@@ -136,13 +139,18 @@ impl Proxmox {
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
+            let those = |is_one: fn(&Machine) -> bool| -> Vec<Machine> {
+                let those = found.iter().filter(|machine| is_one(machine));
+                those.cloned().collect()
+            };
             // The application could have ended while it kept a point of several machines.
-            let stuck = found.iter().filter(|machine| machine.is_stuck);
-            let stuck: Vec<_> = stuck.cloned().collect();
-            if stuck.is_empty() {
+            let stuck = those(|machine| machine.is_stuck);
+            let hung = those(|machine| machine.is_hung);
+            if stuck.is_empty() && hung.is_empty() {
                 return Ok(found);
             }
             Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
+            Self::run_all(server, &hung, STOP, &[])?;
         }
     }
 
@@ -179,7 +187,8 @@ impl Proxmox {
                 thread::sleep(Duration::from_millis(500));
                 continue;
             }
-            let is_left = |machine: &Machine| machine.is_locked || machine.is_stuck;
+            let is_left =
+                |machine: &Machine| machine.is_locked || machine.is_stuck || machine.is_hung;
             if !is_sure && (making.is_some() || found.iter().any(is_left)) {
                 // The server could have ended with them just before it was asked what it was doing.
                 is_sure = true;
@@ -309,7 +318,7 @@ impl Proxmox {
         if saved.is_empty() {
             return work();
         }
-        Self::run_all(server, &saved, START, &[])?;
+        Self::go_on(server, &saved)?;
         let done = work();
         Self::save_all(server, &saved)?;
         done
