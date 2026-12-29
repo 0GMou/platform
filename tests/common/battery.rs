@@ -834,7 +834,7 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
             assert_eq!(files_left(folder), 0);
         }
         Some(lab) => {
-            assert_eq!(lab["complete"], true);
+            assert_eq!(lab["complete"], true, "{lab}");
             let machines = lab["machines"].as_array().unwrap();
             assert_eq!(states.lines().count(), machines.len());
             program.ask("DELETE", &format!("labs/{}", lab["id"].as_str().unwrap()));

@@ -979,6 +979,8 @@ fn a_lab_is_not_deleted_for_another_that_cannot_be_made() {
     let view = ask("hang-notice");
     assert!(view["problem"].is_null(), "{}", view["problem"]);
     assert_eq!(view["lab"]["environment"], "container");
+    // The next one cannot go on in it.
+    assert_eq!(view["next"], Value::Null);
     let refused = |code: &str| {
         let problem = ask("sound-horn")["problem"].clone();
         assert_eq!(problem["error"], code);

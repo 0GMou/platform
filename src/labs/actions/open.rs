@@ -383,7 +383,11 @@ impl App {
 
 /// The exercise that goes after another one in its practice, or in its scenario, if the lab can go on with
 /// it.
-pub(super) fn next_exercise<'a>(lab: &'a Lab, id: &str) -> Option<&'a str> {
+pub(super) fn next_exercise<'a>(
+    lab: &'a Lab,
+    id: &str,
+    fits: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
     let all: Vec<&str> = match lab.content["scenario"]["draw"].is_object() {
         true => lab.drawn.iter().map(String::as_str).collect(),
         false => {
@@ -394,6 +398,6 @@ pub(super) fn next_exercise<'a>(lab: &'a Lab, id: &str) -> Option<&'a str> {
     let mut after = all.into_iter().skip_while(|other| *other != id).skip(1);
     after.find(|other| {
         let plan = order::plan(&lab.content["exercises"], &lab.done, &lab.drawn, other);
-        plan.is_ok_and(|plan| !plan.again)
+        plan.is_ok_and(|plan| !plan.again) && fits(other)
     })
 }

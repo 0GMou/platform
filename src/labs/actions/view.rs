@@ -293,7 +293,15 @@ impl App {
             Some(lab) if self.shows_machines(lab) => self.inventory_of(lab),
             _ => Inventory::default(),
         };
-        let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
+        let next = lab.as_ref().and_then(|lab| {
+            let provider = self.provider_of(lab).ok()?;
+            next_exercise(lab, id, |other| {
+                let other = &resolved["exercises"][other];
+                other.is_null()
+                    || support::problems_in(resolved, other, provider, &self.environments)
+                        .is_empty()
+            })
+        });
         let preferred = &self.settings()?["environment"];
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
         let place_of_lab = place_of_lab.first().copied();
