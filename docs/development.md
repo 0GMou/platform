@@ -37,7 +37,11 @@ The first time takes a few minutes. The program is left in `target/release/` and
 
 ## Tests
 
-`cargo test --workspace` needs a test catalog, which is another repository, and says where to download it if it does not find it. It uses machines that only exist in memory. These others only run when they are asked for, and what is in `servers/` belongs to that same repository:
+`cargo test --workspace` needs a test catalog, which is another repository, and says where to download it if it does not find it. It uses machines that only exist in memory.
+
+Among them, `cargo test --test page` walks through the page in a browser without a window, and fails with any error of its console and with any function of `web/js/` that nobody uses. It needs Chrome, Chromium or Edge; if it is somewhere else, `TEST_BROWSER` has its path. With `WALK=exercise` it only goes for that walk, and if something fails it leaves a picture of the screen.
+
+These others only run when they are asked for, and what is in `servers/` belongs to that same repository:
 
 | Test | What it uses |
 | --- | --- |

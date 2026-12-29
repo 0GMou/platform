@@ -7,7 +7,7 @@ part=${1%of*} parts=${1#*of}
 tests=$PWD/target/tests
 said=$(mktemp -d)
 # The ones that take longest go first, so that none of them is left alone at the end.
-first=(test-labs test-damage test-breaking test-exams test-exam_tricks test-draws test-reading test-author test-application)
+first=(test-labs test-damage test-breaking test-exams test-exam_tricks test-draws test-reading test-author test-application test-page)
 # Many of the tests are only waiting.
 export RUST_TEST_THREADS=8
 together=4

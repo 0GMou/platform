@@ -78,6 +78,20 @@ pub fn open(store: &Store) -> Result<Option<Open>> {
     Ok(found.optional()?)
 }
 
+/// Reads something of the attempt that has not ended, if there is one.
+pub fn read_open<T>(store: &Store, read: impl Fn(&Open) -> Result<T>) -> Result<Option<T>> {
+    loop {
+        let Some(open) = open(store)? else {
+            return Ok(None);
+        };
+        match read(&open) {
+            // It has been forgotten meanwhile, and there can already be another one.
+            Err(error) if error.code == Code::NotFound => {}
+            read => return read.map(Some),
+        }
+    }
+}
+
 /// Fails while there is an exam open, of any certification or of one.
 pub fn refuse_open(store: &Store, certification: Option<&str>) -> Result<()> {
     match open(store)? {

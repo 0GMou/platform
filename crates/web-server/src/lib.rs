@@ -126,12 +126,11 @@ fn owner(sockets: &str, from: SocketAddr, to: SocketAddr) -> Option<u32> {
         }
         SocketAddr::V6(_) => None,
     };
-    let (from, to) = (written(from)?, written(to)?);
-    sockets.lines().find_map(|line| {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        let is_it = *parts.get(1)? == from && parts[2] == to && parts[3] == ESTABLISHED;
-        is_it.then(|| parts.get(7)?.parse().ok())?
-    })
+    // They are written one after the other, and there can be thousands of lines.
+    let conversation = format!(" {} {} {ESTABLISHED} ", written(from)?, written(to)?);
+    let (_, rest) = sockets.split_once(&conversation)?;
+    // Before the user there are its queues, its timers and its attempts.
+    rest.split_whitespace().nth(3)?.parse().ok()
 }
 
 fn attend(stream: TcpStream, respond: &dyn Fn(&Request) -> Response) -> io::Result<()> {

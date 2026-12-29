@@ -43,17 +43,18 @@ impl App {
                 "break-minutes": if is_last { &Value::Null } else { &section["break-minutes"] },
             })
         });
-        let open = exam::open(&self.store)?;
-        let own = open
-            .as_ref()
-            .filter(|open| open.certification == key && open.exam == id);
+        let open = exam::read_open(&self.store, |open| {
+            let is_own = open.certification == key && open.exam == id;
+            let own = is_own.then(|| exam::read(&self.store, open.id));
+            let reference = attempts::refer(&self.store, open.id)?;
+            Ok((open.id, reference, own.transpose()?))
+        })?;
         let labs = match &open {
-            Some(open) => self.known_exam_labs(open.id)?,
+            Some((open, ..)) => self.known_exam_labs(*open)?,
             None => Vec::new(),
         };
-        let own = own
-            .map(|open| exam::read(&self.store, open.id))
-            .transpose()?;
+        let (reference, own) = open.map(|(_, reference, own)| (reference, own)).unzip();
+        let own = own.flatten();
         // Once it is prepared, it is known whether a task has come out.
         let has_machines = match &own {
             Some(own) => exam::exercises(&own.content).next().is_some(),
@@ -73,10 +74,6 @@ impl App {
             })
             .collect();
         let unrecorded: BTreeSet<_> = records.iter().flat_map(|one| &one.without).collect();
-        let reference = open
-            .as_ref()
-            .map(|open| attempts::refer(&self.store, open.id));
-        let reference = reference.transpose()?;
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),

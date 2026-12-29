@@ -18,8 +18,8 @@ use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::lab::Card;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Firmware, Found, Installer, Inventory, Key, Kind, NewMachine, Power,
-    Provider, Resource, Stream,
+    Account, Capacity, Cost, Entry, Firmware, Found, Installer, Inventory, Key, Kind, Needs,
+    NewMachine, Power, Provider, Resource, Stream,
 };
 use platform::system::permission::Prepared;
 use platform::system::{Clock, Cut, Desktop};
@@ -294,7 +294,7 @@ pub struct Made {
 }
 
 impl Made {
-    fn new(name: &str, memory_mib: u64) -> Self {
+    pub fn new(name: &str, memory_mib: u64) -> Self {
         Made {
             id: format!("id of {name}"),
             power: Power::Off,
@@ -431,6 +431,9 @@ pub struct State {
     pub is_copying: bool,
     /// It is a cloud, which only has what is made in the account of the learner.
     pub account: Option<Space>,
+    /// What any of its labs costs, and what is left to use for free.
+    pub cost: Option<Cost>,
+    pub balance: Option<Value>,
     /// What its disk has free.
     pub disk_mib: Option<u64>,
     /// It is another computer, in which each machine takes these bytes.
@@ -641,8 +644,8 @@ impl Account for Fake {
         self.wait_stuck("key")?;
         self.space(|space| assert!(space.keys[&self.key(prefix)]))?;
         Ok(Entry {
-            address: String::new(),
-            variables: BTreeMap::new(),
+            address: "https://console.example/".into(),
+            variables: BTreeMap::from([("AWS_REGION", "eu-west-1".to_string())]),
         })
     }
 
@@ -747,6 +750,14 @@ impl Provider for Fake {
 
     fn is_paid(&self) -> bool {
         self.state().account.is_some()
+    }
+
+    fn cost(&self, _: &[Needs]) -> Result<Option<Cost>> {
+        Ok(self.state().cost)
+    }
+
+    fn balance(&self) -> Result<Option<Value>> {
+        Ok(self.state().balance.clone())
     }
 
     fn is_remote(&self) -> bool {
@@ -1696,6 +1707,108 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     };
     bench.place_image();
     bench
+}
+
+/// A disk without format, with the mark of one that can be started.
+pub fn small_disk(seal: u8) -> Vec<u8> {
+    let mut disk = vec![0; 3 * 1024 * 1024];
+    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+    disk[0] = seal;
+    disk
+}
+
+/// The disc of an installer with these names, all of them in every folder.
+pub fn disc(names: &[&str]) -> Vec<u8> {
+    const SECTOR: usize = 2048;
+    let mut disc = small_disk(0);
+    disc[32769..32774].copy_from_slice(b"CD001");
+    let entry = |name: &[u8]| {
+        let mut entry = vec![0; (33 + name.len()).next_multiple_of(2)];
+        entry[0] = entry.len() as u8;
+        entry[2..6].copy_from_slice(&20u32.to_le_bytes());
+        entry[10..14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+        entry[25] = 2;
+        entry[32] = name.len() as u8;
+        entry[33..][..name.len()].copy_from_slice(name);
+        entry
+    };
+    let folder: Vec<_> = names
+        .iter()
+        .flat_map(|name| entry(name.as_bytes()))
+        .collect();
+    disc[20 * SECTOR..][..SECTOR].fill(0);
+    disc[20 * SECTOR..][..folder.len()].copy_from_slice(&folder);
+    let root = entry(&[0]);
+    disc[16 * SECTOR + 156..][..root.len()].copy_from_slice(&root);
+    disc
+}
+
+/// A certification with Windows, with the installers that the learner has downloaded.
+pub fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
+    let bench = bench_with(name, "windows-office", changes);
+    for image in ["server", "client"] {
+        let path = bench.folder.join(format!("{image}.iso"));
+        let choose = |names: &[&str]| {
+            let mut installer = disc(names);
+            installer[0] = image.as_bytes()[0];
+            fs::write(&path, installer).unwrap();
+            let path = path.to_str().unwrap();
+            bench.app.choose_image(&bench.key, image, path)
+        };
+        let wrong = choose(&["IMAGES", "PXEBOOT"]).unwrap_err();
+        assert_eq!(wrong.code, Code::ForeignInstaller);
+        choose(&["SOURCES"]).unwrap();
+        super::wait(&bench.app);
+    }
+    // It is not downloaded in the tests.
+    let kept = platform::labs::windows::kept_server(&bench.app.paths);
+    fs::write(kept, "ssh").unwrap();
+    // It starts again before it says anything.
+    bench.fake.state().said = Some("\n\ninstallation: begun\ninstallation: done\n".into());
+    bench
+}
+
+/// Another place where the exercises can happen, with an account that already has something.
+pub fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
+    let mut bench = bench_with(name, "other-environments", changes);
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    space.make("AWS::EC2::VPC", "mine", &Value::Null);
+    cloud.state().account = Some(space);
+    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    bench.app = reopen_with(&bench.folder, all, &bench.desk);
+    (bench, cloud)
+}
+
+/// A certification of a folder, and not of the web.
+pub fn draft(name: &str, id: &str) -> Bench {
+    let folder = super::workspace(name);
+    let catalog = super::Catalog::serve(&folder);
+    for image in IMAGES {
+        catalog.change(image, "https://cloud.debian.org", "https://127.0.0.1:1");
+    }
+    let (fake, desk) = (Fake::default(), Desk::default());
+    let app = reopen(&folder, &fake, &desk);
+    let address = catalog.folder.to_str().unwrap();
+    app.link(address).unwrap();
+    let key = platform::paths::key(&[address, id]);
+    app.install(&key).unwrap();
+    let bench = Bench {
+        fake,
+        desk,
+        app,
+        catalog,
+        folder,
+        key,
+    };
+    bench.place_image();
+    bench
+}
+
+pub fn follow(bench: &Bench) {
+    let catalogs = platform::catalog::list(&bench.app.store).unwrap();
+    let folder = PathBuf::from(&catalogs[0].address);
+    bench.app.follow(&catalogs[0], &folder).unwrap();
 }
 
 pub fn reopen(folder: &Path, fake: &Fake, desk: &Desk) -> Arc<App> {

@@ -1276,6 +1276,7 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     wait_until(|| !sitting.app().has_exam_running());
 
     // The clock only stops while the lab is turned on again, as it was.
+    let start = Instant::now();
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
     wait_until(|| sitting.power() == ["on"].into());
@@ -1283,7 +1284,8 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     let view = app.exam_attempt(sitting.id).unwrap();
     assert_eq!(view["phase"], "running");
     let more = view["deadline"].as_i64().unwrap() - deadline.as_i64().unwrap();
-    assert!((0..5).contains(&more), "{more}");
+    let most = start.elapsed().as_secs() as i64 + 1;
+    assert!((0..=most).contains(&more), "{more} of {most}");
     app.stop_labs().unwrap();
     wait_until(|| !app.has_exam_running());
 

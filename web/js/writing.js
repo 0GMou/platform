@@ -1,6 +1,6 @@
 // Saves what the learner writes by itself, a moment after they stop writing.
 
-import { ask } from "./api.js";
+import { ask, leave } from "./api.js";
 import { t } from "./i18n.js";
 import { quietly, warn } from "./ui.js";
 
@@ -13,9 +13,9 @@ let unsaved = null;
 let saving = Promise.resolve();
 
 // Saves something of an attempt at once. It goes one after another, so that the last one is the one that
-// stays. `body` gives what is sent, as it is when it is saved.
-export function save(attempt, action, body) {
-  saving = saving.then(() => quietly(() => told(ask(attempt, action, body()))));
+// stays. `body` gives what is sent, as it is when it is saved, and `done` is called if it has been.
+export function save(attempt, action, body, done) {
+  saving = saving.then(() => quietly(() => told(ask(attempt, action, body()).then(done))));
   return saving;
 }
 
@@ -34,12 +34,20 @@ async function told(answer) {
 // The same a moment later, unless there is something newer.
 export function keep(attempt, action, body) {
   clearTimeout(unsaved?.timer);
-  const send = () => {
-    unsaved = null;
-    return save(attempt, action, body);
+  const written = { leave: () => leave(attempt, action, body()) };
+  // Until it is saved it can still be lost with the page: waiting for the one before, or on its way.
+  const done = () => {
+    if (unsaved === written) unsaved = null;
   };
-  unsaved = { send, timer: setTimeout(send, WAIT) };
+  written.send = () => (written.sent ??= save(attempt, action, body, done));
+  written.timer = setTimeout(written.send, WAIT);
+  unsaved = written;
 }
+
+// Closing the page or loading it again does not wait for anything.
+addEventListener("pagehide", () => {
+  if (unsaved) quietly(unsaved.leave);
+});
 
 // Ends when there is nothing left to save.
 export function saved() {
