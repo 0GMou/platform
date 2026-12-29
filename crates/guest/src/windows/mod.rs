@@ -259,17 +259,13 @@ impl System {
             "port" => facts::port(request)?,
             "reach" => facts::reach(request)?,
             "record" => {
-                match request["on"] == true {
-                    true => self.record.start()?,
-                    false => self.record.stop()?,
+                match request["programs"].is_null() {
+                    true => self.record.stop()?,
+                    false => self.record.start()?,
                 }
                 done
             }
-            "procedure" => {
-                let programs = request["programs"].as_array();
-                let used = self.record.read(programs.map_or(&[], Vec::as_slice))?;
-                json!({ "used": used })
-            }
+            "procedure" => self.record.read(&request["programs"])?,
             "access" => {
                 if let Some(access) = &self.access {
                     access.change(text(request, "state")?)?;

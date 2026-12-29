@@ -137,10 +137,11 @@ function Ask-System($requests) {
     while ((Get-ScheduledTask trial).State -eq 'Running') { Start-Sleep 1 }
     Read-Answered
 }
+$asked = 'New-LocalGroup', 'ping', 'useradd'
 $found = @(Ask-System @(
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = $password },
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = 'another one' },
-    @{ do = 'record'; on = $true }))
+    @{ do = 'record'; programs = $asked }))
 Expect 'it runs as the learner' ($found[0].output -match '\\learner\s+C:\\Users\\learner')
 Expect 'it does although their password has changed' ($found[1].output -match '\\learner\s+C:\\Users\\learner')
 Expect 'the programs are recorded' (-not $found[2].error)
@@ -151,9 +152,19 @@ $ErrorActionPreference = 'Continue'
 $said = & $ssh -i "$disc\learner_key" @options -o BatchMode=yes learner@127.0.0.1 'whoami; New-LocalGroup Archivists -Description trial | Out-Null; ping -n 1 127.0.0.1 | Out-Null' 2>&1
 Write-Host "        $said"
 Expect 'the learner enters with their key' ("$said" -match 'learner')
-$found = @(Ask-System @(, @{ do = 'procedure'; programs = @('New-LocalGroup', 'ping', 'useradd') }))
+$found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
 $programs = $found[0].used | ForEach-Object program
 Expect 'the record has the programs and the orders' ($programs -contains 'New-LocalGroup' -and $programs -contains 'ping')
+Expect 'the record is whole' (-not $found[0].error -and -not $found[0].gap)
+auditpol.exe /clear /y | Out-Null
+# The first question notices it, and the second one that it has been noticed although it is on again.
+$found = @(Ask-System @(@{ do = 'procedure'; programs = $asked }, @{ do = 'procedure'; programs = $asked }))
+Expect 'it says that the audit was turned off' ($found[0].gap -eq 'audit' -and $found[1].gap -eq 'audit')
+$found = @(Ask-System @(@{ do = 'record'; programs = $asked }, @{ do = 'procedure'; programs = $asked }))
+Expect 'a new record is whole again' (-not $found[1].error -and -not $found[1].gap)
+wevtutil.exe cl Security
+$found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
+Expect 'it says that a log was cleared' ($found[0].gap -eq 'log')
 
 $env:SETTINGS = @{ learner = 'learner'; admin = $false; cards = @() } | ConvertTo-Json
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$guest\settle.ps1"

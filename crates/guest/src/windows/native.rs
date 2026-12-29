@@ -34,6 +34,7 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOW, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{LoadUserProfileW, PROFILEINFOW, UnloadUserProfile};
+use windows_sys::core::GUID;
 
 use super::logon;
 use crate::Result;
@@ -103,6 +104,19 @@ pub fn random() -> io::Result<String> {
             "without random numbers: {status:#x}"
         ))),
     }
+}
+
+/// An identifier as Windows writes it.
+pub fn identifier(id: &GUID) -> String {
+    let [first, second, rest @ ..] = id.data4;
+    let rest: String = rest.iter().map(|byte| format!("{byte:02X}")).collect();
+    let GUID {
+        data1,
+        data2,
+        data3,
+        ..
+    } = id;
+    format!("{{{data1:08X}-{data2:04X}-{data3:04X}-{first:02X}{second:02X}-{rest}}}")
 }
 
 /// # Safety
@@ -453,5 +467,16 @@ impl Child {
     pub fn end(&self) {
         // SAFETY: the job is still open.
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_identifier_is_written_as_windows_does() {
+        let id = GUID::from_u128(0x0cce922b_69ae_11d9_bed3_505054503030);
+        assert_eq!(identifier(&id), "{0CCE922B-69AE-11D9-BED3-505054503030}");
     }
 }

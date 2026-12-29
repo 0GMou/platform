@@ -40,6 +40,9 @@ pub struct Inside {
     pub owners: BTreeMap<String, Value>,
     /// Programs that the learner has used, with their arguments. Without it, they are not recorded.
     pub record: Option<Vec<[String; 2]>>,
+    /// The programs that are recorded, and why the record is not whole, if it is not.
+    pub recorded: Vec<Value>,
+    pub gap: Value,
     /// The learner cannot enter anymore.
     pub is_closed: bool,
     /// When its system says that it stops working, if it is not when they all do.
@@ -194,7 +197,10 @@ impl Inside {
                 json!({})
             }
             "record" => {
-                self.record = (request["on"] == true).then(Vec::new);
+                let programs = request["programs"].as_array();
+                self.record = programs.map(|_| Vec::new());
+                self.recorded = programs.cloned().unwrap_or_default();
+                self.gap = Value::Null;
                 json!({})
             }
             "procedure" => {
@@ -204,7 +210,10 @@ impl Inside {
                 let used = used.map(
                     |[program, arguments]| json!({ "program": program, "arguments": arguments }),
                 );
-                json!({ "used": used.collect::<Vec<_>>() })
+                match self.record.is_some() {
+                    true => json!({ "used": used.collect::<Vec<_>>(), "gap": self.gap }),
+                    false => json!({ "error": "there is no record" }),
+                }
             }
             "service" => {
                 let [running, enabled] = match self.services.contains(text("name")) {
@@ -506,7 +515,9 @@ impl Fake {
         assert_eq!(code, 0, "{command}");
         if let Some(record) = &mut machine.inside.record {
             let (program, arguments) = command.split_once(' ').unwrap_or((command, ""));
-            record.push([program, arguments].map(str::to_string));
+            if machine.inside.recorded.iter().any(|one| one == program) {
+                record.push([program, arguments].map(str::to_string));
+            }
         }
     }
 

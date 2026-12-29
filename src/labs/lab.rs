@@ -17,6 +17,7 @@ use super::images;
 use super::provider::{Cost, Needs, Provider};
 use crate::attempts::Reference;
 use crate::embedded::BRAND;
+use crate::engine::checks;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, folder_size, is_code, now, random_bytes, write_whole};
@@ -447,6 +448,13 @@ impl Lab {
 
     pub fn exercise(&self, id: &str) -> &Value {
         &self.content["exercises"][id]
+    }
+
+    /// An exercise with its values.
+    pub fn filled(&self, id: &str) -> Value {
+        let mut exercise = self.exercise(id).clone();
+        checks::fill(&mut exercise, &self.lookup(&self.values_for(Some(id))));
+        exercise
     }
 
     /// Whether some exercise gives the learner the console of a machine.

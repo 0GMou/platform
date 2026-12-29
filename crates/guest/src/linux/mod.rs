@@ -1,5 +1,6 @@
 //! What is different in the machines with Linux.
 
+mod audit;
 mod facts;
 mod links;
 mod netlink;
@@ -60,6 +61,8 @@ pub fn start() -> Result<()> {
         }
         ["line", folder] => carry(Path::new(folder)),
         ["pipe", place] => join(Path::new(place)),
+        // It is only started for the record to hear it.
+        [record::PROBE, _] => Ok(()),
         // It is for the tests.
         ["ask", folder] => agent(Path::new(folder), None).ask(),
         _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place>".into()),
@@ -104,10 +107,7 @@ impl System {
 
     pub fn answer(&self, action: &str, request: &Value, content: &[u8]) -> Result<Value> {
         match action {
-            "hello" => {
-                let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-                Ok(json!({ "boot": boot.trim(), "records": true, "version": guest::VERSION }))
-            }
+            "hello" => Ok(json!({ "boot": boot()?, "records": true, "version": guest::VERSION })),
             "run" => run::command(request),
             "script" => run::script(request, content),
             "write" => facts::write(request, content),
@@ -118,17 +118,13 @@ impl System {
             "port" => facts::port(request),
             "reach" => facts::reach(request),
             "record" => {
-                match request["on"] == true {
-                    true => self.record.start()?,
-                    false => self.record.stop()?,
+                match &request["programs"] {
+                    Value::Null => self.record.stop()?,
+                    programs => self.record.start(programs)?,
                 }
                 Ok(json!({}))
             }
-            "procedure" => {
-                let programs = request["programs"].as_array();
-                let used = self.record.read(programs.map_or(&[], Vec::as_slice))?;
-                Ok(json!({ "used": used }))
-            }
+            "procedure" => self.record.read(&request["programs"]),
             "links" => {
                 links::wait()?;
                 Ok(json!({}))
@@ -305,6 +301,12 @@ fn has_room(folder: &Path) -> bool {
     // Some kinds of disks have no limit of files, and say that they have none.
     let has_files = about.f_files == 0 || about.f_favail >= FILES;
     asked.is_ok() && has_files && about.f_bavail.saturating_mul(about.f_frsize) >= ROOM
+}
+
+/// Changes with every start of the machine.
+fn boot() -> io::Result<String> {
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    Ok(boot.trim().into())
 }
 
 fn random() -> io::Result<String> {

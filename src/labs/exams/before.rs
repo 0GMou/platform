@@ -284,7 +284,6 @@ impl App {
             }
         }
         let is_shared = attempt.content["shared-machines"] == true;
-        let is_limited = !list(&attempt.content["tool-limits"]).is_empty();
         let mut filled = BTreeMap::new();
         let mut values = json!({});
         for (scenario, exercises) in scenarios {
@@ -313,7 +312,7 @@ impl App {
                     lab.unsettled = Some(clean.clone());
                     self.turn_on(&mut lab, work)?;
                 }
-                self.prepare_tasks(&mut lab, group, attempt, is_limited, work)?;
+                self.prepare_tasks(&mut lab, group, attempt, work)?;
             }
             for id in exercises {
                 let mut exercise = lab.exercise(id).clone();
@@ -354,7 +353,6 @@ impl App {
         lab: &mut Lab,
         group: &[&str],
         attempt: &Attempt,
-        is_limited: bool,
         work: &Work,
     ) -> Result<()> {
         work.stage("prepare");
@@ -369,9 +367,9 @@ impl App {
             self.run_steps(lab, &lab.exercise(&id)["prepare"], Some(&id), work)?;
         }
         let group = group.iter();
-        let is_needed = |id: &&str| procedure::is_needed(lab.exercise(id));
-        let records = is_limited || group.clone().any(is_needed);
-        self.record_procedure(lab, records)?;
+        let own = group.clone().map(|id| procedure::programs(&lab.filled(id)));
+        let limited = procedure::limited(&attempt.content["tool-limits"]);
+        self.record_procedure(lab, &own.flatten().chain(limited).collect())?;
         if attempt.content["internet"] != "allowed" {
             let connected = lab
                 .machines

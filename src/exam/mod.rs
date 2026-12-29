@@ -505,7 +505,7 @@ impl Attempt {
             self.state.results.entry(position).or_insert_with(missing);
         }
         let points: Vec<Points> = (0..self.items().len()).map(|at| self.points(at)).collect();
-        let failed = procedure::fails(&json!(self.breaches()));
+        let failed = procedure::fails(&self.breaches()) == Some(true);
         self.state.score = match self.is_partial() {
             true => Value::Null,
             false => score::score(&self.content, &points, failed).view(),
@@ -514,10 +514,12 @@ impl Attempt {
         self.finished = Some(now());
     }
 
-    /// Whether some exercise could not be graded.
+    /// Whether there is no score, because some exercise could not be graded or nobody knows if a limit
+    /// that takes all the points away was broken.
     fn is_partial(&self) -> bool {
         let mut results = self.state.results.values();
         results.any(|graded| graded.result["ungraded"] == true)
+            || procedure::fails(&self.breaches()).is_none()
     }
 
     fn breaches(&self) -> Vec<Value> {

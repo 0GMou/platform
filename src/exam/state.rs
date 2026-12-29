@@ -68,7 +68,7 @@ pub struct State {
     pub whole_computer: bool,
     /// Grading of each exercise.
     pub results: BTreeMap<usize, Graded>,
-    /// Machines in which each program with a limit in the exam has been used.
+    /// What is known of the programs with a limit in the exam.
     pub usage: procedure::Usage,
     pub score: Value,
     /// What the learner has checked of each written work.

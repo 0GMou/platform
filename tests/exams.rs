@@ -1455,6 +1455,30 @@ fn a_task_says_what_happens_in_this_exam_with_a_program() {
 }
 
 #[test]
+fn an_exam_has_no_score_if_nobody_knows_whether_its_limit_was_broken() {
+    let limit = "[[tool-limits]]\nprogram = \"tmux\"\n\n[[sections]]";
+    let changes = [(ACCOUNTS, "[[sections]]", limit)];
+    let sitting = sit("exam-unknown", "single-server", "accounts", &changes);
+    sitting.begin();
+    let fake = &sitting.bench.fake;
+    let recorded = fake.state().machine("").inside.recorded.clone();
+    assert!(recorded.contains(&json!("tmux")), "{recorded:?}");
+    fake.learner(&format!("groupadd {}", sitting.value("team")));
+    fake.state().machine("").inside.gap = json!("audit");
+    let result = sitting.finish();
+    assert!(
+        result["score"].is_null() && result["partial"] == true,
+        "{result}"
+    );
+    assert_eq!(result["breaches"][0]["causes"], json!(["audit"]));
+    // The rest is known.
+    assert!(
+        result["items"][0]["points"].as_f64().unwrap() > 0.0,
+        "{result}"
+    );
+}
+
+#[test]
 fn a_task_says_why_it_only_has_the_console_of_another_one() {
     let sitting = sit("exam-console-shared", START, "shared", &[]);
     let view = sitting.begin();

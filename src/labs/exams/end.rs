@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::clock::TICK;
 use crate::app::App;
+use crate::engine::procedure;
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Graded, Phase};
 use crate::exercise;
@@ -105,7 +106,7 @@ impl App {
         self.leave_task(id, None, true, work)?;
         let attempt = exam::read(&self.store, id)?;
         let reboot = attempt.content["reboot"] == true;
-        let limits = &attempt.content["tool-limits"];
+        let limited = procedure::limited(&attempt.content["tool-limits"]);
         let positions: BTreeMap<&str, usize> = exam::exercises(&attempt.content)
             .map(|(position, id)| (id, position))
             .collect();
@@ -163,7 +164,7 @@ impl App {
                         (silent, is_new || has_consoles)
                     }
                 };
-                let usage = self.usage(&lab, limits, |id| silent.contains_key(id))?;
+                let records = self.records(&lab, &limited, |id| silent.contains_key(id))?;
                 let restarts = has_to_restart && !is_restarted;
                 let answers = attempt.state.answers.get(&position).unwrap_or(&Value::Null);
                 let (result, points, maximum) = self.examine(
@@ -182,13 +183,10 @@ impl App {
                 };
                 exam::change(&self.store, id, |attempt| {
                     attempt.state.results.insert(position, graded);
-                    for (program, machines) in usage {
+                    for (machine, record) in &records {
                         // The same machine in another scenario is another machine.
-                        let machines = machines
-                            .into_iter()
-                            .map(|machine| format!("{}/{machine}", lab.scenario));
-                        let used = attempt.state.usage.entry(program).or_default();
-                        used.extend(machines);
+                        let machine = format!("{}/{machine}", lab.scenario);
+                        attempt.state.usage.add(&machine, record);
                     }
                     Ok(())
                 })?;

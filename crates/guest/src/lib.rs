@@ -11,6 +11,20 @@ pub const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
 /// Time to answer, apart from what each order takes. The application waits for a little longer.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Why the record of the programs that people use may not have them all. The page has words for each one.
+pub mod gap {
+    /// The system did not tell which programs were used for some time.
+    pub const AUDIT: &str = "audit";
+    /// Something that was written cannot be read.
+    pub const DISK: &str = "disk";
+    /// Windows no longer has everything that it had written.
+    pub const LOG: &str = "log";
+    /// There were too many. Even so, the first use of each program is always there.
+    pub const ROOM: &str = "room";
+
+    pub const ALL: [&str; 4] = [AUDIT, DISK, LOG, ROOM];
+}
+
 /// What says if a password is the one of an account. It is part of how almost every Linux checks them, with
 /// all the ways in which they are kept.
 pub const PASSWORD_CHECKERS: [&str; 2] = ["/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"];

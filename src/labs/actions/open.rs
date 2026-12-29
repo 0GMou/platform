@@ -299,7 +299,7 @@ impl App {
         work.stage("prepare");
         let steps = lab.exercise(id)["prepare"].clone();
         self.run_steps(lab, &steps, Some(id), work)?;
-        self.record_procedure(lab, procedure::is_needed(lab.exercise(id)))?;
+        self.record_procedure(lab, &procedure::programs(&lab.filled(id)))?;
         let consoles = strings(&lab.exercise(id)["console"]).collect();
         self.leave_consoles(lab, &consoles, work)?;
         Ok(start)

@@ -2,14 +2,14 @@
 //! it is in `question`, and what they mean is in `judge`.
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::questions;
 use super::texts;
 use super::variables::fill_with;
-use super::{procedure, questions};
 
 /// Something that is not as it should.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -69,7 +69,8 @@ pub fn question(check: &Value) -> Option<Value> {
                 false => json!({ "do": "reach", "port": port }),
             }
         }
-        "procedure" => json!({ "do": "procedure", "programs": procedure::programs(check) }),
+        // It is asked once for the whole exercise, and what it means is somewhere else.
+        "procedure" => json!({ "do": "procedure" }),
         // It is asked to the cloud.
         "cloud-resource" => json!({ "do": "cloud" }),
         _ => return None,
@@ -154,13 +155,6 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                 if let Some(expected) = declared(name) {
                     expect(name, *expected == value, &facts[name]);
                 }
-            }
-        }
-        "procedure" => {
-            // Without knowing what has been used, it is not known that something has not.
-            match Vec::deserialize(&facts["used"]) {
-                Ok(record) => reasons = procedure::judge(check, &record),
-                Err(_) => expect("answer", false, &Value::Null),
             }
         }
         "cloud-resource" => {
@@ -496,16 +490,6 @@ mod tests {
         let port = json!({ "kind": "port", "port": "80", "protocol": "tcp", "open": false });
         assert_eq!(question(&port).unwrap()["port"], 80);
         assert_eq!(wrong(port, json!({ "open": true })), ["open"]);
-        let used = json!({ "kind": "procedure", "used": [{ "program": "useradd" }] });
-        assert_eq!(question(&used).unwrap()["programs"], json!(["useradd"]));
-        let facts = json!({ "used": [{ "program": "useradd", "arguments": "-m" }] });
-        assert!(wrong(used.clone(), facts).is_empty());
-        assert_eq!(wrong(used, json!({ "used": [] })), ["used"]);
-        let not_used = json!({ "kind": "procedure", "not-used": [{ "program": "useradd" }] });
-        assert!(wrong(not_used.clone(), json!({ "used": [] })).is_empty());
-        for unknown in [json!({}), json!({ "used": [{}] })] {
-            assert_eq!(wrong(not_used.clone(), unknown), ["answer"]);
-        }
         assert!(question(&json!({ "kind": "another" })).is_none());
     }
 

@@ -1,5 +1,6 @@
 //! Talks with the program that each machine has inside, and runs the steps of the certification.
 
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -597,17 +598,18 @@ impl<'a> Guest<'a> {
         Ok(())
     }
 
-    /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
-    pub fn record(&self, on: bool) -> Result<()> {
+    /// Begins a new record of the uses of some programs, or deletes the one that there is if there are none.
+    pub fn record(&self, programs: &BTreeSet<String>) -> Result<()> {
         if self.is_device() {
             return Ok(());
         }
-        if on {
+        let programs = (!programs.is_empty()).then_some(programs);
+        if programs.is_some() {
             self.update()?;
         } else if !self.can_record()? {
             return Ok(());
         }
-        self.ask(&json!({ "do": "record", "on": on }), &[])
+        self.ask(&json!({ "do": "record", "programs": programs }), &[])
             .map(drop)
     }
 
