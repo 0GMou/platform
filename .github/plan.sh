@@ -69,11 +69,23 @@ kvm ubuntu-24.04 all 2 night
 podman ubuntu-24.04 all 4 night
 docker ubuntu-24.04 all 4 night
 kvm-windows ubuntu-26.04 all 1 night
+solutions ubuntu-26.04 far-harbour 1 night
+solutions ubuntu-26.04 crossroads 1 night
+solutions ubuntu-26.04 rigging 1 night
+solutions ubuntu-26.04 night-shift 1 night
+solutions ubuntu-26.04 many-disks 1 night
+solutions ubuntu-26.04 shipyard 1 night
+solutions ubuntu-26.04 rough-sea 1 night
+solutions ubuntu-26.04 own-system 1 night
+solutions ubuntu-26.04 other-environments_convoy_bare-rack_bridge 1 night
+solutions ubuntu-26.04 single-server_small-network_lighthouse 1 night
 '
 
 # What the programs of a part receive to run only its functions.
 filter() {
     local test=$1 os=$2 part=$3 other name
+    # Its parts are certifications, and not functions.
+    [[ $test != solutions ]] || return 0
     case $part in
         all | *of*) ;;
         rest)
@@ -110,9 +122,9 @@ brand/logo.
 brand/theme.css
 brand/typography
 src/labs/hyperv/         hyper-v
-src/labs/kvm/            kvm kvm-windows cml cml-machine
+src/labs/kvm/            kvm kvm-windows solutions cml cml-machine
 src/labs/proxmox/        proxmox
-src/labs/container/      podman docker
+src/labs/container/      podman docker solutions
 src/labs/cml/            cml cml-machine
 src/labs/aws/            cloud
 src/labs/oci/            cloud
@@ -151,7 +163,7 @@ mocks/servers/cml/       cml cml-machine
 # A certification changes the tests that name it.
 for folder in "$mocks"/certifications/*/; do
     id=$(basename "$folder")
-    named=
+    named=' solutions'
     while read -r file tests; do
         ! grep --quiet "\"${id}[\"/]" "$platform/tests/$file" || named+=" $tests"
     done << 'END'
