@@ -141,7 +141,8 @@ fn a_machine_that_turns_itself_off_is_known_until_its_memory_is_free() {
     let bench = Bench::new();
     let power = || bench.kvm.list(NAME).unwrap().machines[0].power;
     let written = bench.disk.with_file_name(format!("{NAME}.pid"));
-    let number = fs::read_to_string(&written).unwrap();
+    let read = || fs::read_to_string(&written).map(|number| number.trim().to_string());
+    let number = read().unwrap();
     assert_eq!(power(), Power::On);
     // With this signal it ends in order, as when its system does it.
     let asked = Command::new("kill").arg(&number).status().unwrap();
@@ -151,7 +152,7 @@ fn a_machine_that_turns_itself_off_is_known_until_its_memory_is_free() {
         assert!(start.elapsed().as_secs() < 30);
     }
     // Without its number, nobody would see that it is still leaving.
-    assert_eq!(fs::read_to_string(&written).unwrap(), number);
+    assert_eq!(read().unwrap(), number);
     bench.kvm.start(&[NAME], false).unwrap();
     assert_eq!(power(), Power::On);
 }
