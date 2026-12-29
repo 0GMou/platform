@@ -17,10 +17,15 @@ pub struct Pretended {
     pub containers: BTreeMap<String, Made>,
     pub networks: BTreeSet<String>,
     pub images: BTreeSet<String>,
+    /// Processes whose network the application has left as it should be.
+    pub arranged: BTreeSet<u64>,
+    /// How many it has started.
+    processes: u64,
 }
 
 pub struct Made {
     status: &'static str,
+    pub process: u64,
     pub networks: BTreeSet<String>,
     /// Those that it had when it was started.
     pub first_networks: BTreeSet<String>,
@@ -54,16 +59,17 @@ pub fn with<T>(engine: Engine, work: impl FnOnce(&mut Pretended) -> T) -> T {
 /// What one of them says to an order, unless this thread has none and it is for a real one.
 pub fn answer(command: &Command) -> Option<io::Result<Said>> {
     let words: Vec<_> = command.get_args().map(|word| word.to_str()).collect();
-    let words: Vec<_> = words.into_iter().map(Option::unwrap).collect();
+    let mut words: Vec<_> = words.into_iter().map(Option::unwrap).collect();
     ENGINES.with_borrow_mut(|engines| {
         if engines.is_empty() {
             return None;
         }
-        let program = match command.get_program().to_str().unwrap() {
-            // An administrator does not need Podman for it.
-            "nsenter" => return Some(Ok(said(Ok(String::new())))),
-            program => program,
-        };
+        let mut program = command.get_program().to_str().unwrap();
+        // An administrator does not need Podman for it.
+        if program == "nsenter" {
+            program = Engine::Podman.program();
+            words.splice(0..0, ["unshare", "nsenter"]);
+        }
         let Some(engine) = engines.get_mut(program) else {
             return Some(Err(io::ErrorKind::NotFound.into()));
         };
@@ -84,6 +90,11 @@ fn said(answer: Result<String, String>) -> Said {
 }
 
 impl Pretended {
+    /// Does what the learner asks for.
+    pub fn ask(&mut self, words: &[&str]) {
+        self.answer(words).unwrap();
+    }
+
     fn answer(&mut self, words: &[&str]) -> Result<String, String> {
         if let ["--version"] = words {
             return Ok("1.0".into());
@@ -127,6 +138,7 @@ impl Pretended {
                 let networks = after("--network").map(|network| network.split(':').next().unwrap());
                 let made = Made {
                     status: "created",
+                    process: 0,
                     networks: networks.map(str::to_string).collect(),
                     first_networks: BTreeSet::new(),
                     used_mib: 0,
@@ -144,15 +156,20 @@ impl Pretended {
             ["rmi", _] if self.images.remove(&last) => {}
             ["image", "inspect", _] if self.images.contains(&last) => {}
             ["start", name] => {
+                self.processes += 1;
+                let process = self.processes;
                 let made = self.made(name)?;
                 made.status = "running";
+                made.process = process;
                 made.first_networks = made.networks.clone();
             }
-            ["inspect", ..] => return Ok("1".into()),
-            ["unshare", "nsenter", ..] => {}
+            ["unshare", "nsenter", "--target", process, ..] => {
+                self.arranged.insert(process.parse().unwrap());
+            }
             ["stop", "--time", _, names @ ..] | ["kill", names @ ..] => {
                 for name in names {
-                    self.made(name)?.status = "exited";
+                    let made = self.made(name)?;
+                    (made.status, made.process) = ("exited", 0);
                 }
             }
             ["pause", names @ ..] => {
@@ -188,7 +205,7 @@ impl Pretended {
         let networks: Map<_, _> = networks.map(|name| (name.clone(), json!({}))).collect();
         Ok(json!({
             "Name": name,
-            "State": { "Status": made.status },
+            "State": { "Status": made.status, "Pid": made.process },
             "NetworkSettings": { "Networks": networks },
         }))
     }

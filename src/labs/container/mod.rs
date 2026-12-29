@@ -61,6 +61,8 @@ struct Container {
     /// It is the application who gives it its addresses, in each start.
     is_open: bool,
     has_internet: bool,
+    /// Its process when its network was left as it should be.
+    process: Option<u64>,
     /// Points that nothing needs, but whose image cannot be deleted while the container has it.
     stale: Vec<String>,
 }
@@ -100,6 +102,13 @@ impl Container {
     fn save(&self, folder: &Path) -> Result<()> {
         let content = serde_json::to_vec_pretty(self)?;
         Ok(write_whole(&Self::path(folder, &self.name), &content)?)
+    }
+
+    /// Whether it is on, with its network as it should be. It is as the engine makes it when it is not the
+    /// application who has started it, or when that did not end.
+    fn is_ready(&self, facts: &Value) -> bool {
+        let is_arranged = self.process == process(facts) || engine::orders(self).is_empty();
+        power(facts) != Power::Off && is_arranged
     }
 
     /// Its own network with internet.
@@ -233,10 +242,15 @@ impl Containers {
         let machines = facts.iter().map(|facts| {
             let name = name(facts);
             let known = self.home(name).and_then(|home| home.find(name));
+            let is_halfway = known.as_ref().is_ok_and(|known| !known.is_ready(facts));
             Found {
                 name: name.to_string(),
                 id: name.to_string(),
-                power: power(facts),
+                power: match power(facts) {
+                    // Whoever turns on the lab ends it.
+                    Power::On if is_halfway => Power::Moving,
+                    power => power,
+                },
                 memory_mib: known.map_or_else(|_| memory(facts), |known| known.memory_mib),
                 points: points.remove(name).unwrap_or_default(),
             }
@@ -329,6 +343,42 @@ impl Home {
         self.engine.ask(&order).map(drop)
     }
 
+    /// Turns on a container, with its network as it should be. Returns what its engine knows of it then.
+    fn turn_on(&self, container: &mut Container, facts: &Value) -> Result<Value> {
+        let engine = self.engine;
+        let name = container.name.clone();
+        if power(facts) != Power::Off {
+            engine.ask(&["stop", "--time", "0", &name])?;
+        }
+        // It only has it once it cannot reach the network of the learner.
+        self.connect_outside(container, facts, false)?;
+        engine.ask(&["start", &name])?;
+        self.arrange(container).or_else(|error| {
+            // Nobody else is going to end it.
+            engine.ask(&["kill", &name])?;
+            Err(error)
+        })
+    }
+
+    /// Gives a container that has just started what the engine does not.
+    fn arrange(&self, container: &mut Container) -> Result<Value> {
+        let facts = self.engine.facts(&[&container.name])?.pop();
+        let wrong = |code| Error::new(code, &container.name);
+        let facts = facts.ok_or_else(|| wrong(Code::MissingMachine))?;
+        let orders = engine::orders(container);
+        if !orders.is_empty() {
+            // What it runs could have already ended.
+            let process = process(&facts).ok_or_else(|| wrong(Code::NoAnswer))?;
+            self.engine.arrange(process, &orders)?;
+            container.process = Some(process);
+            container.save(&self.folder)?;
+        }
+        if memory(&facts) != container.memory_mib {
+            self.give_memory(container)?;
+        }
+        Ok(facts)
+    }
+
     fn give_memory(&self, container: &Container) -> Result<()> {
         let memory = format!("{}m", container.memory_mib);
         let order = ["update", "--memory", &memory, "--memory-swap", &memory];
@@ -384,6 +434,13 @@ fn name(facts: &Value) -> &str {
 
 fn memory(facts: &Value) -> u64 {
     facts["HostConfig"]["Memory"].as_u64().unwrap_or(0) / (1024 * 1024)
+}
+
+/// The process of a container in its computer, while it is on.
+fn process(facts: &Value) -> Option<u64> {
+    facts["State"]["Pid"]
+        .as_u64()
+        .filter(|process| *process > 0)
 }
 
 fn power(facts: &Value) -> Power {
@@ -512,6 +569,7 @@ impl Provider for Containers {
             cards: cards.collect(),
             is_open: engine.is_open(),
             has_internet: machine.internet.is_some(),
+            process: None,
             stale: Vec::new(),
         };
         container.save(machine.folder)?;
@@ -547,28 +605,12 @@ impl Provider for Containers {
         self.at_home(machines, |home| {
             let engine = home.engine;
             for mut facts in engine.facts(machines)? {
-                let container = home.find(name(&facts))?;
-                let name = container.name.as_str();
-                match power(&facts) {
-                    Power::On => {}
-                    Power::Moving => drop(engine.ask(&["unpause", name])?),
-                    _ => {
-                        // It only has it once it cannot reach the network of the learner.
-                        home.connect_outside(&container, &facts, false)?;
-                        engine.ask(&["start", name])?;
-                        let arranged = engine.arrange(name, &container);
-                        let arranged = arranged.and_then(|()| match memory(&facts) {
-                            own if own == container.memory_mib => Ok(()),
-                            _ => home.give_memory(&container),
-                        });
-                        if let Err(error) = arranged {
-                            // On, it would be taken as one that is ready.
-                            engine.ask(&["kill", name])?;
-                            return Err(error);
-                        }
-                        let new = engine.facts(&[name])?.pop();
-                        facts = new.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
-                    }
+                let mut container = home.find(name(&facts))?;
+                if power(&facts) == Power::Moving {
+                    engine.ask(&["unpause", name(&facts)])?;
+                }
+                if !container.is_ready(&facts) {
+                    facts = home.turn_on(&mut container, &facts)?;
                 }
                 if container.has_internet {
                     home.connect_outside(&container, &facts, internet)?;
@@ -966,6 +1008,51 @@ mod tests {
         look(true);
         containers.start(&[&name], false).unwrap();
         look(false);
+    }
+
+    #[test]
+    fn one_whose_network_is_not_ready_is_not_on() {
+        let bench = Bench::new();
+        let containers = &bench.containers;
+        pretended::install(Engine::Podman);
+        let lab = bench.make(Some("10.9.9.2/24"));
+        let name = bench.name(&lab, "box");
+        let power = || bench.powers(&lab.prefix())[0].1;
+        let ask = |orders: &[&str]| {
+            pretended::with(Engine::Podman, |podman| {
+                for order in orders {
+                    podman.ask(&[order, &name]);
+                }
+            })
+        };
+        let process = || {
+            pretended::with(Engine::Podman, |podman| {
+                let process = podman.containers[&name].process;
+                assert!(podman.arranged.contains(&process));
+                process
+            })
+        };
+        assert_eq!(power(), Power::On);
+        // The learner restarts it, or the application ends before its network is as it should be.
+        let first = process();
+        ask(&["kill", "start"]);
+        assert_eq!(power(), Power::Moving);
+        containers.start(&[&name], true).unwrap();
+        assert_eq!(power(), Power::On);
+        assert_ne!(process(), first);
+        // One that was only frozen goes on with what it had.
+        let last = process();
+        ask(&["pause"]);
+        assert_eq!(power(), Power::Moving);
+        containers.start(&[&name], true).unwrap();
+        assert_eq!((power(), process()), (Power::On, last));
+        ask(&["kill", "start", "pause"]);
+        containers.start(&[&name], true).unwrap();
+        assert_eq!(power(), Power::On);
+        assert_ne!(process(), last);
+        ask(&["kill", "start"]);
+        containers.save(&[&name]).unwrap();
+        assert_eq!(power(), Power::Off);
     }
 
     #[test]

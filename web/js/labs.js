@@ -175,7 +175,8 @@ export function powers(lab) {
   // What a saved machine had in its memory is lost if it cannot be brought back.
   const end = (power, name) => (isSaved ? button(t(name), () => confirm(t(name), t("labs.saved.question"), t(name), ask(power)), "", { disabled }) : change(power, name));
   return [
-    !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
+    // One that was left changing goes on with it.
+    !lab.machines.every(isOn) && !(disabled && isInUse) && change("on", "labs.start", "main"),
     // What is in a simulator is kept by its devices, so turning it off is enough.
     isInUse && !lab.simulator && change("saved", "labs.save"),
     isInUse && end("restart", "labs.restart"),

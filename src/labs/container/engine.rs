@@ -375,24 +375,13 @@ impl Engine {
         }
     }
 
-    /// Leaves the network of a container that has just started as it should be: with its addresses, and
-    /// without a way to anything that is not the internet if it is going to have it. The container
-    /// cannot undo it, because it is not the administrator of its network.
-    pub fn arrange(self, name: &str, container: &Container) -> Result<()> {
-        let orders = orders(container);
-        if orders.is_empty() {
-            return Ok(());
-        }
-        let process = self.ask(&["inspect", "--format", "{{.State.Pid}}", name])?;
+    /// Changes the network of a container that has just started, by its process in this computer. The
+    /// container cannot undo it, because it is not the administrator of its network.
+    pub fn arrange(self, process: u64, orders: &str) -> Result<()> {
+        let process = process.to_string();
         // They are read as orders of `ip`, and never by a shell of this computer.
         let enter = [
-            "nsenter",
-            "--target",
-            process.trim(),
-            "--net",
-            "ip",
-            "-batch",
-            "-",
+            "nsenter", "--target", &process, "--net", "ip", "-batch", "-",
         ];
         let said = match is_root() {
             true => {
@@ -487,8 +476,10 @@ fn run(mut command: Command, input: &[u8], limit: Duration) -> io::Result<Said> 
     })
 }
 
-/// What `ip` has to do in the network of a container, one order in each line.
-fn orders(container: &Container) -> String {
+/// What `ip` has to do in the network of a container that has just started, one order in each line: give
+/// it its addresses, and leave it without a way to anything that is not the internet if it is going to
+/// have it.
+pub fn orders(container: &Container) -> String {
     let mut orders = String::new();
     if container.is_open {
         for (index, card) in container.cards.iter().enumerate() {
