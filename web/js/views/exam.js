@@ -100,13 +100,13 @@ function conditions(rules) {
 }
 
 function begin(item, key) {
-  const { needs, problems, busy, open, own } = item;
+  const { needs, problems, busy, open, own, begun } = item;
   const box = { title: t("exam.begin"), image: "exam" };
   if (problems.length) {
     return card(box, h("p", {}, t("exam.unsupported")), missing(problems));
   }
-  if (open && !own) {
-    return card(box, h("p", {}, t("error.exam-open")), h("a", { class: "button main", href: `/attempts/${open.id}` }, t("exam.go-on")));
+  if (open && (begun || !own)) {
+    return card(box, h("p", {}, t(begun ? "exam.begun" : "error.exam-open")), h("a", { class: "button main", href: `/attempts/${open.id}` }, t("exam.go-on")));
   }
   if (open) return card({ ...box, side: busy ? tag(t("activity.state.running"), "", "running") : tag(t("exam.ready"), "good") }, ready(item));
   const wanted = state.settings.environment;
@@ -176,7 +176,7 @@ function material(rules, language) {
   const list = rules["allowed-material"];
   if (!list.length) return null;
   const one = ({ kind, title, url, html }) => {
-    const link = url && h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url);
+    const link = url && h("a", { class: "address", href: url, target: "_blank", rel: "noopener noreferrer" }, url);
     if (html) return fold(`material ${title}`, {}, said(title, language), rich(html, language));
     return h("div", { class: "stack tight" }, h("span", { class: "name" }, said(title, language)), link ?? h("span", { class: "small soft" }, t(`exam.material.${kind}`)));
   };

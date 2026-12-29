@@ -239,7 +239,11 @@ fn delete(cloud: &Aws, resource: &Resource, asked: &mut Option<Deletion>) -> Res
         *asked = Some(Deletion { event, start });
         return Ok(false);
     }
-    match event["OperationStatus"] == "SUCCESS" || event["ErrorCode"] == "NotFound" {
+    let is_gone = event["OperationStatus"] == "SUCCESS"
+        || event["ErrorCode"] == "NotFound"
+        // Some kinds do not say it so.
+        || matches!(whole(cloud, &resource.kind, &resource.id), Ok(None));
+    match is_gone {
         true => Ok(true),
         false => Err(failure(&event, &resource.kind, &resource.id)),
     }
@@ -273,7 +277,11 @@ fn together<T, P>(
 }
 
 fn failure(event: &Value, kind: &str, name: &str) -> Error {
-    let said = event["StatusMessage"].as_str().unwrap_or_default();
+    let said = ["StatusMessage", "ErrorCode"].map(|name| event[name].as_str().unwrap_or_default());
+    let said = said
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or_default();
     Error::new(Code::Cloud, format!("{kind} {name}: {said}"))
 }
 
@@ -586,6 +594,28 @@ mod tests {
         );
         assert_eq!(denied.unwrap_err().code, Code::NoCloudPermission);
         assert_eq!(asked, ["one", "two"]);
+    }
+
+    #[test]
+    fn what_is_not_there_is_deleted_however_its_deletion_ends() {
+        let failed = r#"{ "ProgressEvent": { "OperationStatus": "FAILED", "ErrorCode": "InternalFailure" } }"#;
+        let resource = Resource {
+            kind: "AWS::EC2::KeyPair".into(),
+            id: "lumen".into(),
+            properties: Value::Null,
+        };
+        let missing = r#"{ "__type": "ResourceNotFoundException" }"#;
+        let (gone, _) = cloud(&[(200, failed), (400, missing)]);
+        assert!(delete(&gone, &resource, &mut None).unwrap());
+        // While it is there, what the cloud says is known.
+        let there = r#"{ "ResourceDescription": { "Properties": "{}" } }"#;
+        let (left, _) = cloud(&[(200, failed), (200, there)]);
+        let error = delete(&left, &resource, &mut None).unwrap_err();
+        assert!(
+            error.detail.ends_with("InternalFailure"),
+            "{}",
+            error.detail
+        );
     }
 
     #[test]

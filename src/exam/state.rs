@@ -33,6 +33,13 @@ pub enum Phase {
     Done,
 }
 
+impl Phase {
+    /// Whether its clock has begun, so it can no longer be begun or discarded.
+    pub fn has_begun(self) -> bool {
+        !matches!(self, Phase::Preparing | Phase::Ready)
+    }
+}
+
 /// What changes during an attempt. `positions` are those of its items.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case", default)]

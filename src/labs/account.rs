@@ -261,10 +261,13 @@ impl App {
 
     /// Fails if what a lab declares about the account cannot be, before there is anything of it.
     pub(super) fn check_space(&self, lab: &Lab) -> Result<()> {
-        match declared(lab) {
-            Some(cloud) => self.account(lab)?.check_kinds(&kinds(cloud)),
-            None => Ok(()),
-        }
+        let Some(cloud) = declared(lab) else {
+            return Ok(());
+        };
+        let (account, kinds) = (self.account(lab)?, kinds(cloud));
+        account.check_kinds(&kinds)?;
+        // If the key of the learner cannot look at them, the lab could be neither opened nor deleted.
+        account.list(&kinds).map(drop)
     }
 
     /// Each kind of things of its account, for one lab at a time. Opening one closes those that share some,

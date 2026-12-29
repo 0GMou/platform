@@ -1,6 +1,6 @@
 // An exercise: what it asks at one side, and its grading and its machines always in sight at the other.
 
-import { get, post } from "../api.js";
+import { ask, get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";

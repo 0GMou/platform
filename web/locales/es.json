@@ -588,6 +588,7 @@
   "exam.start": "Empezar el tiempo",
   "exam.discard": "Descartar",
   "exam.discard.question": "Se borrará lo que se ha preparado. No cuenta como intento.",
+  "exam.begun": "Este simulacro ya está empezado.",
   "exam.go-on": "Ir al simulacro",
   "exam.cut": "Cortar internet en todo el equipo",
   "exam.cut.help": "Tampoco lo tendrán tus demás programas. Vuelve al entregar, y también si la aplicación se cierra.",

@@ -166,6 +166,10 @@ impl Aws {
             let answer = self.send(service, action, &[("content-type", kind)], &body)?;
             let content = xml::read(&answer.text, &PARTS);
             if answer.status == 200 {
+                // This one admits a quarter of an hour, and those that come later only five minutes.
+                if answer.is_clock_wrong && service.name == SESSIONS.name {
+                    return Err(Error::new(Code::WrongClock, action));
+                }
                 return content.ok_or_else(|| answer.wrong(action, "answer", &answer.text));
             }
             let content = content.unwrap_or_default();
@@ -350,6 +354,8 @@ impl Answer {
             "UnauthorizedOperation" | "AccessDenied" | "AccessDeniedException" => {
                 Code::NoCloudPermission
             }
+            // Those that ask another service, such as that of the files, say it as any other failure of it.
+            _ if text.contains("is not authorized to perform") => Code::NoCloudPermission,
             _ if code.ends_with("LimitExceeded") => Code::CloudLimit,
             _ => Code::Cloud,
         };
@@ -450,6 +456,13 @@ pub(crate) mod tests {
             refused(3600, "UnauthorizedOperation"),
             Code::NoCloudPermission
         );
+        // The first one that is asked admits more than the others.
+        let known = "<Answer><GetCallerIdentityResult><Account>1</Account></GetCallerIdentityResult></Answer>";
+        let entered = |late: i64| cloud_at(now() + late, &[(200, known)]).0.identity();
+        assert_eq!(entered(-240).unwrap().0, "1");
+        for late in [-600, 600] {
+            assert_eq!(entered(late).unwrap_err().code, Code::WrongClock);
+        }
     }
 
     #[test]
@@ -472,5 +485,13 @@ pub(crate) mod tests {
         let (aws, _) = cloud(&[(404, "")]);
         let error = aws.machines("DescribeVpcs", &[]).unwrap_err();
         assert_eq!(error.detail, "DescribeVpcs: 404: ");
+    }
+
+    #[test]
+    fn some_services_only_say_with_words_that_there_is_no_permission() {
+        let said = r#"{"__type":"GeneralServiceException","Message":"AWS::S3::Bucket Handler returned status FAILED: User: arn:aws:iam::1:user/a is not authorized to perform: s3:ListAllMyBuckets"}"#;
+        let (aws, _) = cloud(&[(400, said)]);
+        let error = aws.tell(RESOURCES, "ListResources", &json!({}));
+        assert_eq!(error.unwrap_err().code, Code::NoCloudPermission);
     }
 }

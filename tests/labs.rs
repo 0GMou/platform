@@ -130,7 +130,9 @@ fn what_is_found_out_is_written_and_graded_with_the_machines() {
 
     write(json!({ "member": format!("  The  {} ", team.to_uppercase()) })).unwrap();
     assert_eq!(bench.grade("create-user")["points"], 4.0);
-    assert!(write(json!({ "member": "late" })).is_err());
+    // A page can still show it as it was before it ended.
+    let late = write(json!({ "member": "late" }));
+    assert_eq!(late.unwrap_err().code, Code::NotFound);
 }
 
 #[test]
@@ -2957,18 +2959,25 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(fake.names(), Vec::<String>::new());
 
     // Without a key for what it asks, the machine is not made either.
-    let refuse = |is_refused: bool| {
+    let refuse = |is_refused: bool, is_hidden: bool| {
         let mut state = cloud.state();
-        state.account.as_mut().unwrap().is_refused = is_refused;
+        let space = state.account.as_mut().unwrap();
+        (space.is_refused, space.is_hidden) = (is_refused, is_hidden);
     };
-    refuse(true);
-    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
-    opened.unwrap();
-    let refused = bench.exercise(id);
-    assert_eq!(refused["problem"]["error"], "refused-kind");
-    assert_eq!(refused["lab"], Value::Null);
-    assert_eq!(fake.names(), Vec::<String>::new());
-    refuse(false);
+    for (is_refused, is_hidden, error) in [
+        (true, false, "refused-kind"),
+        // Without looking, nobody could delete it either.
+        (false, true, "no-cloud-permission"),
+    ] {
+        refuse(is_refused, is_hidden);
+        let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+        opened.unwrap();
+        let refused = bench.exercise(id);
+        assert_eq!(refused["problem"]["error"], error);
+        assert_eq!(refused["lab"], Value::Null);
+        assert_eq!(fake.names(), Vec::<String>::new());
+    }
+    refuse(false, false);
 
     let begin = |id: &str| {
         let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);

@@ -51,11 +51,15 @@ impl App {
             Some(open) => self.known_exam_labs(open.id)?,
             None => Vec::new(),
         };
+        let own = own
+            .map(|open| exam::read(&self.store, open.id))
+            .transpose()?;
         // Once it is prepared, it is known whether a task has come out.
-        let has_machines = match own {
-            Some(open) => self.has_tasks(open.id)?,
+        let has_machines = match &own {
+            Some(own) => exam::exercises(&own.content).next().is_some(),
             None => !exercises.is_empty(),
         };
+        let has_begun = own.as_ref().is_some_and(|own| own.state.phase.has_begun());
         let mut attempts = exam::history(&self.store, key)?;
         attempts.retain(|attempt| attempt["exam"] == id);
         let is_limited = !list(&declared["tool-limits"]).is_empty();
@@ -91,16 +95,12 @@ impl App {
             ("needs", self.exam_needs(&content, declared)?),
             ("open", json!(reference)),
             ("own", json!(own.is_some())),
+            ("begun", json!(has_begun)),
             ("attempts", json!(attempts)),
         ] {
             view[name] = value;
         }
         Ok(view)
-    }
-
-    fn has_tasks(&self, attempt: i64) -> Result<bool> {
-        let content = exam::read(&self.store, attempt)?.content;
-        Ok(exam::exercises(&content).next().is_some())
     }
 
     fn all_machines(&self) -> Result<Inventory> {
