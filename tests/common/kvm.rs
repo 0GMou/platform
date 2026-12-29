@@ -1,0 +1,131 @@
+//! What only happens in the machines of QEMU. They have no system, because that is not what matters here.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use platform::labs::kvm::Kvm;
+use platform::labs::provider::{Firmware, NewMachine, Provider};
+use platform::paths::{Paths, unique};
+use serde_json::Value;
+
+use crate::battery::with_others;
+
+const NAME: &str = "learning-platform-point";
+const POINT: &str = "before";
+
+struct Bench {
+    folder: PathBuf,
+    disk: PathBuf,
+    kvm: Kvm,
+}
+
+impl Bench {
+    /// A machine that is on, with a point of that moment.
+    fn new() -> Self {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(unique());
+        let paths = Paths::create(&folder).unwrap();
+        let lab = paths.labs.join("point");
+        fs::create_dir(&lab).unwrap();
+        let kvm = Kvm::with_program(&paths, env!("CARGO_BIN_EXE_platform").into());
+        let new = NewMachine {
+            name: NAME,
+            host: "point",
+            folder: &lab,
+            base: None,
+            seed: None,
+            files: &[],
+            memory_mib: 256,
+            memory_limit_mib: 256,
+            processors: 1,
+            disk_gib: 1,
+            extra_disks_gib: Vec::new(),
+            extra_bases: &[],
+            cards: Vec::new(),
+            internet: None,
+            nested: false,
+            firmware: Firmware::Bios,
+            is_windows: false,
+            by_network: false,
+        };
+        kvm.create_machine(&new).unwrap();
+        kvm.start(&[NAME], false).unwrap();
+        kvm.add_point(&[NAME], POINT).unwrap();
+        Self {
+            folder,
+            disk: lab.join(format!("{NAME}.disk.qcow2")),
+            kvm,
+        }
+    }
+
+    fn tool(&self, order: &str, extra: &[&str]) -> Value {
+        let mut tool = Command::new("qemu-img");
+        let tool = tool.arg(order).arg(&self.disk).args(extra);
+        let start = Instant::now();
+        loop {
+            let output = tool.output().unwrap();
+            // With 3 it says that there is room that nothing uses, as when a machine is turned off at once.
+            if matches!(output.status.code(), Some(0 | 3)) {
+                return serde_json::from_slice(&output.stdout).unwrap_or_default();
+            }
+            // A process that has just been killed takes a moment to leave the disk.
+            assert!(start.elapsed().as_secs() < 30, "{order}: {output:?}");
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn size(&self) -> u64 {
+        let facts = self.tool("info", &["--output=json"]);
+        facts["virtual-size"].as_u64().unwrap()
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = self.kvm.cut_power(NAME);
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// If it did, the next time that it was kept it would wait for the disk twice for each piece.
+#[test]
+#[ignore = "needs real machines"]
+fn a_machine_does_not_share_its_memory_with_the_point_that_it_went_on_from() {
+    let _others = with_others();
+    let bench = Bench::new();
+    bench.kvm.restore_point(&[NAME], POINT).unwrap();
+    // Nothing writes in its disk, so all that it has is what it keeps of its memory.
+    let pieces = || {
+        let said = bench.tool("check", &["--output=json"]);
+        said["allocated-clusters"].as_u64().unwrap_or(0)
+    };
+    assert!(pieces() > 0);
+    bench.kvm.start(&[NAME], false).unwrap();
+    bench.kvm.cut_power(NAME).unwrap();
+    assert_eq!(pieces(), 0);
+    bench.kvm.restore_point(&[NAME], POINT).unwrap();
+    bench.kvm.start(&[NAME], false).unwrap();
+}
+
+/// The computer can go off while a machine that is being turned on has its disk bigger.
+#[test]
+#[ignore = "needs real machines"]
+fn a_disk_has_its_size_again_after_a_cut() {
+    let _others = with_others();
+    let bench = Bench::new();
+    for goes_on in [true, false] {
+        bench.kvm.restore_point(&[NAME], POINT).unwrap();
+        let size = bench.size();
+        bench.tool("resize", &["+1G"]);
+        assert_ne!(bench.size(), size);
+        if goes_on {
+            bench.kvm.start(&[NAME], false).unwrap();
+        }
+        bench.kvm.cut_power(NAME).unwrap();
+        assert_eq!(bench.size(), size, "{goes_on}");
+    }
+}

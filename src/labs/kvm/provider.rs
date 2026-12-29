@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::files::{create_disk, create_disk_over, facts, protect, text, write_settings};
+use super::files::{
+    create_disk, create_disk_over, facts, has_moment, protect, text, write_settings,
+};
 use super::machine::{Card, Machine, SAVED, SCREEN, SERIAL};
 use super::programs::{failed, newest_model, reap, run, version, viewer};
 use super::{
@@ -323,6 +325,15 @@ impl Provider for Kvm {
     fn cut_power(&self, machine: &str) -> Result<()> {
         let (folder, mut machine) = self.find(machine)?;
         Self::cut(&folder, &machine)?;
+        if let Some(moment) = &machine.resume {
+            // It has nothing newer than that, but turning it on could have stopped with its disk bigger.
+            for (_, file) in machine.disks() {
+                let disk = folder.join(file);
+                if has_moment(&disk, moment)? {
+                    run(DISK_TOOL, &["snapshot", "-a", moment, text(&disk)?])?;
+                }
+            }
+        }
         self.change(&folder, &mut machine, |machine| {
             machine.resume = None;
             machine.frozen = false;
