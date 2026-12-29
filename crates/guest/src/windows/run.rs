@@ -6,7 +6,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use guest::PATIENCE;
+use guest::left;
 use serde_json::{Value, json};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER};
@@ -120,12 +120,10 @@ fn run(request: &Value, content: &[u8], folder: &Path) -> Result<Value> {
         ["input", "output", "errors"].map(|name| inherited(&folder.join(name)));
     let (input, output, errors) = (input?, output?, errors?);
     let files = [&input, &output, &errors].map(AsRawHandle::as_raw_handle);
-    // Nobody waits anymore for what it would do.
-    if start.elapsed() > PATIENCE {
-        return Err("it could not begin in time".into());
-    }
+    let timeout = Duration::from_secs(number(request, "timeout")?);
+    let limit = left(start.elapsed(), timeout).ok_or("it could not begin in time")?;
     let child = Child::start(session.as_ref(), &command, &home, &environment, Some(files))?;
-    let code = child.wait(Duration::from_secs(number(request, "timeout")?))?;
+    let code = child.wait(limit)?;
     Ok(json!({ "code": code, "output": read(output)?, "errors": read(errors)? }))
 }
 

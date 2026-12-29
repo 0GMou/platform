@@ -5,8 +5,9 @@
 //! ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life`.
 //!
 //! An emulated processor takes about six minutes to be ready, even with the minimal image of Ubuntu, and
-//! the application waits less than that (`START_LIMIT`), so it has to be raised only to run them.
-#![cfg(target_os = "linux")]
+//! the application waits less than that (`START_LIMIT`), so it has to be raised only to run them. In a
+//! real account it does not have to: `common/accounts.rs` says how.
+#![cfg(any(windows, target_os = "linux"))]
 
 #[path = "common/battery.rs"]
 mod battery;

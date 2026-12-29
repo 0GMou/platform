@@ -2,7 +2,8 @@
 # Says what of ci.yml is pending, as its outputs: `plan.sh <folder of platform> <folder of mocks>`. What has
 # passed with the same content does not run again, whatever the commit or the branch is. Each part that passes
 # leaves a file in GitHub, with the content in its name.
-#   ONLY   runs only this test, and NAME only those of its functions that have this in their name
+#   ONLY   runs only this test, with what of it is for the night, and NAME only those of its functions that have
+#          this in their name
 #   NIGHT  `true` also runs what is only for the night
 #   ALL    `true` also repeats what has passed, and what is only for the night
 set -euo pipefail
@@ -21,7 +22,7 @@ declare -A groups=(
     # It waits for machines that never end their start.
     [start]=those_about_the_start_are_tried_too
     # Of `tests/cml.rs`.
-    [devices]='the_routers_of_a_lab_are_configured_saved_and_graded a_switch_separates_two_computers'
+    [devices]='the_routers_of_a_lab_are_configured_saved_and_graded a_switch_separates_two_computers what_the_license_does_not_admit_fits_when_another_lab_is_off'
 )
 
 # Test, system, part, how many of its functions run at the same time, and `night` if it is only for it: the same
@@ -40,6 +41,7 @@ hyper-v windows-2022 back 2
 hyper-v windows-2022 author 2
 hyper-v windows-2022 again 1
 hyper-v windows-2022 exams 3
+cml ubuntu-24.04 devices 1
 cloud ubuntu-26.04 life 2
 proxmox ubuntu-26.04 rest 3
 proxmox ubuntu-26.04 again_once 1
@@ -52,7 +54,6 @@ cml ubuntu-24.04 rest 1
 kvm ubuntu-26.04 again_stops_life 2
 cloud ubuntu-26.04 author 2
 cloud ubuntu-26.04 stops 1
-cml ubuntu-24.04 devices 1
 cloud ubuntu-26.04 rest 2
 proxmox ubuntu-26.04 exams 3
 cloud ubuntu-26.04 back 2
@@ -67,6 +68,7 @@ kvm ubuntu-26.04 start 1 night
 kvm ubuntu-24.04 all 2 night
 podman ubuntu-24.04 all 4 night
 docker ubuntu-24.04 all 4 night
+kvm-windows ubuntu-26.04 all 1 night
 '
 
 # What the programs of a part receive to run only its functions.
@@ -108,7 +110,7 @@ brand/logo.
 brand/theme.css
 brand/typography
 src/labs/hyperv/         hyper-v
-src/labs/kvm/            kvm cml cml-machine
+src/labs/kvm/            kvm kvm-windows cml cml-machine
 src/labs/proxmox/        proxmox
 src/labs/container/      podman docker
 src/labs/cml/            cml cml-machine
@@ -121,17 +123,18 @@ guest/simulator.         cml cml-machine
 guest/aws.py             cloud
 guest/oci.py             cloud
 tests/
-tests/common/            hyper-v kvm proxmox cloud podman docker cml cml-machine
-tests/common/battery.rs  hyper-v kvm proxmox cloud
-tests/common/computer.rs hyper-v kvm
+tests/common/            hyper-v kvm kvm-windows proxmox cloud podman docker cml cml-machine
+tests/common/accounts.rs cloud
+tests/common/battery.rs  hyper-v kvm kvm-windows proxmox cloud
+tests/common/computer.rs hyper-v kvm kvm-windows
 tests/common/kvm.rs      kvm
 tests/common/server.rs   proxmox
 tests/common/cloud.rs    cloud
 tests/common/oracle.rs   cloud
 tests/common/machines.rs cml
-tests/common/windows.rs
+tests/common/windows.rs  kvm-windows
 tests/common/system.ks
-tests/real.rs            hyper-v kvm
+tests/real.rs            hyper-v kvm kvm-windows
 tests/proxmox.rs         proxmox
 tests/containers.rs      podman docker
 tests/cml.rs             cml cml-machine
@@ -153,6 +156,7 @@ for folder in "$mocks"/certifications/*/; do
         ! grep --quiet "\"${id}[\"/]" "$platform/tests/$file" || named+=" $tests"
     done << 'END'
 common/battery.rs hyper-v kvm proxmox cloud
+common/windows.rs kvm-windows
 containers.rs podman docker
 cml.rs cml cml-machine
 cloud.rs cloud
@@ -207,7 +211,7 @@ while read -r test os part threads when; do
         wanted=("$test $os $NAME 1 - $NAME")
         break
     fi
-    [[ ! $when || ${NIGHT:-} == true || ${ALL:-} == true ]] || continue
+    [[ ! $when || ${ONLY:-} || ${NIGHT:-} == true || ${ALL:-} == true ]] || continue
     of=${test/#lint/quick}
     [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
     functions=$(filter "$test" "$os" "$part")

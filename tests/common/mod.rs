@@ -1,6 +1,7 @@
 //! What the tests of the whole application share. Each one uses a part.
 #![allow(dead_code)]
 
+pub mod accounts;
 pub mod machines;
 
 use std::collections::BTreeMap;
@@ -266,7 +267,7 @@ pub const PATIENCE: Duration = Duration::from_secs(180);
 pub fn wait(app: &App) {
     let start = Instant::now();
     while app.is_busy() {
-        if start.elapsed() > PATIENCE {
+        if start.elapsed() > PATIENCE + accounts::patience() * 5 {
             let mut tasks = platform::activity::list(&app.store).unwrap();
             tasks.retain(|task| task["state"] == "running");
             panic!("it does not finish: {tasks:#?}");
@@ -318,6 +319,19 @@ pub fn line(target: &str, is_cut: Arc<AtomicBool>) -> String {
     let target = target.trim_start_matches("http://").to_string();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for near in listener.incoming().flatten() {
+            if !is_cut.load(Ordering::Relaxed) {
+                let far = TcpStream::connect(&target).unwrap();
+                join(near, far, is_cut.clone());
+            }
+        }
+    });
+    address
+}
+
+/// Takes to each one what the other says, until it is cut.
+fn join(near: TcpStream, far: TcpStream, is_cut: Arc<AtomicBool>) {
     let carry = |mut from: TcpStream, mut to: TcpStream, is_cut: Arc<AtomicBool>| {
         thread::spawn(move || {
             let mut piece = [0; 16 * 1024];
@@ -333,17 +347,9 @@ pub fn line(target: &str, is_cut: Arc<AtomicBool>) -> String {
             let _ = to.shutdown(Shutdown::Write);
         });
     };
-    thread::spawn(move || {
-        for near in listener.incoming().flatten() {
-            if !is_cut.load(Ordering::Relaxed) {
-                let far = TcpStream::connect(&target).unwrap();
-                let (way, back) = (near.try_clone().unwrap(), far.try_clone().unwrap());
-                carry(way, back, is_cut.clone());
-                carry(far, near, is_cut.clone());
-            }
-        }
-    });
-    address
+    let (way, back) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+    carry(way, back, is_cut.clone());
+    carry(far, near, is_cut);
 }
 
 /// The lines that the learner copies to Oracle Cloud in one of the steps.

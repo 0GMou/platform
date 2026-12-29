@@ -1,19 +1,20 @@
-//! What the tests with real machines ask to what behaves like the cloud of Amazon.
+//! What the tests with real machines ask to the cloud of Amazon, or to what behaves like it.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{env, fs, thread};
+use std::{fs, thread};
 
 use platform::app::App;
-use platform::aws::{Aws, Key, tag};
+use platform::aws::{Aws, tag};
 use platform::error::Error;
 use platform::labs::aws::{Amazon, NAME};
 use platform::labs::environments::Environments;
 use platform::paths::Paths;
 use platform::system::Own;
-use platform::system::keys::Secret;
 use serde_json::{Value, json};
+
+use super::common::accounts;
 
 #[path = "terminal.rs"]
 mod terminal;
@@ -30,26 +31,15 @@ pub const SHARES_INTERNET: bool = true;
 
 const REGION: &str = "eu-west-1";
 
-fn endpoint() -> String {
-    env::var("MOTO").expect("MOTO has the address of the server of the tests")
-}
-
 fn cloud() -> Aws {
-    let key = Key {
-        id: "AKIDEXAMPLE".into(),
-        secret: Secret::new("secret"),
-        session: None,
-    };
-    Aws::new(key, REGION, Some(&endpoint()))
+    accounts::amazon(REGION).aws()
 }
 
 pub fn open(folder: &Path) -> Arc<App> {
     let program = env!("CARGO_BIN_EXE_platform").into();
     let connections = super::common::shared_connections(folder);
-    let settings = json!({
-        "id": "AKIDEXAMPLE", "region": REGION, "endpoint": endpoint(), "account": "123456789012",
-    });
-    let saved = connections.save(NAME, settings, &Secret::new("secret"));
+    let account = accounts::amazon(REGION);
+    let saved = connections.save(NAME, account.settings, &account.key);
     saved.unwrap();
     let paths = Paths::create(folder).unwrap();
     let amazon = Amazon::with_program(&paths, connections.clone(), program);
@@ -102,8 +92,16 @@ pub fn names() -> Vec<String> {
         ("DescribeSnapshots", "snapshotSet"),
     ];
     let cloud = cloud();
+    // In some regions the copies that others share are more than what fits in an answer.
+    let wanted = format!("{}*", super::common::identifier());
+    let fields = [
+        ("Filter.1.Name", "tag:Name"),
+        ("Filter.1.Value.1", &*wanted),
+    ];
     let others = kinds.iter().flat_map(|(action, list)| {
-        let found = cloud.all(action, &[], list).unwrap().into_iter();
+        let found = cloud.all(action, &fields, list).unwrap().into_iter();
+        // A disk that is deleted while it is being copied is still there for a long time.
+        let found = found.filter(|one| one["status"] != "deleting");
         found.map(|one| tag(&one, "Name").to_string())
     });
     let machines = machines().into_iter().map(|(name, _)| name);
@@ -119,18 +117,14 @@ pub fn remove_machine(_: &Path, name: &str) {
     while ask().is_err_and(|error| is_copying(&error) || panic!("{error:?}")) {
         thread::sleep(Duration::from_secs(1));
     }
+    while self::machines().iter().any(|(own, _)| own == name) {
+        thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// Nothing of this computer changes.
 pub fn networks() -> String {
     String::new()
-}
-
-pub fn free_memory_mib() -> u64 {
-    let facts = fs::read_to_string("/proc/meminfo").unwrap();
-    let free = facts.lines().find(|line| line.starts_with("MemAvailable"));
-    let free = free.unwrap().split_whitespace().nth(1).unwrap();
-    free.parse::<u64>().unwrap() / 1024
 }
 
 pub fn hidden() -> Vec<(String, u16)> {

@@ -179,7 +179,7 @@ jobs:
         include: ${{ fromJSON(inputs.plan).labs }}
     name: labs (${{ matrix.test }}, ${{ matrix.os }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.test == 'kvm-windows' && 100 || 60 }}
     env:
       RUST_TEST_THREADS: ${{ matrix.threads }}
     steps:
@@ -192,16 +192,37 @@ jobs:
           ref: ${{ inputs.mocks }}
           path: mocks
       - uses: ./platform/.github/programs
-      - if: matrix.test == 'kvm' || matrix.test == 'cml-machine'
+      - if: contains(fromJSON('["kvm", "kvm-windows", "cml-machine"]'), matrix.test)
         run: |
           .github/packages.sh qemu-system-x86 qemu-utils ovmf
           sudo modprobe vhost_vsock
           # The system gives it its own permissions a moment later, and would undo the next ones.
           sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
-      # Those with Windows need its installers, which only whoever accepts their license can have.
       - if: matrix.test == 'kvm'
         run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
+      # The installers of Windows are the evaluations that Microsoft gives to anyone. Whoever has this repository
+      # accepts their license, and they are never kept: neither they nor what is installed leave this computer.
+      - if: matrix.test == 'kvm-windows'
+        env:
+          TEST_WINDOWS: ${{ runner.temp }}/installers
+          TEST_FOLDER: /mnt/labs/test
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          mkdir "$TEST_WINDOWS"
+          # https://www.microsoft.com/en-us/evalcenter
+          for one in SERVER:2345730 CLIENT:2382600; do
+              curl --silent --show-error --fail --location --retry 5 --output "$TEST_WINDOWS/${one%:*}.ISO" \
+                "https://go.microsoft.com/fwlink/?linkid=${one#*:}&clcid=0x409&culture=en-us&country=us"
+          done
+          # The disks of these machines say to be larger than what is free, and only take what they use.
+          sudo truncate --size 400G /labs.img
+          sudo mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 /labs.img
+          sudo mkdir --parents /mnt/labs
+          sudo mount --options loop,discard /labs.img /mnt/labs
+          sudo chown "$USER" /mnt/labs
+          target/tests/test-real --ignored --nocapture ${{ matrix.functions || 'windows_' }}
+          df --human-readable /
       # The same as below, inside a machine in which the application installs it.
       - if: matrix.test == 'cml-machine'
         env:

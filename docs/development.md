@@ -53,4 +53,12 @@ These others only run when they are asked for, and what is in `servers/` belongs
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | The same with real machines of QEMU. They do not prove that Amazon admits what is asked |
 | `cargo test --test oracle -- --ignored` | Something that behaves like Oracle Cloud, without machines. The same script starts it, and `ORACLE` has its address |
 | `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | The same with real machines of QEMU, which emulates the Arm processor and is slow. `servers/cloud/oracle.py` says how to start it |
+| `cargo test --test leftovers -- --ignored --nocapture` | Deletes what the tests have left in real accounts, as the next lines say |
 | `cargo test --test cut -- --ignored` | Leaves the computer without internet for a moment. It needs an administrator on Windows, and `sudo` without a password on Linux |
+
+The four tests of AWS and Oracle Cloud also run against real accounts, which is the only thing that proves that the cloud admits what is asked. `REAL_ACCOUNTS` is the folder of the data of an application that is connected to them, opened with `--folder`, and then neither `MOTO` nor `ORACLE` is needed:
+
+- They make machines that spend the balance of the account. Only one test at a time makes things, what it made is deleted at the end, and `leftovers` deletes what a test that was stopped halfway has left.
+- `REAL_REGIONS` says in which regions of AWS, with a comma between them, when it is not that of the connection. Each one has its own limits of machines, networks and addresses, so tests in different ones, each with its own `TEST_FOLDER`, fit at the same time. The tests use the first one, and `leftovers` cleans all of them.
+- What a real cloud cannot be asked for, such as an error of its own, is not tried, and the test says it.
+- The tests that cut the connection need `HTTPS_PROXY=http://127.0.0.1:<free port>`. The test itself serves that address, and only its own connection is cut.

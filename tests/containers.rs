@@ -416,11 +416,14 @@ fn containers_see_each_other_and_nothing_else() {
     let reach = |address: &str, port| bench.learner(&view, 0, &tries(address, port));
     assert_eq!(reach("10.41.0.20", 7000), "yes");
     assert_eq!(reach("1.1.1.1", 443), "no");
+    // The server listens in its other network too, but the client is not in it.
+    let behind = tries("10.42.0.20", 7000);
+    assert_eq!(bench.learner(&view, 1, &behind), "yes");
+    assert_eq!(bench.learner(&view, 0, &behind), "no");
     for address in own_addresses().iter().map(String::as_str).chain([
         "10.41.0.254",
         "10.42.0.254",
         "10.41.0.1",
-        "10.42.0.20",
         "169.254.1.1",
         "169.254.1.2",
     ]) {

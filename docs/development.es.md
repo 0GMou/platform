@@ -53,4 +53,12 @@ Estas otras solo se ejecutan si se piden, y lo que está en `servers/` es de ese
 | `cargo test --test aws -- --ignored --nocapture --test-threads=1` | Lo mismo con máquinas reales de QEMU. No demuestran que Amazon admita lo que se le pide |
 | `cargo test --test oracle -- --ignored` | Algo que se comporta como Oracle Cloud, sin máquinas. Lo enciende el mismo script, y `ORACLE` tiene su dirección |
 | `cargo test --test ampere -- --ignored --nocapture --test-threads=1 an_exercise the_life` | Lo mismo con máquinas reales de QEMU, que emula el procesador Arm y es lento. `servers/cloud/oracle.py` dice cómo encenderlo |
+| `cargo test --test leftovers -- --ignored --nocapture` | Borra lo que las pruebas hayan dejado en cuentas reales, como dice lo que sigue |
 | `cargo test --test cut -- --ignored` | Deja el equipo sin internet un momento. Necesita ser administrador en Windows, y `sudo` sin contraseña en Linux |
+
+Las cuatro pruebas de AWS y Oracle Cloud también se ejecutan contra cuentas reales, que es lo único que demuestra que la nube admite lo que se le pide. `REAL_ACCOUNTS` es la carpeta de datos de una aplicación conectada a ellas, abierta con `--folder`, y entonces no hacen falta ni `MOTO` ni `ORACLE`:
+
+- Crean máquinas que gastan el saldo de la cuenta. Solo una prueba a la vez crea cosas, lo que crea se borra al final, y `leftovers` borra lo que haya dejado una prueba parada a medias.
+- `REAL_REGIONS` dice en qué regiones de AWS, separadas por comas, cuando no es la de la conexión. Cada una tiene sus propios límites de máquinas, redes y direcciones, así que caben a la vez pruebas en regiones distintas, cada una con su `TEST_FOLDER`. Las pruebas usan la primera, y `leftovers` las limpia todas.
+- Lo que no se le puede pedir a una nube real, como un error suyo, no se prueba, y la prueba lo dice.
+- Las pruebas que cortan la conexión necesitan `HTTPS_PROXY=http://127.0.0.1:<puerto libre>`. Esa dirección la atiende la propia prueba, y solo se corta su conexión.

@@ -1,7 +1,10 @@
 //! What is asked to the cloud of Oracle, against something that behaves like it, in the address that
-//! `ORACLE` has. Nothing here turns on a real machine nor costs anything, and so it does not prove that
+//! `ORACLE` has. Nothing there turns on a real machine nor costs anything, and so it does not prove that
 //! the real cloud admits it: `../mocks/servers/cloud/oracle.py - <folder> 5003`, and then
 //! `ORACLE=http://127.0.0.1:5003 cargo test --test oracle -- --ignored`.
+//!
+//! In a real account only what is free is made: `common/accounts.rs` says how, and `cloud.rs` what
+//! `HTTPS_PROXY` is for.
 
 mod common;
 
@@ -24,23 +27,26 @@ use platform::paths::Paths;
 use platform::system::Own;
 use platform::system::keys::Secret;
 use serde_json::{Value, json};
-use signatures::oracle::{Signer, make_key};
+use signatures::oracle::make_key;
+
+use common::accounts::{self, Account, Turn, settles};
 
 struct Bench {
-    endpoint: String,
+    account: Account,
     connections: Arc<Connections>,
     oracle: Oracle,
     cloud: Oci,
-    account: String,
     place: String,
     /// Of the lab.
     folder: PathBuf,
     base: PathBuf,
     prefix: String,
+    /// Another lab of the same account.
+    other: String,
+    _turn: Turn,
 }
 
 const IMAGE: &str = "Canonical-Ubuntu-24.04-aarch64";
-const LAB: &str = "0a1b2c3d";
 
 const KINDS: [&str; 9] = [
     "/instances",
@@ -54,6 +60,27 @@ const KINDS: [&str; 9] = [
     "/internetGateways",
 ];
 
+/// An account of its own in what behaves like the cloud, with what the learner prepares once.
+fn make_account(name: &str) -> Account {
+    let endpoint = env::var("ORACLE").expect("the address of what behaves like the cloud");
+    let (secret, public) = make_key().unwrap();
+    let account = format!("{name}-{}", &platform::paths::key(&[&public])[..8]);
+    let place = format!("{account}-place");
+    let asked = json!({
+        "who": format!("{account}/user/00:11"), "public": public, "place": place,
+        "policy": common::copied("policy"),
+    });
+    tell(&endpoint, "keys", &asked);
+    let quotas = json!({ "place": place, "statements": common::copied("quotas") });
+    tell(&endpoint, "quotas", &quotas);
+    let settings = json!({
+        "account": account, "user": "user", "fingerprint": "00:11", "region": "eu-madrid-1",
+        "place": place, "endpoint": endpoint,
+    });
+    let key = Secret::new(secret);
+    Account { settings, key }
+}
+
 fn tell(endpoint: &str, what: &str, asked: &Value) -> Value {
     let agent = ureq::Agent::new_with_defaults();
     let address = format!("{endpoint}/test/{what}");
@@ -62,56 +89,48 @@ fn tell(endpoint: &str, what: &str, asked: &Value) -> Value {
 }
 
 impl Bench {
-    /// Each one uses an account of its own, so the tests do not see each other.
+    /// Each one uses an account of its own, so the tests do not see each other. In a real one they wait
+    /// for each other.
     fn new(name: &str) -> Self {
-        let endpoint = env::var("ORACLE").expect("the address of what behaves like the cloud");
+        let turn = accounts::turn();
+        let account = accounts::real(NAME).unwrap_or_else(|| make_account(name));
         let paths = Paths::create(&common::workspace(name)).unwrap();
-        let (secret, public) = make_key().unwrap();
-        let account = format!("{name}-{}", &platform::paths::key(&[&public])[..8]);
-        let place = format!("{account}-place");
-        let who = format!("{account}/user/00:11");
-        tell(
-            &endpoint,
-            "keys",
-            &json!({
-                "who": who, "public": public, "place": place, "policy": common::copied("policy"),
-            }),
-        );
-        let quotas = json!({ "place": place, "statements": common::copied("quotas") });
-        tell(&endpoint, "quotas", &quotas);
-        let settings = json!({
-            "account": account, "user": "user", "fingerprint": "00:11", "region": "eu-madrid-1",
-            "place": place, "endpoint": endpoint,
-        });
         let connections = Connections::new(&paths, Box::new(common::Pocket::default()));
-        connections
-            .save(NAME, settings, &Secret::new(&secret))
-            .unwrap();
-        let cloud = Oci::new(
-            Signer::new(who, &secret).unwrap(),
-            "eu-madrid-1",
-            Some(&endpoint),
-        );
+        let settings = account.settings.clone();
+        let place = settings["place"].as_str().unwrap().to_string();
+        connections.save(NAME, settings, &account.key).unwrap();
+        let cloud = account.oci();
         let connections = Arc::new(connections);
         let oracle = Oracle::new(&paths, connections.clone());
         oracle.check().unwrap();
         let target = paths.images.join("image");
         let base = oracle.pull(IMAGE, &target, &mut |_| Ok(())).unwrap();
         assert!(oracle.has(&base).unwrap());
-        for id in ["0a1b2c3d", "0a1b2c3e"] {
+        let [lab, other] = ["0a1b2c3d", "0a1b2c3e"].map(accounts::lab);
+        for id in [&lab, &other] {
             fs::create_dir_all(paths.labs.join(id)).unwrap();
         }
-        Bench {
-            endpoint,
+        let bench = Bench {
+            account,
             connections,
             oracle,
             cloud,
-            account,
             place,
-            folder: paths.labs.join("0a1b2c3d"),
+            folder: paths.labs.join(&lab),
             base,
-            prefix: common::prefix(LAB),
-        }
+            prefix: common::prefix(&lab),
+            other: common::prefix(&other),
+            _turn: turn,
+        };
+        // Nobody else can have anything there while it is counted.
+        assert_eq!(bench.everything(), BTreeMap::new());
+        bench
+    }
+
+    /// Changes something in what behaves like the cloud.
+    fn tell(&self, what: &str, asked: &Value) {
+        let endpoint = self.account.settings["endpoint"].as_str().unwrap();
+        tell(endpoint, what, asked);
     }
 
     fn name(&self, name: &str) -> String {
@@ -122,7 +141,20 @@ impl Bench {
         let place = [("compartmentId", self.place.as_str())];
         let mut found = self.cloud.all(CORE, kind, &place).unwrap();
         found.retain(|one| one["lifecycleState"] != "TERMINATED");
+        // They are copies until the cloud ends making them, and also when it has not been able to.
+        found.retain(|one| one["lifecycleState"] != "DELETED");
         found
+    }
+
+    /// Waits until the account has some things of a kind, and no more.
+    #[track_caller]
+    fn has(&self, kind: &str, amount: usize) {
+        settles(|| self.all(kind).len(), amount);
+    }
+
+    #[track_caller]
+    fn is_empty(&self) {
+        settles(|| self.everything(), BTreeMap::new());
     }
 
     /// Everything that the account has, as many of each kind.
@@ -135,17 +167,21 @@ impl Bench {
             .collect()
     }
 
-    /// Nothing has gone beyond what is free, not even for a moment.
+    /// Nothing has gone beyond what is free, not even for a moment. The real cloud does not say it, and
+    /// refuses it with its quotas.
     fn check_free(&self) {
+        let Some(endpoint) = self.account.settings["endpoint"].as_str() else {
+            return;
+        };
         let agent = ureq::Agent::new_with_defaults();
-        let address = format!("{}/test/charged", self.endpoint);
+        let address = format!("{endpoint}/test/charged");
         let mut said = agent.get(address).call().unwrap();
         let said: Value = serde_json::from_str(&said.body_mut().read_to_string().unwrap()).unwrap();
         let own = said
             .as_array()
             .unwrap()
             .iter()
-            .find(|one| one[0] == self.account.as_str());
+            .find(|one| one[0] == self.account.settings["account"]);
         assert_eq!(own, None);
     }
 
@@ -225,13 +261,28 @@ impl Bench {
     }
 }
 
+/// A test that fails in a real account does not leave there what takes the room of the next one.
+impl Drop for Bench {
+    fn drop(&mut self) {
+        if thread::panicking() && accounts::are_real() {
+            for machine in self.all("/instances") {
+                let name = machine["displayName"].as_str().unwrap_or_default();
+                let _ = self.oracle.remove_machine(name, &self.folder);
+            }
+            println!("deleted: {:?}", self.oracle.remove_rest(&self.prefix));
+        }
+    }
+}
+
 /// The names of the disks that a machine has now, and of which copy each one comes.
 fn disks(bench: &Bench) -> BTreeSet<(String, bool)> {
     let all = ["/bootVolumes", "/volumes"]
         .into_iter()
         .flat_map(|kind| bench.all(kind));
     let all = all.map(|disk| {
-        let name = disk["displayName"].as_str().unwrap().to_string();
+        let name = disk["displayName"].as_str().unwrap();
+        // The cloud writes something behind the name of those that it makes with a machine.
+        let name = name.split(" (").next().unwrap().to_string();
         (name, disk["sourceDetails"]["id"].is_string())
     });
     all.collect()
@@ -257,8 +308,12 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     let mut addresses = cards.iter().filter_map(Card::host);
     assert!(addresses.any(|address| address == "10.30.0.10"));
     assert!(cards.iter().all(|card| card.hardware.len() == 12));
-    let web = &bench.all("/instances")[0];
-    assert_eq!(web["shapeConfig"], json!({ "ocpus": 1, "memoryInGBs": 6 }));
+    let machines = bench.all("/instances");
+    let web = machines.iter().find(|one| one["displayName"] == names[0]);
+    // The real cloud says more of it.
+    let size = &web.unwrap()["shapeConfig"];
+    let size = ["ocpus", "memoryInGBs"].map(|what| size[what].as_f64().unwrap());
+    assert_eq!(size, [1.0, 6.0]);
     assert_eq!(bench.power("web"), Power::Moving);
 
     // Only the learner enters, and only the machines of a network talk in it.
@@ -276,7 +331,10 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     let (_, entrance) = rules("_space");
     let ports = entrance.iter().filter(|rule| rule["protocol"] == "6");
     let ports = ports.map(|rule| {
-        assert_eq!(rule["source"], "203.0.113.1/32");
+        // Of a real one it is only known that it is a single address.
+        let source = rule["source"].as_str().unwrap();
+        let own = accounts::are_real() || source.starts_with("203.0.113.1/");
+        assert!(own && source.ends_with("/32"), "{source}");
         rule["tcpOptions"]["destinationPortRange"]["min"]
             .as_u64()
             .unwrap()
@@ -297,17 +355,17 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
 
     // A point, and back to it twice.
     oracle.add_point(&names, "one").unwrap();
-    assert_eq!(bench.all("/bootVolumeBackups").len(), 2);
-    assert_eq!(bench.all("/volumeBackups").len(), 1);
+    bench.has("/bootVolumeBackups", 2);
+    bench.has("/volumeBackups", 1);
     for _ in 0..2 {
         oracle.restore_point(&names, "one").unwrap();
         assert_eq!(bench.power("web"), Power::Off);
         let wanted = ["web", "web_disk1", "store"].map(|name| (bench.name(name), true));
-        assert_eq!(disks(&bench), wanted.into());
+        settles(|| disks(&bench), wanted.into());
         // It has not been on with its new disks, and the point has all of them.
         oracle.remove_point(names[0], "one").unwrap();
         oracle.add_point(&names[..1], "one").unwrap();
-        assert_eq!(bench.all("/volumeBackups").len(), 1);
+        bench.has("/volumeBackups", 1);
         oracle.start(&names, true).unwrap();
         assert_eq!(bench.joined(names[0]), [bench.name("web_disk1")]);
     }
@@ -325,13 +383,13 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
     }
     oracle.remove_point(names[0], "two").unwrap();
     oracle.add_point(&names, "four").unwrap();
-    assert_eq!(bench.all("/bootVolumeBackups").len(), 3);
+    bench.has("/bootVolumeBackups", 3);
     // One alone, and without other disks that leave their room.
     oracle.restore_point(&names[1..], "four").unwrap();
     for name in &names {
         oracle.remove_point(name, "four").unwrap();
     }
-    assert_eq!(bench.all("/bootVolumeBackups").len(), 1);
+    bench.has("/bootVolumeBackups", 1);
 
     oracle.save(&names).unwrap();
     assert_eq!(bench.power("store"), Power::Off);
@@ -342,7 +400,7 @@ fn a_lab_is_made_and_deleted_without_leaving_anything() {
             .contains(&bench.name("_space"))
     );
     bench.remove(&bench.prefix);
-    assert_eq!(bench.everything(), BTreeMap::new());
+    bench.is_empty();
     assert!(oracle.names(&bench.prefix).unwrap().is_empty());
     // Again, there is nothing to do.
     oracle.remove_rest(&bench.prefix).unwrap();
@@ -402,12 +460,12 @@ fn only_what_is_free_is_made() {
     bench.remove(&bench.prefix);
 
     // What someone else has in the account counts too.
+    if accounts::is_only_simulated("something that is not of the labs") {
+        return bench.is_empty();
+    }
     let others = json!({ "processors": 1, "memory": 6, "disk": 60, "copies": 4 });
-    tell(
-        &bench.endpoint,
-        "others",
-        &json!({ "account": bench.account, "used": others }),
-    );
+    let account = &bench.account.settings["account"];
+    bench.tell("others", &json!({ "account": account, "used": others }));
     thread::sleep(Duration::from_secs(4));
     oracle
         .create_network(&bench.name("front"), "10.30.0.0/24")
@@ -431,28 +489,26 @@ fn whatever_is_halfway_is_deleted_too() {
     let bench = Bench::new("oracle-halfway");
     let oracle = &bench.oracle;
     let domains = |domains: Value| {
-        tell(
-            &bench.endpoint,
-            "full",
-            &json!({ "place": bench.place, "domains": domains }),
-        );
+        bench.tell("full", &json!({ "place": bench.place, "domains": domains }));
     };
     oracle
         .create_network(&bench.name("front"), "192.168.7.0/24")
         .unwrap();
     oracle.remove_rest(&bench.prefix).unwrap();
-    assert_eq!(bench.everything(), BTreeMap::new());
+    bench.is_empty();
 
     // One part of the region has no room, and the other one says it when it has already begun.
     oracle
         .create_network(&bench.name("front"), "192.168.7.0/24")
         .unwrap();
-    domains(json!({ "1": "refuses", "2": "ends" }));
-    let error = bench
-        .make("server", "front", "192.168.7.10/24", (1, 1024), &[1])
-        .unwrap_err();
-    assert_eq!(error.code, Code::CloudBusy);
-    domains(json!({ "1": "ends" }));
+    if !accounts::is_only_simulated("a region without room") {
+        domains(json!({ "1": "refuses", "2": "ends" }));
+        let error = bench
+            .make("server", "front", "192.168.7.10/24", (1, 1024), &[1])
+            .unwrap_err();
+        assert_eq!(error.code, Code::CloudBusy);
+        domains(json!({ "1": "ends" }));
+    }
     bench
         .make("server", "front", "192.168.7.10/24", (1, 1024), &[1])
         .unwrap();
@@ -468,15 +524,15 @@ fn whatever_is_halfway_is_deleted_too() {
     assert_eq!(bench.power("server"), Power::On);
 
     // Another lab of the same account is not touched.
-    let other = common::prefix("0a1b2c3e");
+    let other = &bench.other;
     oracle
         .create_network(&format!("{other}front"), "192.168.7.0/24")
         .unwrap();
     oracle.cut_power(&name).unwrap();
     bench.remove(&bench.prefix);
-    assert_eq!(bench.all("/vcns").len(), 1);
-    oracle.remove_rest(&other).unwrap();
-    assert_eq!(bench.everything(), BTreeMap::new());
+    bench.has("/vcns", 1);
+    oracle.remove_rest(other).unwrap();
+    bench.is_empty();
     bench.check_free();
 
     let target = bench.folder.join("other");
@@ -492,6 +548,9 @@ fn whatever_is_halfway_is_deleted_too() {
 #[test]
 #[ignore = "needs what behaves like the cloud"]
 fn connecting_says_what_is_missing() {
+    if accounts::is_only_simulated("a user without some of what the learner prepares") {
+        return;
+    }
     let endpoint = env::var("ORACLE").expect("the address of what behaves like the cloud");
     let shown = texts().unwrap();
     let account = format!("connecting-{}", platform::paths::key(&[&shown.to_string()]));
@@ -534,12 +593,15 @@ fn connecting_says_what_is_missing() {
 #[test]
 #[ignore = "needs what behaves like the cloud"]
 fn without_quotas_nothing_is_made() {
+    if accounts::is_only_simulated("other quotas, with which something could be paid") {
+        return;
+    }
     let bench = Bench::new("oracle-quotas");
     let oracle = &bench.oracle;
     let quotas = common::copied("quotas");
     let say = |statements: &[String]| {
         let asked = json!({ "place": bench.place, "statements": statements });
-        tell(&bench.endpoint, "quotas", &asked);
+        bench.tell("quotas", &asked);
     };
     let without = |name: &str| -> Vec<_> {
         let kept = quotas.iter().filter(|quota| !quota.contains(name));
@@ -596,12 +658,12 @@ fn without_quotas_nothing_is_made() {
 #[test]
 #[ignore = "needs what behaves like the cloud"]
 fn cut_at_any_moment_nothing_is_left() {
-    let bench = Bench::new("oracle-cut");
+    let mut bench = Bench::new("oracle-cut");
     let is_cut = Arc::new(AtomicBool::new(false));
-    let mut settings = bench.connections.settings(NAME).unwrap();
-    settings["endpoint"] = json!(common::line(&bench.endpoint, is_cut.clone()));
-    let secret = bench.connections.key(NAME).unwrap();
-    bench.connections.save(NAME, settings, &secret).unwrap();
+    accounts::way(&mut bench.account, is_cut.clone());
+    let settings = bench.account.settings.clone();
+    let saved = bench.connections.save(NAME, settings, &bench.account.key);
+    saved.unwrap();
 
     let folder = common::workspace("oracle-cut-lab");
     let catalog = common::Catalog::serve(&folder);
@@ -631,11 +693,13 @@ fn cut_at_any_moment_nothing_is_left() {
         assert_eq!(app.labs().unwrap()["labs"][0]["complete"], false);
         is_cut.store(false, Ordering::Relaxed);
         let start = Instant::now();
+        // The real one takes several minutes to delete a machine that is still being made.
+        let limit = Duration::from_secs(90) + accounts::patience() * 5;
         while app.labs().unwrap()["labs"] != json!([]) {
-            assert!(start.elapsed() < Duration::from_secs(90));
+            assert!(start.elapsed() < limit);
             thread::sleep(Duration::from_millis(500));
         }
-        assert_eq!(bench.everything(), BTreeMap::new());
+        bench.is_empty();
     }
     bench.check_free();
 }
