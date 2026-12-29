@@ -300,11 +300,19 @@ impl Attempt {
         self.state.visited.insert(position);
     }
 
-    /// Leaves a section for the next one, which begins now or after its rest. It can be because its
-    /// time ended, maybe with the application closed.
-    pub fn cross(&mut self) -> Result<()> {
+    /// The first item of the section that begins when the time of this one ends, if any is left for it.
+    pub fn coming_section(&self) -> Option<usize> {
+        self.next_section().filter(|_| self.state.beyond > 0)
+    }
+
+    /// Leaves a section for the next one, whose first item is `next` and which begins now or after its
+    /// rest. It can be because its time ended, maybe with the application closed.
+    pub fn cross(&mut self, next: usize) -> Result<()> {
         let invalid = || Error::new(Code::InvalidRequest, "section");
-        let next = self.next_section().ok_or_else(invalid)?;
+        // Someone else can have asked for the same just before.
+        if self.next_section() != Some(next) {
+            return Err(invalid());
+        }
         let deadline = self
             .state
             .deadline
@@ -350,11 +358,25 @@ impl Attempt {
         Ok(())
     }
 
+    /// Whether the time that is running has ended, if there is one.
+    fn is_over(&self) -> Option<bool> {
+        let is_running = self.state.phase == Phase::Running;
+        let deadline = self.state.deadline.filter(|_| is_running);
+        deadline.map(|deadline| deadline <= now())
+    }
+
     /// Fails if there is no time to do anything.
     pub fn check_running(&self) -> Result<()> {
-        let is_late = self.state.deadline.is_none_or(|deadline| deadline <= now());
-        match self.state.phase {
-            Phase::Running if !is_late => Ok(()),
+        match self.is_over() {
+            Some(false) => Ok(()),
+            _ => Err(Error::new(Code::InvalidRequest, "time")),
+        }
+    }
+
+    /// Fails unless the time has ended. That of the next section can have begun since it was looked at.
+    pub fn check_over(&self) -> Result<()> {
+        match self.is_over() {
+            Some(true) => Ok(()),
             _ => Err(Error::new(Code::InvalidRequest, "time")),
         }
     }
@@ -427,7 +449,7 @@ impl Attempt {
             return Err(Error::new(Code::InvalidRequest, position));
         }
         if self.crosses(position) {
-            return self.cross();
+            return self.cross(position);
         }
         self.state.place = position;
         self.state.visited.insert(position);
@@ -578,28 +600,49 @@ pub fn is_one(store: &Store, id: i64) -> Result<bool> {
 mod tests {
     use super::*;
 
+    fn attempt(content: Value, state: State) -> Attempt {
+        Attempt {
+            id: 1,
+            certification: String::new(),
+            exam: String::new(),
+            version: String::new(),
+            content,
+            started: 0,
+            finished: None,
+            state,
+        }
+    }
+
     #[test]
     fn nothing_is_answered_without_time() {
         let can_go_on = |phase, deadline: Option<i64>| {
-            let attempt = Attempt {
-                id: 1,
-                certification: String::new(),
-                exam: String::new(),
-                version: String::new(),
-                content: Value::Null,
-                started: 0,
-                finished: None,
-                state: State {
-                    phase,
-                    deadline,
-                    ..State::default()
-                },
+            let state = State {
+                phase,
+                deadline,
+                ..State::default()
             };
-            attempt.check_running().is_ok()
+            attempt(Value::Null, state).check_running().is_ok()
         };
         assert!(can_go_on(Phase::Running, Some(now() + 60)));
         assert!(!can_go_on(Phase::Running, Some(now() - 1)));
         assert!(!can_go_on(Phase::Running, None));
         assert!(!can_go_on(Phase::Ready, Some(now() + 60)));
+    }
+
+    #[test]
+    fn the_time_of_a_section_does_not_end_the_next_one() {
+        let content = json!({
+            "navigation": "by-section",
+            "sections": [{ "duration-minutes": 1 }, { "duration-minutes": 1 }, {}],
+            "items": [{ "section": 0 }, { "section": 1 }, { "section": 2 }],
+        });
+        let mut attempt = attempt(content, State::default());
+        attempt.enter(0, now() - 60, 600);
+        assert!(attempt.check_over().is_ok() && attempt.check_running().is_err());
+        let next = attempt.coming_section().unwrap();
+        attempt.cross(next).unwrap();
+        // Whoever had seen it end just before does not end this one too.
+        assert!(attempt.check_over().is_err() && attempt.cross(next).is_err());
+        assert_eq!(attempt.state.place, next);
     }
 }

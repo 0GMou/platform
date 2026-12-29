@@ -120,10 +120,7 @@ impl App {
         let attempt = exam::read(&self.store, id)?;
         attempt.check_running()?;
         if attempt.crosses(position) {
-            return match attempt.next_section() {
-                Some(next) if next == position => self.leave_section(id),
-                _ => Err(Error::new(Code::InvalidRequest, position)),
-            };
+            return self.open_section(id, |attempt| attempt.cross(position));
         }
         let task = attempt.content["items"][position]["id"].as_str();
         let task = task.map(str::to_string);
@@ -179,10 +176,16 @@ impl App {
         })
     }
 
-    /// Goes to the next section or, before it, to the rest. The learner does not work meanwhile, so
-    /// their lab is left.
-    pub(super) fn leave_section(self: &Arc<Self>, id: i64) -> Result<()> {
-        self.open_section(id, Attempt::cross)
+    /// Goes on when the time ends: to the next section, or to the end of the exam.
+    pub(super) fn run_out(self: &Arc<Self>, id: i64) -> Result<()> {
+        // The learner can have gone on by themselves since it was looked at.
+        match exam::read(&self.store, id)?.coming_section() {
+            Some(next) => self.open_section(id, |attempt| {
+                attempt.check_over()?;
+                attempt.cross(next)
+            }),
+            None => self.end_time(id, Attempt::check_over),
+        }
     }
 
     /// Ends the rest and begins the next section.
@@ -190,6 +193,8 @@ impl App {
         self.open_section(id, Attempt::go_on)
     }
 
+    /// Goes to a section or, before it, to its rest. The learner does not work meanwhile, so their lab
+    /// is left.
     fn open_section(
         self: &Arc<Self>,
         id: i64,

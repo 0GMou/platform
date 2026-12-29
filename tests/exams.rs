@@ -3,6 +3,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::sync::Barrier;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +23,7 @@ use web_server::{Body, Request};
 
 const ACCOUNTS: &str = "certifications/single-server/exams/accounts.toml";
 const NETWORK: &str = "certifications/small-network/exams/network.toml";
+const PARTS: &str = "certifications/paper-exams/exams/parts.toml";
 const TASKS: &str =
     "\"copy-notice\", \"publish-notice\", \"name-server\", \"retire-notice\"]\ncount = 3";
 
@@ -724,6 +726,34 @@ fn a_pause_stops_the_clock_and_the_machines() {
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     again.go_on_with_exam().unwrap();
     assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
+}
+
+/// Two tabs, or the learner just when the time ends.
+#[test]
+fn asking_twice_to_end_a_part_does_not_skip_the_next_one() {
+    let changes = [(PARTS, "break-minutes = 3\n", "")];
+    let sitting = sit("exam-twice", "paper-exams", "parts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    let first = sitting.begin();
+    let start = exam::read(&app.store, id).unwrap().state;
+    let next = first["section"]["next"].as_u64().unwrap() as usize;
+    for _ in 0..30 {
+        exam::change(&app.store, id, |attempt| {
+            attempt.state = start.clone();
+            Ok(())
+        })
+        .unwrap();
+        let together = Barrier::new(2);
+        let ask = || {
+            together.wait();
+            let _ = app.visit_exam(id, next, false);
+        };
+        thread::scope(|scope| {
+            scope.spawn(ask);
+            scope.spawn(ask);
+        });
+        assert_eq!(sitting.running()["position"], json!(next));
+    }
 }
 
 #[test]

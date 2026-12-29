@@ -135,18 +135,9 @@ impl App {
                         }
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Running => {
-                        // The time of the section, or that of the whole exam.
-                        let has_more = exam::read(&app.store, id).is_ok_and(|attempt| {
-                            attempt.state.beyond > 0 && attempt.next_section().is_some()
-                        });
-                        if !has_more {
-                            // If it cannot be written now, as with the disk full, it is tried again.
-                            let _ = app.hand_in(id);
-                            thread::sleep(TICK);
-                            continue;
-                        }
-                        // If its lab is busy, it is tried again.
-                        let _ = app.leave_section(id);
+                        // If its lab is busy, or it cannot be written now, as with the disk full, it is
+                        // tried again.
+                        let _ = app.run_out(id);
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Resting => {
                         if clock.seconds() == 0 {
