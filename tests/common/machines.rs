@@ -349,6 +349,8 @@ pub struct State {
     pub cards: Vec<Card>,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
+    /// What it has for all its machines, when it is less.
+    pub own_mib: Option<u64>,
     /// All the memory of the computer, also what other programs have.
     pub whole_mib: Option<u64>,
     /// The machines see from their start all the memory that they could have later.
@@ -427,13 +429,18 @@ impl Space {
 }
 
 impl State {
-    pub fn free_memory(&self) -> u64 {
+    /// What its machines leave of some memory.
+    fn left_of(&self, memory_mib: u64) -> u64 {
         let on = self
             .machines
             .values()
             .filter(|made| made.power == Power::On);
         let taken: u64 = on.map(|made| made.memory_mib).sum();
-        self.memory_mib.unwrap_or(16 * 1024).saturating_sub(taken)
+        memory_mib.saturating_sub(taken)
+    }
+
+    pub fn free_memory(&self) -> u64 {
+        self.left_of(self.memory_mib.unwrap_or(16 * 1024))
     }
 
     /// The only machine whose name ends like this.
@@ -690,6 +697,11 @@ impl Provider for Fake {
 
     fn whole_memory(&self) -> Result<u64> {
         Ok(self.state().whole_mib.unwrap_or(4096))
+    }
+
+    fn own_memory(&self) -> Result<Option<u64>> {
+        let state = self.state();
+        Ok(state.own_mib.map(|own| state.left_of(own)))
     }
 
     fn shows_limit(&self) -> bool {

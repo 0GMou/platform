@@ -205,17 +205,11 @@ impl Containers {
         Ok(engines)
     }
 
-    /// The memory of each container of the labs that is on in an engine, and how much of it is taken.
-    fn memory_on(&self, engine: Engine) -> Vec<(u64, u64)> {
+    /// The containers of the labs that have their memory in an engine.
+    fn on(&self, engine: Engine) -> impl Iterator<Item = Found> {
         // One that does not answer has nothing on that is known.
         let all = self.list_in(engine, &mark()).unwrap_or_default().machines;
-        let on = all.iter().filter(|found| found.power == Power::On);
-        let on = on.map(|found| {
-            // One that has just ended has not taken anything.
-            let taken = inside::used_memory(engine, &found.name).unwrap_or(0);
-            (found.memory_mib, taken)
-        });
-        on.collect()
+        all.into_iter().filter(|found| found.power != Power::Off)
     }
 
     /// Everything whose name starts like this in an engine.
@@ -476,30 +470,36 @@ impl Provider for Containers {
 
     fn capacity(&self, folder: &Path) -> Result<Capacity> {
         let mut free = computer::capacity(folder)?;
-        let new = self.engine().ok();
-        let used = self.engines(&mark())?.into_keys();
-        let mut most = None;
-        for engine in used.chain(new).collect::<BTreeSet<_>>() {
-            // One that does not answer says it when it is needed.
-            let Ok(size) = engine.size() else {
-                continue;
-            };
-            if new == Some(engine) {
-                free.processors = free.processors.min(size.processors);
-            }
-            let taken: u64 = self.memory_on(engine).iter().map(|(_, taken)| taken).sum();
-            // It can be for a lab of any of them.
-            most = most.max(Some(size.memory_mib.saturating_sub(taken)));
+        // One that does not answer says it when it is needed.
+        if let Ok(size) = self.engine().and_then(Engine::size) {
+            free.processors = free.processors.min(size.processors);
         }
-        free.memory_mib = free.memory_mib.min(most.unwrap_or(u64::MAX));
         Ok(free)
     }
 
     fn promised_memory(&self) -> Result<u64> {
         let engines = self.engines(&mark())?.into_keys();
-        let on = engines.flat_map(|engine| self.memory_on(engine));
-        let left = on.map(|(memory, taken)| memory.saturating_sub(taken));
+        let left = engines.flat_map(|engine| {
+            // A frozen one does not say what it has taken.
+            let on = self.on(engine).filter(|found| found.power == Power::On);
+            on.map(move |found| {
+                // One that has just ended has not taken anything.
+                let taken = inside::used_memory(engine, &found.name).unwrap_or(0);
+                found.memory_mib.saturating_sub(taken)
+            })
+        });
         Ok(left.sum())
+    }
+
+    fn own_memory(&self) -> Result<Option<u64>> {
+        let used = self.engines(&mark())?.into_keys();
+        let engines: BTreeSet<_> = used.chain(self.engine().ok()).collect();
+        let left = engines.into_iter().filter_map(|engine| {
+            let given: u64 = self.on(engine).map(|found| found.memory_mib).sum();
+            Some(engine.size().ok()?.memory_mib.saturating_sub(given))
+        });
+        // It can be for a lab of any of them.
+        Ok(left.max())
     }
 
     fn has(&self, base: &Path) -> Result<bool> {
@@ -1059,7 +1059,7 @@ mod tests {
     fn the_labs_only_have_what_their_engine_has() {
         let bench = Bench::new();
         let containers = &bench.containers;
-        let is_free = || containers.capacity(&bench.paths.labs).unwrap();
+        let left = || containers.own_memory().unwrap().unwrap();
         pretended::install(Engine::Docker);
         let limit = |processors: u64, memory_mib: u64| {
             pretended::with(Engine::Docker, |docker| {
@@ -1073,17 +1073,21 @@ mod tests {
         containers.add_point(&[&name], "start").unwrap();
         containers.restore_point(&[&name], "start").unwrap();
         containers.start(&[&name], false).unwrap();
+        let free = containers.capacity(&bench.paths.labs).unwrap();
+        assert_eq!(free.processors, 1);
+        // What it has been given is no longer free, even if it still has not taken it.
         pretended::with(Engine::Docker, |docker| {
             docker.containers.get_mut(&name).unwrap().used_mib = 48;
         });
-        let free = is_free();
-        assert_eq!(free.processors, 1);
-        assert!(free.memory_mib <= 2000, "{}", free.memory_mib);
+        assert_eq!(containers.promised_memory().unwrap(), 64 - 48);
+        assert_eq!(left(), 2048 - 64);
+        containers.cut_power(&name).unwrap();
+        assert_eq!(left(), 2048);
         // One that is smaller does not take anything from the labs that are in another one.
         pretended::install(Engine::Podman);
         pretended::with(Engine::Podman, |podman| podman.memory_mib = 256);
         containers.check().unwrap();
-        assert!(is_free().memory_mib > 256);
+        assert_eq!(left(), 2048);
     }
 
     #[test]

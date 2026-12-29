@@ -1203,6 +1203,44 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
 }
 
 #[test]
+fn an_environment_with_its_own_memory_only_shares_that_one() {
+    let mut bench = bench("own-memory");
+    let key = bench.catalog.key("other-environments");
+    bench.app.install(&key).unwrap();
+    bench.place_image_of(&key, "debian-container");
+    let containers = Fake::default();
+    // Less than what is left for the other programs of the computer and what the lab needs.
+    containers.state().is_container = true;
+    containers.state().own_mib = Some(1024);
+    let environments: Vec<Arc<dyn Provider>> =
+        vec![Arc::new(bench.fake.clone()), Arc::new(containers.clone())];
+    bench.app = reopen_with(&bench.folder, Environments::new(environments), &bench.desk);
+    bench.open("create-user");
+    let open = || {
+        let asked = bench
+            .app
+            .open_exercise(&key, "write-note", "es", None, false);
+        asked.unwrap();
+        wait(&bench.app);
+        bench.app.exercise(&key, "write-note", "es").unwrap()
+    };
+    let view = open();
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let lab = view["lab"]["id"].as_str().unwrap();
+    bench.app.delete_lab(lab).unwrap();
+    wait(&bench.app);
+
+    // What the machines of another one have does not help it.
+    containers.state().own_mib = Some(100);
+    let before = bench.fake.state().free_memory();
+    let view = open();
+    assert_eq!(view["problem"]["error"], "not-enough-memory");
+    let facts = json!({ "needed": 128, "free": 100 });
+    assert_eq!(view["problem"]["facts"], facts);
+    assert_eq!(bench.fake.state().free_memory(), before);
+}
+
+#[test]
 fn a_machine_with_others_inside_is_turned_off_where_its_memory_cannot_be_kept() {
     let nested = "id = \"client\"\nnested-virtualization = true";
     let changes = [(NETWORK, "id = \"client\"", nested)];

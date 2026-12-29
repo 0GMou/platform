@@ -173,6 +173,11 @@ pub trait Provider: Send + Sync {
     fn promised_memory(&self) -> Result<u64> {
         Ok(0)
     }
+    /// What is left for its machines of the memory that it has for all of them, if it can be less than that
+    /// of its computer.
+    fn own_memory(&self) -> Result<Option<u64>> {
+        Ok(None)
+    }
 
     /// What the disks of its machines take in bytes, by name, if it is not known by the files of this
     /// computer. It can have been looked at as long ago as `age`.

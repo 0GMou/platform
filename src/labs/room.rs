@@ -141,7 +141,10 @@ impl App {
             promised += own.unwrap_or(0);
         }
         let reserve = self.settings()?["memory-reserve-mib"].as_i64();
-        Ok(free as i64 - promised as i64 - reserve.unwrap_or(0))
+        let free = free as i64 - promised as i64 - reserve.unwrap_or(0);
+        // What is left for the other programs and environments does not come out of this one.
+        let own = provider.own_memory()?;
+        Ok(own.map_or(free, |own| free.min(own as i64)))
     }
 
     /// Space that the labs that exist can still take, because it was promised to them.
@@ -176,7 +179,14 @@ impl App {
     fn find_memory(&self, provider: &dyn Provider, needed: u64) -> Result<(i64, Vec<Holder<'_>>)> {
         let free = self.free_memory(provider)?;
         let holders = match needed as i64 > free {
-            true => self.holders(&self.labs_beside(provider.name())?)?,
+            true => {
+                let mut labs = self.labs_beside(provider.name())?;
+                // What another environment gives up does not reach one whose own memory is full.
+                if provider.own_memory()?.is_some_and(|own| own < needed) {
+                    labs.retain(|lab| lab.environment == provider.name());
+                }
+                self.holders(&labs)?
+            }
             false => Vec::new(),
         };
         let spare: u64 = holders.iter().map(|holder| holder.spare).sum();
