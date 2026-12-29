@@ -1732,15 +1732,15 @@ fn what_an_author_writes_is_tried_and_seen() {
     assert_nothing_left(&bench.folder);
 }
 
-/// One that is only solved from the console is tried too, although its machine does not end its start before
-/// it. Waiting for it is most of what this takes.
+/// Those whose machine does not end its start until it is repaired are tried too, with the others of their
+/// certification. Waiting for that start is most of what this takes.
 #[test]
 #[ignore = "needs real machines"]
-fn one_about_the_start_is_tried_too() {
+fn those_about_the_start_are_tried_too() {
     let _turn = with_others();
     let bench = Bench::open_with(&other_folder("trial"), &mocks(), "broken-start");
     bench.delete_labs();
-    let wanted = Some("broken-start/repair-mounts");
+    let wanted = Some("broken-start");
     let is_right = bench.app.try_all(&mocks(), wanted, |line| bench.say(line));
     assert!(is_right.unwrap());
     assert_nothing_left(&bench.folder);

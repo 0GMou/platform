@@ -18,8 +18,8 @@ declare -A groups=(
     [once]=what_takes_long_to_prepare_is_done_once
     [life]='the_life_of_a_lab an_exam_of_several_machines_is_graded_after_a_restart'
     [exams]='an_exam_from_beginning_to_end an_exam_on_the_same_machine a_start_is_repaired_from_its_console an_empty_machine_is_installed_by_the_network'
-    # It waits for a machine that never ends its start, and the quick tests already do it without machines.
-    [start]=one_about_the_start_is_tried_too
+    # It waits for machines that never end their start.
+    [start]=those_about_the_start_are_tried_too
     # Of `tests/cml.rs`.
     [devices]='the_routers_of_a_lab_are_configured_saved_and_graded a_switch_separates_two_computers'
 )
@@ -186,7 +186,10 @@ if [[ ${ONLY:-} ]]; then
 fi
 if [[ ${NAME:-} ]]; then
     [[ ${ONLY:-} && $NAME =~ ^[a-z0-9_]+$ ]] || fail 'A name needs its test, and only has letters, digits and _'
-    [[ $ONLY != quick && $ONLY != lint ]] || fail "$ONLY has no names: it always runs whole"
+    mapfile -t sources < <(awk -v test="$ONLY" '/^tests\/.*\.rs/ && index($0 " ", " " test " ") { print $1 }' <<< "$owners")
+    ((${#sources[@]} > 0)) || fail "$ONLY has no names: it always runs whole"
+    (cd "$platform" && grep --quiet --no-messages "^fn [a-z0-9_]*${NAME}[a-z0-9_]*()" "${sources[@]}") ||
+        fail "No function of $ONLY has $NAME in its name"
 fi
 
 # shellcheck disable=SC2048
