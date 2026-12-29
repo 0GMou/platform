@@ -300,10 +300,7 @@ impl App {
         let elsewhere = place_of_lab
             .filter(|first| !preferred.is_null() && *preferred != first.name())
             .map(|_| preferred.clone());
-        let needs = lab::minimum(
-            declared_lab,
-            place_of_lab.is_none_or(Provider::keeps_memory),
-        );
+        let needs = lab::minimum(&self.paths, declared_lab, &resolved["images"], place_of_lab);
         let record = support::record(declared, declared_lab, &resolved["images"], false);
         let missing = self.missing_images(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());

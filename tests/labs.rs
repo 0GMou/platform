@@ -1431,6 +1431,57 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
 }
 
 #[test]
+fn the_disk_of_an_image_counts_when_it_is_larger_than_what_the_lab_declares() {
+    const GIB: u64 = 1024;
+    let bench = bench("large-image");
+    let app = &bench.app;
+    let needed = || bench.exercise("create-user")["needs"]["disk-mib"].clone();
+    // With its other disk and the memory that it can leave written.
+    let with = |system: u64| json!((system + 1) * GIB + 512);
+    assert_eq!(needed(), with(8));
+
+    // An empty one of QEMU, whose tables do not take what they describe.
+    let mut disk = vec![0; 128 * 1024];
+    disk[..4].copy_from_slice(b"QFI\xfb");
+    disk[4..8].copy_from_slice(&3u32.to_be_bytes());
+    disk[20..24].copy_from_slice(&16u32.to_be_bytes());
+    disk[24..32].copy_from_slice(&(40u64 << 30).to_be_bytes());
+    disk[40..48].copy_from_slice(&(64u64 << 10).to_be_bytes());
+    let path = bench.folder.join("mine.qcow2");
+    fs::write(&path, disk).unwrap();
+    app.choose_image(&bench.key, "debian", path.to_str().unwrap())
+        .unwrap();
+    wait(app);
+    assert_eq!(needed(), with(40));
+    bench.fake.state().disk_mib = Some(30 * GIB);
+    bench.ask("create-user", None);
+    let refused = bench.exercise("create-user");
+    assert_eq!(refused["problem"]["error"], "not-enough-disk");
+    // For a while, its image takes as much.
+    bench.fake.state().disk_mib = Some(90 * GIB);
+    bench.open("create-user");
+    // One that is downloaded says it when it is here.
+    let other = bench.catalog.key("night-shift");
+    app.install(&other).unwrap();
+    bench.place_image_of(&other, "debian");
+    wait(app);
+    for file in fs::read_dir(&app.paths.images).unwrap().flatten() {
+        if file.path().extension().is_some_and(|kind| kind == "json") {
+            fs::write(file.path(), r#"{ "disk-mib": 20480 }"#).unwrap();
+        }
+    }
+    let view = app.exercise(&other, "leave-note", "es").unwrap();
+    assert_eq!(view["needs"]["disk-mib"], 20 * GIB + 512);
+    // The next one cannot take what this one can still fill.
+    bench.fake.state().disk_mib = Some(45 * GIB);
+    app.open_exercise(&other, "leave-note", "es", None, false)
+        .unwrap();
+    wait(app);
+    let refused = app.exercise(&other, "leave-note", "es").unwrap();
+    assert_eq!(refused["problem"]["error"], "not-enough-disk");
+}
+
+#[test]
 fn a_disk_of_hyper_v_is_of_use_in_a_server_that_only_admits_those_of_qemu() {
     let bench = bench("other-format");
     bench.fake.state().server = Some(1);

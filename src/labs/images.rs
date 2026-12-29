@@ -113,6 +113,18 @@ pub fn ready(paths: &Paths, source: &Value, provider: &str) -> Option<PathBuf> {
     disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *name))
 }
 
+/// What the disk of an image has, or will have, if it is known.
+pub fn disk_mib(paths: &Paths, source: &Value, provider: &str) -> Option<u64> {
+    let own = source["disk-mib"].as_u64();
+    own.or_else(|| details(&ready(paths, source, provider)?)["disk-mib"].as_u64())
+}
+
+/// What was written of an image when it was prepared.
+fn details(disk: &Path) -> Value {
+    let details = fs::read(disk.with_extension(DETAILS)).unwrap_or_default();
+    serde_json::from_slice(&details).unwrap_or_default()
+}
+
 /// The disks, without the files that describe them.
 fn disks(paths: &Paths) -> Result<impl Iterator<Item = PathBuf>> {
     let files = fs::read_dir(&paths.images)?.flatten();
@@ -161,7 +173,7 @@ pub fn ensure(
     fs::create_dir_all(&staging)?;
     let result = bring(paths, provider, source, &staging, lab, work);
     let _ = remove_folder(&staging);
-    let path = result?;
+    let (path, disk) = result?;
     // One of the learner is not that of the certification, so it also says its file.
     let own = source["path"].as_str().map(Path::new);
     let own = own.and_then(|path| path.file_name()?.to_str());
@@ -172,6 +184,7 @@ pub fn ensure(
     let size = (source["kind"] == "container").then(|| &source["size-mib"]);
     details["size-mib"] = json!(size);
     details["size"] = json!(provider.image_size(&path).unwrap_or(None));
+    details["disk-mib"] = json!(disk);
     for name in ["url", "checksum", "reference"] {
         details[name] = source[name].clone();
     }
@@ -180,6 +193,7 @@ pub fn ensure(
     Ok(path)
 }
 
+/// Gives also the MiB of its disk, if they are not known until it is here.
 fn bring(
     paths: &Paths,
     provider: &dyn Provider,
@@ -187,13 +201,13 @@ fn bring(
     staging: &Path,
     lab: &Lab,
     work: &Work,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, Option<u64>)> {
     let text = |name: &str| source[name].as_str().unwrap_or_default();
     let packed = staging.join("download");
-    let keep = |imported: PathBuf| {
+    let keep = |imported: PathBuf, disk| {
         let ready = paths.images.join(imported.file_name().unwrap_or_default());
         patiently(|| fs::rename(&imported, &ready))?;
-        Ok(ready)
+        Ok((ready, disk))
     };
     let own = id(source, provider.name());
     if ["container", "cloud", "simulator"].contains(&text("kind")) {
@@ -207,12 +221,13 @@ fn bring(
             return Err(Error::new(Code::InvalidImage, reference));
         }
         work.log(reference);
-        return keep(provider.pull(reference, &staging.join(own), &mut |line| {
+        let pulled = provider.pull(reference, &staging.join(own), &mut |line| {
             if !line.is_empty() {
                 work.log(line);
             }
             work.check()
-        })?);
+        })?;
+        return keep(pulled, None);
     }
     let changed = |detail: String| Error::new(Code::ChangedImage, detail);
     if text("format") == "iso" {
@@ -228,13 +243,8 @@ fn bring(
         }
         // It takes a lot of memory and of the disk.
         let _turn = work.turn(INSTALLATION)?;
-        return keep(unattended::install(
-            provider,
-            source,
-            &staging.join(own),
-            lab,
-            work,
-        )?);
+        let installed = unattended::install(provider, source, &staging.join(own), lab, work)?;
+        return keep(installed, None);
     }
     if source["kind"] == "own" {
         work.stage("verify");
@@ -289,13 +299,16 @@ fn bring(
         other => return Err(Error::new(Code::InvalidImage, other)),
     }
     work.discard(&packed);
+    let size = disk::recognise(&disk).ok();
+    let size = size.map(|found| found.size.div_ceil(1024 * 1024));
 
     work.stage("import");
     let mut say = |done, total| {
         work.progress(done, total);
         work.check()
     };
-    keep(provider.import(&disk, &staging.join(own), &mut say)?)
+    let imported = provider.import(&disk, &staging.join(own), &mut say)?;
+    keep(imported, size)
 }
 
 fn copy_unpacked(
@@ -368,10 +381,7 @@ fn save<T: Read>(
 pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
     let mut images = Vec::new();
     for path in disks(paths)? {
-        let details = fs::read(path.with_extension(DETAILS)).ok();
-        let details: Value = details
-            .and_then(|content| serde_json::from_slice(&content).ok())
-            .unwrap_or_default();
+        let details = details(&path);
         images.push(json!({
             "id": path.file_stem().map(|name| name.to_string_lossy()),
             "title": details["title"],
@@ -403,10 +413,8 @@ pub fn origin(paths: &Paths, id: &str) -> Result<(PathBuf, String)> {
     let mut disks = disks(paths)?;
     let base = disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *id));
     let base = base.ok_or_else(|| Error::new(Code::NotFound, id))?;
-    let details = fs::read(base.with_extension(DETAILS)).unwrap_or_default();
-    let details: Value = serde_json::from_slice(&details).unwrap_or_default();
-    let environment = details["environment"].as_str().unwrap_or_default();
-    Ok((base, environment.to_string()))
+    let environment = details(&base)["environment"].clone();
+    Ok((base, environment.as_str().unwrap_or_default().to_string()))
 }
 
 /// Deletes an image. The disks of the labs depend on it, so whoever calls has checked that none does.

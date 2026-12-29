@@ -154,12 +154,10 @@ impl App {
                 None => lab.size(&self.paths),
             };
             let used = used / (1024 * 1024);
-            let keeps = self
-                .provider_of(lab)
-                .is_ok_and(|provider| provider.keeps_memory());
-            minimum(&lab.content["lab"], keeps)
-                .disk_mib
-                .saturating_sub(used)
+            let (declared, images) = (&lab.content["lab"], &lab.content["images"]);
+            let provider = self.provider_of(lab).ok();
+            let promised = minimum(&self.paths, declared, images, provider);
+            promised.disk_mib.saturating_sub(used)
         });
         Ok(left.sum())
     }
