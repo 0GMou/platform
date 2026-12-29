@@ -49,13 +49,17 @@ pub fn places(channel: Channel) -> (String, String) {
     }
 }
 
-/// What starts it with the machine, doing one of the things that it does, and again if it ends. A machine
-/// of a cloud receives it when it has already started.
+/// What starts it with the machine, doing one of the things that it does, and again if it ends, however
+/// many times. A machine of a cloud receives it when it has already started.
+///
+/// What the steps leave working hangs from it, and goes on although it is changed for another one or the
+/// system ends one of those programs because there is no memory left.
 pub fn service(what: &str) -> String {
     let path = path();
     format!(
-        "[Unit]\nConditionPathExists={path}\n\
+        "[Unit]\nConditionPathExists={path}\nStartLimitIntervalSec=0\n\
          [Service]\nExecStart={path} {what}\nRestart=always\nRestartSec=1\n\
+         KillMode=process\nOOMPolicy=continue\n\
          [Install]\nWantedBy=multi-user.target\n"
     )
 }
@@ -75,4 +79,25 @@ pub fn replace(new: &str) -> String {
          systemctl daemon-reload; systemctl restart {}",
         unit()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_steps_leave_working_does_not_end_with_the_agent() {
+        let service = service("agent");
+        let section = |name: &str| {
+            let (_, rest) = service.split_once(&format!("[{name}]\n")).unwrap();
+            rest.split("\n[")
+                .next()
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>()
+        };
+        assert!(section("Unit").contains(&"StartLimitIntervalSec=0"));
+        assert!(section("Service").contains(&"KillMode=process"));
+        assert!(section("Service").contains(&"OOMPolicy=continue"));
+    }
 }
