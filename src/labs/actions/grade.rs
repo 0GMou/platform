@@ -349,10 +349,36 @@ pub(in crate::labs) fn reason(property: &str, found: &str) -> Value {
 /// A reason, with the check that gives it.
 fn explain(reason: checks::Reason, check: &Value) -> Value {
     let subject = ["path", "name", "port", "run", "script"];
-    let subject = subject.iter().map(|name| &check[*name]);
-    let mut subject = subject.filter(|value| !value.is_null());
+    let mut subject = subject.iter().map(|name| &check[*name]);
+    let subject = subject.find(|value| !value.is_null());
+    // The same port can be open with one protocol and closed with the other.
+    let is_udp = check["protocol"] == "udp";
     let mut reason = json!(reason);
     reason["kind"] = check["kind"].clone();
-    reason["subject"] = json!(subject.next());
+    reason["subject"] = match subject {
+        Some(port) if is_udp => json!(format!("{}/udp", checks::plain(port))),
+        subject => json!(subject),
+    };
     reason
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_tells_a_port_of_udp_from_the_same_one_of_tcp() {
+        let subject = |check: Value| {
+            let mut check = check;
+            check["kind"] = json!("port");
+            check["open"] = json!(true);
+            let reason = checks::judge(&check, &json!({ "open": false })).pop();
+            explain(reason.unwrap(), &check)["subject"].clone()
+        };
+        assert_eq!(subject(json!({ "port": 53, "protocol": "tcp" })), 53);
+        assert_eq!(
+            subject(json!({ "port": "53", "protocol": "udp" })),
+            "53/udp"
+        );
+    }
 }

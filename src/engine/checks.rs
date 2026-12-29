@@ -279,7 +279,7 @@ fn number(value: &Value) -> Option<u64> {
     plain(value).parse().ok()
 }
 
-fn plain(value: &Value) -> String {
+pub fn plain(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
