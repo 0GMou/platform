@@ -58,7 +58,9 @@ function review(attempt) {
 function question(attempt) {
   const { questions } = attempt;
   const pending = questions.findIndex((item) => !item.result);
-  const place = places.get(attempt.code) ?? pending;
+  // A copy can bring one with everything answered and still open.
+  const hasPending = pending >= 0;
+  const place = places.get(attempt.code) ?? (hasPending ? pending : questions.length - 1);
   const move = (to) => {
     places.set(attempt.code, to);
     // It is read from its beginning.
@@ -94,9 +96,11 @@ function question(attempt) {
   const id = "go-on";
   const main = attempt.finished
     ? button(t("test.see-result"), see, "main", { id })
-    : item.result
-      ? button(t("question.next"), () => move(following), "main", { id })
-      : h("button", { type: "submit", class: "button main", id }, t("question.check"));
+    : !item.result
+      ? h("button", { type: "submit", class: "button main", id }, t("question.check"))
+      : hasPending
+        ? button(t("question.next"), () => move(following), "main", { id })
+        : button(t("test.finish"), finish, "main", { id });
   return {
     content: h(
       "form",
@@ -114,7 +118,7 @@ function question(attempt) {
       card(
         { title: t("test.questions"), image: "tests" },
         dots(questions, place, move),
-        !attempt.finished && button(t("test.finish"), finish),
+        !attempt.finished && hasPending && button(t("test.finish"), finish),
       ),
       counts(questions),
     ],

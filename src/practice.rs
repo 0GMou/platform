@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use markdown::{asset, render};
-use rusqlite::{OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Map, Value, json};
 use standard::certification::{list, strings};
 
@@ -102,7 +102,7 @@ fn least_asked(
 
 /// Starts again with the same questions, values and order as another attempt.
 pub fn repeat(store: &Store, id: i64) -> Result<i64> {
-    let attempt = read(store, id)?;
+    let attempt = read(&store.lock(), id)?;
     close_open(store, &attempt.certification, &attempt.source)?;
     attempts::repeat(store, id)
 }
@@ -123,23 +123,30 @@ pub fn open_attempts(store: &Store, certification: &str) -> Result<BTreeMap<Stri
 
 /// Finishes what was open in a set, or forgets it when nothing was answered.
 fn close_open(store: &Store, certification: &str, set_id: &str) -> Result<()> {
-    if let Some(open) = open_attempts(store, certification)?.get(set_id) {
-        let id = open["id"].as_i64().unwrap_or_default();
-        match open["answered"].as_i64() {
-            Some(0) => {
-                store
-                    .lock()
-                    .execute("DELETE FROM attempts WHERE id = ?", [id])?;
-            }
-            _ => finish(store, id)?,
-        }
+    let connection = store.lock();
+    let which = (certification, set_id, KIND);
+    connection.execute(
+        "DELETE FROM attempts WHERE certification = ? AND source = ? AND kind = ? AND finished_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM answers WHERE attempt = attempts.id)",
+        which,
+    )?;
+    let mut query = connection.prepare_cached(
+        "SELECT id FROM attempts
+         WHERE certification = ? AND source = ? AND kind = ? AND finished_at IS NULL",
+    )?;
+    let open = query.query_map(which, |row| row.get(0))?;
+    for id in open.collect::<rusqlite::Result<Vec<_>>>()? {
+        close(&connection, id)?;
     }
     Ok(())
 }
 
-/// Grades an answer and saves it. It cannot be changed later.
+/// Grades an answer and saves it. It cannot be changed later. The last one closes the attempt.
 pub fn answer(store: &Store, id: i64, position: usize, answer: &Value) -> Result<()> {
-    let attempt = read(store, id)?;
+    let mut connection = store.lock();
+    // Whatever happens, it is never left with everything answered and still open.
+    let transaction = connection.transaction()?;
+    let attempt = read(&transaction, id)?;
     let question = list(&attempt.content["questions"]).get(position);
     let question = question.ok_or_else(|| Error::new(Code::NotFound, position))?;
     let closed = attempt.finished.is_some() || attempt.answers.contains_key(&position);
@@ -148,7 +155,7 @@ pub fn answer(store: &Store, id: i64, position: usize, answer: &Value) -> Result
     }
     let fraction = questions::grade(question, answer)?;
     let name = question_name(&attempt.source, question);
-    store.lock().execute(
+    transaction.execute(
         "INSERT INTO answers (attempt, position, question, revision, answer, fraction, answered_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
@@ -162,19 +169,24 @@ pub fn answer(store: &Store, id: i64, position: usize, answer: &Value) -> Result
         ),
     )?;
     if attempt.answers.len() + 1 == list(&attempt.content["questions"]).len() {
-        finish(store, id)?;
+        close(&transaction, id)?;
     }
+    transaction.commit()?;
     Ok(())
 }
 
 /// Closes the attempt. The questions without answer get no points.
 pub fn finish(store: &Store, id: i64) -> Result<()> {
-    let attempt = read(store, id)?;
+    close(&store.lock(), id)
+}
+
+fn close(connection: &Connection, id: i64) -> Result<()> {
+    let attempt = read(connection, id)?;
     if attempt.finished.is_some() {
         return Ok(());
     }
     let (points, maximum) = attempt.score();
-    store.lock().execute(
+    connection.execute(
         "UPDATE attempts SET finished_at = ?, points = ?, maximum = ? WHERE id = ?",
         (now(), points, maximum, id),
     )?;
@@ -186,8 +198,7 @@ pub fn question_name(set_id: &str, question: &Value) -> String {
     format!("{set_id}/{}", question["id"].as_str().unwrap_or_default())
 }
 
-fn read(store: &Store, id: i64) -> Result<Attempt> {
-    let connection = store.lock();
+fn read(connection: &Connection, id: i64) -> Result<Attempt> {
     let columns = |row: &Row| {
         Ok((
             Attempt {
@@ -286,7 +297,7 @@ pub fn question_view(question: &Value, certification: &str, closed: Option<Close
 
 /// What the page shows.
 pub fn view(store: &Store, id: i64) -> Result<Value> {
-    let attempt = read(store, id)?;
+    let attempt = read(&store.lock(), id)?;
     let html = |text: &Value| match text.as_str() {
         Some(text) => json!(render(text, &attempt.certification)),
         None => Value::Null,
