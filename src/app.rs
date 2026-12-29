@@ -322,7 +322,7 @@ impl App {
         subject: &str,
         work: impl FnOnce(&Task) -> Result<()>,
     ) -> Result<()> {
-        let task = Task::start(&self.store, &self.events, kind, subject)?;
+        let task = Task::start(&self.store, &self.events, kind, subject);
         // A failure of the program itself does not leave the operation without an end.
         let result = catch_unwind(AssertUnwindSafe(|| work(&task)));
         let result = result.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
@@ -750,8 +750,7 @@ impl App {
     pub fn save_copy(&self) {
         let result = backup::save_changes(&self.store, &self.paths);
         if self.warn(NO_COPY, result.is_err()) && result.is_err() {
-            let task = Task::start(&self.store, &self.events, "copy", "");
-            let _ = task.map(|task| task.finish(&result));
+            Task::start(&self.store, &self.events, "copy", "").finish(&result);
         }
     }
 

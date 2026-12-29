@@ -450,6 +450,21 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
 }
 
 #[test]
+fn a_lab_is_deleted_although_there_is_no_room_to_write() {
+    let bench = bench("delete-full");
+    bench.open("create-user");
+    let lab = bench.lab();
+    // Its record is written there before taking the place of the one that there is.
+    let folder = bench.folder.join("app/labs").join(&lab);
+    fs::create_dir(folder.join("lab.partial")).unwrap();
+    let full =
+        "CREATE TRIGGER full BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT, 'full'); END";
+    bench.app.store.lock().execute_batch(full).unwrap();
+    bench.app.delete_lab(&lab).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
 fn a_new_machine_that_does_not_answer_is_made_again() {
     let bench = bench("mute");
     bench.fake.state().mute = 1;

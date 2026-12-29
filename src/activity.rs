@@ -66,7 +66,8 @@ impl Events {
 
 /// One operation of the record.
 pub struct Task {
-    id: i64,
+    /// It has none if there was no room to write it.
+    id: Option<i64>,
     store: Arc<Store>,
     events: Arc<Events>,
     /// What never appears in the record.
@@ -74,14 +75,10 @@ pub struct Task {
 }
 
 impl Task {
-    /// `subject` is the name of what it acts on.
-    pub fn start(
-        store: &Arc<Store>,
-        events: &Arc<Events>,
-        kind: &str,
-        subject: &str,
-    ) -> Result<Self> {
-        let id = {
+    /// `subject` is the name of what it acts on. With the disk full nothing can be written, but deleting
+    /// something is what makes room.
+    pub fn start(store: &Arc<Store>, events: &Arc<Events>, kind: &str, subject: &str) -> Self {
+        let write = || -> Result<i64> {
             let connection = store.lock();
             connection.execute(
                 "INSERT INTO activity (kind, subject, state, log, started_at)
@@ -90,15 +87,16 @@ impl Task {
             )?;
             let id = connection.last_insert_rowid();
             connection.execute("DELETE FROM activity WHERE id <= ?", [id - KEPT as i64])?;
-            id
+            Ok(id)
         };
+        let id = write().ok();
         events.changed("activity");
-        Ok(Task {
+        Task {
             id,
             store: store.clone(),
             events: events.clone(),
             hidden: Mutex::default(),
-        })
+        }
     }
 
     /// From here on, a text does not appear in the record nor in what fails.

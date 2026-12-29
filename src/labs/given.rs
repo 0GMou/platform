@@ -184,7 +184,10 @@ impl App {
     fn give_back(&self, lab: &Lab, work: &Work) -> Result<()> {
         let mut lab = lab.clone();
         lab.holds = false;
-        lab.save(&self.paths)?;
+        // Without room for it, it could only be tried once more.
+        if let Err(error) = lab.save(&self.paths) {
+            work.log(&error.to_string());
+        }
         work.stage("release");
         // What a machine was doing when the learner cancelled it goes on in it, and gets in the way.
         let is_halfway = !lab.complete && work.check().is_err();

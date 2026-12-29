@@ -140,7 +140,7 @@ fn a_full_disk_does_not_keep_the_application_closed() {
     let store = &bench.app.store;
     // It was killed in the middle of something, while the exam waited for its machines.
     exam::change(store, id, Attempt::hold).unwrap();
-    Task::start(store, &bench.app.events, "refresh", "").unwrap();
+    Task::start(store, &bench.app.events, "refresh", "");
     let tables = ["attempts", "activity"];
     for table in tables {
         let full = format!(
