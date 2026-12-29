@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use common::machines::{Bench, bench, bench_with, reopen};
 use common::wait;
+use platform::activity::Task;
 use platform::app::App;
 use platform::error::Code;
-use platform::exam;
+use platform::exam::{self, Attempt};
 use platform::paths::now;
 use platform::routes::{HEARTBEAT, Server};
 use serde_json::{Value, json};
@@ -132,15 +133,33 @@ fn an_exam_ends_when_the_disk_has_room_again() {
 
 /// Whoever has no room left has to open the application to make some.
 #[test]
-fn an_exam_does_not_keep_the_application_closed_if_the_disk_is_full() {
+fn a_full_disk_does_not_keep_the_application_closed() {
     let (bench, id) = sit("trick-full-closed", &[]);
     bench.app.stop_labs().unwrap();
     until(|| !bench.app.has_exam_running());
-    let full = "CREATE TRIGGER full BEFORE UPDATE ON attempts
-                BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
-    bench.app.store.lock().execute_batch(full).unwrap();
+    let store = &bench.app.store;
+    // It was killed in the middle of something, while the exam waited for its machines.
+    exam::change(store, id, Attempt::hold).unwrap();
+    Task::start(store, &bench.app.events, "refresh", "").unwrap();
+    let tables = ["attempts", "activity"];
+    for table in tables {
+        let full = format!(
+            "CREATE TRIGGER full_{table} BEFORE UPDATE ON {table}
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+        );
+        store.lock().execute_batch(&full).unwrap();
+    }
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
-    assert!(exam::clock(&app.store, id).unwrap().is_some());
+    app.go_on_with_exam().unwrap();
+    let is_held = || exam::clock(&app.store, id).unwrap().unwrap().held.is_some();
+    assert!(is_held());
+
+    // Once there is room, the clock goes on by itself.
+    for table in tables {
+        let room = format!("DROP TRIGGER full_{table}");
+        app.store.lock().execute_batch(&room).unwrap();
+    }
+    until(|| !is_held());
 }
 
 struct Page(Server);

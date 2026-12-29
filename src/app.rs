@@ -179,7 +179,8 @@ impl App {
             closing: AtomicBool::new(false),
             is_erased: AtomicBool::new(false),
         });
-        activity::recover(&app.store)?;
+        // With the disk full it cannot be written, and the learner has to open it to make room.
+        let _ = activity::recover(&app.store);
         app.warn(RECOVERED, is_recovered);
         if let Some(aside) = app.connections.repair()? {
             app.warn(NO_CONNECTIONS, true);
@@ -194,7 +195,7 @@ impl App {
             app.store.set_setting(STARTED, &json!(now()))?;
         }
         catalog::sweep(&app.store, &app.paths)?;
-        // With the disk full it is not possible, and the learner has to open it to make room.
+        // Nor is this always possible.
         app.save_copy();
         app.recover_exams()?;
         app.recover_labs()?;
