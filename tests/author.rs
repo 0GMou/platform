@@ -2,47 +2,15 @@
 
 mod common;
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, WRITTEN, bench, reopen};
-use common::{Catalog, wait, workspace};
+use common::machines::{Bench, SERVER, START, WRITTEN, bench, draft, follow};
+use common::wait;
 use platform::error::Code;
 use platform::paths::key;
 use serde_json::{Value, json};
 
 const EXERCISES: &str = "certifications/single-server/exercises";
-
-/// A certification of a folder, and not of the web.
-fn draft(name: &str, id: &str) -> Bench {
-    let folder = workspace(name);
-    let catalog = Catalog::serve(&folder);
-    for image in IMAGES {
-        catalog.change(image, "https://cloud.debian.org", "https://127.0.0.1:1");
-    }
-    let (fake, desk) = (Fake::default(), Desk::default());
-    let app = reopen(&folder, &fake, &desk);
-    let address = catalog.folder.to_str().unwrap();
-    app.link(address).unwrap();
-    let key = key(&[address, id]);
-    app.install(&key).unwrap();
-    let bench = Bench {
-        fake,
-        desk,
-        app,
-        catalog,
-        folder,
-        key,
-    };
-    bench.place_image();
-    bench
-}
-
-fn follow(bench: &Bench) {
-    let catalogs = platform::catalog::list(&bench.app.store).unwrap();
-    let folder = PathBuf::from(&catalogs[0].address);
-    bench.app.follow(&catalogs[0], &folder).unwrap();
-}
 
 fn attempt(bench: &Bench, id: &str) -> Value {
     let started = bench.app.try_exercise(&bench.key, id, "es", None);

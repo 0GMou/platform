@@ -37,7 +37,11 @@ La primera vez tarda unos minutos. El programa queda en `target/release/` y se p
 
 ## Pruebas
 
-`cargo test --workspace` necesita un catálogo de pruebas, que es otro repositorio, y si no lo encuentra dice de dónde descargarlo. Usa máquinas que solo existen en memoria. Estas otras solo se ejecutan si se piden, y lo que está en `servers/` es de ese mismo repositorio:
+`cargo test --workspace` necesita un catálogo de pruebas, que es otro repositorio, y si no lo encuentra dice de dónde descargarlo. Usa máquinas que solo existen en memoria.
+
+Entre ellas, `cargo test --test page` recorre la página en un navegador sin ventana, y falla con cualquier error de su consola y con cualquier función de `web/js/` que nadie use. Necesita Chrome, Chromium o Edge; si está en otro sitio, `TEST_BROWSER` tiene su ruta. Con `WALK=exercise` solo hace ese recorrido, y si algo falla deja una imagen de la pantalla.
+
+Estas otras solo se ejecutan si se piden, y lo que está en `servers/` es de ese mismo repositorio:
 
 | Prueba | Qué usa |
 | --- | --- |

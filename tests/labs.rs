@@ -14,7 +14,8 @@ use std::{fs, thread};
 
 use common::machines::{
     ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, Lag, NETWORK, ROUTER, SERVER, START, Space,
-    WRITTEN, bench, bench_with, bench_with_routers, reopen, reopen_with,
+    WRITTEN, bench, bench_with, bench_with_account, bench_with_routers, bench_with_windows, disc,
+    reopen, reopen_with, small_disk,
 };
 use common::wait;
 use platform::app::App;
@@ -1703,14 +1704,6 @@ fn a_point_that_was_interrupted_is_forgotten() {
     assert_eq!(bench.app.lab(&bench.lab()).unwrap().points.len(), 2);
 }
 
-/// A disk without format, with the mark of one that can be started.
-fn small_disk(seal: u8) -> Vec<u8> {
-    let mut disk = vec![0; 3 * 1024 * 1024];
-    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
-    disk[0] = seal;
-    disk
-}
-
 #[test]
 fn a_disk_of_the_learner_takes_the_place_of_the_download() {
     let bench = bench("own-image");
@@ -1913,32 +1906,6 @@ fn only_the_files_that_the_certification_admits_are_used() {
     assert!(accepted["problem"].is_null());
     assert_eq!(accepted["own"]["admitted"], true);
     bench.open("create-user");
-}
-
-/// The disc of an installer with these names, all of them in every folder.
-fn disc(names: &[&str]) -> Vec<u8> {
-    const SECTOR: usize = 2048;
-    let mut disc = small_disk(0);
-    disc[32769..32774].copy_from_slice(b"CD001");
-    let entry = |name: &[u8]| {
-        let mut entry = vec![0; (33 + name.len()).next_multiple_of(2)];
-        entry[0] = entry.len() as u8;
-        entry[2..6].copy_from_slice(&20u32.to_le_bytes());
-        entry[10..14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
-        entry[25] = 2;
-        entry[32] = name.len() as u8;
-        entry[33..][..name.len()].copy_from_slice(name);
-        entry
-    };
-    let folder: Vec<_> = names
-        .iter()
-        .flat_map(|name| entry(name.as_bytes()))
-        .collect();
-    disc[20 * SECTOR..][..SECTOR].fill(0);
-    disc[20 * SECTOR..][..folder.len()].copy_from_slice(&folder);
-    let root = entry(&[0]);
-    disc[16 * SECTOR + 156..][..root.len()].copy_from_slice(&root);
-    disc
 }
 
 /// A certification that says how to install its system, and the installer of the learner.
@@ -2167,31 +2134,6 @@ fn an_installation_cut_with_the_application_begins_again() {
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     wait(&app);
     assert_eq!(bench.fake.names(), Vec::<String>::new());
-}
-
-/// A certification with Windows, with the installers that the learner has downloaded.
-fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
-    let bench = bench_with(name, "windows-office", changes);
-    for image in ["server", "client"] {
-        let path = bench.folder.join(format!("{image}.iso"));
-        let choose = |names: &[&str]| {
-            let mut installer = disc(names);
-            installer[0] = image.as_bytes()[0];
-            fs::write(&path, installer).unwrap();
-            let path = path.to_str().unwrap();
-            bench.app.choose_image(&bench.key, image, path)
-        };
-        let wrong = choose(&["IMAGES", "PXEBOOT"]).unwrap_err();
-        assert_eq!(wrong.code, Code::ForeignInstaller);
-        choose(&["SOURCES"]).unwrap();
-        wait(&bench.app);
-    }
-    // It is not downloaded in the tests.
-    let kept = platform::labs::windows::kept_server(&bench.app.paths);
-    fs::write(kept, "ssh").unwrap();
-    // It starts again before it says anything.
-    bench.fake.state().said = Some("\n\ninstallation: begun\ninstallation: done\n".into());
-    bench
 }
 
 #[test]
@@ -3161,18 +3103,6 @@ fn in_account(app: &Arc<App>, lab: &str) -> (Vec<String>, bool) {
     let own = space["own"].as_array().unwrap().iter();
     let own = own.map(|one| one["id"].as_str().unwrap().to_string());
     (own.collect(), space["displaced"] == true)
-}
-
-/// Another place where the exercises can happen, with an account that already has something.
-fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
-    let mut bench = bench_with(name, "other-environments", changes);
-    let cloud = Fake::default();
-    let mut space = Space::default();
-    space.make("AWS::EC2::VPC", "mine", &Value::Null);
-    cloud.state().account = Some(space);
-    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
-    bench.app = reopen_with(&bench.folder, all, &bench.desk);
-    (bench, cloud)
 }
 
 /// Begins an exercise that can cost money. The answer is its lab.
