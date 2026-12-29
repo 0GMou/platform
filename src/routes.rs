@@ -329,22 +329,28 @@ impl Server {
         Ok(as_json(&result))
     }
 
+    /// What is asked of an attempt. Another page can have begun again what this one goes on showing, and
+    /// then the number is already of the new one.
+    fn asked_of(&self, id: i64, body: &dyn Fn() -> Result<Value>) -> Result<Value> {
+        let body = body()?;
+        attempts::refuse_other(&self.app.store, id, &body["code"])?;
+        Ok(body)
+    }
+
     /// What can be done with an attempt of practice, of questions or of an exercise.
     fn practice(&self, id: i64, action: &str, body: &dyn Fn() -> Result<Value>) -> Result<Value> {
         let store = &self.app.store;
         exam::refuse_practice(store, id)?;
+        let body = self.asked_of(id, body)?;
         if exercise::is_one(store, id)? {
             match action {
                 "hint" => exercise::hint(store, id)?,
-                "answers" => exercise::answer(store, id, &body()?["answer"])?,
-                "review" => exercise::review(store, id, &body()?["checked"])?,
+                "answers" => exercise::answer(store, id, &body["answer"])?,
+                "review" => exercise::review(store, id, &body["checked"])?,
                 _ => return Err(Error::new(Code::NotFound, action)),
             }
             return exercise::view(store, id);
         }
-        let body = body().unwrap_or_default();
-        // Another page can have begun the questions again, and this one goes on showing the old ones.
-        attempts::refuse_other(store, id, &body["code"])?;
         match action {
             "answers" => {
                 let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
@@ -366,7 +372,11 @@ impl Server {
         body: &dyn Fn() -> Result<Value>,
     ) -> Result<Value> {
         let app = &self.app;
-        let position = |body: &Value| -> Result<usize> {
+        let body = match method {
+            "GET" => Value::Null,
+            _ => self.asked_of(id, body)?,
+        };
+        let position = || -> Result<usize> {
             let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
             Ok(position as usize)
         };
@@ -381,22 +391,18 @@ impl Server {
                 return Ok(done(()));
             }
             ("POST", ["start"]) => {
-                let body = body()?;
                 let extra = body["extra"].as_i64().unwrap_or(0);
                 app.begin_exam(id, body["whole-computer"] == true, extra)?;
             }
             ("POST", ["cut"]) => app.cut_again(id)?,
             ("POST", ["visit"]) => {
-                let body = body()?;
-                app.visit_exam(id, position(&body)?, body["insists"] == true)?;
+                app.visit_exam(id, position()?, body["insists"] == true)?;
             }
             ("POST", ["answers"]) => {
-                let body = body()?;
-                app.answer_exam(id, position(&body)?, &body["answer"])?;
+                app.answer_exam(id, position()?, &body["answer"])?;
             }
             ("POST", ["marks"]) => {
-                let body = body()?;
-                app.mark_exam(id, position(&body)?, body["marked"] == true)?;
+                app.mark_exam(id, position()?, body["marked"] == true)?;
             }
             ("POST", ["go-on"]) => app.end_rest(id)?,
             ("POST", ["restore"]) => app.restart_task(id)?,
@@ -404,7 +410,7 @@ impl Server {
             ("POST", ["resume"]) => app.resume_exam(id)?,
             ("POST", ["finish"]) => app.hand_in(id)?,
             ("POST", ["give-up"]) => app.give_up_grading(id)?,
-            ("POST", ["review"]) => exam::review(&app.store, id, &body()?["checked"])?,
+            ("POST", ["review"]) => exam::review(&app.store, id, &body["checked"])?,
             _ => return Err(Error::new(Code::NotFound, action.join("/"))),
         }
         app.exam_attempt(id)

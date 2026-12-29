@@ -1,7 +1,7 @@
 // An attempt of a set of questions: one question at a time, and the result at the end. That of an
 // exercise is only to review it, because it is done in its own screen.
 
-import { get, post } from "../api.js";
+import { ask, get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { bar, button, card, facts, h, rich } from "../dom.js";
 import { date, t } from "../i18n.js";
@@ -54,10 +54,6 @@ function review(attempt) {
     ],
   };
 }
-
-// Asks something of an attempt of questions. The code says which one is seen here, because the number can
-// be already of another one.
-const ask = ({ id, code }, action, body) => post(`attempts/${id}/${action}`, { ...body, code });
 
 function question(attempt) {
   const { questions } = attempt;

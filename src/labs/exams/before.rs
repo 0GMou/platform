@@ -2,10 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread;
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
+use super::clock::TICK;
 use crate::app::App;
 use crate::attempts;
 use crate::engine::{checks, order, procedure};
@@ -44,6 +47,10 @@ impl App {
         let own = open
             .as_ref()
             .filter(|open| open.certification == key && open.exam == id);
+        let labs = match &open {
+            Some(open) => self.known_exam_labs(open.id)?,
+            None => Vec::new(),
+        };
         // Once it is prepared, it is known whether a task has come out.
         let has_machines = match own {
             Some(open) => self.has_tasks(open.id)?,
@@ -62,6 +69,10 @@ impl App {
             })
             .collect();
         let unrecorded: BTreeSet<_> = records.iter().flat_map(|one| &one.without).collect();
+        let reference = open
+            .as_ref()
+            .map(|open| attempts::refer(&self.store, open.id));
+        let reference = reference.transpose()?;
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),
@@ -71,17 +82,14 @@ impl App {
             ("sections", sections.collect()),
             ("records", json!(records.iter().any(|one| one.is_on))),
             ("unrecorded", json!(unrecorded)),
-            (
-                "can-cut",
-                json!(self.can_cut(open.as_ref().map(|open| open.id))?),
-            ),
+            ("can-cut", json!(self.can_cut(&labs))),
             (
                 "floats",
                 json!(declared["timer"] == "floating" && self.desktop.has_timer()),
             ),
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)?),
-            ("open", json!(open.as_ref().map(|open| open.id))),
+            ("open", json!(reference)),
             ("own", json!(own.is_some())),
             ("attempts", json!(attempts)),
         ] {
@@ -402,13 +410,20 @@ impl App {
         lab.save(&self.paths)
     }
 
-    /// Deletes an attempt that has not begun, with its labs.
+    /// Deletes an attempt that has not begun, with its labs. The preparation of one that could not be
+    /// forgotten has ended, and otherwise nothing else can be done with it.
     pub fn discard_exam(self: &Arc<Self>, id: i64) -> Result<()> {
-        let attempt = exam::read(&self.store, id)?;
-        if attempt.state.phase != Phase::Ready {
-            return Err(Error::new(Code::InvalidRequest, id));
-        }
+        let unbegun = move |app: &App| {
+            let attempt = exam::read(&app.store, id)?;
+            match attempt.state.phase {
+                Phase::Preparing | Phase::Ready => Ok(attempt),
+                _ => Err(Error::new(Code::InvalidRequest, id)),
+            }
+        };
+        let attempt = unbegun(self)?;
         self.operate_exam("exam-discard", &attempt, move |app, work| {
+            // Another page can have begun it just before.
+            unbegun(app)?;
             app.discard(id, work)
         })
     }
@@ -421,14 +436,20 @@ impl App {
     }
 
     pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
-        for lab in self.exam_labs(id)? {
-            if let Err(left) = self.destroy_lab(&lab, work) {
-                work.log(&left.to_string());
-                // If not even this can be written, the next start does it.
-                let _ = self.leave_behind(&lab.id);
-            }
+        for lab in self.known_exam_labs(id)? {
+            self.destroy_exam_lab(&lab, work);
         }
         Ok(())
+    }
+
+    /// Deletes a lab that its exam no longer needs. One that cannot be deleted does not stop the exam, and
+    /// stays apart from it.
+    pub(super) fn destroy_exam_lab(&self, lab: &Lab, work: &Work) {
+        if let Err(left) = self.destroy_lab(lab, work) {
+            work.log(&left.to_string());
+            // If not even this can be written, the next start does it.
+            let _ = self.leave_behind(&lab.id);
+        }
     }
 
     pub(super) fn operate_exam(
@@ -441,5 +462,40 @@ impl App {
         let title = attempt.content["title"].as_str();
         let title = title.unwrap_or(&attempt.exam).to_string();
         self.operate(kind, place, title, work)
+    }
+
+    /// The same as soon as nothing else is using its labs, unless the exam has gone on to another phase.
+    pub(super) fn operate_when_free(
+        self: &Arc<Self>,
+        kind: &'static str,
+        attempt: Attempt,
+        work: impl Fn(&App, &Work) -> Result<()> + Copy + Send + 'static,
+    ) {
+        let app = self.clone();
+        let (id, phase) = (attempt.id, attempt.state.phase);
+        let is_wanted = move |app: &App| {
+            let clock = exam::clock(&app.store, id);
+            clock.is_ok_and(|clock| clock.is_some_and(|clock| clock.phase == phase))
+        };
+        // What was using them can have changed the phase just before it left them.
+        let work = move |app: &App, tools: &Work| match is_wanted(app) {
+            true => work(app, tools),
+            false => Ok(()),
+        };
+        // Says whether it has to be asked again.
+        let is_busy = move || {
+            is_wanted(&app)
+                && !app.closing.load(Ordering::Relaxed)
+                && app
+                    .operate_exam(kind, &attempt, work)
+                    .is_err_and(|error| error.code == Code::Busy)
+        };
+        if is_busy() {
+            thread::spawn(move || {
+                while is_busy() {
+                    thread::sleep(TICK);
+                }
+            });
+        }
     }
 }

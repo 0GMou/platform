@@ -123,7 +123,7 @@ impl App {
 
     /// The labs that exist can still need it.
     pub fn forget_data(&self, key: &str, id: &str) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         let mut labs = labs.iter().filter(|lab| lab.certification == key);
         if labs.any(|lab| {
             list(&lab.content["learner-data"])

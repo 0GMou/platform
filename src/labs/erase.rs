@@ -43,7 +43,7 @@ impl App {
         self.delete_labs(labs)?;
         // The devices of the others were in it.
         self.delete_labs(homes)?;
-        if let Some(left) = lab::all(&self.paths)?.first() {
+        if let Some(left) = lab::every(&self.paths)?.first() {
             return Err(Error::new(Code::LabsExist, &left.id));
         }
         for image in images::list_ready(&self.paths)? {

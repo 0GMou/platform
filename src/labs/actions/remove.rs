@@ -58,7 +58,8 @@ impl App {
     /// Deletes what a previous run left halfway.
     pub(crate) fn recover_labs(self: &Arc<Self>) -> Result<()> {
         for id in lab::damaged(&self.paths)? {
-            self.find_again(&id)?;
+            // If it cannot be written, as with the disk full, it is found again in another start.
+            let _ = self.find_again(&id);
         }
         lab::sweep(&self.paths)?;
         for lab in lab::all(&self.paths)? {
@@ -140,8 +141,8 @@ impl App {
             thread::sleep(Duration::from_millis(100));
         }
         let saves = self.settings()?["labs-on-close"] == "save";
-        // One that fails does not leave the others on.
-        let mut labs = lab::all(&self.paths)?;
+        // One that fails does not leave the others on, nor one of which nothing can be read now.
+        let (mut labs, unread) = lab::look(&self.paths)?;
         let mut sealed = Vec::new();
         labs.retain(|lab| {
             // Nobody would be looking at what is made.
@@ -161,7 +162,8 @@ impl App {
             false => self.save_machines(lab),
         };
         let saved: Vec<_> = labs.iter().map(save).collect();
-        saved.into_iter().chain(sealed).collect()
+        let unread = unread.map(Err);
+        saved.into_iter().chain(sealed).chain(unread).collect()
     }
 
     /// Whether something that was halfway has not been deleted.
@@ -173,7 +175,8 @@ impl App {
     pub fn remove_image(&self, id: &str) -> Result<()> {
         // Nothing can start using it meanwhile.
         let _turn = self.importing.wait(id)?;
-        if self.images_in_use()?.iter().any(|used| used == id) {
+        let used = self.images_of(&lab::every(&self.paths)?);
+        if used.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }
         if !self.paths.images.join(id).is_dir() {
@@ -187,8 +190,7 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn images_in_use(&self) -> Result<Vec<String>> {
-        let labs = lab::all(&self.paths)?;
+    pub(super) fn images_of(&self, labs: &[Lab]) -> Vec<String> {
         let used = labs.iter().flat_map(|lab| {
             // One that comes from what was kept does not need the images.
             let images = lab.content["images"].as_object();
@@ -199,6 +201,6 @@ impl App {
             });
             images.chain(lab.kept.clone())
         });
-        Ok(used.collect())
+        used.collect()
     }
 }

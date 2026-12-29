@@ -1,13 +1,10 @@
 //! Handing in an exam and grading it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::thread;
 
 use serde_json::Value;
 
-use super::clock::TICK;
 use crate::app::App;
 use crate::engine::procedure;
 use crate::error::{Code, Error, Result};
@@ -40,30 +37,20 @@ impl App {
         self.restore_internet();
         self.events.changed("exam");
         let attempt = exam::read(&self.store, id)?;
-        if self.exam_labs(id)?.is_empty() {
-            return self.finish_exam(id, &BTreeSet::new());
+        if exam::exercises(&attempt.content).next().is_none() {
+            return self.finish_exam(id);
         }
-        // Something could be happening in the lab, such as going to another exercise.
-        let app = self.clone();
-        thread::spawn(move || {
-            while !app.closing.load(Ordering::Relaxed) {
-                // It could have been asked twice.
-                let clock = exam::clock(&app.store, id);
-                if !clock
-                    .is_ok_and(|clock| clock.is_some_and(|clock| clock.phase == Phase::Grading))
-                {
-                    return;
-                }
-                let asked = app.operate_exam("exam-grade", &attempt, move |app, work| {
-                    app.grade_exam(id, work)
-                });
-                if !asked.is_err_and(|error| error.code == Code::Busy) {
-                    return;
-                }
-                thread::sleep(TICK);
-            }
-        });
+        self.grade_when_free(attempt);
         Ok(())
+    }
+
+    /// Grades what has been handed in. Something could still be happening in its labs, such as going to
+    /// another exercise.
+    pub(super) fn grade_when_free(self: &Arc<Self>, attempt: Attempt) {
+        let id = attempt.id;
+        self.operate_when_free("exam-grade", attempt, move |app, work| {
+            app.grade_exam(id, work)
+        });
     }
 
     /// Ends an exam whose machines cannot be graded, because they are broken or gone. What was graded
@@ -74,22 +61,16 @@ impl App {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_exam("exam-give-up", &attempt, move |app, work| {
-            let attempt = exam::read(&app.store, id)?;
-            // One that was never opened is blank, unless something was done in its machines from another.
-            let is_shared = attempt.content["shared-machines"] == true;
-            let ungraded = exam::exercises(&attempt.content)
-                .map(|(position, _)| position)
-                .filter(|position| is_shared || attempt.state.visited.contains(position));
-            app.finish_exam(id, &ungraded.collect())?;
+            app.finish_exam(id)?;
             app.destroy_exam_labs(id, work)
         })
     }
 
-    fn finish_exam(&self, id: i64, ungraded: &BTreeSet<usize>) -> Result<()> {
+    fn finish_exam(&self, id: i64) -> Result<()> {
         exam::change(&self.store, id, |attempt| {
             // It could have been asked twice.
             if attempt.state.phase == Phase::Grading {
-                attempt.finish(ungraded);
+                attempt.finish();
             }
             Ok(())
         })?;
@@ -103,7 +84,14 @@ impl App {
     /// Freezes the labs, takes the learner out of them and grades each exercise as it was left. What
     /// is already graded stays, so it can go on where it stopped.
     fn grade_exam(&self, id: i64, work: &Work) -> Result<()> {
-        self.leave_task(id, None, true, work)?;
+        // If it goes on after stopping halfway, whoever was in the machines was the grading.
+        if !exam::read(&self.store, id)?.state.frozen {
+            self.leave_task(id, None, true, work)?;
+            exam::change(&self.store, id, |attempt| {
+                attempt.state.frozen = true;
+                Ok(())
+            })?;
+        }
         let attempt = exam::read(&self.store, id)?;
         let reboot = attempt.content["reboot"] == true;
         let limited = procedure::limited(&attempt.content["tool-limits"]);
@@ -123,11 +111,17 @@ impl App {
             let mut woken: Option<(Silent, bool)> = None;
             for task in tasks {
                 let position = positions[task.exercise.as_str()];
-                // One without an end was never opened.
-                let Some(end) = &task.end else { continue };
                 if attempt.state.results.contains_key(&position) {
                     continue;
                 }
+                let Some(end) = &task.end else {
+                    // The learner has never been in its machines.
+                    exam::change(&self.store, id, |attempt| {
+                        attempt.leave_blank(position);
+                        Ok(())
+                    })?;
+                    continue;
+                };
                 let has_to_restart = restarts(&lab, &task.exercise);
                 let (mut silent, is_restarted) = match woken.take().filter(|_| is_shared) {
                     // Those that keep no memory only restart by going back to what was saved in them.
@@ -192,9 +186,9 @@ impl App {
                 })?;
             }
             drop(held);
-            self.destroy_lab(&lab, work)?;
+            self.destroy_exam_lab(&lab, work);
         }
-        self.finish_exam(id, &BTreeSet::new())
+        self.finish_exam(id)
     }
 
     /// Whether the machines of a lab always start again as new, with what their consoles said.

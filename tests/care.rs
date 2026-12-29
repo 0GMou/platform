@@ -10,11 +10,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
-use common::{Catalog, assert_copied, connections, open, start, wait, workspace};
+use common::{Catalog, assert_copied, connections, open, start, take, wait, workspace};
 use platform::app::App;
 use platform::connections::{Connections, Entered};
+use platform::error::Code;
 use platform::exam::{self, Phase};
 use platform::labs::lab;
+use platform::labs::provider::Power;
 use platform::paths::Paths;
 use platform::routes::{HEARTBEAT, Server};
 use platform::system::keys::{KeyStore, Secret};
@@ -481,6 +483,47 @@ fn an_attempt_shows_the_files_of_its_version() {
     publish("1.2.0", "1.3.0");
     assert_eq!(first.each_ref().map(|address| read(address)), [None, None]);
     assert!(read(&second).is_some());
+}
+
+/// What it has would be taken for something of nobody.
+#[test]
+fn nothing_that_a_lab_uses_is_deleted_while_its_record_cannot_be_read() {
+    let bench = bench_with("care-unread", "single-server", &[]);
+    bench.open("create-group");
+    let app = &bench.app;
+    let labs = app.labs().unwrap();
+    let image = labs["images"][0]["id"].as_str().unwrap();
+    let record = app.paths.labs.join(bench.lab()).join("lab.json");
+    let taken = take(&record);
+    for refused in [app.remove(&bench.key), app.remove_image(image), app.erase()] {
+        assert_eq!(refused.unwrap_err().code, Code::Files);
+    }
+    drop(taken);
+    assert_eq!(app.remove(&bench.key).unwrap_err().code, Code::LabsExist);
+    assert_eq!(app.remove_image(image).unwrap_err().code, Code::LabsExist);
+    // Those of a cloud have no image here that stops it before the keys are deleted.
+    fs::remove_dir_all(&app.paths.images).unwrap();
+    fs::create_dir(&app.paths.images).unwrap();
+    let taken = take(&record);
+    assert_eq!(app.erase().unwrap_err().code, Code::Files);
+    drop(taken);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+/// Nobody would know that its machines are still on. Closing goes on with the others, and its guard tries it
+/// again.
+#[test]
+fn closing_does_not_end_well_with_a_lab_whose_record_cannot_be_read() {
+    let bench = bench_with("care-unread-closing", "single-server", &[]);
+    bench.open("create-group");
+    let record = bench.app.paths.labs.join(bench.lab()).join("lab.json");
+    let power = || bench.fake.state().machine("").power;
+    let taken = take(&record);
+    assert_eq!(bench.app.stop_labs().unwrap_err().code, Code::Files);
+    assert_eq!(power(), Power::On);
+    drop(taken);
+    bench.app.stop_labs().unwrap();
+    assert_eq!(power(), Power::Saved);
 }
 
 #[test]

@@ -40,7 +40,7 @@ impl App {
             true => self.inventory(&labs)?,
             false => Inventory::default(),
         };
-        let used = self.images_in_use()?;
+        let used = self.images_of(&labs);
         let mut images = images::list_ready(&self.paths)?;
         for image in &mut images {
             image["used"] = json!(used.iter().any(|used| image["id"] == **used));

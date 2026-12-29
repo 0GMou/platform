@@ -179,15 +179,16 @@ impl App {
             closing: AtomicBool::new(false),
             is_erased: AtomicBool::new(false),
         });
-        // With the disk full it cannot be written, and the learner has to open it to make room.
+        // With the disk full nothing can be written, and the learner has to open it to make room. What is
+        // ignored here is done in another start.
         let _ = activity::recover(&app.store);
         app.warn(RECOVERED, is_recovered);
         if let Some(aside) = app.connections.repair()? {
             app.warn(NO_CONNECTIONS, true);
-            activity::note(&app.store, "recover", &aside.display())?;
+            let _ = activity::note(&app.store, "recover", &aside.display());
         }
         install::sweep(&app.paths)?;
-        library::recover(&app.store, &app.paths)?;
+        let _ = library::recover(&app.store, &app.paths);
         if app.store.setting(STARTED)?.is_null() {
             for address in strings(&BRAND["catalogs"]) {
                 catalog::remember(&app.store, address, None)?;
@@ -195,7 +196,6 @@ impl App {
             app.store.set_setting(STARTED, &json!(now()))?;
         }
         catalog::sweep(&app.store, &app.paths)?;
-        // Nor is this always possible.
         app.save_copy();
         app.recover_exams()?;
         app.recover_labs()?;
@@ -700,7 +700,7 @@ impl App {
     pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve_alone(key)?;
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         if labs.iter().any(|lab| lab.certification == key) {
             return Err(Error::new(Code::LabsExist, key));
         }

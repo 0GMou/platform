@@ -19,7 +19,7 @@ impl App {
         }
         let attempt = exam::read(&self.store, id)?;
         let place = exam_place(&attempt.certification, &attempt.exam);
-        let labs = self.exam_labs(id)?;
+        let labs = self.known_exam_labs(id)?;
         let is_held = view["held"] == true;
         // While its machines are made ready, the lab is already that of the task.
         let item = view["item"]["id"].as_str().filter(|_| is_held);
@@ -60,7 +60,7 @@ impl App {
             shown
         }));
         view["cut"] = json!({
-            "possible": self.can_cut(Some(id))?,
+            "possible": self.can_cut(&labs),
             "accepted": attempt.state.whole_computer,
             "on": self.is_cut(),
         });

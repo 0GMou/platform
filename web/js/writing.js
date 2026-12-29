@@ -1,6 +1,6 @@
 // Saves what the learner writes by itself, a moment after they stop writing.
 
-import { post } from "./api.js";
+import { ask } from "./api.js";
 import { t } from "./i18n.js";
 import { quietly, warn } from "./ui.js";
 
@@ -12,10 +12,10 @@ const PATIENCE = 10_000;
 let unsaved = null;
 let saving = Promise.resolve();
 
-// Saves something at once. It goes one after another, so that the last one is the one that stays. `body`
-// gives what is sent, as it is when it is saved.
-export function save(address, body) {
-  saving = saving.then(() => quietly(() => told(post(address, body()))));
+// Saves something of an attempt at once. It goes one after another, so that the last one is the one that
+// stays. `body` gives what is sent, as it is when it is saved.
+export function save(attempt, action, body) {
+  saving = saving.then(() => quietly(() => told(ask(attempt, action, body()))));
   return saving;
 }
 
@@ -32,11 +32,11 @@ async function told(answer) {
 }
 
 // The same a moment later, unless there is something newer.
-export function keep(address, body) {
+export function keep(attempt, action, body) {
   clearTimeout(unsaved?.timer);
   const send = () => {
     unsaved = null;
-    return save(address, body);
+    return save(attempt, action, body);
   };
   unsaved = { send, timer: setTimeout(send, WAIT) };
 }

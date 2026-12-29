@@ -22,6 +22,8 @@ Si algo ha fallado, **Actividad** guarda cada operación con su detalle técnico
 
 Todavía no está firmado, así que Windows no lo conoce. En el aviso, elige **Más información** y **Ejecutar de todas formas**. Si el equipo tiene activado el Control inteligente de aplicaciones de Windows 11, puede bloquearlo sin darte esa opción.
 
+Si antes se abría y ya no, abre otra vez su instalador: vuelve a poner sus archivos. También puedes desinstalarlo, desde **Configuración**, **Aplicaciones**. En los dos casos se quedan tu progreso y tus laboratorios.
+
 ### «Abre la aplicación desde tu equipo»
 
 Has abierto la página desde un marcador o una pestaña antigua. Inicia la aplicación y se abrirá sola.

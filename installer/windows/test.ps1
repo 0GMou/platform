@@ -88,6 +88,20 @@ Assert (Test-Path "$data\data") 'the data stays'
 Assert (-not $busy.HasExited) 'the one that is busy still goes on'
 Stop-Process $busy
 
+# As when a file is damaged, or something of Windows does not let the program start.
+function Break-Program { Set-Content $program 'damaged' }
+function Test-Program { (Get-Item $program).VersionInfo.ProductName -eq $brand.name }
+Assert ((Invoke-Setup '/i' $Setup) -eq $right) 'it is installed again'
+Break-Program
+Assert ((Invoke-Setup '/i' $Setup) -eq $right) 'its installer is opened with a program that cannot start'
+Assert (Test-Program) 'its files are put back'
+Break-Program
+Assert ((Invoke-Setup '/i' $Next) -eq $right) 'another version takes the place of a program that cannot start'
+Assert (Test-Program) 'the other version is right'
+Break-Program
+Assert ((Invoke-Setup '/x' $Next) -eq $right) 'a program that cannot start is uninstalled'
+Assert (-not (Test-Path $program)) 'the one that could not start is deleted'
+
 # With its window, as anyone installs it.
 Assert ((Invoke-Setup '/i' $Setup '/qf') -eq $right) 'it is installed with a double click'
 Wait-For { Test-Path "$data\address" } 'it opens when it ends'
