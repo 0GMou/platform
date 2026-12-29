@@ -916,6 +916,11 @@ fn a_complete_lab_survives_a_forced_close() {
         }
         _ => 1,
     };
+    // Each of them takes longer in a real cloud.
+    let waits = match accounts::are_real() {
+        true => [700, 7000, 30000],
+        false => [100, 700, 1500],
+    };
     for group in operations.chunks(together.max(1)) {
         thread::scope(|scope| {
             for &name in group {
@@ -924,7 +929,7 @@ fn a_complete_lab_survives_a_forced_close() {
                     let (bench, exercise) = target(&folder, true);
                     drop(bench);
                     let exercise = &exercise;
-                    for wait in [100, 700, 1500] {
+                    for wait in waits {
                         let mut program = Program::start(&folder, exercise);
                         program.wait();
                         if program.view()["attempt"].is_null() {
