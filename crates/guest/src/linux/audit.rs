@@ -15,6 +15,7 @@ const ADD_RULE: u16 = 1011;
 const DELETE_RULE: u16 = 1012;
 const LIST_RULES: u16 = 1013;
 pub const CHANGE: u16 = 1305;
+pub const CALL: u16 = 1300;
 pub const ARGUMENTS: u16 = 1309;
 pub const FILE: u16 = 1302;
 const EVERYONE: u32 = 1;
@@ -89,6 +90,19 @@ pub fn leave() -> io::Result<()> {
 pub fn is_enough(state: &[u8]) -> bool {
     let [is_on, waiting] = [4, 20].map(|place| number(state, place) as u32);
     is_on != 0 && !(1..WAITING).contains(&waiting)
+}
+
+/// Whether what is told of a call is that someone has started a program in a session. The rules of whoever
+/// administers the machine can also ask for those of the system, and for those that have failed.
+pub fn is_start<'a>(mut fields: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+    let nobody = u32::MAX.to_string();
+    let is_right = |(name, value): (&str, &str)| match name {
+        "syscall" => CALLS.iter().any(|call| call.to_string() == value),
+        "success" => value == "yes",
+        "auid" => value != nobody,
+        _ => true,
+    };
+    fields.all(is_right)
 }
 
 /// Whether what is told of a change is that nothing more will be told, or nothing if it is another kind of

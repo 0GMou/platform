@@ -217,10 +217,16 @@ impl Record {
                     self.put_back(stamp, is_off);
                 }
             }
-            audit::ARGUMENTS => {
-                starting.entry(number).or_default().push(content.into());
+            // The first one of each event.
+            audit::CALL if audit::is_start(fields(content)) => {
+                starting.insert(number, Vec::new());
                 if starting.len() > STARTING {
                     starting.pop_first();
+                }
+            }
+            audit::ARGUMENTS => {
+                if let Some(arguments) = starting.get_mut(&number) {
+                    arguments.push(content.into());
                 }
             }
             // This one goes after the arguments, and not all the systems say that an event has ended.
@@ -346,6 +352,8 @@ fn use_of(path: &str, words: &[String]) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -367,6 +375,49 @@ mod tests {
             name.map(|(_, value)| plain(value)).as_deref(),
             Some("/usr/bin/a b")
         );
+    }
+
+    #[test]
+    fn only_what_someone_starts_in_a_session_is_used() {
+        let path = std::env::temp_dir().join(format!("heard-{}", std::process::id()));
+        let asked = json!(["ls"]);
+        let state = State {
+            journal: Some(Journal::new(&path, &asked, "a")),
+            ..State::default()
+        };
+        let record = Record {
+            path: path.clone(),
+            state: Mutex::new(state),
+            heard: Condvar::new(),
+        };
+        let mut starting = Starting::new();
+        let mut uses = |number: u64, call: i64, said: &str| {
+            let parts = [
+                (audit::CALL, format!("arch=c000003e syscall={call} {said}")),
+                (audit::ARGUMENTS, "argc=2 a0=\"ls\" a1=\"-l\"".into()),
+                (audit::FILE, "item=0 name=\"/usr/bin/ls\"".into()),
+            ];
+            for (kind, content) in parts {
+                let content = format!("audit(1700000000.123:{number}): {content}").into();
+                record.hear(&Message { kind, content }, &mut starting);
+            }
+            let answer = record.lock().journal.as_ref().unwrap().answer(&asked);
+            answer["used"].as_array().unwrap().len()
+        };
+        // The rules of the learner can also ask for what the system starts, and for what fails.
+        let start = libc::SYS_execve;
+        assert_eq!(
+            uses(1, start, "success=yes exit=0 auid=4294967295 uid=0"),
+            0
+        );
+        assert_eq!(uses(2, start, "success=no exit=-13 auid=1000 uid=1000"), 0);
+        assert_eq!(
+            uses(3, libc::SYS_openat, "success=yes exit=3 auid=1000 uid=1000"),
+            0
+        );
+        assert_eq!(uses(4, start, "success=yes exit=0 auid=1000 uid=0"), 1);
+        assert!(starting.is_empty());
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
