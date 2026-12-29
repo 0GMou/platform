@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use standard::certification::list;
 
-use super::hardware::{Hardware, borrowed, bus, installer_disc, outside};
+use super::hardware::{Hardware, borrowed, bus, installer_disc, outside, reaches};
 use super::machines::Machine;
 use super::points::point_name;
 use super::server::{file_name, name, owner, taken, volume};
@@ -57,6 +57,18 @@ impl Provider for Proxmox {
             processors: facts["cpuinfo"]["cpus"].as_u64().unwrap_or(1),
             disk_mib: disk["avail"].as_u64().unwrap_or(0) / MIB,
         })
+    }
+
+    fn check_level(&self, level: &str) -> Result<()> {
+        let facts = self.server()?.get("status")?;
+        let text = |name: &str| facts["cpuinfo"][name].as_str().unwrap_or_default();
+        match reaches(text("flags"), level) {
+            true => Ok(()),
+            false => Err(Error::new(
+                Code::OldProcessor,
+                format!("{} < {level}", text("model")),
+            )),
+        }
     }
 
     fn whole_memory(&self) -> Result<u64> {

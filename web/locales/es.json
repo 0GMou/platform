@@ -264,6 +264,7 @@
   "error.not-enough-memory.elsewhere": "No hay memoria libre suficiente en el servidor de {name}. Apaga otras de sus máquinas y prueba de nuevo.",
   "error.not-enough-processors": "El equipo no tiene los procesadores que pide el ejercicio.",
   "error.not-enough-processors.elsewhere": "El servidor de {name} no tiene los procesadores que pide el ejercicio.",
+  "error.old-processor": "El procesador del servidor no puede ejecutar uno de los sistemas del laboratorio, que pide otro más moderno.",
   "error.not-supported": "Esta versión de la aplicación todavía no puede hacer este ejercicio.",
   "error.other-version": "Ese intento es de otra versión de la certificación, así que sus datos ya no sirven.",
   "error.step-failed": "Un paso de la preparación ha fallado dentro de una máquina.",

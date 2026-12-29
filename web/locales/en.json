@@ -264,6 +264,7 @@
   "error.not-enough-memory.elsewhere": "There is not enough free memory in the {name} server. Turn off other machines in it and try again.",
   "error.not-enough-processors": "This computer does not have as many processors as the exercise needs.",
   "error.not-enough-processors.elsewhere": "The {name} server does not have as many processors as the exercise needs.",
+  "error.old-processor": "The processor of the server cannot run one of the systems of the lab, which asks for a newer one.",
   "error.not-supported": "This version of the application cannot do this exercise yet.",
   "error.other-version": "That attempt belongs to another version of the certification, so its data is no longer valid.",
   "error.step-failed": "A preparation step failed inside a machine.",

@@ -42,6 +42,7 @@ impl App {
         };
         let used = self.images_of(&labs);
         let mut images = images::list_ready(&self.paths)?;
+        images.retain(|image| image["is-theirs"] != true);
         for image in &mut images {
             image["used"] = json!(used.iter().any(|used| image["id"] == **used));
             let provider = image["environment"]

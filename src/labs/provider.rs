@@ -160,6 +160,11 @@ pub trait Provider: Send + Sync {
 
     /// What is free now. `folder` tells which disk matters.
     fn capacity(&self, folder: &Path) -> Result<Capacity>;
+    /// Fails if its machines have a processor below a level of those of the standard. The one of this
+    /// computer is known without asking anyone.
+    fn check_level(&self, _level: &str) -> Result<()> {
+        Ok(())
+    }
     /// Memory in MiB of the computer in which its machines are, used or not.
     fn whole_memory(&self) -> Result<u64> {
         computer::whole_memory()

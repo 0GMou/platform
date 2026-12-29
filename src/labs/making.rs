@@ -111,6 +111,12 @@ impl App {
 
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
         let images = known["images"].as_object().cloned().unwrap_or_default();
+        let levels = images
+            .values()
+            .filter_map(|image| image["cpu-level"].as_str());
+        for level in levels.collect::<BTreeSet<_>>() {
+            provider.check_level(level)?;
+        }
         let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(&self.paths, declared, &resolved["images"], Some(provider));

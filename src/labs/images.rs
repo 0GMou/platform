@@ -185,7 +185,8 @@ pub fn ensure(
     details["size-mib"] = json!(size);
     details["size"] = json!(provider.image_size(&path).unwrap_or(None));
     details["disk-mib"] = json!(disk);
-    for name in ["url", "checksum", "reference"] {
+    details["is-elsewhere"] = json!(provider.is_remote());
+    for name in ["url", "checksum", "reference", "kind"] {
         details[name] = source[name].clone();
     }
     // It is only for showing the list. Without it, the image still works.
@@ -372,10 +373,14 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
             "id": path.file_stem().map(|name| name.to_string_lossy()),
             "title": details["title"],
             "size": match (details["size"].as_u64(), details["size-mib"].as_u64()) {
-                (Some(size), _) => size,
-                (_, Some(size)) => size * 1024 * 1024,
-                _ => fs::metadata(&path)?.len(),
+                (Some(size), _) => json!(size),
+                (_, Some(size)) => json!(size * 1024 * 1024),
+                // The file here only says which one it is.
+                _ if details["is-elsewhere"] == true => Value::Null,
+                _ => json!(fs::metadata(&path)?.len()),
             },
+            // Those are of the account or of the simulator, and there is nothing to delete.
+            "is-theirs": details["kind"] == "cloud" || details["kind"] == "simulator",
             "environment": details["environment"],
             // It is made again from the file of the learner, instead of being downloaded.
             "is-own": details["checksum"].is_string() && details["url"].is_null(),
@@ -446,6 +451,37 @@ mod tests {
 
     use super::*;
     use crate::app::App;
+
+    #[test]
+    fn a_file_that_only_names_an_image_does_not_say_its_size() {
+        let folder = std::env::temp_dir().join(unique());
+        let app = App::open(&folder).unwrap();
+        let write = |name: &str, details: Value| {
+            let path = app.paths.images.join(name);
+            fs::write(&path, "node-1").unwrap();
+            fs::write(path.with_extension(DETAILS), details.to_string()).unwrap();
+        };
+        write("a.vhdx", json!({ "title": "a" }));
+        write("b.name", json!({ "title": "b", "is-elsewhere": true }));
+        write(
+            "c.name",
+            json!({ "title": "c", "is-elsewhere": true, "size": 7 }),
+        );
+        write(
+            "d.name",
+            json!({ "title": "d", "is-elsewhere": true, "kind": "cloud" }),
+        );
+        write("e.name", json!({ "title": "e", "kind": "simulator" }));
+        let images = list_ready(&app.paths).unwrap();
+        let sizes: Vec<_> = images.iter().map(|image| image["size"].clone()).collect();
+        assert_eq!(sizes[..3], [json!(6), Value::Null, json!(7)]);
+        // Nothing of those two is in any computer of the learner.
+        let shown = app.labs().unwrap()["images"].clone();
+        let shown: Vec<_> = list(&shown).iter().map(|image| &image["title"]).collect();
+        assert_eq!(shown, ["a", "b", "c"]);
+        drop(app);
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_download_is_only_accepted_if_it_is_the_announced_one() {

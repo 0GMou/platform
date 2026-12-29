@@ -118,6 +118,8 @@ codes! {
     NotSupported "not-supported" 409
     NotEnoughMemory "not-enough-memory" 409
     NotEnoughProcessors "not-enough-processors" 409
+    // That of another computer, which is only known when it is asked.
+    OldProcessor "old-processor" 409
     NotEnoughDisk "not-enough-disk" 409
     StepFailed "step-failed" 409
     InvalidData "invalid-data" 400
