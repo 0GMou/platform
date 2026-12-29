@@ -64,6 +64,12 @@ fn is_busy(error: &Error) -> bool {
     is_waiting("start worker failed") || is_waiting("can't lock file") && is_waiting("got timeout")
 }
 
+/// Whether something has begun, although the server says that it could not: it was so busy that it did not
+/// manage to add it to the list of what it is doing, which is the last thing that it does before answering.
+fn is_not_listed(error: &Error) -> bool {
+    error.detail.contains("tasks/.active.lock")
+}
+
 /// Whether the server has failed because a machine or its disk went away while it looked at all of them.
 pub fn is_gone(error: &Error) -> bool {
     let says = |text: &str| error.detail.contains(text);
@@ -234,8 +240,36 @@ impl Server {
 
     /// Asks for something that takes a while, and returns the task that does it.
     pub fn launch(&self, method: &str, path: &str, fields: Fields) -> Result<String> {
-        let task = self.ask(method, path, fields)?;
-        Ok(task.as_str().unwrap_or_default().to_string())
+        let start = Instant::now();
+        let asked = self.ask(method, path, fields);
+        if asked.as_ref().is_err_and(is_not_listed) {
+            let new = fields.iter().find(|(name, _)| *name == "vmid");
+            let number = new.map(|(_, number)| *number);
+            let number = number.or_else(|| path.strip_prefix("qemu/")?.split('/').next());
+            // Asked for again, it would be done twice: there would be two machines with the same name.
+            if let Some(number) = number
+                && let Some(task) = self.last_task(number, start)?
+            {
+                return Ok(task);
+            }
+        }
+        Ok(asked?.as_str().unwrap_or_default().to_string())
+    }
+
+    /// The last task of a machine that has begun since then, as the log of the server says.
+    fn last_task(&self, number: &str, since: Instant) -> Result<Option<String>> {
+        // Its clock can be another one, and it only counts whole seconds.
+        let now = self.get("time")?["time"].as_u64().unwrap_or(0);
+        let since = now.saturating_sub(since.elapsed().as_secs() + 1);
+        let log = self.get("/cluster/log?max=200")?;
+        let messages = list(&log).iter().filter_map(|entry| entry["msg"].as_str());
+        let begun = messages.filter_map(|message| {
+            let task = message.strip_prefix("starting task ")?;
+            let parts: Vec<_> = task.split(':').collect();
+            let start = u64::from_str_radix(parts.get(4)?, 16).ok()?;
+            (*parts.get(6)? == number && start >= since).then(|| (start, task.to_string()))
+        });
+        Ok(begun.max().map(|(_, task)| task))
     }
 
     /// The same, until it ends.
