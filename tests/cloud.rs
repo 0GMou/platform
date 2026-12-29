@@ -584,32 +584,45 @@ fn a_lab_in_the_account_only_deletes_what_is_its_own() {
     assert_eq!(app.lost_labs("cloud:aws").unwrap(), json!([]));
     assert_eq!(list(&app.labs().unwrap()["labs"]).len(), 1);
 
-    // Once closed, what appears is not of the lab.
+    let record = folder.join("app/labs").join(&id).join("space.json");
+    let change = |change: &dyn Fn(&mut Value)| {
+        let mut written = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        change(&mut written);
+        fs::write(&record, written.to_string()).unwrap();
+    };
+    let vpc = |id: &str| ("AWS::EC2::VPC".to_string(), id.to_string());
+    // What appears a moment after it is closed could have been made with its key, and the learner is asked.
     app.stop_labs().unwrap();
+    let late = network(&bench.cloud, "10.96.0.0/16");
+    let app = open();
+    app.enter_space(&id).unwrap();
+    let asked = app.labs().unwrap()["labs"][0]["space"]["unclear"].clone();
+    assert_eq!(asked[0]["id"], late.as_str(), "{asked}");
+    app.claim_resources(&id, &[vpc(&late)], false).unwrap();
+    // What appears later is not of the lab.
+    app.stop_labs().unwrap();
+    change(&|written| written["sealed"] = written["seen"].clone());
     let mine = network(&bench.cloud, "10.98.0.0/16");
     let app = open();
     app.enter_space(&id).unwrap();
     // The computer loses its power, and nobody looks for a while.
-    let record = folder.join("app/labs").join(&id).join("space.json");
-    let mut written: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
-    written["seen"] = json!(0);
-    fs::write(&record, written.to_string()).unwrap();
+    change(&|written| written["seen"] = json!(0));
     let unclear = network(&learner, "10.21.0.0/16");
     app.delete_lab(&id).unwrap();
     common::wait(&app);
     let left = app.labs().unwrap()["labs"][0].clone();
     assert_eq!(left["problem"]["error"], "unclear-resources", "{left}");
-    assert_eq!(left["space"]["unclear"][0]["id"], unclear.as_str());
+    let asked = list(&left["space"]["unclear"]);
+    assert_eq!((asked.len(), &asked[0]["id"]), (1, &json!(unclear)));
     // What was known is already deleted, and nobody can make anything else.
     assert_eq!((list(&left["space"]["own"]).len(), roles()), (0, 0));
-    let names = [("AWS::EC2::VPC".to_string(), unclear.clone())];
-    app.claim_resources(&id, &names, true).unwrap();
+    app.claim_resources(&id, &[vpc(&unclear)], true).unwrap();
     app.delete_lab(&id).unwrap();
     common::wait(&app);
     assert_eq!(app.labs().unwrap()["labs"], json!([]));
-    bench
-        .cloud
-        .machines("DeleteVpc", &[("VpcId", &mine)])
-        .unwrap();
+    for own in [&late, &mine] {
+        let fields = [("VpcId", own.as_str())];
+        bench.cloud.machines("DeleteVpc", &fields).unwrap();
+    }
     assert_eq!(bench.everything(), before);
 }
