@@ -12,6 +12,7 @@ node=$(hostname)
 user="$name@pve"
 folder="/var/lib/$name"
 rules="/etc/$name.nft"
+gate=172.29.0.1
 unit="$name-network.service"
 comment="Labs of $name"
 
@@ -21,6 +22,13 @@ network() { pvesh get "/nodes/$node/network/$1" --output-format json 2> /dev/nul
 exists() { [ -e "/sys/class/net/$1" ] || network "$1" > /dev/null; }
 # Whether a network is one of those that this makes.
 is_own() { network "$1" | grep -q "\"comments\" *: *\"$comment"; }
+
+# The address with which this server goes out. The first one that it has can be that of the labs, or of
+# another network that nobody outside knows. Without a way out, any other than that of the labs.
+address() {
+    way=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')
+    echo "${way:-$(hostname -I | tr ' ' '\n' | grep -Fvx "$gate" | head -n 1)}"
+}
 
 apply_network() {
     pvesh set "/nodes/$node/network" > /dev/null
@@ -86,7 +94,7 @@ make_network() {
         --comments "$comment" > /dev/null
 }
 make_network labs --bridge_vlan_aware 1
-make_network labsout --cidr 172.29.0.1/16
+make_network labsout --cidr "$gate/16"
 apply_network
 cat > "$rules" <<END
 table inet labs
@@ -143,7 +151,7 @@ done
 certificate=/etc/pve/local/pveproxy-ssl.pem
 [ -f "$certificate" ] || certificate=/etc/pve/local/pve-ssl.pem
 echo
-echo "Address:     https://$(hostname -I | awk '{ print $1 }'):8006"
+echo "Address:     https://$(address):8006"
 echo "Token:       $user!$token"
 echo "Secret:      $secret"
 echo "Fingerprint: $(openssl x509 -in "$certificate" -noout -fingerprint -sha256 | cut -d= -f2)"

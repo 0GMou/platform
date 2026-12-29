@@ -209,4 +209,28 @@ mod tests {
         assert_ne!(token(&paths[0]), token(&paths[1]));
         std::fs::remove_dir_all(folder).unwrap();
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_address_that_is_given_is_not_that_of_the_labs() {
+        let part = |start: &str, end: &str| {
+            let from = SCRIPT.find(start).unwrap();
+            &SCRIPT[from..from + SCRIPT[from..].find(end).unwrap() + end.len()]
+        };
+        let (gate, address) = (part("gate=", "\n"), part("address() {", "\n}\n"));
+        let given = |way: &str| {
+            // The network of the labs can be the first one.
+            let server = format!(
+                "ip() {{ {way}; }}\nhostname() {{ echo '172.29.0.1 192.168.1.20 10.9.0.1 '; }}"
+            );
+            let script = format!("set -eu\n{gate}{address}{server}\naddress");
+            let said = std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .output();
+            String::from_utf8(said.unwrap().stdout).unwrap()
+        };
+        let way = "echo '1.1.1.1 via 10.9.0.254 dev vmbr1 src 10.9.0.1 uid 0'; echo '    cache'";
+        assert_eq!(given(way), "10.9.0.1\n");
+        assert_eq!(given("echo unreachable >&2; return 2"), "192.168.1.20\n");
+    }
 }
