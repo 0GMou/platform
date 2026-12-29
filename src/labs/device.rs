@@ -229,6 +229,7 @@ impl<'a> Console<'a> {
     /// Ends what the learner has open until the console is at its beginning. A session with another device
     /// looks from here as one of its own.
     fn leave_sessions(&mut self, end: Instant) -> Result<()> {
+        let complains = self.shell.error.is_some();
         'ways: for way in WAYS_OUT {
             for _ in 0..SESSIONS {
                 if self.end_session(way, end)? {
@@ -238,9 +239,13 @@ impl<'a> Console<'a> {
                     continue 'ways;
                 }
             }
-            if way != LOG_OUT {
+            if complains && way != LOG_OUT {
                 return Ok(());
             }
+        }
+        // Of one that does not say it, nobody can know whether it has understood any of them.
+        if !complains {
+            return Ok(());
         }
         let detail = "it has a session open that cannot be closed";
         Err(Error::new(Code::Locked, detail))
@@ -1012,6 +1017,22 @@ mod tests {
         let strange = switch(|switch| switch.way_out = ("bye", End::Close));
         let mut console = Console::new(strange, &shell);
         assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
+    }
+
+    #[test]
+    fn a_session_is_also_closed_although_the_image_does_not_say_what_an_error_is() {
+        let mut shell = shell(&[]);
+        shell.error = None;
+        for (way, others) in [
+            (("quit", End::Close), vec!["S2"]),
+            (("exit", End::GoOn), vec![]),
+        ] {
+            let left = |switch: &mut Switch| (switch.others, switch.way_out) = (others, way);
+            let mut console = Console::new(switch(left), &shell);
+            console.enter(LIMIT * 2).unwrap();
+            let facts = console.run("show name", LIMIT).unwrap();
+            assert_eq!(facts["output"], "S1\n", "{}", way.0);
+        }
     }
 
     #[test]
