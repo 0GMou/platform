@@ -6,6 +6,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -639,6 +640,23 @@ fn a_start_is_repaired_with_only_the_console() {
         .exercise(&other.key, "recover-root", "es")
         .unwrap();
     assert_eq!(view["problems"], json!(["console"]));
+}
+
+#[test]
+fn a_machine_is_entered_from_a_folder_with_any_name() {
+    let bench = bench("access at 50% off");
+    bench.open("create-user");
+    let folder = bench.app.paths.labs.join(bench.lab());
+    let output = Command::new("ssh")
+        .arg("-F")
+        .arg(folder.join("ssh"))
+        .args(["-o", "ProxyCommand=none", "-o", "HostName=127.0.0.1"])
+        .args(["-p", "1", "server"])
+        .output()
+        .unwrap();
+    // It has understood its settings, but nobody listens there.
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("connect to host"), "{said}");
 }
 
 #[test]

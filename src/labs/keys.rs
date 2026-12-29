@@ -47,6 +47,16 @@ fn make(file: &Path) -> Result<String> {
     Ok(public.trim().to_string())
 }
 
+/// A path as the settings of SSH have it, which change what goes after each "%". The terminal of Git takes
+/// each "\" out.
+pub fn written(path: &Path) -> String {
+    let path = path.display().to_string().replace('%', "%%");
+    match cfg!(windows) {
+        true => path.replace('\\', "/"),
+        false => path,
+    }
+}
+
 /// The client with which a machine is entered.
 pub fn client() -> PathBuf {
     program("ssh")

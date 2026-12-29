@@ -79,11 +79,10 @@ fn enter_command(
     port: u32,
 ) -> String {
     let path = |path: &Path| {
-        // SSH changes what goes after each "%", and then a shell reads it. The terminal of Git takes
-        // each "\" out.
-        let path = path.display().to_string().replace('%', "%%");
+        // A shell reads it after SSH.
+        let path = keys::written(path);
         match cfg!(windows) {
-            true => format!("\"{}\"", path.replace('\\', "/")),
+            true => format!("\"{path}\""),
             false => format!("'{}'", path.replace('\'', r"'\''")),
         }
     };
