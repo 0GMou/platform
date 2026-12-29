@@ -6,7 +6,7 @@ import { problemsOf } from "../author.js";
 import { button, card, each, facts, h, picture, rich, said, section, tag } from "../dom.js";
 import { bytes, date, language, languageName, t, written } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
-import { attempt, confirm, dialog, empty, quietly } from "../ui.js";
+import { askFor, attempt, confirm, dialog, empty, quietly } from "../ui.js";
 
 export async function show() {
   const catalogs = await get("catalogs");
@@ -107,39 +107,13 @@ function link() {
     spellcheck: "false",
     placeholder: "https://github.com/…",
   });
-  const failure = h("p", { class: "message bad", role: "alert", hidden: true });
-  const send = async (close) => {
-    failure.hidden = true;
-    const submit = input.closest("dialog").querySelector(".button.main");
-    submit.disabled = true;
-    try {
-      await post("catalogs", { address: input.value });
-      close();
-    } catch (error) {
-      failure.textContent = error.message;
-      failure.hidden = false;
-    }
-    submit.disabled = false;
-  };
-  const content = h(
-    "form",
-    {
-      class: "stack",
-      onsubmit: (event) => {
-        event.preventDefault();
-        send(() => input.closest("dialog").close());
-      },
-    },
-    h("label", { for: "ui:catalog-address" }, t("catalog.address")),
+  const content = () => [
+    h("label", { for: input.id }, t("catalog.address")),
     input,
     h("p", { class: "small soft" }, t("catalog.address.help")),
     h("p", { class: "message notice" }, t("catalog.trust", { name: state.brand.name })),
-    failure,
-  );
-  dialog(t("catalog.link"), content, (close) => [
-    button(t("cancel"), close),
-    button(t("catalog.link"), () => send(close), "main"),
-  ]);
+  ];
+  askFor(t("catalog.link"), t("catalog.link"), content, () => post("catalogs", { address: input.value }));
 }
 
 // Shows everything that the certification asks for. Nothing is downloaded before accepting.

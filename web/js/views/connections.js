@@ -5,7 +5,7 @@ import { state } from "../app.js";
 import { button, card, facts, h, icon, line, lines, rich, said, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
 import { date, money, t } from "../i18n.js";
-import { confirm, copy, dialog, fold, quietly } from "../ui.js";
+import { askFor, confirm, copy, fold, quietly } from "../ui.js";
 
 export async function show() {
   const [all, data] = await Promise.all([get("connections"), get("learner-data")]);
@@ -122,24 +122,9 @@ const help = ({ instructions, url, language }) => [
 function write(one, address) {
   const { title, secret } = one;
   const input = h("input", { class: "input", id: "ui:datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
-  const failure = h("p", { class: "message bad", role: "alert", hidden: true });
-  const send = async (close) => {
-    failure.hidden = true;
-    try {
-      await put(address, { value: input.value });
-      close();
-    } catch (error) {
-      failure.textContent = error.message;
-      failure.hidden = false;
-    }
-  };
-  const onsubmit = (event) => {
-    event.preventDefault();
-    send(() => input.closest("dialog").close());
-  };
   const field = h("div", { class: "field" }, h("label", { for: input.id }, said(title, one.language)), input);
-  const content = h("form", { class: "stack", onsubmit }, help(one), field, failure, h("p", { class: "small soft" }, t("data.kept")));
-  dialog(t("data.write"), content, (close) => [button(t("cancel"), close), button(t("data.write"), () => send(close), "main")]);
+  const content = () => [help(one), field, h("p", { class: "small soft" }, t("data.kept"))];
+  askFor(t("data.write"), t("data.write"), content, () => put(address, { value: input.value }));
 }
 
 function preferred(connected) {

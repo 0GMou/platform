@@ -54,6 +54,7 @@ codes! {
     ForeignInstaller "foreign-installer" 409
     IgnoredAnswers "ignored-answers" 409
     FailedInstallation "failed-installation" 409
+    NoPath "no-path" 409
     NotADisk "not-a-disk" 409
     NotAdmitted "not-admitted" 409
     ChangedImage "changed-image" 409

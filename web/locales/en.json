@@ -870,6 +870,7 @@
   "error.ignored-answers": "The installer did not read the certification’s answers. Make sure the ISO is the full one (DVD) of a Red Hat family system, or a 64-bit Windows one. If the computer was very busy, wait until it ends what it was doing and try again.",
   "error.failed-installation": "The system installation did not finish correctly. The log says why: usually it is a mistake in the certification, an ISO of another system or edition, or one that does not include every package.",
   "error.packed-image": "The file is compressed. Extract it and choose the disk inside it.",
+  "error.no-path": "That path does not exist, or it cannot be read. Write all of it, as the file manager gives it.",
   "error.not-a-disk": "This is not a disk that a machine can start from: .qcow2, .vhdx, .vhd or .raw.",
   "error.not-admitted": "The certification does not accept this file: its SHA-256 is not on its list.",
   "error.changed-image": "Your disk has changed or is no longer where it was. Choose it again in “Images”.",

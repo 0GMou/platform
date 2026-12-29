@@ -870,6 +870,7 @@
   "error.ignored-answers": "El instalador no ha leído las respuestas de la certificación. Comprueba que la ISO es la completa (DVD) de un sistema de la familia de Red Hat, o la de Windows en 64 bits. Si el equipo estaba muy ocupado, espera a que termine lo que hacía y vuelve a intentarlo.",
   "error.failed-installation": "La instalación del sistema no ha terminado bien. El registro dice por qué: suele ser un fallo de la certificación, una ISO de otro sistema o de otra edición, o una que no trae todos los paquetes.",
   "error.packed-image": "El archivo está comprimido. Descomprímelo y elige el disco que contiene.",
+  "error.no-path": "Esa ruta no existe, o no se puede leer. Escríbela entera, como la da el explorador de archivos.",
   "error.not-a-disk": "No es un disco con el que pueda arrancar una máquina: .qcow2, .vhdx, .vhd o .raw.",
   "error.not-admitted": "La certificación no admite este archivo: su SHA-256 no está en su lista.",
   "error.changed-image": "Tu disco ha cambiado o ya no está donde estaba. Elígelo otra vez en «Imágenes».",

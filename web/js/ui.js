@@ -27,6 +27,40 @@ export function confirm(title, text, action, work, tone = "main") {
   ]);
 }
 
+// Asks for something in a dialog, and does it with `work`. What it says when it fails stays in the dialog, and
+// meanwhile nobody can ask for it twice. `content` receives how to do anything else that can fail there.
+export function askFor(title, action, content, work) {
+  const failure = h("p", { class: "message bad", role: "alert", hidden: true });
+  const form = h("form", { class: "stack", onsubmit: (event) => send(event) });
+  let doing = 0;
+  const tried = async (work) => {
+    failure.hidden = true;
+    doing += 1;
+    form.ariaBusy = "true";
+    try {
+      await work();
+    } catch (error) {
+      failure.textContent = error.message;
+      failure.hidden = false;
+    }
+    doing -= 1;
+    if (!doing) form.ariaBusy = null;
+  };
+  const send = async (event) => {
+    event.preventDefault();
+    if (accept.disabled) return;
+    accept.disabled = true;
+    await tried(async () => {
+      await work();
+      form.closest("dialog").close();
+    });
+    accept.disabled = false;
+  };
+  const accept = button(action, send, "main");
+  form.append(h("div", { class: "stack" }, content(tried)), failure);
+  dialog(title, form, (close) => [button(t("cancel"), close), accept]);
+}
+
 // Runs something that the learner has asked for, and says so if it fails. Until the screen shows it,
 // no other button of the screen works.
 export async function attempt(work) {
