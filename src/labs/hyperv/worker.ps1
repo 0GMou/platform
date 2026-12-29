@@ -30,6 +30,9 @@ function Stop-Machine($name) {
 }
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
 function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
+# The orders for an existing disk read its path as a pattern, although their help does not say it. This is
+# the one that only finds that disk. Those for machines take the path as it is.
+function Get-Pattern($path) { $path.Replace('[', '[[]') }
 
 # The switch that every Windows with Hyper-V has, with the same identifier. It gives internet without
 # a NAT network, of which Windows only admits one, and which can belong to another program.
@@ -124,17 +127,21 @@ $orders = @{
     }
     import = {
         # A disk that depends on another one could read any file of the learner.
-        if ((Get-VHD -Path $order.disk).VhdType -eq 'Differencing') { throw 'The disk depends on another one.' }
-        Convert-VHD -Path $order.disk -DestinationPath $order.target -VHDType Dynamic
+        $disk = Get-Pattern $order.disk
+        if ((Get-VHD -Path $disk).VhdType -eq 'Differencing') { throw 'The disk depends on another one.' }
+        Convert-VHD -Path $disk -DestinationPath $order.target -VHDType Dynamic
         Set-ItemProperty -LiteralPath $order.target -Name IsReadOnly -Value $true
     }
     'check-internet' = { if (-not (Find-Internet)) { throw 'There is no switch with internet.' } }
     'create-network' = { New-VMSwitch -Name $order.name -SwitchType Private | Out-Null }
     'create-machine' = {
         $disk = Join-Path $order.folder ($order.name + '.vhdx')
-        if ($order.base) { New-VHD -Path $disk -ParentPath $order.base -Differencing | Out-Null }
-        else { New-VHD -Path $disk -SizeBytes ($order.disk_gib * 1GB) -Dynamic | Out-Null }
-        if ($order.disk_gib * 1GB -gt (Get-VHD -Path $disk).Size) { Resize-VHD -Path $disk -SizeBytes ($order.disk_gib * 1GB) }
+        $bytes = $order.disk_gib * 1GB
+        if ($order.base) {
+            New-VHD -Path $disk -ParentPath (Get-Pattern $order.base) -Differencing | Out-Null
+            $made = Get-Pattern $disk
+            if ($bytes -gt (Get-VHD -Path $made).Size) { Resize-VHD -Path $made -SizeBytes $bytes }
+        } else { New-VHD -Path $disk -SizeBytes $bytes -Dynamic | Out-Null }
         $machine = New-Machine $disk
         if ($order.nested) { Set-VMProcessor -VM $machine -ExposeVirtualizationExtensions $true }
         $number = 0
@@ -142,7 +149,7 @@ $orders = @{
             $under = @($order.extra_bases)[$number]
             $number++
             $extra = Join-Path $order.folder ($order.name + '-extra' + $number + '.vhdx')
-            if ($under) { New-VHD -Path $extra -ParentPath $under -Differencing | Out-Null }
+            if ($under) { New-VHD -Path $extra -ParentPath (Get-Pattern $under) -Differencing | Out-Null }
             else { New-VHD -Path $extra -SizeBytes ($size * 1GB) -Dynamic | Out-Null }
             Add-VMHardDiskDrive -VM $machine -Path $extra -ControllerType SCSI
         }
@@ -185,7 +192,7 @@ $orders = @{
         $kept = foreach ($disk in $disks) {
             $copy = $order.target + '-' + $number + '.vhdx'
             $number++
-            Convert-VHD -Path $disk.Path -DestinationPath $copy -VHDType Dynamic
+            Convert-VHD -Path (Get-Pattern $disk.Path) -DestinationPath $copy -VHDType Dynamic
             Set-ItemProperty -LiteralPath $copy -Name IsReadOnly -Value $true
             $copy
         }

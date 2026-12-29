@@ -416,6 +416,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::labs::images;
     use crate::labs::provider::Power;
     use crate::paths::{remove_folder, unique};
 
@@ -465,6 +466,54 @@ mod tests {
         let hyperv = after(&format!("{CRITICAL}\nfunction Stop-VM {{ throw 'No.' }}"));
         hyperv.remove_machine("Running", folder).unwrap_err();
         assert_eq!(hyperv.list("Running").unwrap().machines.len(), 1);
+    }
+
+    /// The orders for disks read the path of one as a pattern.
+    const DISKS: &str = r"
+        function Find-Disk($path) {
+            if (-not (Test-Path -Path $path -PathType Leaf)) { throw 'It is not an existing disk.' }
+        }
+        function Get-VHD($Path) { Find-Disk $Path; @{ VhdType = 'Dynamic'; Size = 1GB; Path = $Path } }
+        function Convert-VHD($Path, $DestinationPath) {
+            Find-Disk $Path
+            [IO.File]::Copy((Get-Item -Path $Path).FullName, $DestinationPath)
+        }
+        function New-VHD($Path, $ParentPath) {
+            if ($ParentPath) { Find-Disk $ParentPath }
+            [IO.File]::WriteAllText($Path, 'disk')
+        }
+        function Resize-VHD($Path) { Find-Disk $Path }
+        function New-VM { [pscustomobject]@{ Name = 'one'; Id = 'one' } }
+        function Get-VM { New-VM }
+        function Get-VMHardDiskDrive { [pscustomobject]@{ Path = $given } }
+        foreach ($name in 'Get-VMNetworkAdapter', 'Remove-VMNetworkAdapter', 'Get-VMDvdDrive',
+            'Remove-VMDvdDrive', 'Add-VMHardDiskDrive', 'Set-VM', 'Set-VMFirmware', 'Set-VMComPort') {
+            Set-Item function:$name { }
+        }";
+
+    #[test]
+    fn the_paths_can_have_brackets() {
+        let root = std::env::temp_dir().join(format!("{} [1]", unique()));
+        fs::create_dir_all(&root).unwrap();
+        let given = root.join("mine [new].vhdx");
+        fs::write(&given, "disk").unwrap();
+        let hyperv = after(&format!("$given = '{}'\n{DISKS}", given.display()));
+        let target = root.join("image");
+        let order = json!({ "disk": given, "target": target.with_extension("vhdx") });
+        hyperv.tell("import", order).unwrap();
+        let order = json!({ "name": "one", "target": target });
+        let kept: Vec<PathBuf> = hyperv.read("keep", order).unwrap();
+        assert!(kept[0].is_file());
+        let order = json!({
+            "name": "one",
+            "folder": root,
+            "base": given,
+            "disk_gib": 2,
+            "extra_disks_gib": [1],
+            "extra_bases": [given],
+        });
+        hyperv.tell("create-machine", order).unwrap();
+        images::remove_all(&root).unwrap();
     }
 
     #[test]
