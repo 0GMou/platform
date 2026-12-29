@@ -701,6 +701,22 @@ impl Program {
         serde_json::from_str(body).unwrap_or_else(|_| panic!("{answer}"))
     }
 
+    /// The same, until it does it. One that has just been opened can still find that it has to turn on what
+    /// another one left halfway, and meanwhile it refuses everything else.
+    fn insist(&self, method: &str, path: &str, body: &str) {
+        let start = Instant::now();
+        loop {
+            self.wait();
+            let answer = self.send(method, path, body);
+            if answer["error"].is_null() {
+                return;
+            }
+            let is_late = start.elapsed() > Duration::from_secs(300);
+            assert!(answer["error"] == "busy" && !is_late, "{answer}");
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
     fn open_exercise(&self) {
         self.send("POST", &self.exercise, OPEN);
     }
@@ -844,7 +860,8 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
             assert_eq!(lab["complete"], true);
             let machines = lab["machines"].as_array().unwrap();
             assert_eq!(states.lines().count(), machines.len());
-            program.ask("DELETE", &format!("labs/{}", lab["id"].as_str().unwrap()));
+            let lab = lab["id"].as_str().unwrap();
+            program.insist("DELETE", &format!("labs/{lab}"), "{}");
             program.wait();
             assert_eq!(computer::states(folder), "");
             assert_eq!(files_left(folder), 0);
@@ -892,7 +909,7 @@ fn close_a_complete_lab(operations: &[&str]) {
                         let mut program = Program::start(&folder, exercise);
                         program.wait();
                         if program.view()["attempt"].is_null() {
-                            program.open_exercise();
+                            program.insist("POST", exercise, OPEN);
                             program.wait();
                         }
                         let view = program.view();
@@ -901,7 +918,7 @@ fn close_a_complete_lab(operations: &[&str]) {
                         let lab = format!("labs/{lab}");
                         let mut point = String::new();
                         if name == "restore" {
-                            program.send("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
+                            program.insist("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
                             program.wait();
                             let points = program.view()["lab"]["points"].clone();
                             point = points[0]["id"].as_str().unwrap().to_string();
@@ -913,7 +930,7 @@ fn close_a_complete_lab(operations: &[&str]) {
                             "stop" => ("POST", format!("{lab}/power"), r#"{"power":"off"}"#),
                             _ => ("DELETE", lab, "{}"),
                         };
-                        program.send(method, &path, body);
+                        program.insist(method, &path, body);
                         thread::sleep(Duration::from_millis(wait));
                         let stage = program.view()["stage"]["name"].clone();
                         program.kill(false);
@@ -935,13 +952,13 @@ fn close_a_complete_lab(operations: &[&str]) {
                             // It can be graded as it is, unless it was between two attempts.
                             let id = view["lab"]["id"].as_str().unwrap();
                             if !view["attempt"].is_null() {
-                                program.ask("POST", &format!("labs/{id}/grade"));
+                                program.insist("POST", &format!("labs/{id}/grade"), "{}");
                                 program.wait();
                                 let view = program.view();
                                 assert!(view["problem"].is_null(), "{}", view["problem"]);
                                 assert_eq!(view["attempt"]["points"], 0.0);
                             }
-                            program.open_exercise();
+                            program.insist("POST", exercise, OPEN);
                             program.wait();
                             let view = program.view();
                             assert!(view["problem"].is_null(), "{}", view["problem"]);
