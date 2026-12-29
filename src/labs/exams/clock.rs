@@ -36,20 +36,20 @@ impl App {
     /// Stops the clock, and the machines with it.
     pub fn pause_exam(self: &Arc<Self>, id: i64) -> Result<()> {
         let attempt = exam::read(&self.store, id)?;
-        let pause = move |app: &App| {
-            exam::change(&app.store, id, Attempt::pause)?;
-            app.events.changed("exam");
-            Ok(())
-        };
         // While a task is being got ready nobody is in any lab, and its machines are about to be turned on.
         let turn = self.reserve(&exam_place(&attempt.certification, &attempt.exam))?;
         let is_idle = self.exam_labs(id)?.iter().all(|lab| lab.current.is_none());
         if is_idle {
-            return pause(self);
+            exam::change(&self.store, id, Attempt::pause)?;
+            // Any other page that asks then has to find it free.
+            drop(turn);
+            self.events.changed("exam");
+            return Ok(());
         }
         drop(turn);
         self.operate_exam("exam-pause", &attempt, move |app, work| {
-            pause(app)?;
+            exam::change(&app.store, id, Attempt::pause)?;
+            app.events.changed("exam");
             work.stage("stop");
             app.save_exam(id)
         })
