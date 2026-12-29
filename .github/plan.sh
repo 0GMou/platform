@@ -129,6 +129,7 @@ installer/ -
 .github/workflows/description.yml -
 .github/workflows/release.yml -
 .github/quick.sh
+.github/solutions.sh     solutions
 .gitattributes
 web/
 brand/logo.

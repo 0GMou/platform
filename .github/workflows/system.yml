@@ -204,15 +204,7 @@ jobs:
       # What the authors say that solves each exercise solves it, with the virtual machines and the containers of
       # this computer. What needs something else, such as an account or an installer, is skipped, and it says so.
       - if: matrix.test == 'solutions'
-        run: |
-          failed=0
-          for one in ${{ matrix.functions }}; do
-              echo "::group::$one"
-              target/debug/platform --folder "$RUNNER_TEMP/solutions" --test ../mocks --only "$one" | tee "$RUNNER_TEMP/said" || failed=1
-              echo '::endgroup::'
-              echo "$one: $(tail -n 1 "$RUNNER_TEMP/said"), $(grep --count ^skipped "$RUNNER_TEMP/said" || true) skipped"
-          done
-          exit $failed
+        run: .github/solutions.sh ${{ matrix.functions }}
       # The installers of Windows are the evaluations that Microsoft gives to anyone. Whoever has this repository
       # accepts their license, and they are never kept: neither they nor what is installed leave this computer.
       - if: matrix.test == 'kvm-windows'
