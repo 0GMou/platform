@@ -148,7 +148,7 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         }
         "service" => {
             let running = ["active", "reloading"].contains(&plain(&facts["running"]).as_str());
-            let starts = ["enabled", "enabled-runtime", "alias", "generated"];
+            let starts = ["enabled", "alias", "generated"];
             let enabled = starts.contains(&plain(&facts["enabled"]).as_str());
             for (name, value) in [("running", running), ("enabled", enabled)] {
                 if let Some(expected) = declared(name) {
@@ -482,7 +482,15 @@ mod tests {
 
         let service = json!({ "running": "active", "enabled": "disabled" });
         let check = json!({ "kind": "service", "running": true, "enabled": true });
-        assert_eq!(wrong(check, service.clone()), ["enabled"]);
+        assert_eq!(wrong(check.clone(), service.clone()), ["enabled"]);
+        for (said, starts) in [
+            ("alias", true),
+            ("generated", true),
+            ("enabled-runtime", false),
+        ] {
+            let service = json!({ "running": "active", "enabled": said });
+            assert_eq!(wrong(check.clone(), service).is_empty(), starts, "{said}");
+        }
         assert!(wrong(json!({ "kind": "service", "enabled": false }), service).is_empty());
 
         let port = json!({ "kind": "port", "port": "80", "protocol": "tcp", "open": false });
