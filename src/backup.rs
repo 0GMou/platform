@@ -3,15 +3,16 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use rusqlite::types::{Value as Cell, ValueRef};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, ErrorCode, params_from_iter};
 use serde_json::{Map, Value, json};
 
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::exam;
-use crate::paths::{Paths, key, now, write_whole};
+use crate::paths::{PARTIAL, Paths, key, now, write_whole};
 use crate::store::{Store, VERSION};
 
 /// In an order in which nothing refers to something that comes later. The record of the activity is
@@ -29,6 +30,8 @@ const TABLES: [&str; 6] = [
 /// with many changes does not take away those of the days before.
 const KEPT: usize = 10;
 const DAYS_KEPT: usize = 10;
+/// That of a copy, whose name is its date.
+const EXTENSION: &str = "json";
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 
@@ -161,9 +164,13 @@ fn replace(connection: &mut Connection, backup: &Value) -> Result<()> {
                 .map(|column| from_json(&row[column.as_str()]));
             let cells: Option<Vec<Cell>> = cells.collect();
             let cells = cells.ok_or_else(|| invalid(&table))?;
-            insert
-                .execute(params_from_iter(cells))
-                .map_err(|error| invalid(&format!("{table}: {error}")))?;
+            insert.execute(params_from_iter(cells)).map_err(|error| {
+                match error.sqlite_error_code() {
+                    // There is nothing wrong in the copy.
+                    Some(ErrorCode::DiskFull | ErrorCode::SystemIoFailure) => error.into(),
+                    _ => invalid(&format!("{table}: {error}")),
+                }
+            })?;
         }
     }
     Ok(transaction.commit()?)
@@ -197,6 +204,12 @@ pub fn save(store: &Store, paths: &Paths) -> Result<()> {
 }
 
 fn keep(copy: &Value, paths: &Paths) -> Result<()> {
+    // What another one is writing is not something left halfway.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|broken| broken.into_inner());
+    for cut in dates(paths, PARTIAL)? {
+        let _ = fs::remove_file(path(paths, cut).with_extension(PARTIAL));
+    }
     let last = list(paths)?.first().copied().unwrap_or(0);
     // Two copies in the same second would have the same name.
     let time = now().max(last + 1);
@@ -255,15 +268,19 @@ pub fn save_changes(store: &Store, paths: &Paths) -> Result<()> {
 
 /// Dates of the automatic copies, from newest to oldest. The date is also their name.
 pub fn list(paths: &Paths) -> Result<Vec<i64>> {
-    let entries = fs::read_dir(&paths.backups)?.flatten();
-    let mut dates: Vec<i64> = entries
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.strip_suffix(".json")?.parse().ok()
-        })
-        .collect();
+    let mut dates = dates(paths, EXTENSION)?;
     dates.sort_by(|a, b| b.cmp(a));
     Ok(dates)
+}
+
+fn dates(paths: &Paths, extension: &str) -> Result<Vec<i64>> {
+    let entries = fs::read_dir(&paths.backups)?.flatten();
+    let dates = entries.filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let (date, end) = name.split_once('.')?;
+        (end == extension).then(|| date.parse().ok())?
+    });
+    Ok(dates.collect())
 }
 
 pub fn read(paths: &Paths, date: i64) -> Result<Value> {
@@ -271,13 +288,76 @@ pub fn read(paths: &Paths, date: i64) -> Result<Value> {
     serde_json::from_slice(&content).map_err(|error| Error::new(Code::InvalidBackup, error))
 }
 
+/// Puts in their place the data of the newest copy that is sound. It says which one, if there is any. It
+/// fails if the data cannot be written, as with the disk full: an older copy would lose more.
+pub fn import_last(store: &Store, paths: &Paths) -> Result<Option<PathBuf>> {
+    for date in list(paths)? {
+        let copy = read(paths, date);
+        match copy.and_then(|copy| import(store, &copy)) {
+            Ok(()) => return Ok(Some(path(paths, date))),
+            Err(error) if error.code == Code::Storage => return Err(error),
+            Err(_) => {}
+        }
+    }
+    Ok(None)
+}
+
 fn path(paths: &Paths, date: i64) -> PathBuf {
-    paths.backups.join(format!("{date}.json"))
+    paths.backups.join(format!("{date}.{EXTENSION}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_takes_away_what_another_one_left_halfway() {
+        let root = std::env::temp_dir().join(format!("backup-{}", crate::paths::unique()));
+        let paths = Paths::create(&root).unwrap();
+        let store = Store::in_memory(VERSION).unwrap();
+        let halfway = path(&paths, 1).with_extension(PARTIAL);
+        // Of someone else, who has it there for some reason.
+        let other = paths.backups.join("mine.partial");
+        for file in [&halfway, &other] {
+            fs::write(file, "{").unwrap();
+        }
+        save(&store, &paths).unwrap();
+        assert!(!halfway.exists() && other.exists());
+        assert_eq!(list(&paths).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_does_not_make_a_copy_wrong() {
+        let root = std::env::temp_dir().join(format!("backup-{}", crate::paths::unique()));
+        let paths = Paths::create(&root).unwrap();
+        let store = Store::open(&paths.data.join("data.sqlite")).unwrap();
+        store.migrate(VERSION).unwrap();
+        save(&store, &paths).unwrap();
+        // The newest one is damaged, and the one before has much more than the oldest.
+        let long = json!("x".repeat(10_000));
+        for number in 0..300 {
+            let name = format!("setting-{number}");
+            store.set_setting(&name, &long).unwrap();
+        }
+        save(&store, &paths).unwrap();
+        let [last, _] = list(&paths).unwrap()[..] else {
+            panic!("there are two copies")
+        };
+        fs::write(path(&paths, last + 1), "{").unwrap();
+        let is_empty = || store.setting("setting-1").unwrap().is_null();
+        let empty = "DELETE FROM settings; VACUUM; PRAGMA max_page_count = 100";
+        store.lock().execute_batch(empty).unwrap();
+        assert_eq!(import_last(&store, &paths).unwrap_err().code, Code::Storage);
+        assert!(is_empty());
+        let room = "PRAGMA max_page_count = 100000";
+        store.lock().execute_batch(room).unwrap();
+        let taken = import_last(&store, &paths).unwrap();
+        assert_eq!(taken, Some(path(&paths, last)));
+        assert!(!is_empty());
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn many_copies_of_one_day_do_not_take_away_the_others() {

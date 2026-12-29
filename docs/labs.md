@@ -61,11 +61,13 @@ If the certification asks for internet, its machines go out without seeing anyth
 
 **You only have the console.** Some exercises leave a machine that does not start or that nobody can get into. Then the page gives you the command for its console: what its screen would show from the moment it is turned on, with the boot menu. If nothing appears, press Enter. To leave, press `Ctrl+]`. There are consoles in Hyper-V, KVM and Proxmox.
 
-**You enter by the console.** Network devices, and Linux systems that nobody prepares, have no other way in. The page gives you the same command and, for a Linux system, the user and the password that it comes with.
+**You enter by the console.** Network devices, and Linux systems that nobody prepares, have no other way in. The page gives you the same command and, for a Linux system, the user and the password that it comes with. Before grading, the application ends the session that you have open in it, and enters with the passwords of the exercise.
+
+**You change your password in Windows.** What is checked as your user goes on working, except what needs that password: reaching other machines as you, or opening what Windows protects with it. If your account ends up locked or disabled, nothing can be checked as your user until you put it back as it was.
 
 **A machine has others inside.** In KVM and Proxmox, what it had running cannot be saved. When you save the lab or create a point, that machine turns off, and then it starts again. What is in its disk is still there.
 
-**The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down the ones you run, with everything you type after their name. That record does not leave the lab and is deleted with it. A network device writes nothing down: the exercise says so before you start, and what it asks about programs does not count there.
+**The programs you use are checked.** Only in some exercises, and you are told beforehand. The machines write down when you use the ones that the exercise asks about, with everything you type after their name. That record does not leave the lab and is deleted with it. If the record is not whole, for example because you have turned off the audit of the system or cleared its logs, what cannot be known does not count as right, and the result says why. A network device writes nothing down: the exercise says so before you start, and what it asks about programs does not count there.
 
 <br>
 

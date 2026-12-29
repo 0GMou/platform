@@ -2,6 +2,7 @@
 //! because they want another system. It can also be the installer of a system that the certification says
 //! how to install. The application never changes the file, only reads it.
 
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -340,12 +341,16 @@ pub(super) fn checksum(path: &Path, work: &Work) -> Result<(String, u64)> {
     Ok((format!("sha256:{}", hexadecimal(&sum.finalize())), done))
 }
 
-/// A path as the learner writes it. Windows copies them between quotes.
+/// A path as the learner writes it, of something that is there. Windows copies them between quotes.
 fn own_path(text: &str) -> Result<PathBuf> {
     let path = PathBuf::from(text.trim().trim_matches('"'));
-    match path.is_absolute() {
-        true => Ok(path),
-        false => Err(Error::new(Code::NotFound, text)),
+    let unreachable = |why: &dyn Display| Error::new(Code::NoPath, format!("{text}: {why}"));
+    if !path.is_absolute() {
+        return Err(unreachable(&"it is not a whole path"));
+    }
+    match fs::metadata(&path) {
+        Ok(_) => Ok(path),
+        Err(error) => Err(unreachable(&error)),
     }
 }
 

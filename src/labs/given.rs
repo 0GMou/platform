@@ -123,7 +123,7 @@ impl App {
 
     /// The labs that exist can still need it.
     pub fn forget_data(&self, key: &str, id: &str) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         let mut labs = labs.iter().filter(|lab| lab.certification == key);
         if labs.any(|lab| {
             list(&lab.content["learner-data"])
@@ -184,7 +184,10 @@ impl App {
     fn give_back(&self, lab: &Lab, work: &Work) -> Result<()> {
         let mut lab = lab.clone();
         lab.holds = false;
-        lab.save(&self.paths)?;
+        // Without room for it, it could only be tried once more.
+        if let Err(error) = lab.save(&self.paths) {
+            work.log(&error.to_string());
+        }
         work.stage("release");
         // What a machine was doing when the learner cancelled it goes on in it, and gets in the way.
         let is_halfway = !lab.complete && work.check().is_err();
@@ -201,7 +204,7 @@ impl App {
             self.turn_off(&mut lab, work)?;
             lab.offline = false;
         }
-        self.start_machines(&lab, work)?;
+        self.start_anyway(&lab, work)?;
         if is_halfway {
             self.restart_machines(&lab, work)?;
         }

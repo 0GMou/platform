@@ -10,7 +10,6 @@ use serde_json::json;
 use super::{at_once, in_each};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::exam;
 use crate::labs::guest::{Guest, is_forgetful, is_nested, is_unattended};
 use crate::labs::lab::{Lab, Machine};
 use crate::labs::provider::{Found, Power};
@@ -62,9 +61,9 @@ impl App {
     /// In an exam, the power is only of the learner in the task that is being done, and while there is
     /// time.
     pub(in crate::labs) fn refuse_idle(&self, lab: &Lab) -> Result<()> {
-        if let Some(sitting) = &lab.exam {
-            let clock = exam::clock(&self.store, sitting.attempt)?;
-            if lab.current.is_none() || !clock.is_some_and(|clock| clock.is_running()) {
+        if lab.exam.is_some() {
+            let open = self.exam_of(lab)?;
+            if lab.current.is_none() || !open.is_some_and(|(_, clock)| clock.is_running()) {
                 return Err(Error::new(Code::ExamOpen, &lab.id));
             }
         }
@@ -94,8 +93,9 @@ impl App {
                     app.stop_machines(lab)?;
                     return app.turn_on(lab, work);
                 }
-                app.turn_on(lab, work)?;
+                app.turn_on_anyway(lab, work)?;
                 let silent = app.restart_machines(lab, work)?;
+                app.renew_expiry(lab, |machine| !silent.contains_key(&machine.id))?;
                 match silent.into_values().next() {
                     Some(error) => Err(error),
                     None => Ok(()),
@@ -196,6 +196,10 @@ impl App {
                 return Err(error);
             }
         };
+        // The learner sees now what each one has.
+        if !std::mem::take(&mut lab.lost).is_empty() {
+            lab.save(&self.paths)?;
+        }
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         // In an exam nobody works before it is ready, because the clock is stopped. If the learner has
@@ -233,16 +237,62 @@ impl App {
         if lab.exam.is_some() {
             self.give_access(lab, &answering().cloned().collect::<Vec<_>>())?;
         }
-        self.renew_expiry(lab, &ready)
+        let is_connected = !lab.offline;
+        self.renew_expiry(lab, |machine| {
+            ready.contains(&machine.name) || (is_connected && machine.internet.is_some())
+        })
     }
 
-    /// An evaluation can have been activated since the last time, or be again as it was in a point.
-    fn renew_expiry(&self, lab: &mut Lab, started: &[String]) -> Result<()> {
+    /// The same when nothing is lost without what the machines had in their memory, which cannot always be
+    /// brought back: those of a point were kept some time ago.
+    pub(in crate::labs) fn turn_on_anyway(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        match self.turn_on(lab, work) {
+            Err(error) if error.code == Code::LostMemory => {
+                self.drop_memory(lab, &error, work)?;
+                self.turn_on(lab, work)
+            }
+            result => result,
+        }
+    }
+
+    /// The same without waiting for them. Returns the names of those that it turns on, and of those that
+    /// were off.
+    pub(in crate::labs) fn start_anyway(&self, lab: &Lab, work: &Work) -> Result<[Vec<String>; 2]> {
+        let off = self.off(lab)?;
+        match self.start_machines(lab, work) {
+            Err(error) if error.code == Code::LostMemory => {
+                self.drop_memory(lab, &error, work)?;
+                let off = self.off(lab)?;
+                Ok([self.start_machines(lab, work)?, off])
+            }
+            started => Ok([started?, off]),
+        }
+    }
+
+    /// Leaves off the machines that are still saved after a failure to turn them on. What they had in their
+    /// memory is only of use with the same processor, which an update of the computer can change. Their
+    /// disks are whole.
+    fn drop_memory(&self, lab: &Lab, error: &Error, work: &Work) -> Result<()> {
+        work.log(&error.to_string());
+        let provider = self.provider_of(lab)?;
+        let mut found = self.found(lab)?.into_iter();
+        found.try_for_each(|found| {
+            if found.power != Power::Saved {
+                return Ok(());
+            }
+            work.log(&format!("{}: it starts from its disk", found.name));
+            provider.cut_power(&found.name)
+        })
+    }
+
+    /// An evaluation can be again as it was in a point, and with internet it is activated by itself some
+    /// minutes after its first start.
+    fn renew_expiry(&self, lab: &mut Lab, is_asked: impl Fn(&Machine) -> bool) -> Result<()> {
         let folder = lab.folder(&self.paths);
         let mut has_changed = false;
         for index in 0..lab.machines.len() {
             let machine = &lab.machines[index];
-            if machine.expires.is_none() || !started.contains(&machine.name) {
+            if machine.expires.is_none() || !is_asked(machine) {
                 continue;
             }
             let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
@@ -292,8 +342,8 @@ impl App {
     /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
     /// that is a result, and not a failure. Returns those, and why.
     pub(in crate::labs) fn wake(&self, lab: &Lab, work: &Work) -> Result<Silent> {
-        let off = self.off(lab)?;
-        let started = self.start_machines(lab, work)?;
+        // Before grading, they have gone back to a point or were off.
+        let [started, off] = self.start_anyway(lab, work)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
         let provider = self.provider_of(lab)?;
@@ -389,7 +439,15 @@ impl App {
         let found = self.found(lab)?;
         // Without what is in its memory, a saved machine would lose what it had not written yet.
         if found.iter().any(|machine| machine.power == Power::Saved) {
-            self.turn_on(lab, work)?;
+            match self.turn_on(lab, work) {
+                // Its power is cut, as with any other that does not stop by itself.
+                Err(error) if error.code == Code::NoAnswer => work.log(&error.to_string()),
+                // The learner knows that it can be lost, and there would be no other way out.
+                Err(error) if [Code::LostMemory, Code::Hypervisor].contains(&error.code) => {
+                    self.drop_memory(lab, &error, work)?;
+                }
+                result => result?,
+            }
         }
         work.stage("stop");
         self.halt(lab)
@@ -474,34 +532,74 @@ impl App {
         }
     }
 
+    /// Fails if there is a device that could not be kept, once the others are.
     pub(in crate::labs) fn save_machines(&self, lab: &Lab) -> Result<()> {
+        let left = self.keep_machines(lab)?.into_iter().next();
+        left.map_or(Ok(()), |(_, error)| Err(error))
+    }
+
+    /// Saves the machines that are on. It returns the devices that go on as they were, because what they
+    /// have could not be kept.
+    pub(super) fn keep_machines(&self, lab: &Lab) -> Result<Vec<(String, Error)>> {
         // It can also be saved with all that it has.
         let _ = self.shrink_machines(lab);
         self.stop_nested(lab)?;
         let found = self.found(lab)?;
         let is_on = |found: &&Found| matches!(found.power, Power::On | Power::Moving);
-        let on: Vec<_> = found
+        let mut on: Vec<_> = found
             .iter()
             .filter(is_on)
             .map(|found| found.name.as_str())
             .collect();
-        if on.is_empty() {
-            return Ok(());
-        }
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
-        let is_on = |machine: &&Machine| on.contains(&machine.name.as_str());
-        let forgetful = lab.machines.iter().filter(is_on);
-        let forgetful = forgetful.filter(|machine| is_forgetful(provider, lab, machine));
-        let guests = forgetful.map(|machine| Guest::new(provider, lab, machine, &folder));
-        let guests: Vec<_> = guests.collect();
         // What the learner of an exam has left in a task is already in a point.
         let is_kept = lab.exam.is_some() && lab.current.is_none();
-        guests.iter().try_for_each(|guest| match guest.sync() {
-            Err(error) if error.code == Code::Locked && is_kept => Ok(()),
-            result => result,
-        })?;
-        provider.save(&on)?;
-        guests.iter().try_for_each(Guest::end_saving)
+        let (mut kept, mut left) = (Vec::new(), Vec::new());
+        let forgetful = |machine: &&Machine| is_forgetful(provider, lab, machine);
+        for machine in lab.machines.iter().filter(forgetful) {
+            let Some(place) = on.iter().position(|name| *name == machine.name) else {
+                continue;
+            };
+            let guest = Guest::new(provider, lab, machine, &folder);
+            match guest.sync() {
+                Err(error) if error.code != Code::Locked || !is_kept => {
+                    on.remove(place);
+                    left.push((machine.id.clone(), error));
+                }
+                _ => kept.push(guest),
+            }
+        }
+        if !on.is_empty() {
+            provider.save(&on)?;
+        }
+        kept.iter().try_for_each(Guest::end_saving)?;
+        Ok(left)
+    }
+
+    /// Saves a lab whose machines go off with the application, whatever happens. What could not be kept is
+    /// told to the learner when they open it again.
+    pub(super) fn keep_or_tell(&self, lab: &Lab) -> Result<()> {
+        let left = match self.keep_machines(lab) {
+            // Nobody knows how they are.
+            Err(error) if error.code == Code::Unreachable => {
+                let all = lab.machines.iter();
+                all.map(|machine| (machine.id.clone(), error.clone()))
+                    .collect()
+            }
+            left => left?,
+        };
+        let Some((_, first)) = left.first() else {
+            return Ok(());
+        };
+        let views = left.iter().map(|(id, error)| {
+            let mut view = error.view();
+            view["facts"]["machines"] = json!([id]);
+            view
+        });
+        let mut own = self.lab(&lab.id)?;
+        own.lost = views.collect();
+        own.save(&self.paths)?;
+        Err(first.clone())
     }
 }

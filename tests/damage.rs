@@ -8,10 +8,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use common::machines::{Bench, Desk, Fake, bench, reopen_with};
+use common::machines::{ACCOUNT, Bench, Desk, Fake, Space, bench, bench_with, reopen_with};
 use common::{copy, wait};
 use platform::app::App;
 use platform::labs::environments::Environments;
+use platform::labs::provider::Provider;
 use platform::paths::{DATA, Paths};
 use platform::routes::{HEARTBEAT, Server};
 use platform::store::VERSION;
@@ -54,6 +55,7 @@ fn look(app: &Arc<App>, key: &str) -> Vec<String> {
         session: "s".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=s", server.cookie());
     let ask = |path: &str| {
         let request = Request {
             method: "GET".into(),
@@ -61,7 +63,7 @@ fn look(app: &Arc<App>, key: &str) -> Vec<String> {
             query: vec![("language".into(), "es".into())],
             headers: vec![
                 ("Host".into(), "127.0.0.1:1".into()),
-                ("Cookie".into(), "platform-session-1=s".into()),
+                ("Cookie".into(), cookie.clone()),
             ],
             content: Vec::new().into(),
         };
@@ -225,6 +227,104 @@ fn any_damaged_file() {
         wrong.len(),
         cases.len()
     );
+}
+
+/// A lab with machines in this computer and something of the learner in their account.
+struct Both {
+    bench: Bench,
+    cloud: Fake,
+}
+
+impl Both {
+    const KIND: &str = "AWS::EC2::VPC";
+
+    fn new(name: &str) -> Self {
+        let bench = bench_with(name, "single-server", &ACCOUNT);
+        let cloud = Fake::default();
+        let mut space = Space::default();
+        space.make(Self::KIND, "mine", &Value::Null);
+        cloud.state().account = Some(space);
+        let mut both = Both { bench, cloud };
+        both.reopen();
+        both
+    }
+
+    fn reopen(&mut self) {
+        let all: Vec<Arc<dyn Provider>> = vec![
+            Arc::new(self.bench.fake.clone()),
+            Arc::new(self.cloud.clone()),
+        ];
+        let app = reopen_with(&self.bench.folder, Environments::new(all), &self.bench.desk);
+        self.bench.app = app;
+    }
+
+    /// Makes the lab, and something in the account. Returns the folder of the lab.
+    fn begin(&self) -> PathBuf {
+        let (app, id) = (&self.bench.app, "create-group");
+        app.open_exercise(&self.bench.key, id, "es", None, true)
+            .unwrap();
+        let view = self.bench.exercise(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        let mut state = self.cloud.state();
+        let space = state.account.as_mut().unwrap();
+        space.make(Self::KIND, "near", &Value::Null);
+        app.paths.labs.join(view["lab"]["id"].as_str().unwrap())
+    }
+
+    /// The names of everything that there is, with the keys of the labs.
+    fn left(&self) -> Vec<String> {
+        wait(&self.bench.app);
+        let mut left = self.bench.fake.names();
+        let state = self.cloud.state();
+        let space = state.account.as_ref().unwrap();
+        left.extend(space.resources.iter().map(|(name, _)| name.clone()));
+        left.extend(space.keys.keys().cloned());
+        left
+    }
+}
+
+#[test]
+fn a_lab_without_its_record_is_deleted_wherever_it_has_something() {
+    let mut both = Both::new("damage-both");
+    fs::remove_file(both.begin().join("lab.json")).unwrap();
+    // Until the account answers, nothing of it is forgotten.
+    both.cloud.state().is_unreachable = true;
+    both.reopen();
+    assert!(both.left().contains(&"near".to_string()));
+    both.cloud.state().is_unreachable = false;
+    both.reopen();
+    assert_eq!(both.left(), ["mine"]);
+    both.bench.assert_nothing_left();
+    // The same with one that another version has written.
+    let folder = both.begin();
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(folder.join("lab.json")).unwrap()).unwrap();
+    record["format"] = json!(1000);
+    fs::write(folder.join("lab.json"), record.to_string()).unwrap();
+    let id = folder.file_name().unwrap().to_str().unwrap();
+    both.bench.app.delete_lab(id).unwrap();
+    assert_eq!(both.left(), ["mine"]);
+    both.bench.assert_nothing_left();
+}
+
+#[test]
+fn without_the_record_of_the_account_the_learner_is_told() {
+    let mut both = Both::new("damage-space");
+    let folder = both.begin();
+    for name in ["lab.json", "space.json"] {
+        fs::write(folder.join(name), "{").unwrap();
+    }
+    both.reopen();
+    let labs = both.bench.labs();
+    assert_eq!(labs[0]["problem"]["error"], "damaged-space");
+    assert_eq!(labs[0]["complete"], false);
+    let key = format!("{}key", common::prefix(labs[0]["id"].as_str().unwrap()));
+    assert_eq!(both.left(), ["mine", "near", &key]);
+    let is_open = both.cloud.state().account.as_ref().unwrap().keys[&key];
+    assert!(!is_open);
+    let app = &both.bench.app;
+    app.forget_lab(labs[0]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(both.bench.labs(), Vec::<Value>::new());
 }
 
 #[test]

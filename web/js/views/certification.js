@@ -66,8 +66,9 @@ function part(item, { name, tally }) {
 }
 
 // How it goes, and how each of its blocks does.
-export function wholeOf({ done, total, blocks }) {
-  return progress(done, total, t("progress.done"), blocks.filter((block) => block.total));
+export function wholeOf({ done, total, blocks, language }) {
+  const parts = blocks.filter((block) => block.total).map((block) => ({ ...block, language }));
+  return progress(done, total, t("progress.done"), parts);
 }
 
 // What it has, where it comes from, its language and its versions.
@@ -118,8 +119,8 @@ function languages(item) {
   const options = item.languages.map((tag) =>
     h("option", { value: tag, selected: tag === item.language }, languageName(tag)),
   );
-  const select = h("select", { id: "content-language", onchange: change }, options);
-  return h("div", { class: "stack tight" }, h("label", { for: "content-language", class: "small soft" }, t("about.language")), select);
+  const select = h("select", { id: "ui:content-language", onchange: change }, options);
+  return h("div", { class: "stack tight" }, h("label", { for: "ui:content-language", class: "small soft" }, t("about.language")), select);
 }
 
 export function confirmRemoval(item) {

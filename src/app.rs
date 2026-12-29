@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{fs, thread};
@@ -88,11 +88,16 @@ pub struct App {
 }
 
 const EVERYTHING: &str = "";
+/// What is reserved while the catalogs are read again.
+pub(crate) const CATALOGS: &str = "catalogs";
 
 /// The most memory that can be left free, in MiB. No computer that this is for has more.
 const RESERVE_LIMIT: u64 = 1024 * 1024;
 
-/// The data was damaged, and that of the last copy has taken its place.
+/// When the data was used for the first time. It is not something that the learner chooses.
+const STARTED: &str = "started";
+
+/// The data was damaged or missing, and that of the last copy has taken its place.
 const RECOVERED: &str = "recovered";
 /// The record of the servers and accounts was damaged.
 const NO_CONNECTIONS: &str = "no-connections";
@@ -174,21 +179,23 @@ impl App {
             closing: AtomicBool::new(false),
             is_erased: AtomicBool::new(false),
         });
-        activity::recover(&app.store)?;
+        // With the disk full nothing can be written, and the learner has to open it to make room. What is
+        // ignored here is done in another start.
+        let _ = activity::recover(&app.store);
         app.warn(RECOVERED, is_recovered);
         if let Some(aside) = app.connections.repair()? {
             app.warn(NO_CONNECTIONS, true);
-            activity::note(&app.store, "recover", &aside.display())?;
+            let _ = activity::note(&app.store, "recover", &aside.display());
         }
         install::sweep(&app.paths)?;
-        library::recover(&app.store, &app.paths)?;
-        if app.store.setting("started")?.is_null() {
+        let _ = library::recover(&app.store, &app.paths);
+        if app.store.setting(STARTED)?.is_null() {
             for address in strings(&BRAND["catalogs"]) {
                 catalog::remember(&app.store, address, None)?;
             }
-            app.store.set_setting("started", &json!(now()))?;
+            app.store.set_setting(STARTED, &json!(now()))?;
         }
-        // With the disk full it is not possible, and the learner has to open it to make room.
+        catalog::sweep(&app.store, &app.paths)?;
         app.save_copy();
         app.recover_exams()?;
         app.recover_labs()?;
@@ -222,6 +229,14 @@ impl App {
         match self.busy.lock().unwrap().get(what) {
             Some(operation) if operation.cancelled => Err(Code::Cancelled.into()),
             _ => Ok(()),
+        }
+    }
+
+    /// The same for what only downloads, which has nothing to end when the application closes.
+    pub(crate) fn check_download(&self, what: &str) -> Result<()> {
+        match self.closing.load(Ordering::Relaxed) {
+            true => Err(Code::Cancelled.into()),
+            false => self.check_cancelled(what),
         }
     }
 
@@ -307,7 +322,9 @@ impl App {
         subject: &str,
         work: impl FnOnce(&Task) -> Result<()>,
     ) -> Result<()> {
-        let task = Task::start(&self.store, &self.events, kind, subject)?;
+        let task = Task::start(&self.store, &self.events, kind, subject);
+        #[cfg(windows)]
+        let _awake = crate::system::awake::Awake::start();
         // A failure of the program itself does not leave the operation without an end.
         let result = catch_unwind(AssertUnwindSafe(|| work(&task)));
         let result = result.unwrap_or_else(|panic| Err(Error::from_panic(&*panic)));
@@ -459,7 +476,8 @@ impl App {
     pub fn link(self: &Arc<Self>, address: &str) -> Result<()> {
         let subject = source::parse(address).map_or(address.to_string(), |(address, _)| address);
         self.record("link", &subject, |_| {
-            catalog::link(&self.store, &self.paths, address)
+            let check = || self.check_download(CATALOGS);
+            catalog::link(&self.store, &self.paths, address, &check)
         })
     }
 
@@ -474,13 +492,14 @@ impl App {
 
     /// Reads the catalogs again and, if the learner wants, installs what is new.
     pub fn refresh(self: &Arc<Self>) -> Result<()> {
-        let reservation = self.reserve("catalogs")?;
+        let reservation = self.reserve(CATALOGS)?;
         let app = self.clone();
         thread::spawn(move || {
             // One catalog without connection does not prevent updating from the others. What fails
             // stays in the record.
             let _ = app.record("refresh", "", |task| {
-                catalog::refresh(&app.store, &app.paths, task)
+                let check = || app.check_download(CATALOGS);
+                catalog::refresh(&app.store, &app.paths, task, &check)
             });
             let settings = app.settings();
             if settings.is_ok_and(|settings| settings["automatic-updates"] == true) {
@@ -496,6 +515,7 @@ impl App {
         for catalog in catalog::list(&self.store)? {
             let index = catalog::saved(&self.paths, &catalog);
             for entry in index.into_iter().flat_map(|index| index.entries) {
+                self.check_download(CATALOGS)?;
                 let Some(installed) = install::read(&self.paths, &entry.key) else {
                     continue;
                 };
@@ -554,7 +574,8 @@ impl App {
             if old.is_some_and(|old| old.current.version != entry.version) {
                 backup::save(&self.store, &self.paths)?;
             }
-            let installed = install::install(&self.paths, address, &source, entry, task)?;
+            let check = || self.check_download(&entry.key);
+            let installed = install::install(&self.paths, address, &source, entry, task, &check)?;
             self.library.sweep(&self.paths, &entry.key);
             library::add(&self.store, &entry.key, &installed)
         })
@@ -681,7 +702,7 @@ impl App {
     pub fn remove(self: &Arc<Self>, key: &str) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
         let _reservation = self.reserve_alone(key)?;
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         if labs.iter().any(|lab| lab.certification == key) {
             return Err(Error::new(Code::LabsExist, key));
         }
@@ -720,9 +741,9 @@ impl App {
     }
 
     /// Whether the learner can have now a file of a certification.
-    pub fn gives_file(&self, key: &str, path: &str) -> Result<bool> {
+    pub fn gives_file(&self, key: &str, version: Option<&str>, path: &str) -> Result<bool> {
         let in_exam = exam::refuse_open(&self.store, Some(key)).is_err();
-        self.library.gives(&self.paths, key, path, in_exam)
+        self.library.gives(&self.paths, key, version, path, in_exam)
     }
 
     // Copies of the data.
@@ -731,8 +752,7 @@ impl App {
     pub fn save_copy(&self) {
         let result = backup::save_changes(&self.store, &self.paths);
         if self.warn(NO_COPY, result.is_err()) && result.is_err() {
-            let task = Task::start(&self.store, &self.events, "copy", "");
-            let _ = task.map(|task| task.finish(&result));
+            Task::start(&self.store, &self.events, "copy", "").finish(&result);
         }
     }
 
@@ -770,6 +790,8 @@ impl App {
         self.record("restore", "", |_| {
             backup::save(&self.store, &self.paths)?;
             backup::import(&self.store, copy)?;
+            // Without it, the next start would put another copy in its place.
+            self.store.set_setting(STARTED, &json!(now()))?;
             library::recover(&self.store, &self.paths)?;
             self.recover_exams()
         })?;
@@ -784,8 +806,8 @@ impl App {
     }
 }
 
-/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place. It says
-/// whether it was.
+/// Opens the data. If the file is damaged, it is set aside and the last copy takes its place, as it does
+/// if there is no file. It says whether something of that happened.
 fn open_store(paths: &Paths) -> Result<(Store, bool)> {
     let file = paths.data.join(DATA);
     let open = || -> Result<Store> {
@@ -797,15 +819,32 @@ fn open_store(paths: &Paths) -> Result<(Store, bool)> {
         store.migrate(VERSION)?;
         Ok(store)
     };
-    let error = match open() {
-        Ok(store) => return Ok((store, false)),
-        Err(error) => error,
+    let (store, damage) = match open() {
+        Ok(store) => (store, None),
+        Err(error) if is_damaged(&file) => {
+            let aside = set_aside(paths, &file)?;
+            (open()?, Some(format!("{error}\n{}", aside.display())))
+        }
+        Err(error) => return Err(error),
     };
-    if !is_damaged(&file) {
-        return Err(error);
+    // Data that has not started but has copies is that of a file that was lost. A recovery that did not
+    // end also leaves it like that.
+    let copy = match store.setting(STARTED)?.is_null() {
+        true => backup::import_last(&store, paths)?,
+        false => None,
+    };
+    let copy = copy.map(|copy| copy.display().to_string());
+    let detail: Vec<_> = [damage, copy].into_iter().flatten().collect();
+    if !detail.is_empty() {
+        activity::note(&store, "recover", &detail.join("\n"))?;
     }
+    Ok((store, !detail.is_empty()))
+}
+
+/// Takes the file of the data away without losing it. It says where it is now.
+fn set_aside(paths: &Paths, file: &Path) -> Result<PathBuf> {
     let aside = paths.data.join(format!("damaged-{}.sqlite", now()));
-    fs::rename(&file, &aside)?;
+    fs::rename(file, &aside)?;
     for extra in ["-wal", "-shm"] {
         // The first one can have the last things that were done. In its place it would damage the new one.
         let old = paths.data.join(format!("{DATA}{extra}"));
@@ -815,16 +854,7 @@ fn open_store(paths: &Paths) -> Result<(Store, bool)> {
             let _ = fs::remove_file(old);
         }
     }
-    let store = open()?;
-    for date in backup::list(paths)? {
-        let copy = backup::read(paths, date);
-        if copy.and_then(|copy| backup::import(&store, &copy)).is_ok() {
-            break;
-        }
-    }
-    let detail = format_args!("{error}\n{}", aside.display()).to_string();
-    activity::note(&store, "recover", &detail)?;
-    Ok((store, true))
+    Ok(aside)
 }
 
 /// Whether the file itself is wrong, and not something passing such as a full disk.

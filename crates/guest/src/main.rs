@@ -3,8 +3,11 @@
 //! the network of the machine is all for the learner.
 
 mod agent;
+#[cfg(any(target_os = "linux", test))]
+mod journal;
 mod lease;
 mod line;
+mod uses;
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -1,10 +1,10 @@
 // Shows an attempt of an exercise: what it asks, how it is graded and its hints.
 
-import { post } from "./api.js";
 import { clock } from "./clock.js";
 import { button, card, h, lamp, lines, rich, ring, said, tag, toggle } from "./dom.js";
 import { against, apart, date, has, percent, t, written } from "./i18n.js";
-import { fold, quietly } from "./ui.js";
+import { fold } from "./ui.js";
+import { save } from "./writing.js";
 
 // `title` and `side` tell it from others, when there are several. `more` goes after it.
 export function statement(attempt, { title = t("exercise.statement"), side, more } = {}) {
@@ -36,9 +36,18 @@ export function unrecorded({ unrecorded: names = [] }) {
   return names.length > 0 && h("p", { class: "small soft" }, t("exercise.unrecorded", { names: names.join(", "), count: names.length }));
 }
 
+// Why a machine does not know all the programs that were used in it. What has no words is a technical detail.
+const cause = (name) => (has(`unrecorded.${name}`) ? t(`unrecorded.${name}`) : `${t("technical-detail")}: ${name}`);
+
+// With `causes`, it is not known whether it was broken. Then an exam has no score, which is said with it.
 export function breaches(list) {
-  const one = ({ program, machines, "max-machines": most, "on-breach": breach, of }) =>
-    h("p", {}, t(most ? "limit.broken" : "limit.used", { program, machines: machines.map((name) => name.split("/").pop()).join(", ") }), breach === "fail" && [" ", t(of === "exam" ? "limit.failed.exam" : "limit.failed")]);
+  const one = ({ program, machines, causes, "max-machines": most, "on-breach": breach, of }) => {
+    const names = machines.map((name) => name.split("/").pop()).join(", ");
+    const text = t(causes ? "limit.unknown" : most ? "limit.broken" : "limit.used", { program, machines: names });
+    const isExam = of === "exam";
+    const cost = breach === "fail" && !(causes && isExam) && t(isExam ? "limit.failed.exam" : "limit.failed");
+    return h("p", {}, [text, ...(causes ?? []).map(cause), cost].filter(Boolean).join(" "));
+  };
   return h("div", { class: "message bad stack tight" }, list.map(one));
 }
 
@@ -93,7 +102,7 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
   // The page can be drawn again while it is being written, and its name keeps it.
   const field = ({ id, title: name }, position) => {
     const value = attempt.given?.[id] ?? "";
-    const properties = { type: "text", class: "input", id: `answer-${attempt.id}-${position}`, dir: "auto", autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
+    const properties = { type: "text", class: "input", id: `ui:answer-${attempt.code}-${position}`, dir: "auto", autocomplete: "off", spellcheck: "false", placeholder: t("exercise.answer"), "aria-label": `${name}. ${t("exercise.answer")}` };
     const element = h("input", { ...properties, value, disabled: !write, oninput: write && (() => write(answers)) });
     fields.push([id, element]);
     return element;
@@ -112,8 +121,8 @@ export function objectives(attempt, { title = t("exercise.objectives"), more, wr
         objective.asks && (write || attempt.given) && field(objective, position),
         objective.accepted && !result?.achieved && h("p", { class: "small" }, t("question.accepted", { answers: objective.accepted.map(apart).join(" · ") })),
         objective.before && h("p", { class: "small soft" }, t("author.before")),
-        result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.id} ${position}`),
-        objective.advice && fold(`advice ${attempt.id} ${position}`, {}, t("exercise.advice"), rich(objective.advice, attempt.language)),
+        result?.reasons.length > 0 && reasons(result.reasons, `reasons ${attempt.code} ${position}`),
+        objective.advice && fold(`advice ${attempt.code} ${position}`, {}, t("exercise.advice"), rich(objective.advice, attempt.language)),
       ),
       result && tag(t(result.achieved ? "exercise.achieved" : "exercise.not-achieved"), tone),
       supported ? h("span", { class: "small soft" }, t("exercise.points", { count: objective.points })) : tag(t("exercise.not-checked"), "notice"),
@@ -133,6 +142,8 @@ const ALONE = new Set(["locked", "reboot", "password-unknown", "unwritten"]);
 const LATE = new Set(["timeout-seconds", "apply-late"]);
 // Those in which the machine says something of its own, which nobody has translated.
 const TECHNICAL = new Set(["answer", "apply-answer"]);
+// What is said of this one is why it is not known.
+const UNRECORDED = "unrecorded";
 // What is said of this one is what could not be there.
 const FORBIDDEN = "not-used";
 // Those of which it is known that they are not right, and not what there is.
@@ -159,8 +170,9 @@ function reasons(list, key) {
       "div",
       { class: "stack tight reason" },
       h("p", {}, h("strong", {}, title), subject && [" · ", h("code", {}, `${subject}`)], machine && [" · ", t(from ? "reason.from" : "reason.machine", { machine, from })]),
+      property === UNRECORDED && h("p", { class: "small" }, cause(found)),
       expected && !isLate && h("p", { class: "small" }, t(property === FORBIDDEN ? "reason.forbidden" : "reason.expected"), " ", h("code", {}, text(property, expected))),
-      !ALONE.has(property) && (found || !isLate) && h("p", { class: "small" }, heading(property, found), " ", found ? h("code", {}, text(property, found)) : t(UNKNOWN[property] ?? "reason.nothing")),
+      !ALONE.has(property) && property !== UNRECORDED && (found || !isLate) && h("p", { class: "small" }, heading(property, found), " ", found ? h("code", {}, text(property, found)) : t(UNKNOWN[property] ?? "reason.nothing")),
     );
   });
   return fold(key, {}, t("exercise.why"), rows);
@@ -180,14 +192,19 @@ export function helps(attempt, more) {
   );
 }
 
+// What has been marked in the works of each attempt. The screen can be drawn again before it is saved.
+const marked = new Map();
+
 // Written works. The application cannot grade them, so the learner compares them with a list, which is
 // only there once what asks for them has ended.
-export function works({ id, language, works: list = [] }) {
-  const checked = list.map((work) => new Set(work.checked ?? []));
+export function works(attempt) {
+  const { code, language, works: list = [] } = attempt;
+  const checked = marked.get(code) ?? list.map((work) => new Set(work.checked ?? []));
   const mark = (work, point) => (event) => {
     if (event.target.checked) checked[work].add(point);
     else checked[work].delete(point);
-    quietly(() => post(`attempts/${id}/review`, { checked: checked.map((points) => [...points]) }));
+    marked.set(code, checked);
+    save(attempt, "review", () => ({ checked: checked.map((points) => [...points]) }));
   };
   return list.map((work, index) => {
     const isOpen = work.until && work.until > Date.now() / 1000;

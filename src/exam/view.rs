@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use markdown::render;
+use markdown::{Origin, render};
 use serde_json::{Value, json};
 use standard::certification::list;
 
@@ -18,8 +18,9 @@ use crate::store::Store;
 const HEADING: [&str; 4] = ["kind", "id", "title", "section"];
 
 /// What the learner knows of an exam before and during it. Without machines, nothing is said of them.
-pub fn rules(exam: &Value, certification: &str, has_machines: bool) -> Value {
-    let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
+pub fn rules<'a>(exam: &Value, origin: impl Into<Origin<'a>>, has_machines: bool) -> Value {
+    let origin = origin.into();
+    let html = |text: &Value| json!(text.as_str().map(|text| render(text, origin)));
     let mut rules = json!({ "instructions": html(&exam["instructions"]) });
     for name in [
         "title",
@@ -89,8 +90,8 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let state = &attempt.state;
     let has_machines = exercises(&attempt.content).next().is_some();
-    let mut rules = rules(&attempt.content, &attempt.certification, has_machines);
-    let has_begun = ![Phase::Preparing, Phase::Ready].contains(&state.phase);
+    let mut rules = rules(&attempt.content, attempt.origin(), has_machines);
+    let has_begun = state.phase.has_begun();
     if has_begun && state.phase != Phase::Done {
         // Only the allowed material can be consulted while it lasts.
         rules["sources"] = json!([]);
@@ -101,6 +102,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
     }
     let mut view = json!({
         "id": id,
+        "code": attempt.content["code"],
         "kind": KIND,
         "certification": attempt.certification,
         "exam": attempt.exam,
@@ -139,6 +141,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
             // Nothing can be consulted meanwhile.
             view["rules"]["allowed-material"] = json!([]);
         }
+        Phase::Paused => view["rest"] = json!(state.rest.map(|rest| rest.max(0))),
         Phase::Done => view["result"] = attempt.result(),
         _ => {}
     }
@@ -146,6 +149,10 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
 }
 
 impl Attempt {
+    fn origin(&self) -> Origin<'_> {
+        Origin::of(&self.certification, &self.version)
+    }
+
     /// The section of the current item, if the learner has to know when it ends.
     fn section(&self) -> Value {
         let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
@@ -193,11 +200,10 @@ impl Attempt {
 
     fn item(&self, position: usize) -> Value {
         let item = &self.items()[position];
-        let html =
-            |text: &Value| json!(text.as_str().map(|text| render(text, &self.certification)));
+        let html = |text: &Value| json!(text.as_str().map(|text| render(text, self.origin())));
         let mut view = match item["kind"] == "question" {
             true => {
-                let mut view = question_view(&item["question"], &self.certification, None);
+                let mut view = question_view(&item["question"], self.origin(), None);
                 view["given"] = json!(self.state.answers.get(&position));
                 view["introduction"] = html(&item["introduction"]);
                 view
@@ -216,7 +222,7 @@ impl Attempt {
                     "grading": exercise["grading"],
                     "tool-limits": self.limits(exercise),
                     "given": self.state.answers.get(&position),
-                    "objectives": objectives_view(exercise, &Value::Null, &self.certification),
+                    "objectives": objectives_view(exercise, &Value::Null, self.origin()),
                 })
             }
         };
@@ -330,13 +336,13 @@ impl Attempt {
                 answer: self.state.answers.get(&position),
                 fraction: self.fraction(position),
             };
-            let question = question_view(&item["question"], &self.certification, Some(closed));
+            let question = question_view(&item["question"], self.origin(), Some(closed));
             view["result"] = question["result"].clone();
             return view;
         }
         let exercise = &item["exercise"];
         if let Some(graded) = self.state.results.get(&position) {
-            view["objectives"] = objectives_view(exercise, &graded.result, &self.certification);
+            view["objectives"] = objectives_view(exercise, &graded.result, self.origin());
             // There is nothing left to look for.
             let objectives = view["objectives"].as_array_mut().into_iter().flatten();
             for (own, objective) in objectives.zip(list(&exercise["objectives"])) {
@@ -350,7 +356,7 @@ impl Attempt {
         view["points"] = json!(points);
         view["maximum"] = json!(maximum);
         let solution = exercise["solution"].as_str();
-        view["solution"] = json!(solution.map(|text| render(text, &self.certification)));
+        view["solution"] = json!(solution.map(|text| render(text, self.origin())));
         view
     }
 
@@ -365,7 +371,7 @@ impl Attempt {
         let works = works.filter(|work| !work.is_null()).enumerate();
         let works = works.map(|(position, work)| {
             let checked = &self.state.review[position];
-            work_view(work, self.finished, checked, &self.certification)
+            work_view(work, self.finished, checked, self.origin())
         });
         works.collect()
     }

@@ -17,7 +17,7 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 # Without this feature, a decimal can change a little each time that it is read.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
-standard = { git = "https://github.com/0GMou/standard", rev = "cd10b827284f26399619190570048bd973b4e546" }
+standard = { git = "https://github.com/0GMou/standard", rev = "4ed3ac9d244d87a3f0d7121a45b67f12b69e70c4" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [package]
@@ -78,6 +78,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Pipes",
+    "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_Rpc",
     "Win32_System_SystemInformation",

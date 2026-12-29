@@ -25,8 +25,8 @@ pub struct Connections {
     keys: Mutex<BTreeMap<String, Secret>>,
 }
 
-/// A server or an account in which the application has already entered, and with which settings.
-pub struct Entered<T>(Mutex<Option<(Value, Arc<T>)>>);
+/// A server or an account in which the application has already entered, and with which settings and key.
+pub struct Entered<T>(Mutex<Option<(Value, Secret, Arc<T>)>>);
 
 impl<T> Default for Entered<T> {
     fn default() -> Self {
@@ -128,7 +128,7 @@ impl Connections {
         Ok(key)
     }
 
-    /// Enters in one of them with `enter`, which is only done again if its settings change.
+    /// Enters in one of them with `enter`, which is only done again if its settings or its key change.
     pub fn enter<T>(
         &self,
         name: &str,
@@ -137,17 +137,18 @@ impl Connections {
     ) -> Result<Arc<T>> {
         let settings = self.all()?.remove(name);
         let settings = settings.ok_or_else(|| Error::new(Code::NoConnection, name))?;
+        let key = self.key(name)?;
         let mut known = entered
             .0
             .lock()
             .unwrap_or_else(|broken| broken.into_inner());
-        if let Some((used, one)) = &*known
-            && *used == settings
+        if let Some((used, with, one)) = &*known
+            && (used, with) == (&settings, &key)
         {
             return Ok(one.clone());
         }
-        let one = Arc::new(enter(&settings, self.key(name)?)?);
-        *known = Some((settings, one.clone()));
+        let one = Arc::new(enter(&settings, key.clone())?);
+        *known = Some((settings, key, one.clone()));
         Ok(one)
     }
 

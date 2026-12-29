@@ -3,8 +3,8 @@
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 
-use crate::{DEPENDS, Disk, KIB, MIB, Result, SECTOR, SIZE_LIMIT, fill, invalid, read_at};
-use crate::{TOO_LARGE, read_blocks};
+use crate::{DEPENDS, Disk, KIB, MIB, Result, SECTOR};
+use crate::{cut, fill, invalid, read_at, read_blocks, read_table};
 
 /// Names of the parts of a VHDX disk, as they are written in it.
 const METADATA: [u8; 16] = *b"\x06\xa2\x7c\x8b\x90\x47\x9a\x4b\xb8\xfe\x57\x5f\x05\x0f\x88\x6e";
@@ -20,11 +20,6 @@ const BLOCKS: std::ops::RangeInclusive<u64> = MIB..=256 * MIB;
 /// Sectors that each part of the map of a disk that depends on another tells apart.
 const MAPPED: u64 = 1 << 23;
 
-/// Fails if it depends on another one, or was not closed well. Gives the bytes of the disk.
-pub fn check(file: &mut File) -> Result<u64> {
-    look(file).map(|found| found.size)
-}
-
 /// What a disk says of itself.
 struct Found {
     size: u64,
@@ -34,7 +29,8 @@ struct Found {
     table: Option<u64>,
 }
 
-/// Every copy of each part has to be right, so it does not matter which one the system uses.
+/// Fails if it depends on another one, or was not closed well. Every copy of each part has to be right, so
+/// it does not matter which one the system uses.
 fn look(file: &mut File) -> Result<Found> {
     let mut read = |at: u64, size: u64| -> Result<Vec<u8>> {
         let mut content = vec![0; size as usize];
@@ -121,6 +117,7 @@ pub struct Vhdx {
 }
 
 impl Vhdx {
+    /// Fails if it is not whole by itself.
     pub fn open(mut file: File) -> Result<Self> {
         let Found {
             size,
@@ -131,21 +128,21 @@ impl Vhdx {
         let is_right = block.is_power_of_two() && BLOCKS.contains(&block);
         let table = table.filter(|_| is_right && [512, 4096].contains(&sector));
         let table = table.ok_or_else(|| invalid("not a VHDX disk"))?;
-        if size > SIZE_LIMIT {
-            return Err(invalid(TOO_LARGE));
-        }
+        let end = file.metadata()?.len();
         // After some blocks goes the map of what the disk has of its own, which is of no use here.
         let group = MAPPED * sector / block;
         let blocks = size.div_ceil(block);
         let place = |index: u64| index + index / group;
-        let mut content = vec![0; place(blocks) as usize * 8];
-        read_at(&mut file, table, &mut content)?;
+        let needed = blocks.checked_sub(1).map_or(0, |last| place(last) + 1);
+        let content = read_table(&mut file, table, needed * 8)?;
         let entries = content.as_chunks::<8>().0;
         let find = |index| {
             let entry = u64::from_le_bytes(entries[place(index) as usize]);
+            let at = entry & !(MIB - 1);
             match entry & 7 {
                 0..=3 => Ok(None),
-                6 => Ok(Some(entry & !(MIB - 1))),
+                6 if at.saturating_add(block.min(size - index * block)) > end => Err(cut()),
+                6 => Ok(Some(at)),
                 state => Err(invalid(format!("a block in an unknown state ({state})"))),
             }
         };
@@ -209,12 +206,15 @@ pub mod tests {
         header[4..8].copy_from_slice(&sum.to_le_bytes());
         put(128 * KIB, &header);
         put(256 * KIB, b"regi");
+        put(256 * KIB + 16, &TABLE);
+        put(256 * KIB + 32, &(MIB + 256 * KIB).to_le_bytes());
         put(256 * KIB + 48, &METADATA);
         put(256 * KIB + 64, &MIB.to_le_bytes());
         put(MIB, b"metadata");
         put(MIB + 32, &PARAMETERS);
         put(MIB + 48, &(64 * KIB as u32).to_le_bytes());
         put(MIB + 64, &item);
+        put(MIB + 64 * KIB, &(MIB as u32).to_le_bytes());
         put(MIB + 64 * KIB + 4, &flags.to_le_bytes());
         put(MIB + 96, &SIZE);
         put(MIB + 112, &(64 * KIB as u32 + 8).to_le_bytes());
@@ -222,14 +222,12 @@ pub mod tests {
         disk
     }
 
-    /// The same with the table of its blocks after it, and their size.
+    /// The same with something in the table of its blocks, and their size.
     fn with_table(size: u64, block: u64, sector: u32, table: &[(u64, u64)]) -> Vec<u8> {
         let mut disk = vhdx(0, LOGICAL_SECTOR, 0);
         let mut put = |at: u64, value: &[u8]| {
             disk[at as usize..at as usize + value.len()].copy_from_slice(value);
         };
-        put(256 * KIB + 16, &TABLE);
-        put(256 * KIB + 32, &(MIB + 256 * KIB).to_le_bytes());
         put(MIB + 64 * KIB, &(block as u32).to_le_bytes());
         put(MIB + 64 * KIB + 8, &size.to_le_bytes());
         put(MIB + 80, &(128 * KIB as u32).to_le_bytes());
@@ -262,16 +260,21 @@ pub mod tests {
         // What there is after its end is not of the disk.
         assert!(has(2 * MIB, size, 8) && has(size, 3 * MIB, 0));
 
-        // One that is cut, and one with a block that is of another disk.
-        std::fs::write(&source, &content[..3 * MIB as usize]).unwrap();
-        assert!(convert(&source, &target, Format::Qcow2, nothing).is_err());
-        std::fs::write(&source, with_table(size, MIB, 512, &[(0, 7)])).unwrap();
-        assert!(convert(&source, &target, Format::Qcow2, nothing).is_err());
+        // One that is cut, one with a block that is of another disk, and one whose table could never fit.
+        let cut = content[..3 * MIB as usize].to_vec();
+        let of_another = with_table(size, MIB, 512, &[(0, 7)]);
+        let huge = with_table(u64::MAX, MIB, 512, &[]);
+        assert!(check_vhd(&source, true).is_ok());
+        for wrong in [cut, of_another, huge] {
+            std::fs::write(&source, wrong).unwrap();
+            assert!(check_vhd(&source, true).is_err());
+            assert!(convert(&source, &target, Format::Qcow2, nothing).is_err());
+        }
 
         // Between the blocks of a large disk there is something else.
         let (block, sector) = (256 * MIB, 512);
         let table = [(16, (9 * MIB) | 6), (17, (2 * MIB) | 6)];
-        let mut content = with_table(17 * block, block, sector, &table);
+        let mut content = with_table(16 * block + BLOCK as u64, block, sector, &table);
         content.extend(vec![4; BLOCK]);
         std::fs::write(&source, &content).unwrap();
         let mut disk = open(&source).unwrap();

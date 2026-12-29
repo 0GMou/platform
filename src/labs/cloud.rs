@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::lab::{self, host, mark, written_hardware};
 use super::provider::{NewMachine, Outside, Stream};
-use super::{agent, seed};
+use super::{agent, keys, seed};
 use crate::client::{self, Trust};
 use crate::error::{Code, Error, Result};
 use crate::paths::Paths;
@@ -267,9 +267,8 @@ impl Way {
             drop(self.reach(name, port, admit)?);
         }
         let folder = self.folder_of(name)?;
-        let option =
-            |name: &str, value: &Path| format!("{name}=\"{}\"", value.display()).replace('\\', "/");
-        let mut command = Command::new(super::keys::client());
+        let option = |name: &str, value: &Path| format!("{name}=\"{}\"", keys::written(value));
+        let mut command = Command::new(keys::client());
         command
             .args(["-T", "-F", if cfg!(windows) { "NUL" } else { "/dev/null" }])
             .args(["-p", &port.to_string()])

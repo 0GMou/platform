@@ -187,7 +187,7 @@ impl App {
         let files = Files::find(&folder)?;
         // The labs that are in another one would be lost.
         self.refuse_labs(NAME)?;
-        if lab::all(&self.paths)?.iter().any(Lab::is_simulator) {
+        if lab::every(&self.paths)?.iter().any(Lab::is_simulator) {
             return Err(Error::new(Code::LabsExist, NAME));
         }
         self.connections.check()?;
@@ -368,9 +368,11 @@ impl App {
         if !lab.is_simulator() || !lab.complete {
             return Ok(());
         }
-        let labs = lab::all(&self.paths)?.into_iter();
-        let mut labs = labs.filter(|other| other.environment == NAME && other.complete);
-        labs.try_for_each(|other| self.save_machines(&other))
+        let labs = lab::every(&self.paths)?.into_iter();
+        let labs = labs.filter(|other| other.environment == NAME && other.complete);
+        // One that fails does not leave the others without being kept.
+        let saved: Vec<_> = labs.map(|other| self.save_machines(&other)).collect();
+        saved.into_iter().collect()
     }
 }
 

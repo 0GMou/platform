@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
-use standard::certification::strings;
+use standard::certification::{list, strings};
 use standard::network::Network;
 use standard::text::{self, Placeholder};
 
@@ -12,8 +12,13 @@ use crate::error::{Code, Error, Result};
 
 pub type Values = BTreeMap<String, String>;
 
-/// Tries for one value, and for the whole group, before saying that it is impossible.
-const TRIES: usize = 200;
+/// Values that are tried for one variable. They are twice as many as the variables that a group can have, so
+/// one that has more values than those always finds one that is free.
+const TRIES: usize = 2_000;
+/// Values that are tried in a group, in all its variables, before it begins again.
+const STEPS: usize = 20_000;
+/// Times that a group begins before saying that it is impossible.
+const ROUNDS: usize = 20;
 
 /// Generates the values of several groups. `groups` are the tables of `variables/`.
 pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
@@ -22,7 +27,8 @@ pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
         let Some(group) = group.as_object() else {
             continue;
         };
-        let generated = (0..TRIES).find_map(|_| generate_group(group, random));
+        let order = order(group);
+        let generated = (0..ROUNDS).find_map(|_| generate_group(group, &order, random));
         values.extend(generated.ok_or_else(|| {
             let names: Vec<_> = group.keys().map(String::as_str).collect();
             Error::new(Code::ImpossibleValues, names.join(", "))
@@ -31,91 +37,188 @@ pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
     Ok(values)
 }
 
-fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Values> {
-    let mut values = Values::new();
-    let mut networks = BTreeMap::new();
-    let different = different(group);
-    // Addresses need the networks, lookups the choices, and texts everything else.
-    for turn in [
-        &["network", "choice", "integer", "string"][..],
-        &["address", "lookup"],
-        &["text"],
-    ] {
-        for (name, variable) in group {
-            if !turn.contains(&kind(variable)) {
-                continue;
-            }
-            let value = (0..TRIES).find_map(|_| {
-                let value = match kind(variable) {
-                    "text" => compose(group, name, &values),
-                    "lookup" => {
-                        let source = values.get(variable["from"].as_str()?)?;
-                        plain(variable["values"].get(source)?)
-                    }
-                    _ => draw(variable, name, &mut networks, random)?,
-                };
-                let others = different.get(name.as_str()).into_iter().flatten();
-                let mut others = others.filter_map(|other| values.get(*other));
-                (!others.any(|other| *other == value)).then_some(value)
-            })?;
-            values.insert(name.clone(), value);
-        }
+/// The variables of a group in the order in which they get their value, with how many each one can have. The
+/// first ones are those with few, which the others would take. One that comes from others goes just after
+/// them, so that what cannot be is known before going on.
+fn order(group: &Map<String, Value>) -> Vec<(u128, &str)> {
+    let mut pending: Vec<_> = group
+        .iter()
+        .map(|(name, variable)| (amount(variable), name.as_str(), sources(group, variable)))
+        .collect();
+    pending.sort_unstable();
+    let mut order = Vec::new();
+    let mut known = BTreeSet::new();
+    while let Some(next) = pending.iter().position(|(.., own)| own.is_subset(&known)) {
+        let (amount, name, _) = pending.remove(next);
+        known.insert(name);
+        order.push((amount, name));
     }
-    Some(values)
+    order
+}
+
+/// The variables of the group from which one takes its value.
+fn sources<'a>(group: &'a Map<String, Value>, variable: &'a Value) -> BTreeSet<&'a str> {
+    let text = |name: &str| variable[name].as_str();
+    let names: Vec<_> = match kind(variable) {
+        "address" => text("network").into_iter().collect(),
+        "lookup" => text("from").into_iter().collect(),
+        "text" => named(text("value").unwrap_or_default()).collect(),
+        _ => Vec::new(),
+    };
+    let own = names.into_iter().filter(|name| group.contains_key(*name));
+    own.collect()
+}
+
+fn generate_group(
+    group: &Map<String, Value>,
+    order: &[(u128, &str)],
+    random: &mut Random,
+) -> Option<Values> {
+    let mut draft = Draft {
+        group,
+        different: different(group),
+        values: Values::new(),
+        steps: STEPS,
+    };
+    let is_whole = draft.complete(order, random);
+    is_whole.then_some(draft.values)
+}
+
+/// A group while its values are being generated.
+struct Draft<'a> {
+    group: &'a Map<String, Value>,
+    different: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    values: Values,
+    /// Those that are left.
+    steps: usize,
+}
+
+impl Draft<'_> {
+    /// Gives a value to each one of some variables, which go with how many they can have. When there is
+    /// none left for one, the one before takes another.
+    fn complete(&mut self, pending: &[(u128, &str)], random: &mut Random) -> bool {
+        let Some(((amount, name), rest)) = pending.split_first() else {
+            return true;
+        };
+        let tries = usize::try_from(*amount).map_or(TRIES, |amount| amount.min(TRIES));
+        // If they are few, each one is tried once.
+        let few = Some(*amount).filter(|amount| *amount <= TRIES as u128);
+        let mut places: Vec<_> = (0..few.unwrap_or(0)).collect();
+        random.shuffle(&mut places);
+        for turn in 0..tries {
+            if self.steps == 0 {
+                return false;
+            }
+            self.steps -= 1;
+            let mut place = places.get(turn).copied();
+            let value = self.draw(name, &mut |limit| match &mut place {
+                Some(place) => {
+                    let number = *place % limit;
+                    *place /= limit;
+                    number
+                }
+                None => random.below(limit),
+            });
+            let Some(value) = value.filter(|value| self.is_free(name, value)) else {
+                continue;
+            };
+            self.values.insert(name.to_string(), value);
+            if self.complete(rest, random) {
+                return true;
+            }
+            self.values.remove(*name);
+        }
+        false
+    }
+
+    /// Whether none of the variables that have to be different has a value.
+    fn is_free(&self, name: &str, value: &str) -> bool {
+        let others = self.different.get(name).into_iter().flatten();
+        let mut others = others.filter_map(|other| self.values.get(*other));
+        !others.any(|other| other == value)
+    }
+
+    /// A value of a variable, made with numbers from 0 to below the limits that `pick` receives.
+    fn draw(&self, name: &str, pick: &mut dyn FnMut(u128) -> u128) -> Option<String> {
+        let variable = &self.group[name];
+        let known = |name: &str| self.values.get(variable[name].as_str()?);
+        Some(match kind(variable) {
+            "choice" => {
+                let values = list(&variable["values"]);
+                plain(&values[pick(values.len() as u128) as usize])
+            }
+            "integer" => {
+                let (minimum, amount) = between(variable)?;
+                (minimum + pick(amount) as i128).to_string()
+            }
+            "string" => {
+                let characters = characters(variable);
+                let length = variable["length"].as_u64()?;
+                let character = |_| characters[pick(characters.len() as u128) as usize];
+                (0..length).map(character).collect()
+            }
+            "network" => {
+                let (pool, prefix) = pool(variable)?;
+                pool.subnet(prefix, pick(pool.subnets(prefix))).to_string()
+            }
+            "address" => {
+                let network = Network::parse(known("network")?)?;
+                let (minimum, amount) = between(variable)?;
+                let position = minimum + pick(amount) as i128;
+                network.address(position as u128).to_string()
+            }
+            "lookup" => plain(variable["values"].get(known("from")?)?),
+            _ => text::replace(variable["value"].as_str()?, lookup(&self.values)),
+        })
+    }
 }
 
 fn kind(variable: &Value) -> &str {
     variable["kind"].as_str().unwrap_or_default()
 }
 
-fn draw(
-    variable: &Value,
-    name: &str,
-    networks: &mut BTreeMap<String, Network>,
-    random: &mut Random,
-) -> Option<String> {
-    let between = |random: &mut Random| {
-        let minimum = i128::from(variable["minimum"].as_i64()?);
-        let maximum = i128::from(variable["maximum"].as_i64()?);
-        let size = u128::try_from(maximum - minimum + 1).ok()?;
-        Some(minimum + random.below(size) as i128)
-    };
-    Some(match kind(variable) {
-        "choice" => plain(random.pick(variable["values"].as_array()?)),
-        "integer" => between(random)?.to_string(),
+/// How many values a variable can have. One that comes from others only has one for each of theirs.
+fn amount(variable: &Value) -> u128 {
+    let amount = match kind(variable) {
+        "choice" => Some(list(&variable["values"]).len() as u128),
+        "integer" | "address" => between(variable).map(|(_, amount)| amount),
         "string" => {
-            let characters: Vec<char> = match variable["characters"].as_str()? {
-                "alphanumeric" => ('a'..='z').chain('A'..='Z').chain('0'..='9').collect(),
-                "hexadecimal" => ('0'..='9').chain('a'..='f').collect(),
-                "digits" => ('0'..='9').collect(),
-                _ => ('a'..='z').collect(),
-            };
-            let length = variable["length"].as_u64()?;
-            (0..length).map(|_| *random.pick(&characters)).collect()
+            let length = variable["length"].as_u64().unwrap_or(0) as u32;
+            Some((characters(variable).len() as u128).saturating_pow(length))
         }
-        "network" => {
-            let pool = Network::parse(variable["pool"].as_str()?)?;
-            let prefix = variable["prefix"].as_u64()? as u32;
-            let network = pool.subnet(prefix, random.below(pool.subnets(prefix)));
-            networks.insert(name.to_string(), network);
-            network.to_string()
-        }
-        "address" => {
-            let network = networks.get(variable["network"].as_str()?)?;
-            network.address(between(random)? as u128).to_string()
-        }
-        _ => return None,
-    })
+        "network" => pool(variable).map(|(pool, prefix)| pool.subnets(prefix)),
+        _ => Some(1),
+    };
+    amount.unwrap_or(0)
 }
 
-/// Text composed from other variables, which can be texts too.
-fn compose(group: &Map<String, Value>, name: &str, values: &Values) -> String {
-    let template = group[name]["value"].as_str().unwrap_or_default();
-    text::replace(template, |placeholder| match placeholder {
-        Placeholder::Variable(other) => Some(match values.get(other) {
-            Some(value) => value.clone(),
-            None => compose(group, other, values),
-        }),
+/// The lowest number of a variable, and how many there are up to the highest.
+fn between(variable: &Value) -> Option<(i128, u128)> {
+    let limit = |name: &str| variable[name].as_i64().map(i128::from);
+    let (minimum, maximum) = (limit("minimum")?, limit("maximum")?);
+    Some((minimum, u128::try_from(maximum - minimum + 1).ok()?))
+}
+
+fn characters(variable: &Value) -> Vec<char> {
+    match variable["characters"].as_str().unwrap_or_default() {
+        "alphanumeric" => ('a'..='z').chain('A'..='Z').chain('0'..='9').collect(),
+        "hexadecimal" => ('0'..='9').chain('a'..='f').collect(),
+        "digits" => ('0'..='9').collect(),
+        _ => ('a'..='z').collect(),
+    }
+}
+
+/// The network from which a variable takes its own, and the prefix of these.
+fn pool(variable: &Value) -> Option<(Network, u32)> {
+    let prefix = variable["prefix"].as_u64()? as u32;
+    let pool = Network::parse(variable["pool"].as_str()?)?;
+    pool.contains_prefix(prefix).then_some((pool, prefix))
+}
+
+/// The variables that a text has.
+fn named(text: &str) -> impl Iterator<Item = &str> {
+    text::placeholders(text).filter_map(|(placeholder, _)| match placeholder {
+        Placeholder::Variable(name) => Some(name),
         _ => None,
     })
 }
@@ -136,11 +239,7 @@ fn different(group: &Map<String, Value>) -> BTreeMap<&str, BTreeSet<&str>> {
 /// Some of the values that a text can have, among them those with the ends of each variable. `groups` are
 /// the tables that it can use.
 pub fn samples(groups: &[&Value], text: &str) -> Vec<String> {
-    let names = text::placeholders(text).filter_map(|(placeholder, _)| match placeholder {
-        Placeholder::Variable(name) => Some(name),
-        _ => None,
-    });
-    let known: BTreeMap<_, _> = names.map(|name| (name, ends(groups, name))).collect();
+    let known: BTreeMap<_, _> = named(text).map(|name| (name, ends(groups, name))).collect();
     let turns = known.values().map(Vec::len).max().unwrap_or(0).max(1);
     let turn = |turn: usize| {
         text::replace(text, |placeholder| match placeholder {
@@ -190,10 +289,8 @@ fn ends(groups: &[&Value], name: &str) -> Vec<String> {
 
 /// The first and the last network that a variable can give.
 fn subnets(variable: &Value) -> Vec<Network> {
-    let prefix = variable["prefix"].as_u64().unwrap_or(0) as u32;
-    let pool = variable["pool"].as_str().and_then(Network::parse);
-    let pool = pool.filter(|pool| pool.contains_prefix(prefix));
-    let ends = pool.map(|pool| [0, pool.subnets(prefix) - 1].map(|at| pool.subnet(prefix, at)));
+    let ends = pool(variable)
+        .map(|(pool, prefix)| [0, pool.subnets(prefix) - 1].map(|at| pool.subnet(prefix, at)));
     ends.into_iter().flatten().collect()
 }
 
@@ -279,6 +376,74 @@ mod tests {
         let generate = |seed| generate(&[&group], &mut Random::new(seed)).unwrap();
         assert_eq!(generate(5), generate(5));
         assert_ne!(generate(5), generate(6));
+    }
+
+    #[test]
+    fn a_group_that_is_possible_is_always_generated() {
+        // `a` can have any of the values, `b` all but one of them, and so on, so there is only one way.
+        let names = ["a", "b", "c", "d", "e", "f", "g"];
+        let group = |variable: &dyn Fn(usize) -> Value| -> Value {
+            let variables = names.iter().enumerate().map(|(index, name)| {
+                let mut variable = variable(names.len() - index);
+                variable["distinct-from"] = json!(names[index + 1..]);
+                (name.to_string(), variable)
+            });
+            Value::Object(variables.collect())
+        };
+        let choices =
+            group(&|last| json!({ "kind": "choice", "values": (1..=last).collect::<Vec<_>>() }));
+        let integers = group(&|last| json!({ "kind": "integer", "minimum": 1, "maximum": last }));
+        let mut addresses = group(
+            &|last| json!({ "kind": "address", "network": "net", "minimum": 1, "maximum": last }),
+        );
+        addresses["net"] = json!({ "kind": "network", "pool": "10.0.0.0/8", "prefix": 24 });
+        for group in [choices, integers, addresses] {
+            for seed in 0..100 {
+                let values = generate(&[&group], &mut Random::new(seed)).unwrap();
+                let different: BTreeSet<_> = names.iter().map(|name| &values[*name]).collect();
+                assert_eq!(different.len(), names.len());
+            }
+        }
+        // As many as the values that they share.
+        let names: Vec<_> = (1..=300).map(|number| format!("v-{number}")).collect();
+        let all = names.iter().enumerate().map(|(index, name)| {
+            let others = &names[..index];
+            let mut variable = json!({ "kind": "integer", "minimum": 1, "maximum": names.len() });
+            variable["distinct-from"] = json!(others);
+            (name.clone(), variable)
+        });
+        let all: Value = all.collect::<Map<_, _>>().into();
+        let values = generate(&[&all], &mut Random::new(7)).unwrap();
+        assert_eq!(values.values().collect::<BTreeSet<_>>().len(), names.len());
+        // With as many values for each one, only going back finds the two ways that there are.
+        let ring = names[..24].iter().enumerate().map(|(index, name)| {
+            let (values, others) = ([index, (index + 1) % 24], &names[..index]);
+            let variable = json!({ "kind": "choice", "values": values, "distinct-from": others });
+            (name.clone(), variable)
+        });
+        let ring: Value = ring.collect::<Map<_, _>>().into();
+        for seed in 0..20 {
+            generate(&[&ring], &mut Random::new(seed)).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_comes_from_others_can_be_different_too() {
+        // It has nothing to do with them, and has more values than what can be tried.
+        let mut group = json!({ "other": { "kind": "integer", "minimum": 1, "maximum": 10_000 } });
+        for index in 0..5 {
+            let own = |name: &str, index: usize| format!("{name}-{index}");
+            let others: Vec<_> = (0..index).map(|other| own("desk", other)).collect();
+            group[own("person", index)] =
+                json!({ "kind": "choice", "values": ["a", "b", "c", "d", "e"] });
+            group[own("desk", index)] = json!({
+                "kind": "lookup", "from": own("person", index), "distinct-from": others,
+                "values": { "a": 1, "b": 2, "c": 3, "d": 4, "e": 5 },
+            });
+        }
+        for seed in 0..100 {
+            generate(&[&group], &mut Random::new(seed)).unwrap();
+        }
     }
 
     #[test]

@@ -598,7 +598,7 @@ fn other_folder(name: &str) -> PathBuf {
 struct Program {
     process: Child,
     port: String,
-    session: String,
+    cookie: String,
     /// Address of the exercise in which it works.
     exercise: String,
 }
@@ -670,11 +670,11 @@ impl Program {
             .read_line(&mut address)
             .unwrap();
         assert!(process.try_wait().unwrap().is_none(), "it is already open");
-        let (host, session) = address.trim().split_once("/?session=").unwrap();
+        let (host, _) = address.split_once("/?").unwrap();
         Program {
             process,
             port: host.rsplit_once(':').unwrap().1.to_string(),
-            session: session.to_string(),
+            cookie: common::cookie(&address),
             exercise: exercise.to_string(),
         }
     }
@@ -689,9 +689,8 @@ impl Program {
         write!(
             stream,
             "{method} /api/{path}?language=es HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             Cookie: platform-session-{}={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            self.port,
-            self.session,
+             Cookie: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.cookie,
             body.len()
         )
         .unwrap();
@@ -857,7 +856,8 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
             assert_eq!(files_left(folder), 0);
         }
         Some(lab) => {
-            assert_eq!(lab["complete"], true);
+            let done = || program.ask("GET", "activity");
+            assert_eq!(lab["complete"], true, "{lab}\n{}", done());
             let machines = lab["machines"].as_array().unwrap();
             assert_eq!(states.lines().count(), machines.len());
             let lab = lab["id"].as_str().unwrap();

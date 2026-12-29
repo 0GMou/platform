@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Catalog, workspace};
+use common::{Catalog, cookie, workspace};
 use platform::system::Cut;
 #[cfg(windows)]
 use platform::system::cut::{OPTION, with};
@@ -109,19 +109,18 @@ fn internet_comes_back_however_the_cut_ends() {
 struct Running {
     process: Child,
     host: String,
-    session: String,
+    cookie: String,
 }
 
 impl Running {
     fn ask(&self, method: &str, path: &str, body: &Value) -> Value {
-        let Self { host, session, .. } = self;
-        let port = host.rsplit(':').next().unwrap();
+        let Self { host, cookie, .. } = self;
         let body = body.to_string();
         let mut stream = TcpStream::connect(host).unwrap();
         write!(
             stream,
             "{method} /api/{path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             Cookie: platform-session-{port}={session}\r\nContent-Length: {}\r\n\r\n{body}",
+             Cookie: {cookie}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -153,13 +152,12 @@ fn internet_comes_back_if_the_application_is_killed_in_an_exam() {
     let mut address = String::new();
     let mut output = BufReader::new(process.stdout.take().unwrap());
     output.read_line(&mut address).unwrap();
-    let address = address.trim().strip_prefix("http://").unwrap();
-    let (host, session) = address.split_once("/?session=").unwrap();
-    let (host, session) = (host.to_string(), session.to_string());
+    let cookie = cookie(&address);
+    let host = address.split('/').nth(2).unwrap().to_string();
     let mut app = Running {
         process,
         host,
-        session,
+        cookie,
     };
     let key = catalog.key("reading-room");
     app.ask("POST", "catalogs", &json!({ "address": catalog.address }));
@@ -175,8 +173,10 @@ fn internet_comes_back_if_the_application_is_killed_in_an_exam() {
         &format!("certifications/{key}/exams/general"),
         &json!({}),
     );
-    let start = format!("attempts/{}/start", prepared["id"]);
-    let view = app.ask("POST", &start, &json!({ "whole-computer": true }));
+    let attempt = format!("attempts/{}", prepared["id"]);
+    let code = app.ask("GET", &attempt, &json!({}))["code"].clone();
+    let start = json!({ "whole-computer": true, "code": code });
+    let view = app.ask("POST", &format!("{attempt}/start"), &start);
     assert_eq!(view["cut"]["on"], true);
     assert!(!reaches(&outside));
 

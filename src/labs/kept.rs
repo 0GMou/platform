@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,9 @@ use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, key, patiently, unique, write_private};
 
 const RECORD: &str = "lab.json";
+/// How long it waits for the disks of the machines that were being kept.
+const RELEASE_LIMIT: Duration = Duration::from_secs(15 * 60);
+const PAUSE: Duration = Duration::from_millis(500);
 
 /// The machines of a lab, off and just prepared.
 #[derive(Debug, Deserialize, Serialize)]
@@ -181,7 +186,12 @@ impl App {
         work.stage("keep");
         let staging = self.paths.staging.join(unique());
         let result = self.copy_lab(lab, id, learner, &staging, work);
-        let _ = images::remove_all(&staging);
+        // What copies the disks can go on with them after it has failed, and then the machines do not start.
+        let start = Instant::now();
+        while images::remove_all(&staging).is_err() && start.elapsed() < RELEASE_LIMIT {
+            work.check()?;
+            thread::sleep(PAUSE);
+        }
         work.check()?;
         match result {
             Ok(()) => self.remove_older(id)?,

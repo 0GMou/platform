@@ -3,26 +3,27 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use markdown::render;
+use markdown::{Origin, render};
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
-use crate::attempts::{self, New};
+use crate::attempts::{self, New, Reference};
 use crate::engine::variables::fill_with;
 use crate::engine::{checks, procedure, texts};
 use crate::error::{Code, Error, Result};
 use crate::labs::clean;
-use crate::labs::lab::Lab;
+use crate::labs::lab::{Current, Lab};
 use crate::labs::support::record;
 use crate::paths::now;
 use crate::store::Store;
 
 const KIND: &str = "exercise";
 
-/// Opens an attempt of an exercise of a lab, with everything needed to show it and to repeat it.
-pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
+/// Opens an attempt of an exercise of a lab, with everything needed to show it and to repeat it. `given` is
+/// what the learner had already written in its objectives.
+pub fn start(store: &Store, lab: &Lab, id: &str, given: &Value) -> Result<Reference> {
     let mut content = lab.exercise(id).clone();
     content["introduction"] = lab.content["scenario"]["introduction"].clone();
     checks::fill(&mut content, &lab.lookup(&lab.values_for(Some(id))));
@@ -31,6 +32,7 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
     content["lab"] = json!(lab.id);
     content["values"] = json!(lab.values);
     content["drawn"] = json!(lab.drawn);
+    content["given"] = given.clone();
     let new = New {
         kind: KIND,
         certification: &lab.certification,
@@ -38,10 +40,21 @@ pub fn start(store: &Store, lab: &Lab, id: &str) -> Result<i64> {
         version: &lab.version,
         language: &lab.language,
         seed: 0,
-        content: &content,
+        content,
         result: None,
     };
-    attempts::start(store, &new)
+    attempts::refer(store, attempts::start(store, new)?)
+}
+
+/// The attempt in which the exercise of a lab goes on: its own one, or another one with what was `given` if
+/// that has ended or is no longer there.
+pub fn go_on(store: &Store, lab: &Lab, current: &Current, given: &Value) -> Result<Reference> {
+    if let Some(id) = attempts::find(store, &current.attempt)?
+        && read(store, id)?.finished.is_none()
+    {
+        return Ok(current.attempt.clone());
+    }
+    start(store, lab, &current.exercise, given)
 }
 
 /// What is seen where a value is not known yet.
@@ -116,20 +129,15 @@ fn read(store: &Store, id: i64) -> Result<Attempt> {
         .ok_or_else(|| Error::new(Code::NotFound, id))
 }
 
-/// Whether an attempt is still open in a lab. After recovering a copy, its number can be another's.
-pub fn is_open(store: &Store, id: i64, lab: &Lab) -> bool {
-    let attempt = read(store, id);
-    attempt.is_ok_and(|attempt| attempt.finished.is_none() && attempt.content["lab"] == lab.id)
-}
-
 /// Saves a grading. The attempt ends when everything is right.
 pub fn save_result(
     store: &Store,
-    id: i64,
+    attempt: &Reference,
     result: &Value,
     points: f64,
     maximum: f64,
 ) -> Result<()> {
+    let id = attempts::find(store, attempt)?.ok_or(Code::NotFound)?;
     // When nothing could be graded there is nothing to pass.
     let passed = maximum > 0.0 && points >= maximum;
     store.lock().execute(
@@ -140,18 +148,21 @@ pub fn save_result(
 }
 
 /// What the learner has written in the objectives of an attempt, by their id.
-pub fn answers(store: &Store, id: i64) -> Result<Value> {
-    let connection = store.lock();
-    let sql = "SELECT json_extract(content, '$.given') FROM attempts WHERE id = ? AND kind = ?";
-    let found = connection.query_row(sql, (id, KIND), |row| row.get::<_, Option<String>>(0));
-    let text = found.optional()?.flatten();
-    Ok(text.map_or(Ok(Value::Null), |text| serde_json::from_str(&text))?)
+pub fn answers(store: &Store, attempt: &Reference) -> Result<Value> {
+    Ok(match attempts::find(store, attempt)? {
+        Some(id) => read(store, id)?.content["given"].take(),
+        None => Value::Null,
+    })
 }
 
 /// Keeps what the learner has written in the objectives, which is graded with the machines.
 pub fn answer(store: &Store, id: i64, answers: &Value) -> Result<()> {
     let attempt = read(store, id)?;
-    if attempt.finished.is_some() || !checks::can_have(&attempt.content, answers) {
+    if attempt.finished.is_some() {
+        // It ended while a page was still showing it, perhaps because another one began it again.
+        return Err(Error::new(Code::NotFound, id));
+    }
+    if !checks::can_have(&attempt.content, answers) {
         return Err(Error::new(Code::InvalidRequest, id));
     }
     store.lock().execute(
@@ -162,7 +173,10 @@ pub fn answer(store: &Store, id: i64, answers: &Value) -> Result<()> {
 }
 
 /// Closes an attempt that is not going to continue, or forgets it when nothing was graded.
-pub fn leave(store: &Store, id: i64) -> Result<()> {
+pub fn leave(store: &Store, attempt: &Reference) -> Result<()> {
+    let Some(id) = attempts::find(store, attempt)? else {
+        return Ok(());
+    };
     let connection = store.lock();
     connection.execute(
         "DELETE FROM attempts WHERE id = ? AND kind = ? AND result IS NULL",
@@ -256,7 +270,7 @@ pub fn achieved_in(store: &Store, lab: &Lab) -> Result<BTreeSet<String>> {
 }
 
 /// The objectives of an exercise, with what each one gave in a grading.
-pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) -> Value {
+pub fn objectives_view(exercise: &Value, result: &Value, origin: Origin) -> Value {
     let objectives = list(&exercise["objectives"]).iter().enumerate();
     let is_graded = result["objectives"].is_array();
     let objectives = objectives.map(|(position, objective)| {
@@ -275,21 +289,21 @@ pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) ->
             "asks": checks::asks(objective),
             "supported": checks::is_supported(objective) && is_known,
             "result": result,
-            "advice": advice.map(|text| render(text, certification)),
+            "advice": advice.map(|text| render(text, origin)),
         })
     });
     objectives.collect()
 }
 
 /// A written work, which the learner reviews once its time begins, when what asks for it ends.
-pub fn work(declared: &Value, ended: Option<i64>, checked: &Value, certification: &str) -> Value {
+pub fn work(declared: &Value, ended: Option<i64>, checked: &Value, origin: Origin) -> Value {
     let mut work = declared.clone();
     let text = work["instructions"].as_str().unwrap_or_default();
-    work["instructions"] = json!(render(text, certification));
+    work["instructions"] = json!(render(text, origin));
     let points = list(&declared["checklist"])
         .iter()
         .filter_map(Value::as_str);
-    work["checklist"] = points.map(|text| render(text, certification)).collect();
+    work["checklist"] = points.map(|text| render(text, origin)).collect();
     let end = ended.zip(work["minutes"].as_i64());
     work["until"] = json!(end.map(|(ended, minutes)| ended + minutes * 60));
     work["checked"] = checked.clone();
@@ -321,8 +335,9 @@ pub fn restarts(content: &Value) -> bool {
 
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
+    let origin = Origin::of(&attempt.certification, &attempt.version);
     let html = |text: &Value| match text.as_str() {
-        Some(text) => json!(render(text, &attempt.certification)),
+        Some(text) => json!(render(text, origin)),
         None => Value::Null,
     };
     let content = &attempt.content;
@@ -337,12 +352,8 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         .iter()
         .filter(|work| !work.is_null())
         .map(|declared| {
-            let mut work = work(
-                declared,
-                attempt.finished,
-                &content["review"][0],
-                &attempt.certification,
-            );
+            let checked = &content["review"][0];
+            let mut work = work(declared, attempt.finished, checked, origin);
             // Its points can say what is missing.
             if attempt.finished.is_none() {
                 work["checklist"] = Value::Null;
@@ -351,6 +362,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         });
     Ok(json!({
         "id": id,
+        "code": content["code"],
         "kind": KIND,
         "certification": attempt.certification,
         "exercise": attempt.exercise,
@@ -365,7 +377,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "applies": clean::is_needed(content),
         "grading": content["grading"],
         "given": content["given"],
-        "objectives": objectives_view(content, &attempt.result, &attempt.certification),
+        "objectives": objectives_view(content, &attempt.result, origin),
         "tool-limits": content["tool-limits"],
         // Those of an old version did not say it.
         "records": content["records"].as_bool().unwrap_or_else(|| procedure::is_needed(content)),
@@ -420,7 +432,7 @@ mod tests {
             "objectives": [objective("gate"), objective("desk")],
             "unrecorded": ["gate"],
         });
-        let view = objectives_view(&exercise, &Value::Null, "c");
+        let view = objectives_view(&exercise, &Value::Null, "c".into());
         let supported: Vec<_> = list(&view).iter().map(|one| &one["supported"]).collect();
         assert_eq!(supported, [&json!(false), &json!(true)]);
     }
@@ -446,11 +458,19 @@ mod tests {
     fn what_could_not_be_graded_is_not_passed() {
         let store = Store::in_memory(VERSION).unwrap();
         let grade = |points, maximum| {
-            let sql = "INSERT INTO attempts (certification, kind, source, version, language, seed,
-                       content, started_at) VALUES ('c', 'exercise', 'e', '1', 'en', 0, '{}', 0)";
-            store.lock().execute(sql, []).unwrap();
-            let id = store.lock().last_insert_rowid();
-            save_result(&store, id, &json!({}), points, maximum).unwrap();
+            let new = New {
+                kind: KIND,
+                certification: "c",
+                source: "e",
+                version: "1",
+                language: "en",
+                seed: 0,
+                content: json!({}),
+                result: None,
+            };
+            let id = attempts::start(&store, new).unwrap();
+            let attempt = attempts::refer(&store, id).unwrap();
+            save_result(&store, &attempt, &json!({}), points, maximum).unwrap();
             read(&store, id).unwrap().finished.is_some()
         };
         store

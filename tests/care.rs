@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,31 +11,34 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
-use common::{Catalog, assert_copied, connections, open, wait, workspace};
+use common::{Catalog, assert_copied, connections, open, start, take, wait, workspace};
 use platform::app::App;
 use platform::connections::{Connections, Entered};
+use platform::error::Code;
 use platform::exam::{self, Phase};
 use platform::labs::lab;
+use platform::labs::provider::Power;
 use platform::paths::Paths;
 use platform::routes::{HEARTBEAT, Server};
 use platform::system::keys::{KeyStore, Secret};
-use platform::{activity, backup, news, program};
+use platform::{activity, backup, install, news, practice, program};
 use serde_json::{Value, json};
-use web_server::{Body, Request};
+use web_server::{Body, Request, Response};
 
-fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
+fn answer(app: &Arc<App>, method: &str, path: &str) -> Response {
     let server = Server {
         app: app.clone(),
         port: 1,
         session: "s".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=s", server.cookie());
     let headers = [
         ("Host", "127.0.0.1:1"),
         ("Origin", "http://127.0.0.1:1"),
-        ("Cookie", "platform-session-1=s"),
+        ("Cookie", cookie.as_str()),
     ];
-    let answer = server.respond(&Request {
+    server.respond(&Request {
         method: method.into(),
         path: path.split('/').map(str::to_string).collect(),
         query: Vec::new(),
@@ -42,7 +46,11 @@ fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
             .map(|(name, value)| (name.into(), value.into()))
             .into(),
         content: Vec::new().into(),
-    });
+    })
+}
+
+fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
+    let answer = answer(app, method, path);
     let content = match answer.body {
         Body::Whole(content) => serde_json::from_slice(&content).unwrap_or_default(),
         _ => Value::Null,
@@ -353,6 +361,35 @@ fn two_folders_do_not_share_their_keys() {
 }
 
 #[test]
+fn another_key_for_the_same_server_is_used_at_once() {
+    let folder = workspace("care-new-key");
+    let paths = Paths::create(&folder).unwrap();
+    let connections = Connections::new(&paths, Box::new(Shared::default()));
+    let (entered, times) = (Entered::default(), Cell::new(0));
+    let save = |key| {
+        let settings = json!({ "address": "https://server" });
+        connections.save("proxmox", settings, &Secret::new(key))
+    };
+    let enter = || {
+        let used = connections.enter("proxmox", &entered, |_, key| {
+            times.set(times.get() + 1);
+            Ok(key.reveal().to_string())
+        });
+        used.unwrap()
+    };
+    save("first").unwrap();
+    assert_eq!((*enter()).as_str(), "first");
+    save("second").unwrap();
+    assert_eq!((*enter()).as_str(), "second");
+    connections.remove("proxmox").unwrap();
+    save("third").unwrap();
+    assert_eq!((*enter()).as_str(), "third");
+    // It does not enter again for each question.
+    enter();
+    assert_eq!(times.get(), 3);
+}
+
+#[test]
 fn a_copy_of_any_shape_is_refused() {
     let shapes = [
         "",
@@ -406,6 +443,117 @@ fn only_the_files_that_a_text_gives_can_be_downloaded() {
     app.begin_exam(id, false, 0).unwrap();
     wait(app);
     assert_eq!(all(), [404, 200, 404]);
+}
+
+#[test]
+fn an_attempt_shows_the_files_of_its_version() {
+    let (app, catalog, _) = start("care-versions");
+    let key = catalog.key("paper-exams");
+    let folder = "certifications/paper-exams";
+    let [manifest, set] =
+        ["certification", "questions/kinds"].map(|name| format!("{folder}/{name}.toml"));
+    let [image, notes] =
+        ["assets/lights.svg", "files/notes.txt"].map(|name| format!("{folder}/{name}"));
+    let publish = |from: &str, to: &str| {
+        catalog.publish(
+            &manifest,
+            &format!("version = \"{from}\""),
+            &format!("version = \"{to}\""),
+        );
+        app.refresh().unwrap();
+        wait(&app);
+        app.install(&key).unwrap();
+        wait(&app);
+        let installed = install::read(&app.paths, &key).unwrap();
+        assert_eq!(installed.current.version, to);
+    };
+    let read = |address: &str| {
+        let answer = answer(&app, "GET", address.trim_start_matches('/'));
+        match answer.body {
+            Body::Whole(content) if answer.status == 200 => {
+                Some(String::from_utf8(content.to_vec()).unwrap())
+            }
+            _ => None,
+        }
+    };
+    // The addresses of the image of an area and of the file that a new attempt has.
+    let start = || {
+        let content = app.content(&key, "en").unwrap();
+        let id = practice::start(&app.store, &content, "kinds").unwrap();
+        let view = practice::view(&app.store, id).unwrap();
+        let questions = view["questions"].as_array().unwrap();
+        let image = questions
+            .iter()
+            .find_map(|question| question["image"].as_str());
+        let text = questions[0]["text"].as_str().unwrap();
+        let file = text.split('"').find(|part| part.starts_with("/content/"));
+        [image, file].map(|address| address.unwrap_or_default().to_string())
+    };
+    catalog.change(&notes, "", "first");
+    catalog.change(&set, "text = \"", "text = \"[Notes](files/notes.txt). ");
+    publish("1.0.0", "1.1.0");
+    let first = start();
+    let drawn = fs::read_to_string(catalog.folder.join(&image)).unwrap();
+    let old = [Some(drawn.clone()), Some("first".to_string())];
+    assert_eq!(first.each_ref().map(|address| read(address)), old);
+
+    // The new version has another image, and does not give the file.
+    catalog.change(&image, "<svg", "<svg id=\"new\"");
+    catalog.change(&set, "[Notes](files/notes.txt). ", "");
+    publish("1.1.0", "1.2.0");
+    assert_eq!(first.each_ref().map(|address| read(address)), old);
+    let [second, _] = start();
+    assert_eq!(
+        read(&second),
+        Some(drawn.replacen("<svg", "<svg id=\"new\"", 1))
+    );
+    assert_eq!(read(&format!("/content/{key}/files/notes.txt")), None);
+
+    // Only the last two are kept, and another one is never shown in place of the one that is gone.
+    publish("1.2.0", "1.3.0");
+    assert_eq!(first.each_ref().map(|address| read(address)), [None, None]);
+    assert!(read(&second).is_some());
+}
+
+/// What it has would be taken for something of nobody.
+#[test]
+fn nothing_that_a_lab_uses_is_deleted_while_its_record_cannot_be_read() {
+    let bench = bench_with("care-unread", "single-server", &[]);
+    bench.open("create-group");
+    let app = &bench.app;
+    let labs = app.labs().unwrap();
+    let image = labs["images"][0]["id"].as_str().unwrap();
+    let record = app.paths.labs.join(bench.lab()).join("lab.json");
+    let taken = take(&record);
+    for refused in [app.remove(&bench.key), app.remove_image(image), app.erase()] {
+        assert_eq!(refused.unwrap_err().code, Code::Files);
+    }
+    drop(taken);
+    assert_eq!(app.remove(&bench.key).unwrap_err().code, Code::LabsExist);
+    assert_eq!(app.remove_image(image).unwrap_err().code, Code::LabsExist);
+    // Those of a cloud have no image here that stops it before the keys are deleted.
+    fs::remove_dir_all(&app.paths.images).unwrap();
+    fs::create_dir(&app.paths.images).unwrap();
+    let taken = take(&record);
+    assert_eq!(app.erase().unwrap_err().code, Code::Files);
+    drop(taken);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+/// Nobody would know that its machines are still on. Closing goes on with the others, and its guard tries it
+/// again.
+#[test]
+fn closing_does_not_end_well_with_a_lab_whose_record_cannot_be_read() {
+    let bench = bench_with("care-unread-closing", "single-server", &[]);
+    bench.open("create-group");
+    let record = bench.app.paths.labs.join(bench.lab()).join("lab.json");
+    let power = || bench.fake.state().machine("").power;
+    let taken = take(&record);
+    assert_eq!(bench.app.stop_labs().unwrap_err().code, Code::Files);
+    assert_eq!(power(), Power::On);
+    drop(taken);
+    bench.app.stop_labs().unwrap();
+    assert_eq!(power(), Power::Saved);
 }
 
 #[test]

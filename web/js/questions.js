@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
+import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag, whenGone } from "./dom.js";
 import { against, apart, exact, language, percent, t, written } from "./i18n.js";
 
 export function resultOf(item) {
@@ -44,7 +44,7 @@ export function feedback(item) {
 // Without the marks of the thousands, which are not the same in every language.
 const NUMBER = /^\s*[-+]?(\d+([.,]\d*)?|[.,]\d+)(e[-+]?\d+)?\s*$/i;
 
-function isBlank(answer) {
+export function isBlank(answer) {
   if (answer === null || typeof answer === "number") return answer === null;
   return typeof answer === "string" ? !answer.trim() : Object.values(answer).every(isBlank);
 }
@@ -61,6 +61,18 @@ let names = 0;
 // it shows the correction instead.
 export function control(item) {
   return KINDS[item.kind](item, item.result);
+}
+
+// The last answer written, and to which question of which attempt. The screen can be drawn again before it is
+// sent or saved.
+let last = {};
+
+// The control of a question that is being answered, which goes on with what was written in it.
+export function answering(item, place) {
+  if (last.place === place && !item.result) item.given = last.value();
+  const answer = control(item);
+  answer.element.addEventListener("input", () => (last = { place, value: answer.value }));
+  return answer;
 }
 
 const KINDS = {
@@ -220,23 +232,16 @@ function number(item, result) {
   return { element, value: () => input.value };
 }
 
-const GAP = /\{\{gap\.([^{}]*)\}\}/;
-
-// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file.
+// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file. The application
+// marks them, because the value of a variable can be written as one of them.
 function gaps(item, result) {
   const element = rich(item.text, item.language);
   element.classList.add("statement", "gaps");
   const known = new Map(item.gaps.map((gap) => [gap.id, gap]));
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const texts = [];
-  while (walker.nextNode()) texts.push(walker.currentNode);
-  let position = 0;
-  for (const node of texts) {
-    // The odd parts are the names of the gaps.
-    const parts = node.data.split(new RegExp(GAP, "g"));
-    if (parts.length === 1) continue;
-    node.replaceWith(...parts.map((part, index) => (index % 2 && known.has(part) ? gap(known.get(part), ++position, item, result) : part)));
-  }
+  const marks = [...element.querySelectorAll("[data-gap]")].filter((mark) => known.has(mark.dataset.gap));
+  marks.forEach((mark, index) => mark.replaceWith(gap(known.get(mark.dataset.gap), index + 1, item, result)));
+  // One can be inside a link, which is not opened by answering.
+  element.addEventListener("click", (event) => event.target.closest("[name]") && event.preventDefault());
   const fields = () => [...element.querySelectorAll("[name]")].filter((one) => one.value !== "");
   return { element, value: () => Object.fromEntries(fields().map((one) => [one.name, one.value])) };
 }
@@ -282,11 +287,18 @@ function hotspot(item, result) {
     element.style.zIndex = `${item.areas.filter((other) => size(other) > size(area)).length}`;
     return element;
   });
+  const image = h("img", { src: item.image, alt: "" });
+  const board = h("div", { class: "hotspot" }, image, areas);
+  // The areas have no place without it, but what was marked in them is still the answer.
+  whenGone(image, (notice) => {
+    board.before(notice);
+    board.hidden = true;
+  });
   const element = h(
     "fieldset",
     { class: "choices", "aria-label": t("question.hotspot") },
     item.several && !result && h("p", { class: "soft" }, t("question.multiple")),
-    h("div", { class: "hotspot" }, h("img", { src: item.image, alt: "" }), areas),
+    board,
     result && chosenOf(item, given),
   );
   return { element, value: () => [...element.querySelectorAll("input:checked")].map((input) => input.value) };

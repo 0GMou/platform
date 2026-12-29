@@ -27,7 +27,7 @@ pub fn address() -> Option<String> {
 /// The last version, if it is newer than this one.
 pub fn read(address: &str) -> Result<Option<String>> {
     // Nothing has been published yet.
-    let Some(content) = download(address, LIMIT)? else {
+    let Some(content) = download(address, LIMIT, &|| Ok(()))? else {
         return Ok(None);
     };
     let last: Value = serde_json::from_slice(&content)?;

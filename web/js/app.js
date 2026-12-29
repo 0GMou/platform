@@ -2,7 +2,8 @@
 
 import { get } from "./api.js";
 import { layOut } from "./board.js";
-import { bar, h, icon, redraw, said } from "./dom.js";
+import { PICTURES, bar, h, icon, redraw, said } from "./dom.js";
+import { listen } from "./events.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
 import { drawShell, main, moveTo, openMenu, shell, tell } from "./shell.js";
@@ -48,9 +49,10 @@ export let state;
 let shown = {};
 let drawn;
 let drawing = 0;
-// The last drawing that was asked for, and whether one that has not ended goes to another screen.
+// The last drawing that was asked for, and whether one that has not ended goes to another screen, as the first
+// one does.
 let latest;
-let isMoving = false;
+let isMoving = true;
 
 export function go(path) {
   history.pushState(null, "", path);
@@ -99,6 +101,8 @@ async function paint(turn) {
   } finally {
     clearTimeout(waiting);
   }
+  // The application has been closed while this screen was loading.
+  if (isOver) return;
   // Another screen has been asked for while this one was loading.
   if (turn !== drawing) return latest;
   main.ariaBusy = null;
@@ -120,10 +124,31 @@ async function paint(turn) {
     if (read) main.querySelector(".side").scrollTop = read;
     return;
   }
-  const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-  if (target) target.scrollIntoView();
+  const target = document.getElementById(nameIn(location));
+  if (target) reach(target);
   else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
+}
+
+// Goes to a heading, and again when what is before it receives its size, unless the learner moves first.
+function reach(heading) {
+  heading.scrollIntoView();
+  const watch = new AbortController();
+  const options = { once: true, passive: true, signal: watch.signal };
+  for (const picture of main.querySelectorAll(PICTURES)) {
+    for (const sized of ["load", "loadedmetadata"]) picture.addEventListener(sized, () => heading.scrollIntoView(), options);
+  }
+  for (const move of ["wheel", "touchmove", "pointerdown", "keydown"]) addEventListener(move, () => watch.abort(), options);
+}
+
+// The heading that an address names. A person can have written it badly.
+function nameIn({ hash }) {
+  const name = hash.slice(1);
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 }
 
 // What has to be known in any screen, for as long as it is so.
@@ -132,7 +157,7 @@ const warning = (name) => h("p", { class: "message bad", role: "alert" }, t(`war
 // Where the learner is. The text of some screens already begins with its own title.
 function heading({ title, titled, language, trail = [] }) {
   const steps = titled ? trail.slice(0, -1) : trail;
-  const name = titled ? h("p", { id: "place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "place" }, language ? said(title, language) : title);
+  const name = titled ? h("p", { id: "ui:place" }, h("a", { href: trail.at(-1)[1] }, trail.at(-1)[0])) : h("h1", { id: "ui:place" }, language ? said(title, language) : title);
   const links = steps.map(([step, address], index) => [index > 0 && icon("go"), h("a", { href: address }, step)]);
   return h("div", { class: "grow heading" }, links.length > 0 && h("div", { class: "trail" }, links), name);
 }
@@ -169,8 +194,15 @@ function showAlone(title, text) {
 document.addEventListener("click", (event) => {
   const link = event.target.closest?.("a[href]");
   const special = event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-  if (!link || special || link.target || link.hasAttribute("download") || link.origin !== location.origin) return;
-  if (link.pathname === location.pathname && link.hash) return;
+  if (!link || special || event.defaultPrevented || link.target || link.hasAttribute("download") || link.origin !== location.origin) return;
+  if (link.pathname === location.pathname && link.hash) {
+    // Two texts of a screen can have the same heading, and the browser only looks at the first one.
+    const own = link.closest(".text")?.querySelector(`#${CSS.escape(nameIn(link))}`);
+    if (!own || own === document.getElementById(own.id)) return;
+    event.preventDefault();
+    reach(own);
+    return;
+  }
   event.preventDefault();
   go(link.pathname + link.hash);
 });
@@ -184,15 +216,20 @@ addEventListener("popstate", () => {
 // Seconds between two looks at what can change without the application knowing.
 const LOOK = 10;
 
-setInterval(async () => {
-  const { watch } = shown;
-  if (!watch || document.hidden) return;
-  // If it fails, the events say why.
-  const value = await watch.read().catch(() => watch.value);
-  if (value === watch.value || shown.watch !== watch) return;
-  draw();
-  look("labs");
-}, LOOK * 1000);
+// Each look waits for the one before, because a server can take longer than that to answer.
+async function watch() {
+  const { watch: seen } = shown;
+  if (seen && !document.hidden) {
+    // If it fails, the events say why.
+    const value = await seen.read().catch(() => seen.value);
+    if (value !== seen.value && shown.watch === seen) {
+      draw();
+      look("labs");
+    }
+  }
+  setTimeout(watch, LOOK * 1000);
+}
+setTimeout(watch, LOOK * 1000);
 
 // What the menu and the bar tell of each thing that changes.
 const LOOKS = {
@@ -200,11 +237,35 @@ const LOOKS = {
   labs: async () => ({ labs: (await get("labs")).labs }),
   exam: async () => ({ exam: await get("exam") }),
   settings: async () => ({}),
+  activity: async () => ({ tasks: await get("activity") }),
 };
+
+// How many times each thing has been asked for, and which of those answers was the last one used. Some take
+// longer than others, so an old one can arrive after a newer one.
+const asked = {};
+const used = {};
+
+// Reads something. It gives nothing if something newer has already been used.
+async function newest(what, read) {
+  const turn = (asked[what] = (asked[what] ?? 0) + 1);
+  const answer = await read();
+  if (turn < used[what]) return undefined;
+  used[what] = turn;
+  return answer;
+}
+
+async function readState() {
+  state = (await newest("state", () => get("state"))) ?? state;
+}
 
 // The screen says it if something fails, so here it only stays as it was.
 function look(what) {
-  LOOKS[what]?.().then(tell, () => {});
+  const show = (news) => {
+    if (!news) return;
+    tell(news);
+    if (news.tasks) announce(news.tasks);
+  };
+  if (what in LOOKS) newest(what, LOOKS[what]).then(show, () => {});
 }
 
 const pending = new Set();
@@ -214,24 +275,19 @@ function changed(what) {
   pending.add(what);
   clearTimeout(waiting);
   waiting = setTimeout(async () => {
-    const changes = [...pending];
-    pending.clear();
     // A screen that is still loading can show what there was before the change. If it fails, it says so.
     await latest.catch(() => {});
+    const changes = [...pending];
+    pending.clear();
     const { language } = state.settings;
     const warnings = state.warnings.join();
-    if (changes.includes("settings")) state = await get("state");
+    if (changes.includes("settings")) await readState();
     // Another language changes everything.
     if (state.settings.language !== language) return start();
-    if (state.warnings.join() !== warnings) draw();
-    if (shown.live?.some((name) => changes.includes(name))) draw();
+    if (state.warnings.join() !== warnings || shown.live?.some((name) => changes.includes(name))) draw();
     changes.forEach(look);
-    if (changes.includes("activity")) announce();
   }, 80);
 }
-
-// Milliseconds that a page takes to go away, at most.
-const LEAVING = 500;
 
 const announced = new Map();
 // What had already ended when the page was opened is not told.
@@ -248,11 +304,9 @@ function isTold({ kind, state: result }) {
 }
 
 // Tells how each operation goes, on any screen.
-async function announce() {
-  const tasks = await get("activity");
+function announce(tasks) {
   const isFirst = !hasAnnounced;
   hasAnnounced = true;
-  tell({ tasks });
   for (const task of tasks) {
     const known = announced.get(task.id);
     if (known?.state === task.state) continue;
@@ -273,58 +327,36 @@ async function announce() {
   }
 }
 
-function listen() {
-  const events = new EventSource("/api/events");
-  events.onmessage = ({ data }) => {
-    const event = JSON.parse(data);
-    if (event.type === "changed") changed(event.what);
-    if (event.type === "progress") {
-      const element = announced.get(event.id)?.element;
-      element?.lastChild.replaceWith(bar(event.done, event.total, t("activity.state.running")));
-    }
-    if (event.type === "stage") updateStage(event);
-    if (event.type === "closed") closed();
-  };
-  let failures = 0;
-  let ending;
-  events.onopen = () => {
-    clearTimeout(ending);
-    // Something may have changed without connection, also between the first reading and this one.
-    ["library", "labs", "exam", "activity"].forEach(changed);
-    failures = 0;
-  };
-  events.onerror = () => {
-    failures += 1;
-    // Leaving the page also ends its connection, and then there is nothing to say.
-    clearTimeout(ending);
-    if (failures > 2 || events.readyState === EventSource.CLOSED) ending = setTimeout(closed, LEAVING);
-  };
-  const closed = () => {
-    events.close();
+// Stops listening to the application.
+let leave;
+// Nothing else is drawn once the page says that the application is closed.
+let isOver = false;
+
+// What is done with each thing that the application tells.
+const HEARD = {
+  opened: () => Object.keys(LOOKS).forEach(changed),
+  changed: ({ what }) => changed(what),
+  progress: ({ id, done, total }) => announced.get(id)?.element?.lastChild.replaceWith(bar(done, total, t("activity.state.running"))),
+  stage: updateStage,
+  closed: () => {
+    isOver = true;
+    leave();
     showAlone(t("closed.title"), t("closed.text", { name: state.brand.name }));
-  };
-  addEventListener("pagehide", () => {
-    clearTimeout(ending);
-    events.close();
-  });
-  // The browser can bring back a page as it was, without its connection.
-  addEventListener("pageshow", (event) => event.persisted && location.reload());
-}
+  },
+};
 
 async function start() {
-  state = await get("state");
+  await readState();
   await useLanguage(state.settings.language, state.languages);
   drawShell();
   await draw();
-  look("library");
-  look("labs");
-  look("exam");
+  Object.keys(LOOKS).forEach(look);
 }
 
 document.body.append(shell);
 try {
   await start();
-  listen();
+  leave = listen((event) => HEARD[event.type]?.(event));
 } catch (failure) {
   await useLanguage(null, await (await fetch("/locales")).json());
   showAlone(t("no-session.title"), t(failure.code === "no-session" ? "no-session.text" : "error.unknown"));

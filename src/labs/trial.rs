@@ -78,8 +78,7 @@ impl App {
         let _held = self.hold_consoles(lab)?;
         let (before, ..) = self.look(lab, id, &Value::Null, work)?;
         let exercise = lab.exercise(id).clone();
-        let mut filled = exercise.clone();
-        checks::fill(&mut filled, &lab.lookup(&lab.values_for(Some(id))));
+        let filled = lab.filled(id);
         let mut objectives = list(&exercise["objectives"]).iter();
         // What only has to be found out needs no step to be solved.
         let is_written = objectives.all(|objective| list(&objective["checks"]).is_empty());
@@ -89,7 +88,7 @@ impl App {
             if !list(&exercise["console"]).is_empty() {
                 // It cannot be solved from inside once it does not start.
                 self.go_back(lab, &current.start)?;
-                self.turn_on(lab, work)?;
+                self.turn_on_anyway(lab, work)?;
                 self.run_steps(lab, &exercise["prepare"], Some(id), work)?;
                 lab.current = Some(current);
                 lab.save(&self.paths)?;
@@ -165,7 +164,7 @@ fn holds(old: &Path, new: &Path) -> bool {
 /// What the two gradings say of an exercise: `passed`, `failed`, or `unsolved` if it does not say how to
 /// solve it.
 fn judge(exercise: &Value, before: &Value, after: &Value, certification: &str) -> Value {
-    let mut objectives = exercise::objectives_view(exercise, after, certification);
+    let mut objectives = exercise::objectives_view(exercise, after, certification.into());
     let (mut fails, mut starts_done) = (false, true);
     let declared = list(&exercise["objectives"]);
     for (position, objective) in objectives.as_array_mut().into_iter().flatten().enumerate() {

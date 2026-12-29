@@ -1,5 +1,5 @@
-//! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, and the
-//! conversations with the machines go through its internal channel.
+//! Machines in Hyper-V. The orders go to one PowerShell, which is open while there is work, except those
+//! that take long, and the conversations with the machines go through its internal channel.
 
 mod pipe;
 pub mod prepare;
@@ -22,7 +22,8 @@ use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use super::provider::{
-    Capacity, Channel, Firmware, Installer, Inventory, Key, NewMachine, Provider, Stream,
+    Capacity, Channel, Firmware, Installer, Inventory, Key, NewMachine, PATIENCE_WITH_MEMORY,
+    Provider, Stream,
 };
 use crate::error::{Code, Error, Result};
 use crate::system::package;
@@ -39,6 +40,10 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const PATIENCE_WITH_IMAGES: Duration = Duration::from_secs(3600);
 /// What Hyper-V says when a machine does not fit in the memory.
 const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
+/// What Windows says of a disk that another program has open.
+const IN_USE: &str = "0x80070020";
+/// What the script says of a saved machine that does not go on.
+const LOST_MEMORY: &str = "LostMemory";
 
 #[derive(Default)]
 pub struct HyperV {
@@ -76,14 +81,14 @@ pub fn system_program(path: &str) -> PathBuf {
 }
 
 impl Worker {
-    fn start() -> Result<Self> {
+    fn start(script: &str) -> Result<Self> {
         let mut process = Command::new(system_program(r"WindowsPowerShell\v1.0\powershell.exe"))
             .args([
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                SCRIPT,
+                script,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -137,7 +142,7 @@ impl HyperV {
             .lock()
             .unwrap_or_else(|broken| broken.into_inner());
         if worker.is_none() {
-            *worker = Some(Worker::start()?);
+            *worker = Some(Worker::start(SCRIPT)?);
         }
         let answer = worker.as_mut().and_then(|worker| worker.ask(&order, wait));
         let Some(mut answer) = answer else {
@@ -156,10 +161,30 @@ impl HyperV {
     }
 
     fn read<T: DeserializeOwned>(&self, name: &str, order: Value) -> Result<T> {
-        let answer = self.ask(name, order, PATIENCE)?;
-        let wrong = |error| Error::new(Code::Hypervisor, format!("{name}: {error}"));
-        serde_json::from_value(answer).map_err(wrong)
+        understand(name, self.ask(name, order, PATIENCE)?)
     }
+}
+
+/// An order that can take minutes. It has a PowerShell of its own, so what the other labs ask does not wait
+/// for it.
+fn ask_apart(name: &str, order: Value, wait: Duration) -> Result<Value> {
+    HyperV::default().ask(name, order, wait)
+}
+
+/// Why a machine has not started. What it had in its memory is not to blame if something else can pass.
+fn why(error: Error) -> Error {
+    let says = |sign: &str| error.detail.contains(sign);
+    let code = match says(LOST_MEMORY) {
+        _ if NO_MEMORY.into_iter().any(says) => Code::NotEnoughMemory,
+        true if !says(IN_USE) => Code::LostMemory,
+        _ => error.code,
+    };
+    Error::new(code, error.detail)
+}
+
+fn understand<T: DeserializeOwned>(name: &str, answer: Value) -> Result<T> {
+    let wrong = |error| Error::new(Code::Hypervisor, format!("{name}: {error}"));
+    serde_json::from_value(answer).map_err(wrong)
 }
 
 impl Provider for HyperV {
@@ -190,9 +215,7 @@ impl Provider for HyperV {
     ) -> Result<PathBuf> {
         let target = target.with_extension("vhdx");
         let order = json!({ "disk": disk, "target": target });
-        // It can take minutes, and what the other labs ask does not wait for it.
-        let own = HyperV::default();
-        let imported = own.ask("import", order, PATIENCE_WITH_IMAGES);
+        let imported = ask_apart("import", order, PATIENCE_WITH_IMAGES);
         imported.map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
         Ok(target)
     }
@@ -284,7 +307,8 @@ impl Provider for HyperV {
     }
 
     fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
-        self.read("keep", json!({ "name": machine, "target": target }))
+        let order = json!({ "name": machine, "target": target });
+        understand("keep", ask_apart("keep", order, PATIENCE_WITH_IMAGES)?)
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -305,18 +329,15 @@ impl Provider for HyperV {
     }
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
-        let started = self.tell("start", json!({ "names": machines, "internet": internet }));
-        started.map_err(|error| {
-            let is_memory = NO_MEMORY.iter().any(|sign| error.detail.contains(sign));
-            match is_memory {
-                true => Error::new(Code::NotEnoughMemory, error.detail),
-                false => error,
-            }
-        })
+        let order = json!({ "names": machines, "internet": internet });
+        ask_apart("start", order, PATIENCE_WITH_MEMORY)
+            .map(drop)
+            .map_err(why)
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
-        self.tell("save", json!({ "names": machines }))
+        let order = json!({ "names": machines });
+        ask_apart("save", order, PATIENCE_WITH_MEMORY).map(drop)
     }
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
@@ -350,14 +371,13 @@ impl Provider for HyperV {
     }
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
-        self.tell("add-point", json!({ "names": machines, "point": point }))
+        let order = json!({ "names": machines, "point": point });
+        ask_apart("add-point", order, PATIENCE_WITH_MEMORY).map(drop)
     }
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
-        self.tell(
-            "restore-point",
-            json!({ "names": machines, "point": point }),
-        )
+        let order = json!({ "names": machines, "point": point });
+        ask_apart("restore-point", order, PATIENCE_WITH_MEMORY).map(drop)
     }
 
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
@@ -408,5 +428,199 @@ impl Provider for HyperV {
             "\"{}\" nc -t vsock {machine} {port}",
             program.replace('\\', "/")
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::labs::images;
+    use crate::labs::provider::Power;
+    use crate::paths::{remove_folder, unique};
+
+    /// The orders with something before them.
+    fn after(script: &str) -> HyperV {
+        let worker = Worker::start(&format!("{script}\n{SCRIPT}")).unwrap();
+        HyperV {
+            worker: Mutex::new(Some(worker)),
+        }
+    }
+
+    /// Machines that lost their disk or were left without room for it, as their service says them.
+    const CRITICAL: &str = r"
+        $made = [ordered]@{}
+        $kinds = @{ Running = 2, 5; PausedCritical = 9, 20; OffCritical = 3, 20; SavedCritical = 6, 20 }
+        foreach ($name in $kinds.Keys) {
+            $state, $health = $kinds[$name]
+            $id = [string](New-Guid)
+            $folder = 'C:\lab\' + $name
+            $made[$name] = [pscustomobject]@{ Name = $name; Id = $id; State = $state; Health = $health; Path = $folder }
+        }
+        function Get-CimInstance($Namespace, $ClassName, $Filter) {
+            if ($ClassName -ne 'Msvm_ComputerSystem') { return }
+            $asked = @($made.Values | Where-Object { -not $Filter -or $Filter.Contains($_.Id) })
+            foreach ($one in $asked) {
+                @{ ElementName = $one.Name; Name = $one.Id; EnabledState = $one.State; HealthState = $one.Health }
+            }
+        }
+        function Get-VM { @($made.Values) }
+        function Start-VM($VM) { throw 'It cannot start.' }
+        function Resume-VM($VM) { $VM.State, $VM.Health = 2, 5 }
+        function Stop-VM($VM) {
+            if ($VM.State -notin 2, 9) { throw 'It is not on.' }
+            $VM.State = 3
+        }
+        function Remove-VM($VM) {
+            if ($VM.State -in 2, 9) { throw 'It is on.' }
+            $made.Remove($VM.Name)
+        }";
+
+    #[test]
+    fn a_machine_in_a_critical_state_can_go_on_or_be_deleted() {
+        let folder = Path::new(r"C:\lab");
+        let hyperv = after(CRITICAL);
+        let order = json!({ "names": ["PausedCritical"] });
+        hyperv.tell("start", order).unwrap();
+        let paused = hyperv.list("PausedCritical").unwrap();
+        assert_eq!(paused.machines[0].power, Power::On);
+        hyperv.cut_power("OffCritical").unwrap();
+        for name in ["Running", "PausedCritical", "OffCritical", "SavedCritical"] {
+            hyperv.remove_machine(name, folder).unwrap();
+        }
+        assert!(hyperv.list("").unwrap().machines.is_empty());
+
+        // One that goes on does not lose its files.
+        let hyperv = after(&format!("{CRITICAL}\nfunction Stop-VM {{ throw 'No.' }}"));
+        hyperv.remove_machine("Running", folder).unwrap_err();
+        assert_eq!(hyperv.list("Running").unwrap().machines.len(), 1);
+    }
+
+    /// What takes long is done by another PowerShell, and the orders of this one take some seconds to say it.
+    #[test]
+    fn what_another_program_does_to_a_machine_is_known_at_once() {
+        let hyperv = after(
+            r"
+            $id = [string](New-Guid)
+            $one = @{ ElementName = 'one'; Name = $id; EnabledState = 6; HealthState = 5 }
+            function Get-CimInstance($Namespace, $ClassName, $Filter) {
+                $mine = 'Microsoft:' + $id
+                switch ($ClassName) {
+                    'Msvm_ComputerSystem' { $one }
+                    'Msvm_MemorySettingData' { @{ InstanceID = $mine + '\one\0'; VirtualQuantity = 512 } }
+                    'Msvm_VirtualSystemSettingData' {
+                        $point = 'Microsoft:Hyper-V:Snapshot:Realized'
+                        @{ VirtualSystemIdentifier = $id; VirtualSystemType = $point; ElementName = 'before' }
+                    }
+                    'Msvm_VirtualEthernetSwitch' { @{ ElementName = 'one-office' }, @{ ElementName = 'other' } }
+                }
+            }
+            function Get-VM { [pscustomobject]@{ Name = 'one'; Id = $id; State = 'Running'; MemoryStartup = 1GB } }
+            function Start-VM { $one.EnabledState = 2 }",
+        );
+        let look = || {
+            let mut found = hyperv.list("one").unwrap();
+            assert_eq!(found.networks, ["one-office"]);
+            found.machines.remove(0)
+        };
+        let found = look();
+        assert_eq!((found.power, found.memory_mib), (Power::Saved, 512));
+        assert_eq!(found.points, ["before"]);
+        hyperv.tell("start", json!({ "names": ["one"] })).unwrap();
+        assert_eq!(look().power, Power::On);
+    }
+
+    #[test]
+    fn only_what_cannot_pass_loses_the_memory_of_a_machine() {
+        let start = |state: u16, failure: &str, is_present: bool| {
+            let hyperv = after(&format!(
+                "function Get-VM {{ [pscustomobject]@{{ Name = 'one'; Id = 'one' }} }}
+                function Start-VM {{ throw '{failure}' }}
+                function Get-CimInstance {{ @{{ HypervisorPresent = ${is_present}; EnabledState = {state} }} }}"
+            ));
+            let order = json!({ "names": ["one"] });
+            why(hyperv.tell("start", order).unwrap_err()).code
+        };
+        let (off, saved) = (3, 6);
+        let other = "Its processor is another one.";
+        assert_eq!(start(saved, other, true), Code::LostMemory);
+        assert_eq!(start(saved, other, false), Code::Hypervisor);
+        assert_eq!(start(off, other, true), Code::Hypervisor);
+        let in_use = "Its disk is in use (0x80070020).";
+        assert_eq!(start(saved, in_use, true), Code::Hypervisor);
+        let full = "It does not fit (0x8007000E).";
+        assert_eq!(start(saved, full, true), Code::NotEnoughMemory);
+        assert_eq!(start(off, full, true), Code::NotEnoughMemory);
+    }
+
+    /// The service of the disks takes the path of one as it is, and does the long work in a job.
+    const DISKS: &str = r"
+        function Get-CimInstance($Namespace, $ClassName, $InputObject) {
+            if ($InputObject) { return @{ JobState = 7 } }
+            @{ Name = $ClassName }
+        }
+        function Invoke-CimMethod($InputObject, $MethodName, $Arguments) {
+            $given = @{}
+            foreach ($property in ([xml]$Arguments.VirtualDiskSettingData).INSTANCE.PROPERTY) {
+                $given[$property.NAME] = $property.VALUE
+            }
+            foreach ($path in $Arguments.Path, $Arguments.SourcePath, $given.ParentPath) {
+                if ($path -and -not [IO.File]::Exists($path)) { throw 'It is not an existing disk.' }
+            }
+            if ($given.Path) {
+                [IO.File]::WriteAllText($given.Path, 'disk')
+                return @{ ReturnValue = 4096; Job = 'one' }
+            }
+            $size = '<PROPERTY NAME=''MaxInternalSize''><VALUE>1024</VALUE></PROPERTY>'
+            @{ ReturnValue = 0; SettingData = '<INSTANCE>' + $size + '</INSTANCE>' }
+        }
+        function New-VM { [pscustomobject]@{ Name = 'one'; Id = 'one' } }
+        function Get-VM { New-VM }
+        function Get-VMHardDiskDrive { [pscustomobject]@{ Path = $given } }
+        foreach ($name in 'Get-VMNetworkAdapter', 'Remove-VMNetworkAdapter', 'Get-VMDvdDrive',
+            'Remove-VMDvdDrive', 'Add-VMHardDiskDrive', 'Set-VM', 'Set-VMFirmware', 'Set-VMComPort') {
+            Set-Item function:$name { }
+        }";
+
+    #[test]
+    fn the_paths_can_have_any_character() {
+        let root = std::env::temp_dir().join(format!("{} `s [1]", unique()));
+        fs::create_dir_all(&root).unwrap();
+        let given = root.join("mine [new].vhdx");
+        fs::write(&given, "disk").unwrap();
+        let hyperv = after(&format!("$given = '{}'\n{DISKS}", given.display()));
+        let target = root.join("image");
+        let order = json!({ "disk": given, "target": target.with_extension("vhdx") });
+        hyperv.tell("import", order).unwrap();
+        let order = json!({ "name": "one", "target": target });
+        let kept: Vec<PathBuf> = hyperv.read("keep", order).unwrap();
+        assert!(kept[0].is_file());
+        let order = json!({
+            "name": "one",
+            "folder": root,
+            "base": given,
+            "disk_gib": 2,
+            "extra_disks_gib": [1],
+            "extra_bases": [given],
+        });
+        hyperv.tell("create-machine", order).unwrap();
+        images::remove_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_commands_are_those_of_windows() {
+        // Those of another program, whose folder goes first.
+        let root = std::env::temp_dir().join(unique());
+        let folder = root.join("Other");
+        fs::create_dir_all(&folder).unwrap();
+        let other = "function Get-CimInstance { throw 'It is not this one.' }";
+        fs::write(folder.join("Other.psm1"), other).unwrap();
+        let hyperv = after(&format!(
+            "$env:PSModulePath = '{};' + $env:PSModulePath",
+            root.display()
+        ));
+        hyperv.capacity(&root).unwrap();
+        remove_folder(&root).unwrap();
     }
 }

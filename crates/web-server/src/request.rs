@@ -9,7 +9,8 @@ use codes::decode;
 
 use crate::{Error, Result};
 
-const HEAD_LIMIT: usize = 16 * 1024;
+/// With room for the cookies that other programs of this computer leave in the same address.
+const HEAD_LIMIT: usize = 64 * 1024;
 /// What is left unread up to here is read before closing, or the page could lose the answer.
 const LEFT_LIMIT: u64 = 1024 * 1024;
 

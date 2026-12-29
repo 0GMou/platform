@@ -93,9 +93,11 @@ impl line::Carrier for Agent {
     }
 }
 
-/// The text to paste in the server, to prepare it or to leave it as it was.
-pub fn script(action: &str) -> String {
+/// The text to paste in the server, to prepare it or to leave it as it was. Preparing it again gives another
+/// key, which only takes the place of the one that the same installation of the application had.
+pub fn script(action: &str, paths: &Paths) -> String {
     let script = SCRIPT.replace("@action@", action);
+    let script = script.replace("@token@", &format!("labs-{}", paths.id));
     script.replace("@name@", name())
 }
 
@@ -182,13 +184,29 @@ impl Proxmox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::unique;
 
     #[test]
     fn the_script_is_whole() {
+        let folder = std::env::temp_dir().join(format!("proxmox-{}", unique()));
+        let paths = ["one", "other"].map(|name| Paths::create(&folder.join(name)).unwrap());
         for action in ["prepare", "remove"] {
-            let script = script(action);
+            let script = script(action, &paths[0]);
             assert!(script.contains(&format!("action={action}\n")));
-            assert!(!script.contains("@action@") && !script.contains("@name@"));
+            assert!(
+                !["@action@", "@name@", "@token@"]
+                    .iter()
+                    .any(|left| script.contains(left))
+            );
         }
+        // Two computers with the same server do not take the key of each other away.
+        let token = |paths| {
+            let script = script("prepare", paths);
+            let line = script.lines().find(|line| line.starts_with("token="));
+            line.unwrap().to_string()
+        };
+        assert_eq!(token(&paths[0]), token(&paths[0]));
+        assert_ne!(token(&paths[0]), token(&paths[1]));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

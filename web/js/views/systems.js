@@ -28,7 +28,7 @@ function one(image) {
   return card(
     { title: said(image.title), image: "systems", side: tag(t(image.used ? "systems.used" : "systems.unused"), image.used ? "good" : "") },
     image["is-lab"] && h("p", { class: "soft" }, t("systems.lab")),
-    facts([[t("systems.size"), bytes(image.size)]]),
+    image.size !== null && facts([[t("systems.size"), bytes(image.size)]]),
     !image.used && button(t("systems.delete"), ask),
   );
 }

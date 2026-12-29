@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-pub use guest::VERSION;
+pub use guest::{ANSWER_LIMIT, PATIENCE, VERSION};
 
 use super::provider::Channel;
 use super::seed::{folder, name};
@@ -49,13 +49,18 @@ pub fn places(channel: Channel) -> (String, String) {
     }
 }
 
-/// What starts it with the machine, doing one of the things that it does, and again if it ends. A machine
-/// of a cloud receives it when it has already started.
+/// What starts it with the machine, doing one of the things that it does, and again if it ends, however
+/// many times. A machine of a cloud receives it when it has already started.
+///
+/// What the steps leave working hangs from it, and goes on although it is changed for another one or the
+/// system ends one of those programs because there is no memory left. The limit of starts has the name and
+/// the place that the oldest systems know, which the newest ones still read.
 pub fn service(what: &str) -> String {
     let path = path();
     format!(
         "[Unit]\nConditionPathExists={path}\n\
-         [Service]\nExecStart={path} {what}\nRestart=always\nRestartSec=1\n\
+         [Service]\nExecStart={path} {what}\nRestart=always\nRestartSec=1\nStartLimitInterval=0\n\
+         KillMode=process\nOOMPolicy=continue\n\
          [Install]\nWantedBy=multi-user.target\n"
     )
 }
@@ -75,4 +80,26 @@ pub fn replace(new: &str) -> String {
          systemctl daemon-reload; systemctl restart {}",
         unit()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_steps_leave_working_does_not_end_with_the_agent() {
+        let service = service("agent");
+        let (_, own) = service.split_once("[Service]\n").unwrap();
+        let own: Vec<_> = own
+            .lines()
+            .take_while(|line| !line.starts_with('['))
+            .collect();
+        for line in [
+            "KillMode=process",
+            "OOMPolicy=continue",
+            "StartLimitInterval=0",
+        ] {
+            assert!(own.contains(&line), "{line}");
+        }
+    }
 }

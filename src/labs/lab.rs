@@ -2,8 +2,9 @@
 //! made, so whatever happens later there is a list of what to delete.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::{fs, io};
 
 use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
@@ -15,10 +16,12 @@ use super::consent::Offer;
 use super::guest::is_unattended;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
+use crate::attempts::Reference;
 use crate::embedded::BRAND;
+use crate::engine::checks;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, is_code, now, random_bytes, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, write_whole};
 
 const RECORD: &str = "lab.json";
 /// What the identifier of a lab has, which is written with two digits for each one.
@@ -117,18 +120,39 @@ pub struct Lab {
     /// Point to which its machines go back whenever its account is emptied.
     #[serde(default)]
     pub ground: Option<String>,
+    /// Cloud in whose account a lost one has something. The others have it in their content.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// Why some of its devices could not be kept when the application was closed. The learner is told until
+    /// they turn it on again.
+    #[serde(default)]
+    pub lost: Vec<Value>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Sitting {
-    pub attempt: i64,
+    pub attempt: Reference,
     /// Identifier of the exam in the certification.
     pub exam: String,
     pub tasks: Vec<Task>,
     /// Its tasks happen in the same machines, and all of them have the same points.
     #[serde(default)]
     pub shared: bool,
+    /// The exam has ended or is gone, and what is left of the lab can only be deleted.
+    #[serde(default)]
+    pub is_over: bool,
+}
+
+impl Sitting {
+    /// One of its exercises, as the one that is being done.
+    pub fn current(&self, task: &Task) -> Current {
+        Current {
+            exercise: task.exercise.clone(),
+            attempt: self.attempt.clone(),
+            start: task.start.clone(),
+        }
+    }
 }
 
 /// An exercise of a mock exam. Unless they share the machines, each one goes on from its own starting
@@ -278,7 +302,7 @@ pub struct Network {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Current {
     pub exercise: String,
-    pub attempt: i64,
+    pub attempt: Reference,
     /// Point just before its preparation.
     pub start: String,
 }
@@ -294,6 +318,9 @@ pub struct Point {
     pub created: i64,
     pub done: Vec<String>,
     pub current: Option<Current>,
+    /// What the learner had written then in the objectives of the current exercise.
+    #[serde(default)]
+    pub given: Value,
     /// Machines that nobody else could enter then, so they are kept as they were before.
     #[serde(default)]
     pub locked: Vec<String>,
@@ -305,6 +332,11 @@ pub struct Point {
 /// Start of the name of everything the application makes outside its folder.
 pub fn mark() -> String {
     format!("{}-", BRAND["identifier"].as_str().unwrap_or_default())
+}
+
+/// The same of what a lab makes, by its identifier.
+pub fn prefix_of(id: &str) -> String {
+    format!("{}{id}-", mark())
 }
 
 impl Lab {
@@ -327,7 +359,7 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Self::parse(&fs::read(folder.join(RECORD))?)
+        Self::parse(&read_record(folder)?)
     }
 
     fn parse(record: &[u8]) -> Result<Self> {
@@ -338,9 +370,32 @@ impl Lab {
         }
     }
 
+    /// Writes down that a lost lab has something in the account of an environment, if its key is there.
+    pub fn adopt(&mut self, provider: &dyn Provider) {
+        let key = provider
+            .account()
+            .map(|account| account.key(&self.prefix()));
+        let is_key = |machine: &Machine| Some(&machine.name) == key.as_ref();
+        if self.machines.iter().any(is_key) {
+            self.machines.retain(|machine| !is_key(machine));
+            self.account = Some(provider.name().to_string());
+        }
+    }
+
+    /// Joins what two environments have of a lost lab. Its machines are all in one of them, and its account
+    /// can be in the other one.
+    pub fn join(self, other: Self) -> Self {
+        let account = self.account.clone().or_else(|| other.account.clone());
+        let main = match self.machines.is_empty() && self.networks.is_empty() {
+            true => other,
+            false => self,
+        };
+        Lab { account, ..main }
+    }
+
     /// Name of the cloud in whose account part of it happens, or all of it.
     pub fn cloud(&self) -> Option<String> {
-        cloud(&self.content["lab"])
+        cloud(&self.content["lab"]).or_else(|| self.account.clone())
     }
 
     /// Whether the lab itself makes something in the account, so what it prepares is lost with it.
@@ -365,7 +420,7 @@ impl Lab {
 
     /// Start of the names of everything it has outside its folder.
     pub fn prefix(&self) -> String {
-        format!("{}{}-", mark(), self.id)
+        prefix_of(&self.id)
     }
 
     /// Names of its machines in the environment.
@@ -431,6 +486,13 @@ impl Lab {
         &self.content["exercises"][id]
     }
 
+    /// An exercise with its values.
+    pub fn filled(&self, id: &str) -> Value {
+        let mut exercise = self.exercise(id).clone();
+        checks::fill(&mut exercise, &self.lookup(&self.values_for(Some(id))));
+        exercise
+    }
+
     /// Whether some exercise gives the learner the console of a machine.
     pub fn may_use_console(&self, machine: &str) -> bool {
         let exercises = self.content["exercises"].as_object().into_iter().flatten();
@@ -453,9 +515,10 @@ impl Lab {
     }
 
     /// Name of the reservation of its scenario, or of its exam. There is only one lab for practising
-    /// each scenario.
+    /// each scenario. What is left of an exam has its own, so deleting it does not stop the next one.
     pub fn place(&self) -> String {
         match &self.exam {
+            Some(sitting) if sitting.is_over => place(&self.certification, &self.id),
             Some(sitting) => exam_place(&self.certification, &sitting.exam),
             None => place(&self.certification, &self.scenario),
         }
@@ -567,7 +630,7 @@ pub fn exam_place(certification: &str, exam: &str) -> String {
 pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
     let is_own = |folder: &PathBuf| {
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
-        name.starts_with(&format!("{}{id}-", mark()))
+        name.starts_with(&prefix_of(&id))
     };
     let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
     let found = folders.find(is_own);
@@ -589,14 +652,58 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Every lab with a record that this version understands, from oldest to newest.
+/// Records for which it was waited in vain. Until they can be read, nobody waits for them again.
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Reads the record in a folder, which another program can have open for a moment.
+fn read_record(folder: &Path) -> io::Result<Vec<u8>> {
+    let path = folder.join(RECORD);
+    let read = || fs::read(&path);
+    let is_known = HELD.lock().unwrap().contains(&path);
+    let record = if is_known { read() } else { patiently(read) };
+    let mut held = HELD.lock().unwrap();
+    match record.as_ref().is_err_and(is_there) {
+        true => held.insert(path),
+        false => held.remove(&path),
+    };
+    record
+}
+
+/// Whether what could not be read exists.
+fn is_there(error: &io::Error) -> bool {
+    error.kind() != io::ErrorKind::NotFound
+}
+
+/// Every lab with a record that this version understands, from oldest to newest, and why there is another
+/// one whose record cannot be read now, if there is any.
+pub fn look(paths: &Paths) -> Result<(Vec<Lab>, Option<Error>)> {
+    let mut labs = Vec::new();
+    let mut unread = None;
+    for entry in fs::read_dir(&paths.labs)?.flatten() {
+        match read_record(&entry.path()) {
+            Ok(record) => labs.extend(Lab::parse(&record)),
+            Err(error) if is_there(&error) && is_id(&entry.file_name().to_string_lossy()) => {
+                let detail = format!("{}: {error}", entry.path().display());
+                unread = Some(Error::new(Code::Files, detail));
+            }
+            Err(_) => {}
+        }
+    }
+    labs.sort_by_key(|lab: &Lab| lab.created);
+    Ok((labs, unread))
+}
+
+/// Those that can be read. One that cannot does not stop what is done with the others.
 pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let mut labs: Vec<Lab> = entries
-        .filter_map(|entry| Lab::read(&entry.path()).ok())
-        .collect();
-    labs.sort_by_key(|lab| lab.created);
-    Ok(labs)
+    Ok(look(paths)?.0)
+}
+
+/// All of them, or a failure. It is for whoever is about to delete something because no lab has it.
+pub fn every(paths: &Paths) -> Result<Vec<Lab>> {
+    match look(paths)? {
+        (labs, None) => Ok(labs),
+        (_, Some(unread)) => Err(unread),
+    }
 }
 
 /// Those with the record of another version of the application, which this one does not understand: their
@@ -626,7 +733,7 @@ pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
         let record = fs::read(entry.path().join(RECORD));
         match record {
             Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            Err(error) => !is_there(&error),
         }
     });
     let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
@@ -641,17 +748,6 @@ pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
 /// Whether it is the identifier of a lab. What is called in another way is not of the application.
 pub fn is_id(name: &str) -> bool {
     is_code(name, 2 * ID_BYTES)
-}
-
-/// Folders without a record. It is written first and deleted last, so they only have files.
-pub fn sweep(paths: &Paths) -> Result<()> {
-    for entry in fs::read_dir(&paths.labs)?.flatten() {
-        let is_own = is_id(&entry.file_name().to_string_lossy());
-        if is_own && !entry.path().join(RECORD).exists() {
-            let _ = crate::paths::remove_folder(&entry.path());
-        }
-    }
-    Ok(())
 }
 
 /// Memory, processors and disk that a machine cannot go without.
@@ -682,9 +778,25 @@ pub fn needs<'a>(lab: &'a Value, images: &'a Value, provider: &dyn Provider) -> 
     needs.collect()
 }
 
-/// `keeps_memory` says whether the environment writes the memory of a machine that is saved.
-pub fn minimum(lab: &Value, keeps_memory: bool) -> Minimum {
+/// The same for a whole lab. Without an environment, it is what it would take in this computer.
+pub fn minimum(
+    paths: &Paths,
+    lab: &Value,
+    images: &Value,
+    provider: Option<&dyn Provider>,
+) -> Minimum {
     let machines = list(&lab["machines"]).iter();
+    // It writes the memory of a machine that is saved.
+    let keeps_memory = provider.is_none_or(Provider::keeps_memory);
+    // The disk of a machine is never smaller than that of its image.
+    let disk_of_image = |machine: &Value| {
+        let image = &images[machine["image"].as_str()?];
+        images::disk_mib(
+            paths,
+            images::source_for(image, provider?)?,
+            provider?.name(),
+        )
+    };
     let zero = Minimum {
         memory_mib: 0,
         processors: 0,
@@ -696,11 +808,13 @@ pub fn minimum(lab: &Value, keeps_memory: bool) -> Minimum {
         let extra: u64 = extra.map(|disk| number(&disk["size-gib"])).sum();
         let memory = number(&machine["memory-mib"]["minimum"]);
         let written = if keeps_memory { memory } else { 0 };
+        let system = number(&machine["disk-gib"]) * 1024;
+        let system = system.max(disk_of_image(machine).unwrap_or(0));
         Minimum {
             memory_mib: total.memory_mib + memory,
             // Machines share the processors, so the one that needs the most decides.
             processors: total.processors.max(number(&machine["cpus"]["minimum"])),
-            disk_mib: total.disk_mib + (number(&machine["disk-gib"]) + extra) * 1024 + written,
+            disk_mib: total.disk_mib + system + extra * 1024 + written,
         }
     })
 }

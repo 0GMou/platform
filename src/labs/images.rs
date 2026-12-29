@@ -2,11 +2,8 @@
 //! only keeps its own changes.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use codes::hexadecimal;
 use serde_json::{Value, json};
@@ -20,11 +17,9 @@ use super::provider::Provider;
 use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique};
+use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique, write_whole};
 use disk::Format;
 
-/// Longest silence of a server before giving up.
-const SILENCE: Duration = Duration::from_secs(60);
 /// Space that the preparation needs for each MiB of the download, which is compressed.
 const GROWTH: u64 = 15;
 /// Whose turn it is to install a system. The name of an image is never like this.
@@ -118,6 +113,18 @@ pub fn ready(paths: &Paths, source: &Value, provider: &str) -> Option<PathBuf> {
     disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *name))
 }
 
+/// What the disk of an image has, or will have, if it is known.
+pub fn disk_mib(paths: &Paths, source: &Value, provider: &str) -> Option<u64> {
+    let own = source["disk-mib"].as_u64();
+    own.or_else(|| details(&ready(paths, source, provider)?)["disk-mib"].as_u64())
+}
+
+/// What was written of an image when it was prepared.
+fn details(disk: &Path) -> Value {
+    let details = fs::read(disk.with_extension(DETAILS)).unwrap_or_default();
+    serde_json::from_slice(&details).unwrap_or_default()
+}
+
 /// The disks, without the files that describe them.
 fn disks(paths: &Paths) -> Result<impl Iterator<Item = PathBuf>> {
     let files = fs::read_dir(&paths.images)?.flatten();
@@ -160,13 +167,25 @@ pub fn ensure(
             return Ok(ready);
         }
         // Someone has deleted it from there, or it is another server.
-        fs::remove_file(ready)?;
+        remove_disk(&ready)?;
     }
     let staging = paths.staging.join(unique());
     fs::create_dir_all(&staging)?;
-    let result = bring(paths, provider, source, &staging, lab, work);
+    let made = bring(provider, source, &staging, lab, work);
+    let placed = made.and_then(|made| place(paths, provider, image, source, made));
     let _ = remove_folder(&staging);
-    let path = result?;
+    placed
+}
+
+/// Puts an image with the others. What says which one it is goes first, because without it nobody would
+/// know what it is, nor delete what it has elsewhere, and a power cut can come between the two.
+fn place(
+    paths: &Paths,
+    provider: &dyn Provider,
+    image: &Value,
+    source: &Value,
+    (made, disk): (PathBuf, Option<u64>),
+) -> Result<PathBuf> {
     // One of the learner is not that of the certification, so it also says its file.
     let own = source["path"].as_str().map(Path::new);
     let own = own.and_then(|path| path.file_name()?.to_str());
@@ -176,30 +195,29 @@ pub fn ensure(
     // The file of a container only says which one it is, and so does that of another computer.
     let size = (source["kind"] == "container").then(|| &source["size-mib"]);
     details["size-mib"] = json!(size);
-    details["size"] = json!(provider.image_size(&path).unwrap_or(None));
-    for name in ["url", "checksum", "reference"] {
+    details["size"] = json!(provider.image_size(&made).unwrap_or(None));
+    details["disk-mib"] = json!(disk);
+    details["is-elsewhere"] = json!(provider.is_remote());
+    for name in ["url", "checksum", "reference", "kind"] {
         details[name] = source[name].clone();
     }
-    // It is only for showing the list. Without it, the image still works.
-    let _ = fs::write(path.with_extension(DETAILS), details.to_string());
+    let path = paths.images.join(made.file_name().unwrap_or_default());
+    let file = path.with_extension(DETAILS);
+    write_whole(&file, details.to_string().as_bytes())?;
+    patiently(|| fs::rename(&made, &path))?;
     Ok(path)
 }
 
+/// Prepares an image apart. Gives also the MiB of its disk, if they are not known until it is here.
 fn bring(
-    paths: &Paths,
     provider: &dyn Provider,
     source: &Value,
     staging: &Path,
     lab: &Lab,
     work: &Work,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, Option<u64>)> {
     let text = |name: &str| source[name].as_str().unwrap_or_default();
     let packed = staging.join("download");
-    let keep = |imported: PathBuf| {
-        let ready = paths.images.join(imported.file_name().unwrap_or_default());
-        patiently(|| fs::rename(&imported, &ready))?;
-        Ok(ready)
-    };
     let own = id(source, provider.name());
     if ["container", "cloud", "simulator"].contains(&text("kind")) {
         let reference = match text("kind") {
@@ -212,12 +230,13 @@ fn bring(
             return Err(Error::new(Code::InvalidImage, reference));
         }
         work.log(reference);
-        return keep(provider.pull(reference, &staging.join(own), &mut |line| {
+        let pulled = provider.pull(reference, &staging.join(own), &mut |line| {
             if !line.is_empty() {
                 work.log(line);
             }
             work.check()
-        })?);
+        })?;
+        return Ok((pulled, None));
     }
     let changed = |detail: String| Error::new(Code::ChangedImage, detail);
     if text("format") == "iso" {
@@ -233,27 +252,22 @@ fn bring(
         }
         // It takes a lot of memory and of the disk.
         let _turn = work.turn(INSTALLATION)?;
-        return keep(unattended::install(
-            provider,
-            source,
-            &staging.join(own),
-            lab,
-            work,
-        )?);
+        let installed = unattended::install(provider, source, &staging.join(own), lab, work)?;
+        return Ok((installed, None));
     }
     if source["kind"] == "own" {
         work.stage("verify");
         work.log(text("path"));
         let file = File::open(text("path")).map_err(|error| changed(error.to_string()))?;
-        save(|| Ok(file), source, &packed, work).map_err(|error| match error.code {
+        let open = move |_: &str| Ok(file);
+        save(text("path"), open, source, &packed, work).map_err(|error| match error.code {
             Code::InvalidImage => changed(error.detail),
             _ => error,
         })?;
     } else {
         work.stage("download");
         work.log(text("url"));
-        let url = text("url").to_string();
-        save(move || source::stream(&url), source, &packed, work)?;
+        save(text("url"), source::stream, source, &packed, work)?;
     }
     work.log(text("checksum"));
 
@@ -271,8 +285,8 @@ fn bring(
         (Format::Vhd, _) => "vhd",
     });
     match format {
-        "raw" => disk::unpack(&packed, packaging, |read| {
-            disk::from_raw(read, &disk, wanted, check)
+        "raw" => disk::unpack(&packed, packaging, check, |read| {
+            Ok(disk::from_raw(read, &disk, wanted)?)
         })?,
         "vhd" | "vhdx" | "qcow2" => {
             let is_wanted = (format == "qcow2") == (wanted == Format::Qcow2);
@@ -280,7 +294,12 @@ fn bring(
                 true => disk.clone(),
                 false => staging.join("unpacked"),
             };
-            copy_unpacked(&packed, packaging, &unpacked, check)?;
+            disk::unpack(&packed, packaging, check, |read| {
+                let mut file = BufWriter::with_capacity(1024 * 1024, File::create(&unpacked)?);
+                io::copy(read, &mut file)?;
+                file.flush()?;
+                Ok::<_, Error>(file.get_ref().sync_all()?)
+            })?;
             // It could depend on another file, of this computer or of another one.
             match format {
                 "qcow2" => disk::check_qcow2(&unpacked)?,
@@ -288,44 +307,28 @@ fn bring(
             }
             if !is_wanted {
                 disk::convert(&unpacked, &disk, wanted, check)?;
-                fs::remove_file(unpacked)?;
+                work.discard(&unpacked);
             }
         }
         other => return Err(Error::new(Code::InvalidImage, other)),
     }
-    fs::remove_file(packed)?;
+    work.discard(&packed);
+    let size = disk::recognise(&disk).ok();
+    let size = size.map(|found| found.size.div_ceil(1024 * 1024));
 
     work.stage("import");
     let mut say = |done, total| {
         work.progress(done, total);
         work.check()
     };
-    keep(provider.import(&disk, &staging.join(own), &mut say)?)
+    let imported = provider.import(&disk, &staging.join(own), &mut say)?;
+    Ok((imported, size))
 }
 
-fn copy_unpacked(
-    packed: &Path,
-    packaging: &str,
-    target: &Path,
-    check: impl Fn() -> Result<()>,
-) -> Result<()> {
-    disk::unpack(packed, packaging, |read| {
-        let mut file = File::create(target)?;
-        let mut chunk = vec![0; 1024 * 1024];
-        loop {
-            check()?;
-            match read.read(&mut chunk)? {
-                0 => return Ok(file.sync_all()?),
-                size => file.write_all(&chunk[..size])?,
-            }
-        }
-    })
-}
-
-/// Saves what is read while it verifies it. The reading goes in its own thread, so that a server that
-/// says nothing cannot prevent cancelling.
+/// Saves what there is in a place while it verifies it.
 fn save<T: Read>(
-    open: impl FnOnce() -> Result<T> + Send + 'static,
+    place: &str,
+    open: impl FnOnce(&str) -> Result<T> + Send + 'static,
     source: &Value,
     target: &Path,
     work: &Work,
@@ -333,46 +336,15 @@ fn save<T: Read>(
     let size = source["size-mib"].as_u64().unwrap_or(0) * 1024 * 1024;
     // The declared size is rounded.
     let limit = size + size / 10 + 2 * 1024 * 1024;
-    let (sender, receiver) = sync_channel::<Result<Vec<u8>>>(16);
-    thread::spawn(move || {
-        let mut body = match open() {
-            Ok(body) => body,
-            Err(error) => return drop(sender.send(Err(error))),
-        };
-        loop {
-            let mut chunk = vec![0; 256 * 1024];
-            let message = match body.read(&mut chunk) {
-                Ok(0) => return,
-                Ok(read) => {
-                    chunk.truncate(read);
-                    Ok(chunk)
-                }
-                Err(error) => Err(Error::new(Code::Offline, error)),
-            };
-            let failed = message.is_err();
-            if sender.send(message).is_err() || failed {
-                return;
-            }
-        }
-    });
     let mut file = File::create(target)?;
     let (mut short, mut long) = (Sha256::new(), Sha512::new());
     let is_long = source["checksum"]
         .as_str()
         .is_some_and(|sum| sum.starts_with("sha512:"));
-    let (mut done, mut heard) = (0, Instant::now());
-    loop {
-        work.check()?;
-        let chunk = match receiver.recv_timeout(Duration::from_millis(500)) {
-            Ok(chunk) => chunk?,
-            Err(RecvTimeoutError::Timeout) if heard.elapsed() < SILENCE => continue,
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(Error::new(Code::Offline, "the server does not answer"));
-            }
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
-        heard = Instant::now();
-        done += chunk.len() as u64;
+    let mut done = 0;
+    let check = || work.check();
+    source::pieces(place, open, check, |piece| {
+        done += piece.len() as u64;
         if done > limit {
             return Err(Error::new(
                 Code::InvalidImage,
@@ -380,12 +352,13 @@ fn save<T: Read>(
             ));
         }
         match is_long {
-            true => long.update(&chunk),
-            false => short.update(&chunk),
+            true => long.update(piece),
+            false => short.update(piece),
         }
-        file.write_all(&chunk)?;
+        file.write_all(piece)?;
         work.progress(done, size);
-    }
+        Ok(())
+    })?;
     let sum = match is_long {
         true => format!("sha512:{}", hexadecimal(&long.finalize())),
         false => format!("sha256:{}", hexadecimal(&short.finalize())),
@@ -403,18 +376,19 @@ fn save<T: Read>(
 pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
     let mut images = Vec::new();
     for path in disks(paths)? {
-        let details = fs::read(path.with_extension(DETAILS)).ok();
-        let details: Value = details
-            .and_then(|content| serde_json::from_slice(&content).ok())
-            .unwrap_or_default();
+        let details = details(&path);
         images.push(json!({
             "id": path.file_stem().map(|name| name.to_string_lossy()),
             "title": details["title"],
             "size": match (details["size"].as_u64(), details["size-mib"].as_u64()) {
-                (Some(size), _) => size,
-                (_, Some(size)) => size * 1024 * 1024,
-                _ => fs::metadata(&path)?.len(),
+                (Some(size), _) => json!(size),
+                (_, Some(size)) => json!(size * 1024 * 1024),
+                // The file here only says which one it is.
+                _ if details["is-elsewhere"] == true => Value::Null,
+                _ => json!(fs::metadata(&path)?.len()),
             },
+            // Those are of the account or of the simulator, and there is nothing to delete.
+            "is-theirs": details["kind"] == "cloud" || details["kind"] == "simulator",
             "environment": details["environment"],
             // It is made again from the file of the learner, instead of being downloaded.
             "is-own": details["checksum"].is_string() && details["url"].is_null(),
@@ -438,10 +412,8 @@ pub fn origin(paths: &Paths, id: &str) -> Result<(PathBuf, String)> {
     let mut disks = disks(paths)?;
     let base = disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *id));
     let base = base.ok_or_else(|| Error::new(Code::NotFound, id))?;
-    let details = fs::read(base.with_extension(DETAILS)).unwrap_or_default();
-    let details: Value = serde_json::from_slice(&details).unwrap_or_default();
-    let environment = details["environment"].as_str().unwrap_or_default();
-    Ok((base, environment.to_string()))
+    let environment = details(&base)["environment"].clone();
+    Ok((base, environment.as_str().unwrap_or_default().to_string()))
 }
 
 /// Deletes an image. The disks of the labs depend on it, so whoever calls has checked that none does.
@@ -481,10 +453,43 @@ pub(super) fn remove_all(folder: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use web_server::Response;
 
     use super::*;
     use crate::app::App;
+
+    #[test]
+    fn a_file_that_only_names_an_image_does_not_say_its_size() {
+        let folder = std::env::temp_dir().join(unique());
+        let app = App::open(&folder).unwrap();
+        let write = |name: &str, details: Value| {
+            let path = app.paths.images.join(name);
+            fs::write(&path, "node-1").unwrap();
+            fs::write(path.with_extension(DETAILS), details.to_string()).unwrap();
+        };
+        write("a.vhdx", json!({ "title": "a" }));
+        write("b.name", json!({ "title": "b", "is-elsewhere": true }));
+        write(
+            "c.name",
+            json!({ "title": "c", "is-elsewhere": true, "size": 7 }),
+        );
+        write(
+            "d.name",
+            json!({ "title": "d", "is-elsewhere": true, "kind": "cloud" }),
+        );
+        write("e.name", json!({ "title": "e", "kind": "simulator" }));
+        let images = list_ready(&app.paths).unwrap();
+        let sizes: Vec<_> = images.iter().map(|image| image["size"].clone()).collect();
+        assert_eq!(sizes[..3], [json!(6), Value::Null, json!(7)]);
+        // Nothing of those two is in any computer of the learner.
+        let shown = app.labs().unwrap()["images"].clone();
+        let shown: Vec<_> = list(&shown).iter().map(|image| &image["title"]).collect();
+        assert_eq!(shown, ["a", "b", "c"]);
+        drop(app);
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_download_is_only_accepted_if_it_is_the_announced_one() {
@@ -511,9 +516,8 @@ mod tests {
                     unreleased: &Default::default(),
                 };
                 work.stage("download");
-                let url = url.clone();
-                let open = move || source::stream(&url);
-                save(open, &source, &folder.join("download"), &work)
+                let target = folder.join("download");
+                save(&url, source::stream, &source, &target, &work)
             })
         };
         let short = format!("sha256:{}", hexadecimal(&Sha256::digest(&content)));

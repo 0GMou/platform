@@ -218,11 +218,19 @@ pub fn write_synced(path: &Path, content: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Extension of a file until it is whole.
+pub const PARTIAL: &str = "partial";
+
 /// Writes a file so that a power cut leaves either the old content or the new one.
 pub fn write_whole(path: &Path, content: &[u8]) -> io::Result<()> {
-    let partial = path.with_extension("partial");
-    write_synced(&partial, content)?;
-    patiently(|| fs::rename(&partial, path))?;
+    let partial = path.with_extension(PARTIAL);
+    let written = write_synced(&partial, content);
+    let placed = written.and_then(|()| patiently(|| fs::rename(&partial, path)));
+    if placed.is_err() {
+        // With the disk full, it would keep the last room there is.
+        let _ = fs::remove_file(&partial);
+        return placed;
+    }
     // What comes next, as making a machine in another computer, counts on finding this again.
     #[cfg(unix)]
     if let Some(folder) = path.parent() {
@@ -340,4 +348,19 @@ fn steady() -> Duration {
 fn steady() -> Duration {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_written_leaves_nothing() {
+        let folder = std::env::temp_dir().join(format!("paths-{}", unique()));
+        // Nothing can take the place of a folder that has something.
+        fs::create_dir_all(folder.join("data.json/inside")).unwrap();
+        assert!(write_whole(&folder.join("data.json"), b"{}").is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

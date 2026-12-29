@@ -6,25 +6,27 @@ mod common;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench, bench_with,
-    bench_with_routers, reopen, reopen_with,
+    ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, Lag, NETWORK, ROUTER, SERVER, START, Space,
+    WRITTEN, bench, bench_with, bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
-use platform::activity;
+use platform::app::App;
 use platform::error::Code;
-use platform::exercise;
-use platform::labs::cml::Cml;
+use platform::labs::cml::{self, Cml};
 use platform::labs::environments::Environments;
-use platform::labs::lab::Card;
+use platform::labs::images;
+use platform::labs::lab::{Card, Lab};
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
+use platform::{activity, backup, exercise};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -128,7 +130,9 @@ fn what_is_found_out_is_written_and_graded_with_the_machines() {
 
     write(json!({ "member": format!("  The  {} ", team.to_uppercase()) })).unwrap();
     assert_eq!(bench.grade("create-user")["points"], 4.0);
-    assert!(write(json!({ "member": "late" })).is_err());
+    // A page can still show it as it was before it ended.
+    let late = write(json!({ "member": "late" }));
+    assert_eq!(late.unwrap_err().code, Code::NotFound);
 }
 
 #[test]
@@ -147,6 +151,100 @@ fn what_an_old_machine_did_not_record_does_not_count() {
     let unknown: Vec<_> = unknown.map(|one| &one["result"]).collect();
     assert_eq!(unknown, [&Value::Null]);
     assert_eq!(bench.state("create-user"), "passed");
+}
+
+#[test]
+fn only_the_programs_that_an_exercise_asks_for_are_recorded() {
+    let bench = bench("recorded");
+    let recorded = || bench.fake.state().machine("").inside.recorded.clone();
+    bench.open("create-group");
+    assert_eq!(recorded(), Vec::<Value>::new());
+    // A machine that has just started can be slow.
+    bench.fake.state().slowness = 60;
+    bench.open("create-user");
+    assert_eq!(recorded(), ["useradd"]);
+}
+
+#[test]
+fn what_a_record_does_not_know_is_only_a_failure_of_its_objective() {
+    let bench = bench("gap");
+    let grade = |has_used: bool, change: &dyn Fn(&mut common::machines::Inside)| {
+        bench.open("create-user");
+        bench.create_user();
+        {
+            let mut state = bench.fake.state();
+            let inside = &mut state.machine("").inside;
+            if !has_used {
+                inside.record = Some(Vec::new());
+            }
+            change(inside);
+        }
+        let graded = bench.grade("create-user");
+        let reason = graded["objectives"][2]["result"]["reasons"][0].clone();
+        assert_eq!(graded["maximum"], 4.0, "{graded}");
+        (graded["points"].as_f64().unwrap(), reason)
+    };
+    let turned_off = |inside: &mut common::machines::Inside| inside.gap = json!("audit");
+    let (points, reason) = grade(false, &turned_off);
+    assert_eq!(points, 3.0);
+    assert_eq!(
+        (&reason["property"], &reason["found"]),
+        (&json!("unrecorded"), &json!("audit"))
+    );
+    // What is there is enough.
+    assert_eq!(grade(true, &turned_off), (4.0, Value::Null));
+    // It cannot even say what it knows.
+    let (points, reason) = grade(true, &|inside| inside.record = None);
+    assert_eq!(points, 3.0);
+    assert_eq!(
+        (&reason["property"], &reason["found"]),
+        (&json!("unrecorded"), &json!("server: there is no record"))
+    );
+}
+
+#[test]
+fn a_limit_that_may_have_been_broken_gives_no_points() {
+    let bench = bench_with("limit-gap", "small-network", &[]);
+    let grade = || {
+        let view = bench.open("name-server");
+        let web = view["lab"]["machines"][1]["addresses"]["front"].as_str();
+        let host = &bench.app.lab(&bench.lab()).unwrap().values["notice"]["host"];
+        let name = format!("echo '{} {host}' >> /etc/hosts", web.unwrap());
+        bench.fake.learner_in("-client", &name);
+        bench.fake.state().machine("-client").inside.gap = json!("log");
+        bench.grade("name-server")
+    };
+    let unknown = grade();
+    assert_eq!(unknown["points"], 0.0, "{unknown}");
+    let breach = &unknown["breaches"][0];
+    assert_eq!(
+        (&breach["machines"], &breach["causes"]),
+        (&json!(["client"]), &json!(["log"]))
+    );
+    assert_eq!(
+        unknown["objectives"][0]["result"]["achieved"], true,
+        "{unknown}"
+    );
+}
+
+#[test]
+fn what_cannot_be_looked_at_is_only_a_failure_of_its_objective() {
+    let bench = bench("endless");
+    bench.open("create-user");
+    bench.create_user();
+    let home = format!("/home/{}", bench.value("user"));
+    bench.fake.state().endless = Some(home);
+    let failed = bench.grade("create-user");
+    // The one with the folder gives two points, and the others are right.
+    assert_eq!(
+        (&failed["points"], &failed["maximum"]),
+        (&json!(2.0), &json!(4.0))
+    );
+    let reasons = &failed["objectives"][0]["result"]["reasons"];
+    assert_eq!(
+        (reasons.as_array().unwrap().len(), &reasons[0]["property"]),
+        (1, &json!("answer"))
+    );
 }
 
 #[test]
@@ -248,6 +346,176 @@ fn a_lab_goes_back_to_its_points() {
 }
 
 #[test]
+fn machines_whose_memory_cannot_come_back_go_on_from_their_disks() {
+    let bench = bench("lost-memory");
+    bench.open("create-user");
+    bench.create_user();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Done").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let after = |power: Power| {
+        let view = bench.labs().remove(0);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        assert_eq!(bench.fake.state().machine("").power, power);
+    };
+    let change = |wanted: &str| bench.app.change_power(&lab, wanted).unwrap();
+    let go_back = || {
+        let point = point.as_str().unwrap();
+        bench.app.restore_point(&lab, point).unwrap();
+    };
+    let problem = || bench.labs()[0]["problem"]["error"].clone();
+
+    // Something else that fails now can go well later, and then nothing is lost.
+    let starts = || bench.fake.state().machine("").starts;
+    let before = starts();
+    bench.fake.state().is_copying = true;
+    go_back();
+    assert_eq!(problem(), "hypervisor");
+    bench.fake.state().is_copying = false;
+    change("on");
+    after(Power::On);
+    assert_eq!(starts(), before);
+    bench.fake.state().loses_memory = true;
+
+    // Only the learner decides to lose what was not written yet.
+    change("saved");
+    after(Power::Saved);
+    change("on");
+    assert_eq!(problem(), "lost-memory");
+    change("off");
+    after(Power::Off);
+    change("on");
+    after(Power::On);
+    change("saved");
+    after(Power::Saved);
+    change("restart");
+    after(Power::On);
+
+    // Nor is there another way out if nobody knows why it fails.
+    change("saved");
+    after(Power::Saved);
+    bench.fake.state().is_copying = true;
+    change("off");
+    after(Power::Off);
+    bench.fake.state().is_copying = false;
+    change("on");
+    after(Power::On);
+
+    // A point also has what there was in their memory.
+    go_back();
+    after(Power::On);
+    let last = activity::list(&bench.app.store).unwrap().remove(0);
+    assert!(last["log"].as_str().unwrap().contains("from its disk"));
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    bench.open("create-user");
+    after(Power::On);
+    assert_eq!(bench.grade("create-user")["points"], 0.0);
+}
+
+/// The number of an attempt that is forgotten is given to the next one.
+#[test]
+fn a_point_does_not_take_the_attempt_of_another_exercise() {
+    let bench = bench("points-another");
+    let first = bench.open("create-group")["attempt"].clone();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "First").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let second = bench.open("create-user")["attempt"].clone();
+    assert_eq!(first["id"], second["id"]);
+
+    bench
+        .app
+        .restore_point(&lab, point.as_str().unwrap())
+        .unwrap();
+    let view = bench.exercise("create-group");
+    assert_eq!(view["attempt"]["title"], first["title"]);
+    let groupadd = format!("groupadd {}", bench.value("team"));
+    bench.fake.learner(&groupadd);
+    assert!(bench.grade("create-group")["finished"].is_i64());
+    let states = ["create-group", "create-user"].map(|id| bench.state(id));
+    assert_eq!(states, ["passed", "new"]);
+}
+
+/// The labs are not in the copies, so they refer to attempts that are no longer there.
+#[test]
+fn a_lab_does_not_take_the_attempt_of_another_one_after_restoring_a_copy() {
+    let bench = bench("copy-another");
+    let copy = backup::export(&bench.app.store).unwrap();
+    let attempt = |id: &str| bench.exercise(id)["attempt"].clone();
+    let open = |id: &str| bench.open(id)["lab"]["id"].as_str().unwrap().to_string();
+    for is_deleted in [true, false] {
+        let lab = open("create-group");
+        let number = attempt("create-group")["id"].clone();
+        bench.app.import(&copy).unwrap();
+        let other = open("mount-disk");
+        let own = attempt("mount-disk");
+        assert_eq!(own["id"], number);
+
+        // Nothing is shown, graded nor closed in the attempt of the other lab.
+        assert!(attempt("create-group").is_null());
+        match is_deleted {
+            true => bench.app.delete_lab(&lab).unwrap(),
+            false => {
+                bench.app.grade(&lab).unwrap();
+                let graded = attempt("create-group");
+                assert!(graded["graded"].is_i64() && graded["id"] != number);
+                bench.open("create-group");
+            }
+        }
+        assert_eq!(attempt("mount-disk"), own);
+        assert_eq!(bench.state("mount-disk"), "new");
+        bench.app.delete_lab(&other).unwrap();
+        wait(&bench.app);
+    }
+}
+
+#[test]
+fn what_was_written_at_a_point_comes_back_with_it() {
+    let bench = bench_with("points-written", "single-server", &[WRITTEN]);
+    let id = |view: &Value| view["attempt"]["id"].as_i64().unwrap();
+    let write = |view: &Value, text: &str| {
+        let answers = json!({ "member": text });
+        exercise::answer(&bench.app.store, id(view), &answers).unwrap();
+    };
+    let before = bench.open("create-user");
+    let found = format!("the {}", bench.value("team"));
+    write(&before, &found);
+    bench.create_user();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Written").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let go_back = || {
+        let point = point.as_str().unwrap();
+        bench.app.restore_point(&lab, point).unwrap();
+        let view = bench.exercise("create-user");
+        (view["attempt"]["given"]["member"].clone(), view)
+    };
+
+    // The attempt ends, so it goes on in another one.
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    let (written, after) = go_back();
+    assert_ne!(id(&before), id(&after));
+    assert_eq!(written, json!(found));
+    // It is not that of the last attempt, but what there was then.
+    write(&after, "nobody");
+    bench.open("share-folder");
+    assert_eq!(go_back().0, json!(found));
+
+    // A copy without the attempt, restored in the meantime.
+    write(&go_back().1, "nobody");
+    let forget = "DELETE FROM attempts";
+    bench.app.store.lock().execute(forget, ()).unwrap();
+    assert_eq!(go_back().0, json!(found));
+
+    // The application is killed while it goes back, and ends it in the next start.
+    bench.app.store.lock().execute(forget, ()).unwrap();
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    let view = bench.exercise("create-user");
+    assert_eq!(view["attempt"]["given"]["member"], json!(found));
+}
+
+#[test]
 fn what_fails_leaves_nothing() {
     let bench = bench("failures");
     let fails = |expected: Code| {
@@ -301,6 +569,66 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
     bench.fake.state().is_unreachable = false;
     bench.app.erase().unwrap();
     bench.assert_nothing_left();
+}
+
+#[test]
+fn a_lab_is_deleted_although_there_is_no_answer_at_first() {
+    let bench = bench("delete-late");
+    let delete = |misses: usize| {
+        let lab = bench.lab();
+        bench.fake.state().misses = misses;
+        bench.app.delete_lab(&lab).unwrap();
+        wait(&bench.app);
+    };
+    bench.open("create-user");
+    delete(2);
+    bench.assert_nothing_left();
+    // Nothing is waited for from who never answers.
+    bench.open("create-user");
+    delete(usize::MAX);
+    assert_eq!(bench.labs()[0]["problem"]["error"], "unreachable");
+    delete(0);
+    bench.assert_nothing_left();
+    // Nor for whoever has the server to take a lock away.
+    bench.open("create-user");
+    bench.fake.state().is_locked = true;
+    let start = Instant::now();
+    delete(0);
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert_eq!(bench.labs()[0]["problem"]["error"], "proxmox-lock");
+    bench.fake.state().is_locked = false;
+    delete(0);
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_lab_is_deleted_although_there_is_no_room_to_write() {
+    let bench = bench("delete-full");
+    bench.open("create-user");
+    let lab = bench.lab();
+    // Its record is written there before taking the place of the one that there is.
+    let folder = bench.folder.join("app/labs").join(&lab);
+    fs::create_dir(folder.join("lab.partial")).unwrap();
+    let full =
+        "CREATE TRIGGER full BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT, 'full'); END";
+    bench.app.store.lock().execute_batch(full).unwrap();
+    bench.app.delete_lab(&lab).unwrap();
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn an_operation_ends_although_the_old_ones_cannot_be_forgotten() {
+    let bench = bench("activity-full");
+    let store = &bench.app.store;
+    let full = "
+        INSERT INTO activity (kind, subject, state, log, started_at)
+            WITH RECURSIVE number(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM number WHERE n < 300)
+            SELECT 'refresh', '', 'done', '', 0 FROM number;
+        CREATE TRIGGER full BEFORE DELETE ON activity BEGIN SELECT RAISE(ABORT, 'full'); END";
+    store.lock().execute_batch(full).unwrap();
+    activity::Task::start(store, &bench.app.events, "refresh", "").finish(&Ok(()));
+    let all = activity::list(store).unwrap();
+    assert!(all.iter().all(|task| task["state"] == "done"));
 }
 
 #[test]
@@ -481,6 +809,23 @@ fn a_start_is_repaired_with_only_the_console() {
 }
 
 #[test]
+fn a_machine_is_entered_from_a_folder_with_any_name() {
+    let bench = bench("access at 50% off");
+    bench.open("create-user");
+    let folder = bench.app.paths.labs.join(bench.lab());
+    let output = Command::new("ssh")
+        .arg("-F")
+        .arg(folder.join("ssh"))
+        .args(["-o", "ProxyCommand=none", "-o", "HostName=127.0.0.1"])
+        .args(["-p", "1", "server"])
+        .output()
+        .unwrap();
+    // It has understood its settings, but nobody listens there.
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("connect to host"), "{said}");
+}
+
+#[test]
 fn opening_it_again_ends_what_was_halfway_and_touches_nothing_else() {
     let bench = bench("recovery");
     bench.open("create-user");
@@ -633,6 +978,84 @@ fn several_environments_share_the_work() {
     bench.app = reopen_with(&bench.folder, only, &bench.desk);
     assert_eq!(problems(&bench, &key, "write-note"), json!([]));
     assert_ne!(problems(&bench, &bench.key, "create-user"), json!([]));
+}
+
+/// An exercise can need another environment. The lab of before stays until there is where to make the
+/// new one, and until the learner knows what it costs.
+#[test]
+fn a_lab_is_not_deleted_for_another_that_cannot_be_made() {
+    let mut bench = bench("elsewhere");
+    let key = bench.catalog.key("far-harbour");
+    bench.app.install(&key).unwrap();
+    wait(&bench.app);
+    let content = bench.app.content(&key, "es").unwrap();
+    let sources = content.resolved["images"]["anywhere"]["sources"].clone();
+    for source in sources.as_array().unwrap() {
+        let image = bench.app.paths.images.join(images::id(source, "hyper-v"));
+        fs::write(image.with_extension("base"), "disk").unwrap();
+        fs::write(image.with_extension("json"), r#"{"title":"Small"}"#).unwrap();
+    }
+    let containers = Fake::default();
+    containers.state().is_container = true;
+    let both: Vec<Arc<dyn Provider>> =
+        vec![Arc::new(bench.fake.clone()), Arc::new(containers.clone())];
+    bench.app = reopen_with(&bench.folder, Environments::new(both), &bench.desk);
+    let preferred = json!({ "environment": "container" });
+    bench.app.change_settings(&preferred).unwrap();
+    let ask = |id: &str| {
+        let opened = bench.app.open_exercise(&key, id, "es", None, false);
+        opened.unwrap();
+        wait(&bench.app);
+        bench.app.exercise(&key, id, "es").unwrap()
+    };
+    let view = ask("hang-notice");
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    assert_eq!(view["lab"]["environment"], "container");
+    // The next one cannot go on in it.
+    assert_eq!(view["next"], Value::Null);
+    let refused = |code: &str| {
+        let problem = ask("sound-horn")["problem"].clone();
+        assert_eq!(problem["error"], code);
+        let now = bench.app.exercise(&key, "hang-notice", "es").unwrap();
+        assert_eq!(now["lab"]["id"], view["lab"]["id"]);
+        assert_eq!(now["attempt"]["id"], view["attempt"]["id"]);
+        assert_eq!(containers.names().len(), 1);
+        problem["facts"].clone()
+    };
+
+    bench.fake.state().is_missing = true;
+    refused("no-containers");
+    bench.fake.state().is_missing = false;
+    bench.fake.state().account = Some(Space::default());
+    let facts = refused("cost-not-accepted");
+    // What there was did not cost anything, so nothing has changed.
+    assert_eq!(facts["changed"], false);
+    bench.fake.state().account = None;
+    let view = ask("sound-horn");
+    assert_eq!(view["lab"]["environment"], "hyper-v");
+    assert_eq!(containers.names(), Vec::<String>::new());
+}
+
+#[test]
+fn a_lab_is_seen_and_deleted_without_what_made_it() {
+    let bench = bench("silent");
+    bench.open("create-user");
+    let id = bench.lab();
+    bench.fake.state().is_missing = true;
+    let power = |lab: &Value| lab["machines"][0]["power"].clone();
+    assert_eq!(power(&bench.labs()[0]), "silent");
+    assert_eq!(power(&bench.exercise("create-user")["lab"]), "silent");
+    // The other labs are also asked for to show what has gone wrong.
+    bench.app.change_power(&id, "off").unwrap();
+    wait(&bench.app);
+    let view = bench.exercise("create-user");
+    assert_eq!(view["problem"]["error"], Code::NoContainers.name());
+    assert_eq!(power(&view["lab"]), "silent");
+    // It is no longer installed, so nobody is going to answer.
+    bench.fake.state().is_absent = true;
+    bench.app.delete_lab(&id).unwrap();
+    assert_eq!(bench.labs(), Vec::<Value>::new());
+    assert!(!bench.app.paths.labs.join(&id).exists());
 }
 
 #[test]
@@ -789,6 +1212,22 @@ fn what_is_done_by_hand_does_not_count_in_a_clean_machine() {
     }
     let log = activity::list(&bench.app.store).unwrap()[0]["log"].to_string();
     assert!(log.contains("userdel -r nobody"), "{log}");
+}
+
+/// The one of the lab can be missing, after restoring a copy.
+#[test]
+fn grading_in_clean_machines_opens_one_attempt_only() {
+    let changes = [(AUTOMATE, APPLIED, "true")];
+    let bench = bench_with("clean-attempt", "lighthouse", &changes);
+    let count = |sql: &str| -> i64 {
+        let connection = bench.app.store.lock();
+        connection.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    bench.open("automate-beacon");
+    let forget = "DELETE FROM attempts RETURNING id";
+    assert!(count(forget) > 0);
+    assert!(bench.grade("automate-beacon")["graded"].is_i64());
+    assert_eq!(count("SELECT count(*) FROM attempts"), 1);
 }
 
 #[test]
@@ -986,10 +1425,47 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
 }
 
 #[test]
+fn an_environment_with_its_own_memory_only_shares_that_one() {
+    let mut bench = bench("own-memory");
+    let key = bench.catalog.key("other-environments");
+    bench.app.install(&key).unwrap();
+    bench.place_image_of(&key, "debian-container");
+    let containers = Fake::default();
+    // Less than what is left for the other programs of the computer and what the lab needs.
+    containers.state().is_container = true;
+    containers.state().own_mib = Some(1024);
+    let environments: Vec<Arc<dyn Provider>> =
+        vec![Arc::new(bench.fake.clone()), Arc::new(containers.clone())];
+    bench.app = reopen_with(&bench.folder, Environments::new(environments), &bench.desk);
+    bench.open("create-user");
+    let open = || {
+        let asked = bench
+            .app
+            .open_exercise(&key, "write-note", "es", None, false);
+        asked.unwrap();
+        wait(&bench.app);
+        bench.app.exercise(&key, "write-note", "es").unwrap()
+    };
+    let view = open();
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let lab = view["lab"]["id"].as_str().unwrap();
+    bench.app.delete_lab(lab).unwrap();
+    wait(&bench.app);
+
+    // What the machines of another one have does not help it.
+    containers.state().own_mib = Some(100);
+    let before = bench.fake.state().free_memory();
+    let view = open();
+    assert_eq!(view["problem"]["error"], "not-enough-memory");
+    let facts = json!({ "needed": 128, "free": 100 });
+    assert_eq!(view["problem"]["facts"], facts);
+    assert_eq!(bench.fake.state().free_memory(), before);
+}
+
+#[test]
 fn a_machine_with_others_inside_is_turned_off_where_its_memory_cannot_be_kept() {
-    let lab = "certifications/small-network/labs/network.toml";
     let nested = "id = \"client\"\nnested-virtualization = true";
-    let changes = [(lab, "id = \"client\"", nested)];
+    let changes = [(NETWORK, "id = \"client\"", nested)];
     let bench = bench_with("nested", "small-network", &changes);
     let (fake, app) = (&bench.fake, &bench.app);
     let powers = || -> Vec<Value> {
@@ -1194,7 +1670,7 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
 
     let path = bench.folder.join("mine.raw");
     let choose = || app.choose_image(key, "debian", path.to_str().unwrap());
-    assert_eq!(choose().unwrap_err().code, Code::Files);
+    assert_eq!(choose().unwrap_err().code, Code::NoPath);
     let mut installer = small_disk(0);
     installer[32769..32774].copy_from_slice(b"CD001");
     fs::write(&path, installer).unwrap();
@@ -1203,7 +1679,7 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
         app.choose_image(key, "debian", "mine.raw")
             .unwrap_err()
             .code,
-        Code::NotFound
+        Code::NoPath
     );
 
     fs::write(&path, small_disk(1)).unwrap();
@@ -1237,6 +1713,57 @@ fn a_disk_of_the_learner_takes_the_place_of_the_download() {
 }
 
 #[test]
+fn the_disk_of_an_image_counts_when_it_is_larger_than_what_the_lab_declares() {
+    const GIB: u64 = 1024;
+    let bench = bench("large-image");
+    let app = &bench.app;
+    let needed = || bench.exercise("create-user")["needs"]["disk-mib"].clone();
+    // With its other disk and the memory that it can leave written.
+    let with = |system: u64| json!((system + 1) * GIB + 512);
+    assert_eq!(needed(), with(8));
+
+    // An empty one of QEMU, whose tables do not take what they describe.
+    let mut disk = vec![0; 128 * 1024];
+    disk[..4].copy_from_slice(b"QFI\xfb");
+    disk[4..8].copy_from_slice(&3u32.to_be_bytes());
+    disk[20..24].copy_from_slice(&16u32.to_be_bytes());
+    disk[24..32].copy_from_slice(&(40u64 << 30).to_be_bytes());
+    disk[40..48].copy_from_slice(&(64u64 << 10).to_be_bytes());
+    let path = bench.folder.join("mine.qcow2");
+    fs::write(&path, disk).unwrap();
+    app.choose_image(&bench.key, "debian", path.to_str().unwrap())
+        .unwrap();
+    wait(app);
+    assert_eq!(needed(), with(40));
+    bench.fake.state().disk_mib = Some(30 * GIB);
+    bench.ask("create-user", None);
+    let refused = bench.exercise("create-user");
+    assert_eq!(refused["problem"]["error"], "not-enough-disk");
+    // For a while, its image takes as much.
+    bench.fake.state().disk_mib = Some(90 * GIB);
+    bench.open("create-user");
+    // One that is downloaded says it when it is here.
+    let other = bench.catalog.key("night-shift");
+    app.install(&other).unwrap();
+    bench.place_image_of(&other, "debian");
+    wait(app);
+    for file in fs::read_dir(&app.paths.images).unwrap().flatten() {
+        if file.path().extension().is_some_and(|kind| kind == "json") {
+            fs::write(file.path(), r#"{ "disk-mib": 20480 }"#).unwrap();
+        }
+    }
+    let view = app.exercise(&other, "leave-note", "es").unwrap();
+    assert_eq!(view["needs"]["disk-mib"], 20 * GIB + 512);
+    // The next one cannot take what this one can still fill.
+    bench.fake.state().disk_mib = Some(45 * GIB);
+    app.open_exercise(&other, "leave-note", "es", None, false)
+        .unwrap();
+    wait(app);
+    let refused = app.exercise(&other, "leave-note", "es").unwrap();
+    assert_eq!(refused["problem"]["error"], "not-enough-disk");
+}
+
+#[test]
 fn a_disk_of_hyper_v_is_of_use_in_a_server_that_only_admits_those_of_qemu() {
     let bench = bench("other-format");
     bench.fake.state().server = Some(1);
@@ -1255,6 +1782,34 @@ fn a_disk_of_hyper_v_is_of_use_in_a_server_that_only_admits_those_of_qemu() {
     assert_eq!(view["lab"]["environment"], "proxmox");
     bench.app.delete_lab(&bench.lab()).unwrap();
     bench.assert_nothing_left();
+}
+
+/// What says which one it is also says where to delete it, so it goes first: a power cut can come between
+/// the two.
+#[test]
+fn an_image_is_not_ready_without_what_says_which_one_it_is() {
+    let bench = bench("unnamed-image");
+    let path = bench.folder.join("mine.raw");
+    fs::write(&path, small_disk(1)).unwrap();
+    let sum = codes::hexadecimal(&Sha256::digest(small_disk(1)));
+    let source = json!({ "checksum": format!("sha256:{sum}") });
+    let image = bench.app.paths.images.join(images::id(&source, "hyper-v"));
+    let details = image.with_extension("json");
+    fs::create_dir(&details).unwrap();
+    let path = path.to_str().unwrap();
+    bench.app.choose_image(&bench.key, "debian", path).unwrap();
+    wait(&bench.app);
+    bench.ask("create-user", None);
+    let refused = bench.exercise("create-user");
+    assert_eq!(refused["problem"]["error"], "files");
+    assert!(!image.with_extension("base").exists());
+
+    fs::remove_dir(&details).unwrap();
+    bench.open("create-user");
+    let images = bench.app.labs().unwrap()["images"].clone();
+    let mut images = images.as_array().unwrap().iter();
+    let title = &images.find(|image| image["used"] == true).unwrap()["title"];
+    assert!(title.as_str().unwrap().ends_with(" · mine.raw"), "{title}");
 }
 
 #[test]
@@ -1329,7 +1884,7 @@ fn disc(names: &[&str]) -> Vec<u8> {
 fn bench_with_installer(name: &str) -> (Bench, String) {
     let source = "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
          url = \"https://example.com/\"\nformat = \"iso\"\ninstructions = \"Sign in.\"\n\
-         installation = { kickstart = \"files/system.ks\" }\n\n[[sources]]";
+         installation = { kickstart = \"files/system.ks\", disk-gib = 8 }\n\n[[sources]]";
     let changes = [
         (
             "certifications/single-server/files/system.ks",
@@ -1395,6 +1950,44 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     bench.assert_nothing_left();
     bench.open("create-user");
     assert_eq!(bench.fake.state().answers.len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_disc_that_another_program_has_does_not_undo_what_was_prepared() {
+    use std::collections::BTreeMap;
+    use std::os::windows::fs::OpenOptionsExt;
+    // The others can read it, but not delete it.
+    const FILE_SHARE_READ: u32 = 1;
+    let (bench, _) = bench_with_installer("held-discs");
+    bench.fake.state().said = Some("installation: begun\ninstallation: done\n".into());
+    // An antivirus looks at each new disc.
+    let held = Arc::new(Mutex::new(BTreeMap::new()));
+    let (antivirus, labs) = (held.clone(), bench.app.paths.labs.clone());
+    bench.fake.state().moment = Some(Arc::new(move |_| {
+        let folders = fs::read_dir(&labs).unwrap().flatten();
+        let files = folders.flat_map(|lab| fs::read_dir(lab.path()).unwrap().flatten());
+        for path in files.map(|file| file.path()) {
+            if path.extension().is_some_and(|kind| kind == "iso") {
+                antivirus
+                    .lock()
+                    .unwrap()
+                    .entry(path)
+                    .or_insert_with_key(|path| {
+                        let mut options = fs::File::options();
+                        options.read(true).share_mode(FILE_SHARE_READ);
+                        options.open(path).unwrap()
+                    });
+            }
+        }
+    }));
+    bench.open("create-user");
+    // That of its installation and that of the machine.
+    assert_eq!(held.lock().unwrap().len(), 2);
+    bench.fake.state().moment = None;
+    held.lock().unwrap().clear();
+    bench.app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
 }
 
 #[test]
@@ -1579,12 +2172,17 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
         assert!(lab["problem"].is_null(), "{power}: {}", lab["problem"]);
     }
     // It is asked again in each start, because it can have been activated.
-    bench.fake.state().machine("desk").inside.end = Some(1_900_000_000);
-    for power in ["off", "on"] {
-        bench.app.change_power(&id, power).unwrap();
-        wait(&bench.app);
+    for (end, powers) in [
+        (1_950_000_000, &["restart"][..]),
+        (1_900_000_000, &["off", "on"]),
+    ] {
+        bench.fake.state().machine("desk").inside.end = Some(end);
+        for power in powers {
+            bench.app.change_power(&id, power).unwrap();
+            wait(&bench.app);
+        }
+        assert_eq!(bench.labs()[0]["expires"], end);
     }
-    assert_eq!(bench.labs()[0]["expires"], 1_900_000_000);
     let point = bench.labs()[0]["points"][0]["id"].clone();
     bench
         .app
@@ -1597,6 +2195,36 @@ fn a_domain_with_windows_is_installed_restarted_and_entered() {
     assert_eq!(passed["points"], passed["maximum"], "{passed}");
     bench.app.delete_lab(&id).unwrap();
     bench.assert_nothing_left();
+}
+
+#[test]
+fn an_evaluation_of_windows_that_is_activated_says_its_new_end() {
+    let bench = bench_with_windows("windows-activated", &[]);
+    bench.open("create-user");
+    assert_eq!(bench.labs()[0]["expires"], 2_000_000_000);
+    // It does it by itself, without any restart.
+    bench.fake.state().machine("server").inside.end = Some(2_010_000_000);
+    bench.grade("create-user");
+    assert_eq!(bench.labs()[0]["expires"], 2_010_000_000);
+}
+
+#[test]
+fn a_machine_with_windows_that_nobody_enters_does_not_receive_the_server() {
+    let closed = (
+        "certifications/windows-office/labs/domain.toml",
+        "id = \"dc1\"\n",
+        "id = \"dc1\"\nlearner-access = false\n",
+    );
+    let bench = bench_with_windows("windows-closed", &[closed]);
+    bench.open("create-account");
+    let lab = bench.app.lab(&bench.lab()).unwrap();
+    // It would look for its keys, which are not there, and its first start would stop halfway.
+    for (machine, enters) in lab.machines.iter().zip([false, true]) {
+        let programs = platform::labs::windows::programs(&lab, machine, Some(b"ssh"));
+        let names: Vec<_> = programs.iter().map(|(name, _)| *name).collect();
+        assert!(names.contains(&"agent.exe"));
+        assert_eq!(names.contains(&"ssh.zip"), enters, "{}", machine.id);
+    }
 }
 
 #[test]
@@ -1629,19 +2257,36 @@ fn only_windows_has_a_screen_and_a_password() {
     assert_eq!(refused.code, Code::NotFound);
 }
 
-#[test]
-fn what_takes_long_to_prepare_is_done_once() {
-    let lab = "certifications/small-network/labs/network.toml";
+/// A lab that is kept when it has been prepared.
+fn bench_that_keeps(name: &str) -> Bench {
     let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
     let steps = "[[prepare]]\nmachine = \"web\"\nrun = \"groupadd keepers\"";
-    let bench = bench_with(
-        "kept",
+    bench_with(
+        name,
         "small-network",
         &[
-            (lab, last, &format!("{last}\n\n{steps}")),
-            (lab, "variables =", "keep-prepared = true\nvariables ="),
+            (NETWORK, last, &format!("{last}\n\n{steps}")),
+            (NETWORK, "variables =", "keep-prepared = true\nvariables ="),
         ],
-    );
+    )
+}
+
+/// In Linux the copy ends with the program that makes it.
+#[cfg(windows)]
+#[test]
+fn a_lab_goes_on_when_its_copy_leaves_the_disks() {
+    let bench = bench_that_keeps("late-copy");
+    bench.fake.state().late_copy = Some(Duration::from_secs(8));
+    bench.open("copy-notice");
+    let machines = bench.fake.state().machines.clone();
+    assert!(machines.values().all(|made| made.power == Power::On));
+    let left = fs::read_dir(&bench.app.paths.staging).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+#[test]
+fn what_takes_long_to_prepare_is_done_once() {
+    let bench = bench_that_keeps("kept");
     let kept = || {
         let images = bench.app.labs().unwrap()["images"].clone();
         let mut kept = images.as_array().unwrap().clone();
@@ -1683,7 +2328,7 @@ fn what_takes_long_to_prepare_is_done_once() {
     bench.place_image_of(&bench.key, "debian");
     bench
         .catalog
-        .publish(lab, "groupadd keepers", "groupadd guards");
+        .publish(NETWORK, "groupadd keepers", "groupadd guards");
     bench.catalog.publish_later("small-network");
     bench.app.refresh().unwrap();
     wait(&bench.app);
@@ -1704,7 +2349,6 @@ fn what_takes_long_to_prepare_is_done_once() {
 /// One whose lab asks for something that only the learner has. `more` goes in the lab.
 fn bench_with_data(name: &str, more: &str) -> Bench {
     let about = "certifications/small-network/certification.toml";
-    let lab = "certifications/small-network/labs/network.toml";
     let last = r#"interfaces = [{ network = "back", address = "{{var.storage-address}}" }]"#;
     let steps = r#"
 [[prepare]]
@@ -1729,9 +2373,9 @@ pattern = "[A-Z]+-[0-9]+"
         "small-network",
         &[
             (about, "[[blocks]]", datum),
-            (lab, last, &format!("{last}\n{steps}")),
+            (NETWORK, last, &format!("{last}\n{steps}")),
             (
-                lab,
+                NETWORK,
                 "variables =",
                 &format!("learner-data = [\"activation-key\"]\n{more}\nvariables ="),
             ),
@@ -2073,6 +2717,99 @@ fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
 }
 
 #[test]
+fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
+    let bench = bench_with_routers("kept-routers", &[]);
+    let fake = bench.fake.clone();
+    fake.state().is_forgetful = true;
+    bench.open("clear-note");
+    let id = bench.lab();
+    // Another one like it, before it.
+    let mut own = bench.app.lab(&id).unwrap();
+    let mut fence = own.machines[0].clone();
+    let gate = std::mem::replace(&mut fence.name, format!("{}fence", own.prefix()));
+    let made = fake.state().machines[&gate].clone();
+    fake.state().machines.insert(fence.name.clone(), made);
+    fence.id = "fence".into();
+    own.machines.insert(0, fence);
+    let declared = own.content["lab"]["machines"].as_array_mut().unwrap();
+    let mut another = declared[0].clone();
+    another["id"] = json!("fence");
+    declared.push(another);
+    own.save(&bench.app.paths).unwrap();
+    let kept = || -> Vec<String> {
+        let mut state = fake.state();
+        let names = std::mem::take(&mut state.configurations).into_keys();
+        names
+            .map(|name| name.rsplit('-').next().unwrap().to_string())
+            .collect()
+    };
+    // The first one cannot be entered.
+    fake.state().machine("-fence").inside.is_locked = true;
+    kept();
+    fake.state().typed.clear();
+    bench.app.change_power(&id, "saved").unwrap();
+    wait(&bench.app);
+    // Until it says the same twice, a notice could be in the middle of it.
+    let mut typed = fake.state().typed.clone();
+    typed.retain(|line| line == "uci export");
+    assert_eq!(typed.len(), 2);
+    let problem = |app: &App| {
+        let labs = app.labs().unwrap()["labs"].clone();
+        let mut labs = labs.as_array().unwrap().iter();
+        labs.find(|lab| lab["id"] == *id).unwrap()["problem"].clone()
+    };
+    let left = problem(&bench.app);
+    assert_eq!(left["error"], "locked");
+    assert_eq!(left["facts"]["machines"], json!(["fence"]));
+    assert_eq!(kept(), ["gate"]);
+    assert_eq!(fake.state().machine("-fence").power, Power::On);
+    assert_eq!(fake.state().machine("-gate").power, Power::Saved);
+
+    // Where they are is turned off with the application, so what that one had is lost.
+    bench.app.change_power(&id, "on").unwrap();
+    wait(&bench.app);
+    let simulator = Lab {
+        content: json!({ "lab": {} }),
+        complete: true,
+        ..Lab::lost("51312111", "hyper-v", &[])
+    };
+    simulator.save(&bench.app.paths).unwrap();
+    let mut own = bench.app.lab(&id).unwrap();
+    own.environment = cml::NAME.to_string();
+    own.save(&bench.app.paths).unwrap();
+    fake.state().renamed = Some(cml::NAME);
+    let reopen = || {
+        let all: Vec<Arc<dyn Provider>> = vec![Arc::new(Fake::default()), Arc::new(fake.clone())];
+        reopen_with(&bench.folder, Environments::new(all), &bench.desk)
+    };
+    let app = reopen();
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Locked);
+    assert_eq!(kept(), ["gate"]);
+    for name in ["-fence", "-gate"] {
+        fake.state().machine(name).power = Power::Off;
+    }
+    for _ in 0..2 {
+        let told = problem(&reopen());
+        assert_eq!(told["error"], "not-kept");
+        assert_eq!(told["facts"]["machines"], json!(["fence"]));
+        assert_eq!(told["facts"]["why"][0]["error"], "locked");
+    }
+    // Once it is on again, it is known. Trying it is not enough.
+    own = bench.app.lab(&id).unwrap();
+    own.environment = "hyper-v".to_string();
+    own.save(&bench.app.paths).unwrap();
+    fake.state().renamed = None;
+    for (memory, wanted) in [(Some(0), json!("not-kept")), (None, Value::Null)] {
+        fake.state().memory_mib = memory;
+        bench.app.change_power(&id, "on").unwrap();
+        wait(&bench.app);
+        let all = Environments::new(vec![Arc::new(fake.clone())]);
+        let app = reopen_with(&bench.folder, all, &bench.desk);
+        assert_eq!(problem(&app)["error"], wanted);
+    }
+}
+
+#[test]
 fn a_router_is_only_told_what_the_author_wrote() {
     let about = "certifications/many-disks/certification.toml";
     let datum = "[[learner-data]]\nid = \"activation-key\"\ntitle = \"Activation key\"\ninstructions = \"Get one.\"\n\n[[blocks]]";
@@ -2154,28 +2891,13 @@ fn machines_and_the_account_go_together() {
         "bridge",
         "single-server",
         &[
-            (
-                &format!("{folder}/exams/accounts.toml"),
-                "internet = \"lab-offline\"",
-                "internet = \"allowed\"",
-            ),
-            (
-                &format!("{folder}/exams/server.toml"),
-                "internet = \"lab-offline\"",
-                "internet = \"allowed\"",
-            ),
+            ACCOUNT[0],
+            ACCOUNT[1],
+            ACCOUNT[2],
             (
                 SERVER,
                 "[[machines]]",
-                r#"[cloud]
-service = "aws"
-permissions = ["Create networks"]
-resources = ["AWS::EC2::VPC"]
-
-[[prepare]]
-run = "groupadd helpers"
-
-[[machines]]"#,
+                "[[prepare]]\nrun = \"groupadd helpers\"\n\n[[machines]]",
             ),
             (
                 &format!("{folder}/scenarios/crew.toml"),
@@ -2237,18 +2959,25 @@ run = "echo '{{resource.far}}' > /far""#,
     assert_eq!(fake.names(), Vec::<String>::new());
 
     // Without a key for what it asks, the machine is not made either.
-    let refuse = |is_refused: bool| {
+    let refuse = |is_refused: bool, is_hidden: bool| {
         let mut state = cloud.state();
-        state.account.as_mut().unwrap().is_refused = is_refused;
+        let space = state.account.as_mut().unwrap();
+        (space.is_refused, space.is_hidden) = (is_refused, is_hidden);
     };
-    refuse(true);
-    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
-    opened.unwrap();
-    let refused = bench.exercise(id);
-    assert_eq!(refused["problem"]["error"], "refused-kind");
-    assert_eq!(refused["lab"], Value::Null);
-    assert_eq!(fake.names(), Vec::<String>::new());
-    refuse(false);
+    for (is_refused, is_hidden, error) in [
+        (true, false, "refused-kind"),
+        // Without looking, nobody could delete it either.
+        (false, true, "no-cloud-permission"),
+    ] {
+        refuse(is_refused, is_hidden);
+        let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+        opened.unwrap();
+        let refused = bench.exercise(id);
+        assert_eq!(refused["problem"]["error"], error);
+        assert_eq!(refused["lab"], Value::Null);
+        assert_eq!(fake.names(), Vec::<String>::new());
+    }
+    refuse(false, false);
 
     let begin = |id: &str| {
         let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
@@ -2358,6 +3087,244 @@ run = "echo '{{resource.far}}' > /far""#,
     bench.app.delete_lab(&lab).unwrap();
     bench.assert_nothing_left();
     assert_eq!(resources(), [mine]);
+}
+
+/// The names of what a lab says that it has in the account, and whether its key is closed because of another
+/// one.
+fn in_account(app: &Arc<App>, lab: &str) -> (Vec<String>, bool) {
+    wait(app);
+    let labs = app.labs().unwrap()["labs"].clone();
+    let mut labs = labs.as_array().unwrap().iter();
+    let space = &labs.find(|one| one["id"] == lab).unwrap()["space"];
+    assert_eq!(space["unclear"], json!([]));
+    let own = space["own"].as_array().unwrap().iter();
+    let own = own.map(|one| one["id"].as_str().unwrap().to_string());
+    (own.collect(), space["displaced"] == true)
+}
+
+/// Another place where the exercises can happen, with an account that already has something.
+fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
+    let mut bench = bench_with(name, "other-environments", changes);
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    space.make("AWS::EC2::VPC", "mine", &Value::Null);
+    cloud.state().account = Some(space);
+    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    bench.app = reopen_with(&bench.folder, all, &bench.desk);
+    (bench, cloud)
+}
+
+/// Begins an exercise that can cost money. The answer is its lab.
+fn begin(bench: &Bench, id: &str) -> String {
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    let view = bench.exercise(id);
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    view["lab"]["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
+    let part = |file: &str| format!("certifications/other-environments/{file}.toml");
+    let (lab, scenario) = (part("labs/clock"), part("scenarios/clock"));
+    let exercise = part("exercises/set-clock");
+    let (bench, cloud) = bench_with_account(
+        "turns-in-account",
+        &[
+            (
+                &lab,
+                "",
+                "title = \"The time\"\n\n[cloud]\nservice = \"aws\"\n\
+                 permissions = [\"Create and delete the options of the time\"]\n\
+                 resources = [\"AWS::EC2::DHCPOptions\"]\n",
+            ),
+            (&scenario, "", "title = \"The time\"\nlab = \"clock\"\n"),
+            (&exercise, "scenario = \"door\"", "scenario = \"clock\""),
+        ],
+    );
+    let app = &bench.app;
+    let first = begin(&bench, "create-network");
+    let stuck = |name: Option<&str>| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().stuck = name.map(str::to_string);
+    };
+    // What another one is making takes minutes.
+    stuck(Some("annex"));
+    let open = |id: &str| app.open_exercise(&bench.key, id, "es", None, true);
+    open("add-room").unwrap();
+    open("set-clock").unwrap();
+    let busy = |id: &str| app.exercise(&bench.key, id, "es").unwrap()["busy"] == true;
+    let start = Instant::now();
+    while busy("set-clock") && start.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let waited = (busy("set-clock"), busy("add-room"));
+    // Whoever waits can give up.
+    let place = app.lab(&first).unwrap().place();
+    let entered = thread::scope(|scope| {
+        let entered = scope.spawn(|| app.enter_space(&first));
+        while !busy("create-network") {
+            thread::sleep(Duration::from_millis(5));
+        }
+        app.cancel(&place);
+        let start = Instant::now();
+        while !entered.is_finished() && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        stuck(None);
+        entered.join().unwrap()
+    });
+    assert_eq!(waited, (false, true));
+    assert_eq!(entered.err().unwrap().code, Code::Cancelled);
+    for id in ["add-room", "set-clock"] {
+        assert!(bench.exercise(id)["problem"].is_null());
+    }
+}
+
+#[test]
+fn a_page_knows_while_a_lab_is_entered_and_when_it_ends() {
+    let (bench, cloud) = bench_with_account("events-in-account", &[]);
+    let app = &bench.app;
+    let lab = begin(&bench, "create-network");
+    let stuck = |name: Option<&str>| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().stuck = name.map(str::to_string);
+    };
+    let page = app.events.listen();
+    // How the lab is once a page has been told of everything that has changed.
+    let told = || {
+        let is_told = page.next(Duration::from_secs(5)).is_ok();
+        while page.next(Duration::from_millis(200)).is_ok() {}
+        let labs = app.labs().unwrap()["labs"].clone();
+        is_told.then(|| labs[0]["busy"] == true)
+    };
+    stuck(Some("key"));
+    thread::scope(|scope| {
+        let entered = scope.spawn(|| app.enter_space(&lab).map(drop));
+        let during = told();
+        stuck(None);
+        entered.join().unwrap().unwrap();
+        assert_eq!((during, told()), (Some(true), Some(false)));
+    });
+}
+
+#[test]
+fn what_the_account_shows_late_is_told_although_nobody_had_its_key() {
+    let (bench, cloud) = bench_with_account("late-in-account", &[]);
+    // The connection is lost once it is made, and the list does not have it yet when its lab is deleted.
+    let lag = vec![Lag::Cut, Lag::Late, Lag::Late, Lag::Late];
+    cloud.state().account.as_mut().unwrap().lag = lag;
+    let id = "create-network";
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    assert_eq!(bench.exercise(id)["problem"]["error"], "unreachable");
+    let made = json!([{ "kind": "AWS::EC2::VPC", "id": "warehouse-2" }]);
+    assert_eq!(bench.labs()[0]["space"]["unclear"], made);
+}
+
+#[test]
+fn what_a_lab_has_in_the_account_is_not_of_another_one() {
+    let (bench, cloud) = bench_with_account("two-in-account", &[]);
+    let app = &bench.app;
+    let begin = |id: &str| begin(&bench, id);
+    let make = |name: &str| {
+        let mut state = cloud.state();
+        let space = state.account.as_mut().unwrap();
+        space.make("AWS::EC2::VPC", name, &Value::Null)
+    };
+    let there = || {
+        let state = cloud.state();
+        let all = state.account.as_ref().unwrap().resources.iter();
+        all.map(|(_, one)| one.id.clone()).collect::<Vec<_>>()
+    };
+    let is_open = |lab: &str| {
+        let state = cloud.state();
+        let mut keys = state.account.as_ref().unwrap().keys.iter();
+        *keys.find(|(name, _)| name.contains(lab)).unwrap().1
+    };
+
+    let first = begin("create-network");
+    make("lumen");
+    let second = begin("add-room");
+    assert_ne!(first, second);
+    assert_eq!((is_open(&first), is_open(&second)), (false, true));
+    let own = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        in_account(app, &first),
+        (own(&["lumen-3", "warehouse-2"]), true)
+    );
+    assert_eq!(
+        in_account(app, &second),
+        (own(&["cellar-5", "annex-4"]), false)
+    );
+
+    // The learner begins the first one again, and what they had just made in the second one stays there.
+    make("attic");
+    begin("create-network");
+    assert_eq!((is_open(&first), is_open(&second)), (true, false));
+    assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
+    let of_second = (own(&["cellar-5", "annex-4", "attic-6"]), true);
+    assert_eq!(in_account(app, &second), of_second);
+    // What is said not to be of a lab is not taken by the other one without asking.
+    let kept = [("AWS::EC2::VPC".to_string(), "attic-6".to_string())];
+    app.claim_resources(&second, &kept, false).unwrap();
+    let unclear = app
+        .lab(&first)
+        .unwrap()
+        .folder(&app.paths)
+        .join("space.json");
+    let unclear: Value = serde_json::from_slice(&fs::read(unclear).unwrap()).unwrap();
+    assert_eq!(unclear["unclear"], json!(kept));
+    app.claim_resources(&first, &kept, false).unwrap();
+    app.delete_lab(&second).unwrap();
+    wait(app);
+    app.grade(&first).unwrap();
+    assert_eq!(in_account(app, &first).0, ["warehouse-7"]);
+    assert_eq!(there(), ["mine-1", "attic-6", "warehouse-7"]);
+
+    // The one that is closed is deleted without touching the other one.
+    let second = begin("add-room");
+    app.delete_lab(&first).unwrap();
+    wait(app);
+    let of_second = own(&["cellar-9", "annex-8"]);
+    assert_eq!(in_account(app, &second), (of_second.clone(), false));
+    assert_eq!(there(), ["mine-1", "attic-6", "annex-8", "cellar-9"]);
+
+    // The learner deletes in one what the other one had, and makes it again.
+    let first = begin("create-network");
+    assert_eq!(in_account(app, &second), (of_second, true));
+    let look = || {
+        app.grade(&first).unwrap();
+        in_account(app, &first).0
+    };
+    let take = |name: &str| {
+        let mut state = cloud.state();
+        let all = &mut state.account.as_mut().unwrap().resources;
+        let place = all.iter().position(|(known, _)| known == name);
+        all.remove(place.unwrap())
+    };
+    let annex = take("annex");
+    assert_eq!(look(), ["warehouse-10"]);
+    let state = || cloud.state();
+    state().account.as_mut().unwrap().resources.push(annex);
+    assert_eq!(look(), ["annex-8", "warehouse-10"]);
+    assert_eq!(in_account(app, &second), (own(&["cellar-9"]), true));
+
+    // Whoever can change what works with a role acts as it, although it is of another lab.
+    make("role");
+    look();
+    let opened = app.open_exercise(&bench.key, "add-room", "es", None, true);
+    opened.unwrap();
+    let refused = bench.exercise("add-room")["problem"].clone();
+    assert_eq!(refused["error"], "roles-in-account");
+    assert_eq!((is_open(&first), is_open(&second)), (false, false));
+    take("role");
+
+    // Entering is enough to open one again.
+    app.enter_space(&second).unwrap();
+    assert_eq!((is_open(&first), is_open(&second)), (false, true));
+    assert!(!in_account(app, &second).1);
+    assert!(in_account(app, &first).1);
 }
 
 #[test]
@@ -2668,7 +3635,8 @@ fn go_back_alone(bench: &Bench) {
     let lab = bench.lab();
     let record = bench.folder.join("app/labs").join(&lab).join("lab.json");
     let mut content: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
-    let point = content["points"].as_array().unwrap().last().unwrap()["id"].clone();
+    let mut points = content["points"].as_array().unwrap().iter().rev();
+    let point = points.find(|point| point["title"].is_string()).unwrap()["id"].clone();
     content["unsettled"] = point.clone();
     content["returning"] = json!(true);
     fs::write(&record, content.to_string()).unwrap();
@@ -2676,6 +3644,24 @@ fn go_back_alone(bench: &Bench) {
     let made = state.machine("");
     made.inside = made.points[point.as_str().unwrap()].0.clone();
     made.power = Power::On;
+}
+
+#[test]
+fn going_back_alone_closes_the_attempt_that_is_left() {
+    let bench = bench("went-back-from");
+    bench.open("create-group");
+    bench.app.save_point(&bench.lab(), "Before").unwrap();
+    wait(&bench.app);
+    let left = bench.open("create-user")["attempt"]["id"].as_i64().unwrap();
+    assert!(bench.grade("create-user")["finished"].is_null());
+    go_back_alone(&bench);
+    bench.app.finish_labs().unwrap();
+    assert_eq!(
+        bench.exercise("create-group")["attempt"]["title"],
+        "Crear un grupo"
+    );
+    let left = exercise::view(&bench.app.store, left).unwrap();
+    assert!(left["title"] == "Crear un usuario" && left["finished"].is_i64());
 }
 
 #[test]

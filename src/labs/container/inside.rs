@@ -26,14 +26,51 @@ read -r limit < \"$1\"; read -r used < \"$2\"
 echo $(((limit - used + ${files:-0}) / 1048576))";
 
 /// Runs an action with its limit, away from the terminal, and says how it ended before what it wrote.
+///
+/// When its time ends, everything that hangs from it does too, also what has a group or a session of its
+/// own, which `timeout` would leave. It is stopped first, because then it cannot start anything more.
+/// `timeout` gives the action a group of its own, if it knows how to, so it can end it by itself.
+///
+/// What it writes goes to the memory only if the disk is full, because it could never end to write.
 const RUN: &str = "\
-folder=$(mktemp -d) || exit 1
-trap 'rm -rf \"$folder\"' EXIT
 limit=$1; size=$2; shift 2
+free() { df -P -k \"$1\" | { while read -r name all used left rest; do free=$left; done; echo \"${free:-4096}\"; }; }
+folder=$(mktemp -d) && (cd \"$folder\" && touch script output errors start) || full=yes
+if [ -n \"$full\" ] || [ \"$(free \"$folder\")\" -lt 4096 ]; then
+  other=$(mktemp -d -p /dev/shm) && { rm -rf \"$folder\"; folder=$other; }
+fi
+[ -n \"$folder\" ] || exit 1
+trap 'rm -rf \"$folder\"' EXIT
 if [ \"$1\" = script ]; then shift; cat > \"$folder/script\"; set -- \"$@\" \"$folder/script\"; fi
 cd ~ 2>/dev/null || cd /
-timeout -s KILL \"$limit\" \"$@\" > \"$folder/output\" 2> \"$folder/errors\" < /dev/null
+{
+  trap 'kill \"$!\"; wait \"$!\"; exit' TERM
+  sleep \"$limit\" &
+  wait \"$!\" || exit
+  trap '' TERM
+  read -r own rest < /proc/self/stat
+  family=\" $$ \"; ended=; found=yes; rounds=0
+  while [ -n \"$found\" ] && [ \"$rounds\" -lt 50 ]; do
+    found=; rounds=$((rounds + 1))
+    for process in /proc/[0-9]*/stat; do
+      read -r about < \"$process\" || continue
+      id=${about%% *}
+      set -- ${about##*)}
+      case $family in
+        *\" $id \"*) ;;
+        *\" $2 \"* | *\" $3 \"* | *\" $4 \"*)
+          [ \"$id\" != \"$own\" ] || continue
+          kill -STOP \"$id\"
+          found=yes; ended=\"$ended $id\"; family=\"$family$id \" ;;
+      esac
+    done
+  done
+  kill -KILL $ended
+} > /dev/null 2>&1 < /dev/null &
+clock=$!
+timeout -s KILL \"$((limit + 5))\" \"$@\" > \"$folder/output\" 2> \"$folder/errors\" < /dev/null
 code=$?
+kill \"$clock\"; wait \"$clock\"
 head -c \"$size\" \"$folder/output\" > \"$folder/start\"
 echo \"$code $(($(wc -c < \"$folder/start\")))\"
 cat \"$folder/start\"
@@ -481,6 +518,50 @@ mod tests {
             let reached = run(image, REACH, &["10.0.0.1", "80"]);
             assert_eq!(reached, (can, answer.to_string()), "{image}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_action_has_where_to_write_and_nothing_of_it_outlives_its_time() {
+        let run = |disk: &str, limit: &str, action: &str| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", &format!("{disk}\n{RUN}"), "sh", limit, "100"]);
+            let said = command.args(["/bin/sh", "-c", action]).output().unwrap();
+            outcome(&said.stdout, false).unwrap()
+        };
+        assert_eq!(
+            run("", "60", "echo one; echo two >&2; exit 3"),
+            json!({ "code": 3, "output": "one\n", "errors": "two\n" })
+        );
+        // What it writes only goes to the memory with a full disk.
+        let full = "df() { echo 'overlay 100 98 2 98% /'; }";
+        let is_in_memory = |disk: &str| {
+            let place = run(disk, "60", "readlink /proc/self/fd/1");
+            place["output"].as_str().unwrap().starts_with("/dev/shm/")
+        };
+        assert!(is_in_memory(full) && !is_in_memory(""));
+        // It is as if it had been killed by someone else, because nobody looks at the time here.
+        let late = run(
+            "",
+            "1",
+            "echo half; setsid sleep 98764 & timeout 98765 sleep 98766",
+        );
+        assert_eq!(
+            (&late["code"], &late["output"]),
+            (&json!(137), &json!("half\n"))
+        );
+        let lives = || {
+            let all = std::fs::read_dir("/proc").unwrap().flatten();
+            let orders = all.filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok());
+            let mut orders = orders.filter(|order| order.starts_with(b"sleep\09876"));
+            orders.next().is_some()
+        };
+        // They take a moment to go away.
+        let start = Instant::now();
+        while lives() && start.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!lives());
     }
 
     #[test]

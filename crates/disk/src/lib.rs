@@ -92,6 +92,7 @@ trait Disk {
     fn read(&mut self, offset: u64, block: &mut [u8]) -> Result<bool>;
 }
 
+/// Fails if it is not whole by itself.
 fn open(source: &Path) -> Result<Box<dyn Disk>> {
     let mut file = File::open(source)?;
     let mut start = [0; SECTOR];
@@ -133,35 +134,43 @@ fn read_at(file: &mut File, at: u64, part: &mut [u8]) -> Result<()> {
     file.seek(SeekFrom::Start(at))?;
     match fill(file, part)? == part.len() {
         true => Ok(()),
-        false => Err(invalid("it is cut")),
+        false => Err(cut()),
     }
 }
 
+/// Reads a table whose size is only what the disk says of itself, so the file must have it before asking
+/// for the memory.
+fn read_table(file: &mut File, at: u64, size: u64) -> Result<Vec<u8>> {
+    if at.saturating_add(size) > file.metadata()?.len() {
+        return Err(cut());
+    }
+    let mut table = vec![0; size as usize];
+    read_at(file, at, &mut table)?;
+    Ok(table)
+}
+
+fn cut() -> Error {
+    invalid("it is cut")
+}
+
 /// Copies a disk without format, whose size is only known at its end.
-/// `check` is asked before each block, and can end it with an error of its own.
-pub fn from_raw<E: From<Error> + From<io::Error>>(
-    source: &mut dyn Read,
-    target: &Path,
-    format: Format,
-    mut check: impl FnMut() -> std::result::Result<(), E>,
-) -> std::result::Result<(), E> {
+pub fn from_raw(source: &mut dyn Read, target: &Path, format: Format) -> Result<()> {
     let mut disk = create(target, format)?;
     let mut block = vec![0; BLOCK];
     let mut size = 0;
     loop {
-        check()?;
         let read = fill(source, &mut block)?;
         block[read..].fill(0);
         disk.write(size / BLOCK as u64, &block)?;
         size += read as u64;
         if read < BLOCK {
-            return Ok(disk.finish(size)?);
+            return disk.finish(size);
         }
     }
 }
 
-/// Copies a disk of any format, apart from those without one, into another. `check` does the same as
-/// above.
+/// Copies a disk of any format, apart from those without one, into another. `check` is asked before each
+/// block, and can end it with an error of its own.
 pub fn convert<E: From<Error>>(
     source: &Path,
     target: &Path,
@@ -250,10 +259,10 @@ pub fn check_vhd(disk: &Path, is_new: bool) -> Result<u64> {
     if start.starts_with(b"vhdxfile") != is_new {
         return Err(invalid("it is not of the format that it says"));
     }
-    match is_new {
-        true => vhdx::check(&mut file),
-        false => vhd::check(&mut file, &start),
-    }
+    Ok(match is_new {
+        true => Vhdx::open(file)?.size(),
+        false => Vhd::open(file, &start)?.size(),
+    })
 }
 
 /// Reads until the block is full or the source ends.
@@ -324,7 +333,7 @@ mod tests {
 
         raw[32769..32774].fill(0);
         for (format, name) in [(Format::Vhd, "vhd"), (Format::Qcow2, "qcow2")] {
-            from_raw(&mut &raw[..], &path, format, nothing).unwrap();
+            from_raw(&mut &raw[..], &path, format).unwrap();
             let content = std::fs::read(&path).unwrap();
             assert_eq!(recognise(&content), Ok((name, 3 * MIB)));
         }

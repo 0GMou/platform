@@ -109,15 +109,10 @@ impl Proxmox {
             return Ok(volume("import", &kept));
         }
         let missing = || Error::new(Code::MissingMachine, &kept);
-        let machine = Self::installed(server, &kept)?.ok_or_else(missing)?;
+        let machine = Self::named(server, &kept)?.pop().ok_or_else(missing)?;
         let settings = Self::settings(server, &machine)?;
         let (_, disk) = system_disk(&settings).ok_or_else(missing)?;
         Ok(disk.split(',').next().unwrap_or_default().to_string())
-    }
-
-    pub(super) fn installed(server: &Server, name: &str) -> Result<Option<Machine>> {
-        let mut found = Self::machines(server, name)?.into_iter();
-        Ok(found.find(|machine| machine.name == name))
     }
 
     /// Makes an image of a machine in which a system has been installed.
@@ -128,9 +123,7 @@ impl Proxmox {
         let machine = machine.ok_or_else(|| Error::new(Code::MissingMachine, number))?;
         let kept = installed_name(image);
         // One that was left halfway.
-        if let Some(old) = Self::installed(server, &kept)? {
-            Self::destroy(server, &old)?;
-        }
+        Self::destroy(server, &kept, None)?;
         Self::configure(server, &machine, &[("delete", "ide0,ide2")])?;
         Self::configure(server, &machine, &[("name", &kept)])?;
         Ok(kept)

@@ -40,8 +40,8 @@ impl App {
             })
         };
         let scripts = json!({
-            "prepare": proxmox::script("prepare"),
-            "remove": proxmox::script("remove"),
+            "prepare": proxmox::script("prepare", &self.paths),
+            "remove": proxmox::script("remove", &self.paths),
         });
         // Until it is known, whoever copies it writes it.
         let amazon = self.connections.settings(aws::NAME).unwrap_or_default();
@@ -79,15 +79,10 @@ impl App {
             cml::NAME => cml::try_settings(written)?,
             _ => proxmox::try_settings(written)?,
         };
-        let same = |old: &Value| {
-            ["address", "account", "region", "place"]
-                .iter()
-                .all(|place| old[place] == settings[place])
-        };
         self.refuse_home(name)?;
         let old = self.connections.settings(name);
         // Nobody would delete what is in the other one.
-        if !old.as_ref().is_none_or(same) {
+        if !old.is_none_or(|old| is_same_place(name, &old, &settings)) {
             self.refuse_labs(name)?;
         }
         self.connections.save(name, settings, &key)?;
@@ -119,25 +114,18 @@ impl App {
     pub fn delete_lost(self: &Arc<Self>, name: &str, id: &str) -> Result<()> {
         let names = self.find_lost(name)?.remove(id);
         let names = names.ok_or_else(|| Error::new(Code::NotFound, id))?;
-        let lab = Lab::lost(id, name, &names);
-        self.adopt(&lab, self.environments.get(name)?, &names)?;
+        let mut lab = Lab::lost(id, name, &names);
+        lab.adopt(self.environments.get(name)?);
+        self.adopt_space(&mut lab)?;
         lab.save(&self.paths)?;
         self.delete_lab(id)
-    }
-
-    /// Takes charge of what a lost lab has in an account, if it has something there.
-    pub(super) fn adopt(&self, lab: &Lab, provider: &dyn Provider, names: &[String]) -> Result<()> {
-        match provider.account() {
-            Some(account) if names.contains(&account.key(&lab.prefix())) => self.adopt_space(lab),
-            _ => Ok(()),
-        }
     }
 
     fn find_lost(&self, name: &str) -> Result<BTreeMap<String, Vec<String>>> {
         self.refuse_unknown(name)?;
         let mut lost = lab::by_lab(self.environments.get(name)?.names(&lab::mark())?);
         // Read later, so that one that is being made is not here.
-        for lab in lab::all(&self.paths)? {
+        for lab in lab::every(&self.paths)? {
             lost.remove(&lab.id);
         }
         for (id, _) in lab::foreign(&self.paths)? {
@@ -155,14 +143,14 @@ impl App {
 
     /// The one of this computer is only left by deleting its machine.
     fn refuse_home(&self, name: &str) -> Result<()> {
-        match name == cml::NAME && lab::all(&self.paths)?.iter().any(Lab::is_simulator) {
+        match name == cml::NAME && lab::every(&self.paths)?.iter().any(Lab::is_simulator) {
             true => Err(Error::new(Code::LabsExist, name)),
             false => Ok(()),
         }
     }
 
     pub(super) fn refuse_labs(&self, name: &str) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         match labs.iter().any(|lab| lab.is_in(name)) {
             true => Err(Error::new(Code::LabsExist, name)),
             false => Ok(()),
@@ -270,4 +258,31 @@ impl App {
 /// Name of its reservation.
 fn place(name: &str) -> String {
     format!("connection/{name}")
+}
+
+/// Whether two connections with one of them see the same labs.
+fn is_same_place(name: &str, one: &Value, other: &Value) -> bool {
+    // It only shows to each user their own labs.
+    let user = (name == cml::NAME).then_some("user");
+    let parts = ["address", "account", "region", "place"].into_iter();
+    parts.chain(user).all(|part| one[part] == other[part])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_user_only_sees_other_labs_in_a_simulator() {
+        let of = |address: &str, user: &str| json!({ "address": address, "user": user });
+        let one = of("https://one", "one");
+        for (name, other, wanted) in [
+            (cml::NAME, of("https://one", "one"), true),
+            (cml::NAME, of("https://one", "other"), false),
+            (cml::NAME, of("https://other", "one"), false),
+            (oci::NAME, of("https://one", "other"), true),
+        ] {
+            assert_eq!(is_same_place(name, &one, &other), wanted, "{name} {other}");
+        }
+    }
 }

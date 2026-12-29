@@ -4,6 +4,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -16,9 +17,7 @@ use super::guest::{Guest, START_LIMIT, firmware, is_device, is_nested, is_unatte
 use super::kept::Kept;
 use super::lab::{self, Card, Lab, Machine, Network, Sitting, minimum, needs};
 use super::provider::{Kind, NewCard, NewMachine, Provider};
-use super::{
-    Work, agent, cml, consent, given, images, keys, plain, room, seed, unattended, windows,
-};
+use super::{Work, cml, consent, given, images, keys, plain, room, seed, unattended, windows};
 use crate::app::App;
 use crate::engine::random::Random;
 use crate::engine::variables::{self, Values, fill_with};
@@ -35,6 +34,8 @@ const DELETE_LIMIT: (Duration, Duration) = (Duration::from_secs(60), Duration::f
 /// Another computer can be ending what it was asked for before.
 const REMOTE_DELETE_LIMIT: (Duration, Duration) =
     (Duration::from_secs(5 * 60), Duration::from_secs(10));
+/// How many times in a row it does not answer before leaving it for later. One that has much to do can miss some.
+const DELETE_MISSES: usize = 3;
 
 /// Values of each group of variables.
 pub type Groups = BTreeMap<String, Values>;
@@ -113,9 +114,15 @@ impl App {
 
         let version = install::folder(&self.paths, &content.key, &content.installed.current);
         let images = known["images"].as_object().cloned().unwrap_or_default();
+        let levels = images
+            .values()
+            .filter_map(|image| image["cpu-level"].as_str());
+        for level in levels.collect::<BTreeSet<_>>() {
+            provider.check_level(level)?;
+        }
         let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
-        let least = minimum(declared, provider.keeps_memory());
+        let least = minimum(&self.paths, declared, &resolved["images"], Some(provider));
         let of_images = match kept {
             Some(_) => 0,
             None => {
@@ -261,10 +268,7 @@ impl App {
                 .filter(|_| !machine.is_empty && !is_device(lab, machine))
                 .map(|keys| seed::files(lab, machine, keys, provider));
             if let Some(files) = &files {
-                let server = server.as_deref().filter(|_| windows::is(lab, machine));
-                let server = server.map(|server| ("ssh.zip", server));
-                let program = windows::is(lab, machine).then_some(("agent.exe", agent::WINDOWS));
-                let more: Vec<_> = program.into_iter().chain(server).collect();
+                let more = windows::programs(lab, machine, server.as_deref());
                 write_private(&disc, &seed::disc(lab, machine, files, &more))?;
             }
             let networks = |id: &str| lab.networks.iter().find(|network| network.id == id);
@@ -313,7 +317,7 @@ impl App {
             lab.save(&self.paths)?;
         }
         self.write_access(lab)?;
-        self.make_space(lab)?;
+        self.make_space(lab, work)?;
 
         work.stage("start");
         self.start_machines(lab, work)?;
@@ -364,7 +368,7 @@ impl App {
             let expires = guest.expiry()?;
             if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
-                fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
+                work.discard(&folder.join(format!("{}.iso", machine.id)));
             }
             lab.machines[index].expires = expires;
         }
@@ -453,7 +457,7 @@ impl App {
         for step in list(steps) {
             work.check()?;
             if step["resource"].is_string() {
-                self.make_resource(lab, step, &values)?;
+                self.make_resource(lab, step, &values, work)?;
                 continue;
             }
             let machine = lab.machine(&step["machine"])?;
@@ -472,12 +476,6 @@ impl App {
     pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
-        if lab.is_simulator() {
-            let settings = self.connections.settings(cml::NAME);
-            if settings.is_some_and(|settings| settings["lab"] == lab.id) {
-                self.connections.remove(cml::NAME)?;
-            }
-        }
         self.wake_simulator(provider, work)?;
         self.release(lab, work);
         let start = Instant::now();
@@ -501,34 +499,53 @@ impl App {
             // The account can take minutes, and the machines of a cloud cost money until they are deleted.
             // Each part is deleted although the other one cannot be.
             let space = sealed.and_then(|()| self.remove_space(lab));
-            machines?;
-            for network in &lab.networks {
-                provider.remove_network(&network.name)?;
-            }
-            provider.remove_rest(&prefix)?;
-            let left = provider.list(&prefix)?;
-            let machines = left.machines.into_iter().map(|machine| machine.name);
-            let left: Vec<_> = machines.chain(left.networks).collect();
-            match left.is_empty() {
-                true => space,
-                false => Err(Error::new(Code::Hypervisor, left.join(", "))),
+            let rest = || {
+                for network in &lab.networks {
+                    provider.remove_network(&network.name)?;
+                }
+                provider.remove_rest(&prefix)?;
+                let left = provider.list(&prefix)?;
+                let machines = left.machines.into_iter().map(|machine| machine.name);
+                let left: Vec<_> = machines.chain(left.networks).collect();
+                match left.is_empty() {
+                    true => Ok(()),
+                    false => Err(Error::new(Code::Hypervisor, left.join(", "))),
+                }
+            };
+            match machines.and_then(|()| rest()) {
+                // What could delete them is not in this computer, so only the files are left.
+                Err(_) if provider.is_absent(&folder) => space,
+                Err(error) => Err(error),
+                Ok(()) => space,
             }
         };
         // What an interrupted creation was asking for can appear after it ended.
         let mut turns = if lab.complete { 1 } else { 2 };
-        // If this is also interrupted, the next start ends it.
+        let mut misses = 0;
+        // If this is also interrupted, the next start ends it. There may be no room for it until something
+        // is deleted.
         let mut halfway = lab.clone();
         halfway.complete = false;
         halfway.holds = false;
-        halfway.save(&self.paths)?;
+        if let Err(error) = halfway.save(&self.paths) {
+            work.log(&error.to_string());
+        }
         // Said when it is certain, even if the application is closed by force now.
         work.stage("delete");
         loop {
-            let result = remove().and_then(|()| {
+            let result = remove();
+            misses = match &result {
+                Err(error) if error.code == Code::Unreachable => misses + 1,
+                _ => 0,
+            };
+            let is_away =
+                misses >= DELETE_MISSES || misses > 0 && self.closing.load(Ordering::Relaxed);
+            let result = result.and_then(|()| {
                 turns -= 1;
                 match turns {
                     0 => {
                         self.close_pages(&lab.id);
+                        self.leave_simulator(lab)?;
                         lab.remove_files(&self.paths)
                     }
                     _ => Ok(()),
@@ -538,10 +555,14 @@ impl App {
                 Ok(()) if turns == 0 => return Ok(()),
                 Ok(()) => thread::sleep(pause),
                 // Without a way to it, waiting here is of no use: it is tried again later.
-                // Nor without what only the learner knows.
+                // Nor without what only the learner knows, or whoever has the server can take away.
                 Err(error)
-                    if start.elapsed() > limit
-                        || [Code::Unreachable, Code::UnclearResources].contains(&error.code) =>
+                    if is_away
+                        || start.elapsed() > limit
+                        || matches!(
+                            error.code,
+                            Code::UnclearResources | Code::DamagedSpace | Code::ProxmoxLock
+                        ) =>
                 {
                     return Err(error);
                 }
@@ -551,6 +572,16 @@ impl App {
                     thread::sleep(Duration::from_secs(1));
                 }
             }
+        }
+    }
+
+    /// Forgets the simulator that there was in a lab, if it is still the one that is used.
+    fn leave_simulator(&self, lab: &Lab) -> Result<()> {
+        let settings = self.connections.settings(cml::NAME);
+        let is_used = settings.is_some_and(|settings| settings["lab"] == lab.id);
+        match lab.is_simulator() && is_used {
+            true => self.connections.remove(cml::NAME),
+            false => Ok(()),
         }
     }
 }

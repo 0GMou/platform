@@ -23,9 +23,14 @@ pub(super) struct Machine {
     pub(super) power: Power,
     /// Its memory was kept while it was frozen, and the server cannot make it go on from there.
     is_stuck: bool,
+    /// What it had in its memory was of no use, and the server leaves it waiting for ever.
+    is_hung: bool,
     /// The server gave up while it made it go on. It works, but the server does not let anything be
     /// done with it, not even turning it off.
-    pub(super) is_locked: bool,
+    is_half_saved: bool,
+    /// The server does not let anything be done with it until it ends what it was doing.
+    is_locked: bool,
+    in_backup: bool,
     pub(super) memory_mib: u64,
     pub(super) used_mib: u64,
 }
@@ -35,11 +40,27 @@ impl Machine {
         format!("qemu/{}/{rest}", self.number)
     }
 
+    /// Whether a task of the server is doing something with it.
+    fn is_in(&self, task: &Value) -> bool {
+        // A backup of several machines does not say which ones.
+        let is_common = is_backup(task) && number_of(task).is_none();
+        number_of(task) == Some(self.number) || (is_common && self.in_backup)
+    }
+
     /// Only whoever has the server can take the lock away.
     fn lock_error(&self) -> Error {
         let detail = format!("{}: qm unlock {}", self.name, self.number);
         Error::new(Code::ProxmoxLock, detail)
     }
+}
+
+fn is_backup(task: &Value) -> bool {
+    task["type"] == "vzdump"
+}
+
+/// The machine of a task, if it is of only one.
+fn number_of(task: &Value) -> Option<u64> {
+    task["id"].as_str()?.parse().ok()
 }
 
 pub(super) fn power(facts: &Value) -> Power {
@@ -72,7 +93,10 @@ impl Proxmox {
             name: facts["name"].as_str().unwrap_or_default().to_string(),
             power: power(facts),
             is_stuck: facts["qmpstatus"] == "finish-migrate",
-            is_locked: facts["status"] == "running" && facts["lock"] == "suspended",
+            is_hung: facts["qmpstatus"] == "prelaunch",
+            is_half_saved: facts["status"] == "running" && facts["lock"] == "suspended",
+            is_locked: !matches!(facts["lock"].as_str(), None | Some("" | "suspended")),
+            in_backup: facts["lock"] == "backup",
             memory_mib: match number(&facts["balloon_min"]) {
                 0 => number(&facts["maxmem"]) / MIB,
                 own => own / MIB,
@@ -86,72 +110,93 @@ impl Proxmox {
     }
 
     pub(super) fn find_all(server: &Server, names: &[&str]) -> Result<Vec<Machine>> {
-        let mut is_sure = false;
-        let mut locked_since = None;
+        let mut leaving_since = None;
         loop {
-            let mut found = Self::machines(server, &mark())?;
-            let find = |name: &&str| {
-                let at = found.iter().position(|machine| machine.name == **name);
-                let at = at.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
-                Ok(found.swap_remove(at))
-            };
-            let found: Vec<Machine> = names.iter().map(find).collect::<Result<_>>()?;
-            let numbers: Vec<_> = found.iter().map(|machine| machine.number).collect();
-            if Self::settle(server, &numbers)? {
-                // How they were could have changed.
-                is_sure = false;
-                locked_since = None;
-                continue;
-            }
-            if let Some(locked) = found.iter().find(|machine| machine.is_locked) {
+            let found = Self::settled(server, None, || {
+                let mut found = Self::machines(server, &mark())?;
+                let find = |name: &&str| {
+                    let at = found.iter().position(|machine| machine.name == **name);
+                    let at = at.ok_or_else(|| Error::new(Code::MissingMachine, name))?;
+                    Ok(found.swap_remove(at))
+                };
+                names.iter().map(find).collect()
+            })?;
+            if let Some(leaving) = found.iter().find(|machine| machine.is_half_saved) {
                 // The server says that it has saved a machine before it goes off.
-                if locked_since.get_or_insert_with(Instant::now).elapsed() > OFF_LIMIT {
-                    return Err(locked.lock_error());
+                if leaving_since.get_or_insert_with(Instant::now).elapsed() > OFF_LIMIT {
+                    return Err(leaving.lock_error());
                 }
                 server.note_off();
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
-            if !is_sure && found.iter().any(|machine| machine.is_stuck) {
+            let those = |is_one: fn(&Machine) -> bool| -> Vec<Machine> {
+                let those = found.iter().filter(|machine| is_one(machine));
+                those.cloned().collect()
+            };
+            // The application could have ended while it kept a point of several machines.
+            let stuck = those(|machine| machine.is_stuck);
+            let hung = those(|machine| machine.is_hung);
+            if stuck.is_empty() && hung.is_empty() {
+                return Ok(found);
+            }
+            Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
+            Self::run_all(server, &hung, STOP, &[])?;
+        }
+    }
+
+    /// Some machines, once the server has ended what it was doing with them, such as what an application
+    /// that was killed asked for. One that it is still making cannot be seen, so its number is needed.
+    fn settled(
+        server: &Server,
+        making: Option<u64>,
+        look: impl Fn() -> Result<Vec<Machine>>,
+    ) -> Result<Vec<Machine>> {
+        let start = Instant::now();
+        let mut is_sure = false;
+        loop {
+            let found = look()?;
+            let doing = server.ask("GET", "tasks", &[("source", "active")])?;
+            let is_own = |task: &&Value| {
+                // Whoever looks at its serial port can stay for as long as they want.
+                let is_seen = task["type"] == "vncproxy";
+                let is_making = making.is_some() && number_of(task) == making;
+                // One that has ended can still be in the list.
+                !is_seen
+                    && task["endtime"].is_null()
+                    && (is_making || found.iter().any(|machine| machine.is_in(task)))
+            };
+            if let Some(task) = list(&doing).iter().find(is_own) {
+                if start.elapsed() > SETTLE_LIMIT {
+                    let code = match is_backup(task) {
+                        true => Code::ProxmoxBackup,
+                        false => Code::Hypervisor,
+                    };
+                    return Err(Error::new(code, &task["upid"]));
+                }
+                is_sure = false;
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+            let is_left =
+                |machine: &Machine| machine.is_locked || machine.is_stuck || machine.is_hung;
+            if !is_sure && (making.is_some() || found.iter().any(is_left)) {
                 // The server could have ended with them just before it was asked what it was doing.
                 is_sure = true;
                 continue;
             }
-            // The application could have ended while it kept a point of several machines.
-            let stuck = found.iter().filter(|machine| machine.is_stuck);
-            let stuck: Vec<_> = stuck.cloned().collect();
-            if stuck.is_empty() {
-                return Ok(found);
-            }
-            Self::run_all(server, &stuck, "status/suspend", TO_DISK)?;
+            // One that lost the power leaves them locked, and nothing is going to change that.
+            return match found.iter().find(|machine| machine.is_locked) {
+                Some(locked) => Err(locked.lock_error()),
+                None => Ok(found),
+            };
         }
     }
 
-    /// Waits until the server has ended what it was doing with some machines, such as what an
-    /// application that was killed asked for. Says whether it was doing anything.
-    pub(super) fn settle(server: &Server, numbers: &[u64]) -> Result<bool> {
-        let start = Instant::now();
-        let mut was_busy = false;
-        loop {
-            let doing = server.ask("GET", "tasks", &[("source", "active")])?;
-            let is_own = |task: &&Value| {
-                let number = task["id"].as_str().and_then(|id| id.parse().ok());
-                // Whoever looks at its serial port can stay for as long as they want.
-                let is_seen = task["type"] == "vncproxy";
-                // One that has ended can still be in the list.
-                !is_seen
-                    && task["endtime"].is_null()
-                    && number.is_some_and(|number| numbers.contains(&number))
-            };
-            let Some(task) = list(&doing).iter().find(is_own) else {
-                return Ok(was_busy);
-            };
-            if start.elapsed() > SETTLE_LIMIT {
-                return Err(Error::new(Code::Hypervisor, &task["upid"]));
-            }
-            was_busy = true;
-            thread::sleep(Duration::from_millis(500));
-        }
+    /// Those with exactly this name, if there is any.
+    pub(super) fn named(server: &Server, name: &str) -> Result<Vec<Machine>> {
+        let found = Self::machines(server, name)?.into_iter();
+        Ok(found.filter(|machine| machine.name == name).collect())
     }
 
     pub(super) fn find(server: &Server, name: &str) -> Result<Machine> {
@@ -264,21 +309,21 @@ impl Proxmox {
         if saved.is_empty() {
             return work();
         }
-        Self::run_all(server, &saved, START, &[])?;
+        Self::go_on(server, &saved)?;
         let done = work();
         Self::save_all(server, &saved)?;
         done
     }
 
     /// Turns off a machine that the server does not let turn off: its own system does it.
-    pub(super) fn ask_to_stop(server: &Server, machine: &Machine) -> Result<()> {
+    fn ask_to_stop(server: &Server, machine: &Machine) -> Result<()> {
         let start = Instant::now();
         let _ = server.ask("POST", &machine.path("agent/shutdown"), &[]);
         loop {
             let now = Self::machines(server, &machine.name)?;
             if !now
                 .iter()
-                .any(|now| now.number == machine.number && now.is_locked)
+                .any(|now| now.number == machine.number && now.is_half_saved)
             {
                 server.note_off();
                 return Ok(());
@@ -290,9 +335,18 @@ impl Proxmox {
         }
     }
 
-    pub(super) fn destroy(server: &Server, machine: &Machine) -> Result<()> {
-        let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];
-        server.run("DELETE", &format!("qemu/{}", machine.number), &fields)
+    /// Deletes what there is with a name. The number is that of one that the server could be still making.
+    pub(super) fn destroy(server: &Server, name: &str, making: Option<u64>) -> Result<()> {
+        for machine in Self::settled(server, making, || Self::named(server, name))? {
+            if machine.is_half_saved {
+                Self::ask_to_stop(server, &machine)?;
+            } else if matches!(machine.power, Power::On | Power::Moving) {
+                let _ = server.run("POST", &machine.path(STOP), &[]);
+            }
+            let fields = [("purge", "1"), ("destroy-unreferenced-disks", "1")];
+            server.run("DELETE", &format!("qemu/{}", machine.number), &fields)?;
+        }
+        Ok(())
     }
 }
 
@@ -425,6 +479,79 @@ mod tests {
         ]);
         let found = Proxmox::find(&server, "learning-platform-one").unwrap();
         assert_eq!(found.power, Power::Saved);
+    }
+
+    #[test]
+    fn a_lock_that_nobody_is_going_to_take_away_is_told() {
+        let task = |kind: &str| json!([{ "type": kind, "id": "", "upid": "UPID:one" }]);
+        for lock in [
+            "create",
+            "snapshot",
+            "rollback",
+            "clone",
+            "suspending",
+            "backup",
+        ] {
+            let locked = json!([{
+                "vmid": 100, "name": "learning-platform-one", "status": "stopped", "lock": lock,
+            }]);
+            let looks = || {
+                vec![
+                    ("/qemu?", 200, locked.clone()),
+                    // What it does with other machines does not matter.
+                    ("/tasks", 200, task("qmstart")),
+                    ("/qemu?", 200, locked.clone()),
+                    ("/tasks", 200, json!([])),
+                ]
+            };
+            let found = Proxmox::find(&server(looks()), "learning-platform-one");
+            let error = found.err().unwrap();
+            assert_eq!(error.code, Code::ProxmoxLock, "{lock}");
+            assert!(error.detail.ends_with("qm unlock 100"), "{error}");
+            // It is not asked to delete it either.
+            let error = Proxmox::destroy(&server(looks()), "learning-platform-one", None);
+            assert_eq!(error.unwrap_err().code, Code::ProxmoxLock, "{lock}");
+        }
+    }
+
+    #[test]
+    fn one_that_the_server_ends_making_while_it_is_looked_at_is_also_deleted() {
+        let made = json!([{
+            "vmid": 100, "name": "learning-platform-one", "status": "stopped",
+        }]);
+        let server = server(vec![
+            // It is not there yet, and when the server is asked it has just ended.
+            ("/qemu?", 200, json!([])),
+            ("/tasks", 200, json!([])),
+            ("/qemu?", 200, made),
+            ("/tasks", 200, json!([])),
+            // It is asked to delete it, whatever it answers.
+            ("/qemu/100", 500, json!([])),
+        ]);
+        let asked = Proxmox::destroy(&server, "learning-platform-one", Some(100));
+        assert_eq!(asked.unwrap_err().code, Code::Hypervisor);
+    }
+
+    #[test]
+    fn a_machine_in_a_backup_of_many_is_waited_for() {
+        let machine = |lock: &str| {
+            json!([{
+                "vmid": 100, "name": "learning-platform-one", "status": "stopped", "lock": lock,
+            }])
+        };
+        // It does not say which machines it is of.
+        let backup = json!([{ "type": "vzdump", "id": "", "upid": "UPID:one" }]);
+        let server = server(vec![
+            ("/qemu?", 200, machine("backup")),
+            ("/tasks", 200, backup.clone()),
+            ("/qemu?", 200, machine("backup")),
+            ("/tasks", 200, backup.clone()),
+            // It goes on with the others.
+            ("/qemu?", 200, machine("")),
+            ("/tasks", 200, backup),
+        ]);
+        let found = Proxmox::find(&server, "learning-platform-one").unwrap();
+        assert_eq!(found.power, Power::Off);
     }
 
     #[test]

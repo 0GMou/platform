@@ -22,9 +22,11 @@ You do it all on the **Servers and cloud** page, which explains each step and gi
 
 You need version 9 or later.
 
-1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs.
+1. In **Servers and cloud**, copy the script and paste it into the node's shell, as root. It creates a user, a storage and two networks just for the labs, `labs` and `labsout`. If the server already has others with those names, or changes of its network that are not applied yet, it tells you and does nothing.
 2. At the end it shows the address, the token, the secret and the fingerprint. Enter them in the application.
 3. Compare the fingerprint the application shows you with the one from the script. If they are different, do not go on.
+
+To use the same server from another computer, do the same there. Each one has its own token.
 
 The key only manages what you have set up for the labs, and cannot see your other machines. Exercises with only a console, or with Windows, need Proxmox VE 9.1. The Windows desktop opens on the server's web page, where you must have logged in before.
 
@@ -38,7 +40,9 @@ Exercises with Cisco devices run here because its license only allows its images
 When using it:
 
 - **Connecting:** through the console of each device, with a command for your terminal. While grading, the application uses that console, and then gives it back to you.
-- **Saving or going back to a point:** each device starts with the configuration it had, because the simulator does not keep its memory.
+- **Whatever you leave open is closed.** Before grading or saving, the application leaves with `exit` the sessions that you have open in the console, also with other devices by `telnet` or `ssh`, and enters again with the passwords of the exercise. Otherwise it could take the other device as this one. If you have set a password that is not the one of the exercise, it cannot enter, and tells you.
+- **Its own console only.** From a device you can reach the console of another one only through a console server, and there `exit` leaves you in the same place. If you use one, close that connection yourself before grading or saving.
+- **Saving or going back to a point:** each device starts with the configuration it had, because the simulator does not keep its memory. A device without a command to save, such as the computers with Alpine, keeps nothing else: the files that you leave in it are lost. If you close the application and it cannot enter a device, that one goes on from the last thing that was saved in it. The others keep what they had, and the application tells you when you open it again.
 - **In a mock exam that restarts the machines:** only what you have saved in each device counts. If you leave a task and come back to it, what you had done is already saved.
 - **Limit of the free edition:** 5 devices on at once, counting yours.
 
@@ -69,6 +73,8 @@ In some exercises you create the resources in your account yourself:
 1. The application gives you a key that lasts one hour and can only manage the kinds of resources in the exercise.
 2. While the lab is open, it writes down what appears. That is what it deletes at the end.
 3. If something appeared while it was not looking, or is not yours, you say so before anything is deleted.
+
+If you open another lab that can create the same kinds of resources in the account, the key of the first one is closed: with both open, nobody would know which one something belongs to. What you had created in it stays. Entering it again, or starting one of its exercises, opens it and closes the other one. If you have used the key a short while ago, changing labs or deleting one can take a minute more, which is what Amazon can take to show something new.
 
 If the region already has something that works, or can work, with a role, and it is of a kind that the key can change, the lab does not open: the key could be used to act with the permissions of that role. For the same reason, do not create something like that yourself while it is open.
 

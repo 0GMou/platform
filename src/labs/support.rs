@@ -1,5 +1,7 @@
 //! What this version still cannot run, so that the learner knows before starting.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 use standard::certification::{list, strings};
 
@@ -36,6 +38,8 @@ pub const REASONS: &[&str] = &[
     "kept-address",
     "ipv6",
     "cable",
+    "full-network",
+    "same-network",
     "exam",
     "exam-account",
 ];
@@ -198,10 +202,19 @@ fn problems_as_is(
         "cable",
         provider.has_cables() && links.any(|link| ends(link) > 2),
     );
+    // An engine connects a container to each network only once.
+    let repeats = |machine: &Value| {
+        let mut known = HashSet::new();
+        let cards = list(&machine["interfaces"]).iter();
+        { cards }.any(|card| !known.insert(card["network"].as_str()))
+    };
+    add("same-network", is_container && machines.iter().any(repeats));
     let networks = networks_of(resolved, lab);
     let mut ranges = networks.iter().flat_map(|network| &network.ranges);
     let has_ipv6 = ranges.any(|range| range.contains(':'));
     add("ipv6", has_ipv6 && !provider.has_ipv6());
+    let is_full = networks.iter().any(Asked::is_full);
+    add("full-network", is_full && !provider.has_full_networks());
     if let Some(rules) = provider.network_rules() {
         problems.extend(rules.problems(&networks));
     }
@@ -305,7 +318,11 @@ mod tests {
         let machine = |id: &str, image: &str| json!({ "id": id, "image": image });
         let both = json!({ "machines": [machine("desk", "debian"), machine("gate", "wrt")] });
         let alone = json!({ "machines": [machine("gate", "wrt")] });
-        let asks = |machine: &str| json!({ "objectives": [{ "checks": [{ "kind": "procedure", "machine": machine }] }] });
+        let asks = |machine: &str| {
+            let check =
+                json!({ "kind": "procedure", "machine": machine, "used": [{ "program": "vi" }] });
+            json!({ "objectives": [{ "checks": [check] }] })
+        };
         let limited = json!({ "tool-limits": [{ "program": "vi" }] });
         let nothing =
             json!({ "objectives": [{ "checks": [{ "kind": "command", "machine": "gate" }] }] });

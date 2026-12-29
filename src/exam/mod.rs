@@ -5,8 +5,6 @@ pub mod score;
 mod state;
 mod view;
 
-use std::collections::BTreeSet;
-
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -120,7 +118,11 @@ pub fn clock(store: &Store, id: i64) -> Result<Option<Clock>> {
     let Some(state) = state.optional()? else {
         return Ok(None);
     };
-    let state = state::read(&state)?;
+    let state = match state::read(&state)? {
+        (state, None) => state,
+        // What the clock did meanwhile depends on what the exam says.
+        _ => read_from(&connection, id)?.state,
+    };
     Ok(Some(Clock {
         phase: state.phase,
         deadline: state.deadline,
@@ -172,10 +174,10 @@ pub fn start(
         version: &content.installed.current.version,
         language: &content.language,
         seed,
-        content: &own,
+        content: own,
         result: Some(serde_json::to_string(&state)?),
     };
-    attempts::start(store, &new)
+    attempts::start(store, new)
 }
 
 /// The exercises of an attempt: their position and their id.
@@ -207,7 +209,11 @@ fn read_from(connection: &Connection, id: i64) -> Result<Attempt> {
     let found = found.optional()?;
     let (mut attempt, content, state) = found.ok_or_else(|| Error::new(Code::NotFound, id))?;
     attempt.content = serde_json::from_str(&content)?;
-    attempt.state = state::read(&state)?;
+    let (state, left) = state::read(&state)?;
+    attempt.state = state;
+    if let Some(at) = left {
+        attempt.leave_at(at);
+    }
     Ok(attempt)
 }
 
@@ -300,11 +306,19 @@ impl Attempt {
         self.state.visited.insert(position);
     }
 
-    /// Leaves a section for the next one, which begins now or after its rest. It can be because its
-    /// time ended, maybe with the application closed.
-    pub fn cross(&mut self) -> Result<()> {
+    /// The first item of the section that begins when the time of this one ends, if any is left for it.
+    pub fn coming_section(&self) -> Option<usize> {
+        self.next_section().filter(|_| self.state.beyond > 0)
+    }
+
+    /// Leaves a section for the next one, whose first item is `next` and which begins now or after its
+    /// rest. It can be because its time ended, maybe with the application closed.
+    pub fn cross(&mut self, next: usize) -> Result<()> {
         let invalid = || Error::new(Code::InvalidRequest, "section");
-        let next = self.next_section().ok_or_else(invalid)?;
+        // Someone else can have asked for the same just before.
+        if self.next_section() != Some(next) {
+            return Err(invalid());
+        }
         let deadline = self
             .state
             .deadline
@@ -350,11 +364,25 @@ impl Attempt {
         Ok(())
     }
 
+    /// Whether the time that is running has ended, if there is one.
+    fn is_over(&self) -> Option<bool> {
+        let is_running = self.state.phase == Phase::Running;
+        let deadline = self.state.deadline.filter(|_| is_running);
+        deadline.map(|deadline| deadline <= now())
+    }
+
     /// Fails if there is no time to do anything.
     pub fn check_running(&self) -> Result<()> {
-        let is_late = self.state.deadline.is_none_or(|deadline| deadline <= now());
-        match self.state.phase {
-            Phase::Running if !is_late => Ok(()),
+        match self.is_over() {
+            Some(false) => Ok(()),
+            _ => Err(Error::new(Code::InvalidRequest, "time")),
+        }
+    }
+
+    /// Fails unless the time has ended. That of the next section can have begun since it was looked at.
+    pub fn check_over(&self) -> Result<()> {
+        match self.is_over() {
+            Some(true) => Ok(()),
             _ => Err(Error::new(Code::InvalidRequest, "time")),
         }
     }
@@ -373,12 +401,39 @@ impl Attempt {
         if self.content["pausable"] != true {
             return Err(Error::new(Code::InvalidRequest, "pausable"));
         }
-        if self.state.held.is_none() {
-            self.hold()?;
+        if self.state.phase != Phase::Resting && self.state.held.is_none() {
+            self.check_running()?;
         }
-        self.state.held = None;
-        self.state.phase = Phase::Paused;
+        self.stop(now());
         Ok(())
+    }
+
+    /// Stops the clock in a moment, whatever it was counting.
+    fn stop(&mut self, at: i64) {
+        let state = &mut self.state;
+        let left = |end: i64| (end - at).max(0);
+        if state.phase == Phase::Resting {
+            // That of the exam has already stopped.
+            state.rest = state.rested.take().map(left);
+        } else if state.held.take().is_none() {
+            state.left = state.deadline.take().map(left);
+        }
+        state.phase = Phase::Paused;
+    }
+
+    /// The application was open until a moment. If the exam lets the clock stop, it stopped then, also if
+    /// nobody closed anything, as when the computer goes off.
+    fn leave_at(&mut self, at: i64) {
+        let state = &self.state;
+        let is_over = state.deadline.is_some_and(|deadline| deadline <= at);
+        let can_go_on = match state.phase {
+            // One that had ended is handed in.
+            Phase::Running => !is_over || self.coming_section().is_some(),
+            phase => phase == Phase::Resting,
+        };
+        if can_go_on && self.content["pausable"] == true {
+            self.stop(at);
+        }
     }
 
     /// Stops the clock while the application gets the machines ready. Meanwhile, the learner can do
@@ -407,6 +462,11 @@ impl Attempt {
         if self.state.phase != Phase::Paused {
             return Err(Error::new(Code::InvalidRequest, "paused"));
         }
+        if let Some(rest) = self.state.rest.take() {
+            self.state.rested = Some(now() + rest);
+            self.state.phase = Phase::Resting;
+            return Ok(());
+        }
         self.state.deadline = self.state.left.take().map(|left| now() + left);
         self.state.phase = Phase::Running;
         Ok(())
@@ -419,7 +479,7 @@ impl Attempt {
             return Err(Error::new(Code::InvalidRequest, position));
         }
         if self.crosses(position) {
-            return self.cross();
+            return self.cross(position);
         }
         self.state.place = position;
         self.state.visited.insert(position);
@@ -459,22 +519,44 @@ impl Attempt {
         let end = self.state.deadline.take().unwrap_or(i64::MAX);
         self.state.handed = Some(now().min(end));
         self.state.left = None;
+        self.state.rest = None;
         self.state.held = None;
         self.state.rested = None;
         self.state.phase = Phase::Grading;
         true
     }
 
-    /// Calculates the result. The exercises without a grading were never opened, unless they are in
-    /// `ungraded`: then nobody knows how they were, and there is no score.
-    pub fn finish(&mut self, ungraded: &BTreeSet<usize>) {
-        for (position, _) in exercises(&self.content.clone()) {
-            let is_known = !ungraded.contains(&position);
-            let missing = || missing(&self.content["items"][position]["exercise"], is_known);
-            self.state.results.entry(position).or_insert_with(missing);
+    /// Nothing was done in an exercise.
+    pub fn leave_blank(&mut self, position: usize) {
+        self.miss(position, true);
+    }
+
+    fn miss(&mut self, position: usize, is_known: bool) {
+        let missing = missing(&self.content["items"][position]["exercise"], is_known);
+        self.state.results.insert(position, missing);
+    }
+
+    /// Calculates the result. Nobody knows how the exercises without a grading were, and then there is no
+    /// score. Those that were never opened are blank, unless something was done in their machines from
+    /// another one.
+    pub fn finish(&mut self) {
+        let is_shared = self.content["shared-machines"] == true;
+        let scenario = |position: usize| &self.items()[position]["exercise"]["scenario"];
+        let is_opened = |position: usize| {
+            let mut visited = self.state.visited.iter();
+            visited
+                .any(|one| *one == position || (is_shared && scenario(*one) == scenario(position)))
+        };
+        let left = exercises(&self.content).map(|(position, _)| position);
+        let left = left.filter(|position| !self.state.results.contains_key(position));
+        let left: Vec<_> = left
+            .map(|position| (position, !is_opened(position)))
+            .collect();
+        for (position, is_known) in left {
+            self.miss(position, is_known);
         }
         let points: Vec<Points> = (0..self.items().len()).map(|at| self.points(at)).collect();
-        let failed = procedure::fails(&json!(self.breaches()));
+        let failed = procedure::fails(&self.breaches()) == Some(true);
         self.state.score = match self.is_partial() {
             true => Value::Null,
             false => score::score(&self.content, &points, failed).view(),
@@ -483,10 +565,12 @@ impl Attempt {
         self.finished = Some(now());
     }
 
-    /// Whether some exercise could not be graded.
+    /// Whether there is no score, because some exercise could not be graded or nobody knows if a limit
+    /// that takes all the points away was broken.
     fn is_partial(&self) -> bool {
         let mut results = self.state.results.values();
         results.any(|graded| graded.result["ungraded"] == true)
+            || procedure::fails(&self.breaches()).is_none()
     }
 
     fn breaches(&self) -> Vec<Value> {
@@ -569,28 +653,112 @@ pub fn is_one(store: &Store, id: i64) -> Result<bool> {
 mod tests {
     use super::*;
 
+    fn attempt(content: Value, state: State) -> Attempt {
+        Attempt {
+            id: 1,
+            certification: String::new(),
+            exam: String::new(),
+            version: String::new(),
+            content,
+            started: 0,
+            finished: None,
+            state,
+        }
+    }
+
     #[test]
     fn nothing_is_answered_without_time() {
         let can_go_on = |phase, deadline: Option<i64>| {
-            let attempt = Attempt {
-                id: 1,
-                certification: String::new(),
-                exam: String::new(),
-                version: String::new(),
-                content: Value::Null,
-                started: 0,
-                finished: None,
-                state: State {
-                    phase,
-                    deadline,
-                    ..State::default()
-                },
+            let state = State {
+                phase,
+                deadline,
+                ..State::default()
             };
-            attempt.check_running().is_ok()
+            attempt(Value::Null, state).check_running().is_ok()
         };
         assert!(can_go_on(Phase::Running, Some(now() + 60)));
         assert!(!can_go_on(Phase::Running, Some(now() - 1)));
         assert!(!can_go_on(Phase::Running, None));
         assert!(!can_go_on(Phase::Ready, Some(now() + 60)));
+    }
+
+    #[test]
+    fn what_can_be_paused_is_left_as_it_was_when_it_was_last_open() {
+        let content = |pausable: bool| {
+            json!({
+                "pausable": pausable,
+                "navigation": "by-section",
+                "sections": [{}, {}],
+                "items": [{ "section": 0 }, { "section": 1 }],
+            })
+        };
+        let seen = now() - 36_000;
+        let left_in = |pausable, state: State| {
+            let mut attempt = attempt(content(pausable), state);
+            attempt.leave_at(seen);
+            let state = attempt.state;
+            assert!(
+                state.phase != Phase::Paused || state.held.is_none() && state.deadline.is_none()
+            );
+            (state.phase, state.left, state.rest)
+        };
+        let running = |deadline, place| State {
+            phase: Phase::Running,
+            deadline: Some(deadline),
+            place,
+            ..State::default()
+        };
+        let going = running(seen + 60, 1);
+        assert_eq!(
+            left_in(true, going.clone()),
+            (Phase::Paused, Some(60), None)
+        );
+        assert_eq!(left_in(false, going), (Phase::Running, None, None));
+        // It was already stopped to get the machines ready.
+        let held = State {
+            phase: Phase::Running,
+            left: Some(60),
+            held: Some(seen - 5),
+            ..State::default()
+        };
+        assert_eq!(left_in(true, held), (Phase::Paused, Some(60), None));
+        let resting = State {
+            phase: Phase::Resting,
+            left: Some(600),
+            rested: Some(seen + 60),
+            ..State::default()
+        };
+        assert_eq!(left_in(true, resting), (Phase::Paused, Some(600), Some(60)));
+        // What had ended before is handed in, unless another section was going to begin.
+        assert_eq!(
+            left_in(true, running(seen, 1)),
+            (Phase::Running, None, None)
+        );
+        let mut ended = running(seen - 1, 0);
+        ended.beyond = 600;
+        assert_eq!(left_in(true, ended), (Phase::Paused, Some(0), None));
+        // Nor does it change what is not in time.
+        let ready = State {
+            phase: Phase::Ready,
+            ..State::default()
+        };
+        assert_eq!(left_in(true, ready), (Phase::Ready, None, None));
+    }
+
+    #[test]
+    fn the_time_of_a_section_does_not_end_the_next_one() {
+        let content = json!({
+            "navigation": "by-section",
+            "sections": [{ "duration-minutes": 1 }, { "duration-minutes": 1 }, {}],
+            "items": [{ "section": 0 }, { "section": 1 }, { "section": 2 }],
+        });
+        let mut attempt = attempt(content, State::default());
+        attempt.enter(0, now() - 60, 600);
+        assert!(attempt.check_over().is_ok() && attempt.check_running().is_err());
+        let next = attempt.coming_section().unwrap();
+        attempt.cross(next).unwrap();
+        // Whoever had seen it end just before does not end this one too.
+        assert!(attempt.check_over().is_err() && attempt.cross(next).is_err());
+        assert_eq!(attempt.state.place, next);
     }
 }

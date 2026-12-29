@@ -1,28 +1,28 @@
 //! The program that runs the containers. Podman and Docker understand almost the same orders.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::net::IpAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{io, thread};
 
+use serde_json::{Value, json};
 use standard::network::Network;
 
 use super::super::computer::own_addresses;
 use super::super::lab::written_hardware;
 use super::{Card, Container};
 use crate::error::{Code, Error, Result};
+use crate::system::run;
+pub use crate::system::run::Said;
 
 const PATIENCE: Duration = Duration::from_secs(120);
-const PAUSE: Duration = Duration::from_millis(10);
 /// The first Docker that can make a network with only addresses of IPv6, and with none of this computer.
-const DOCKER_WITH_IPV6: u32 = 28;
-/// The most that is read of what a program says. What runs in a container could never stop.
-const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
+const RECENT_DOCKER: u32 = 28;
 /// Where a container with internet cannot go: this computer, its network and the other labs.
 const PRIVATE: [&str; 6] = [
     "10.0.0.0/8",
@@ -33,28 +33,34 @@ const PRIVATE: [&str; 6] = [
     "224.0.0.0/3",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Orders with which an engine says the names of all that it has.
+pub const CONTAINERS: &[&str] = &["ps", "--all", "--format", "{{.Names}}"];
+pub const NETWORKS: &[&str] = &["network", "ls", "--format", "{{.Name}}"];
+pub const IMAGES: &[&str] = &["images", "--format", "{{.Repository}}:{{.Tag}}"];
+/// Where the images that nobody has published seem to be. Docker does not say it.
+const OWN: &str = "localhost/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Engine {
     Podman,
     Docker,
 }
 
-/// What a program has said and its exit code, if it ended in time.
-pub struct Said {
-    pub code: Option<i32>,
-    pub output: Vec<u8>,
-    pub errors: String,
+/// All that an engine has to share out. It can run in a virtual machine, which has less than its computer.
+pub struct Size {
+    pub processors: u64,
+    pub memory_mib: u64,
 }
 
 impl Engine {
-    /// The first one that answers. Podman does not need any administrator.
+    /// From the one that is preferred. Podman does not need any administrator.
+    pub const ALL: [Engine; 2] = [Engine::Podman, Engine::Docker];
+
+    /// The first one that answers.
     pub fn find() -> Result<Self> {
         let mut problems = Vec::new();
-        for (engine, question) in [
-            (Engine::Podman, ["info", "--format", "{{.Host.OS}}"]),
-            (Engine::Docker, ["version", "--format", "{{.Server.Os}}"]),
-        ] {
-            match engine.ask(&question) {
+        for engine in Self::ALL {
+            match engine.ask(&engine.greeting()) {
                 Ok(system) if system.trim() == "linux" => return Ok(engine),
                 // Docker can also have containers of Windows.
                 Ok(system) => problems.push(format!("{}: {}", engine.program(), system.trim())),
@@ -64,12 +70,26 @@ impl Engine {
         Err(Error::new(Code::NoContainers, problems.join("\n")))
     }
 
-    /// Whether this computer has one of them, even if it does not answer.
-    pub fn is_any_installed() -> bool {
-        [Engine::Podman, Engine::Docker].iter().any(|engine| {
-            let said = run(engine.command(&["--version"]), &[], PATIENCE);
-            !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        })
+    /// What it only answers while it is open: the system of its containers.
+    fn greeting(self) -> [&'static str; 3] {
+        match self {
+            Engine::Podman => ["info", "--format", "{{.Host.OS}}"],
+            Engine::Docker => ["version", "--format", "{{.Server.Os}}"],
+        }
+    }
+
+    /// What an image starts, with its arguments.
+    pub fn start_of(self, image: &str) -> Result<Vec<String>> {
+        let format = "[{{json .Config.Entrypoint}},{{json .Config.Cmd}}]";
+        let said = self.ask(&["image", "inspect", "--format", format, image])?;
+        let parts: [Option<Vec<String>>; 2] = serde_json::from_str(&said)?;
+        Ok(parts.into_iter().flatten().flatten().collect())
+    }
+
+    /// Whether this computer has it, even if it does not answer.
+    pub fn is_installed(self) -> bool {
+        let said = run(self.command(&["--version"]), &[], PATIENCE);
+        !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     }
 
     pub fn program(self) -> &'static str {
@@ -77,6 +97,19 @@ impl Engine {
             Engine::Podman => "podman",
             Engine::Docker => "docker",
         }
+    }
+
+    /// As its authors write it.
+    fn title(self) -> &'static str {
+        match self {
+            Engine::Podman => "Podman",
+            Engine::Docker => "Docker",
+        }
+    }
+
+    /// The learner has to open it to go on with a lab that is in it.
+    fn closed(self, detail: String) -> Error {
+        Error::new(Code::ClosedEngine, detail).with(json!({ "name": self.title() }))
     }
 
     fn command<T: AsRef<OsStr>>(self, arguments: &[T]) -> Command {
@@ -102,7 +135,7 @@ impl Engine {
         limit: Duration,
     ) -> Result<Said> {
         run(self.command(arguments), input, limit)
-            .map_err(|error| Error::new(Code::NoContainers, format!("{}: {error}", self.program())))
+            .map_err(|error| self.closed(format!("{}: {error}", self.program())))
     }
 
     /// Runs an order that has to end well, and returns what it says.
@@ -117,11 +150,62 @@ impl Engine {
             Some(_) => said.errors,
             None => "no answer".to_string(),
         };
-        let program = self.program();
-        Err(Error::new(
-            Code::Hypervisor,
-            format!("{program} {order}: {detail}"),
-        ))
+        let detail = format!("{} {order}: {detail}", self.program());
+        let is_closed = said.code.is_some() && {
+            let greeting = self.run(&self.greeting(), &[], PATIENCE);
+            greeting.is_ok_and(|said| said.code != Some(0))
+        };
+        Err(match is_closed {
+            true => self.closed(detail),
+            false => Error::new(Code::Hypervisor, detail),
+        })
+    }
+
+    pub fn size(self) -> Result<Size> {
+        let format = match self {
+            Engine::Podman => "{{.Host.CPUs}} {{.Host.MemTotal}}",
+            Engine::Docker => "{{.NCPU}} {{.MemTotal}}",
+        };
+        let said = self.ask(&["info", "--format", format])?;
+        let numbers = said.split_whitespace().map_while(|word| word.parse().ok());
+        // It could write zeros instead of failing.
+        match numbers.filter(|number| *number > 0).collect::<Vec<u64>>()[..] {
+            [processors, memory] => Ok(Size {
+                processors,
+                memory_mib: memory / (1024 * 1024),
+            }),
+            _ => Err(Error::new(Code::Hypervisor, said)),
+        }
+    }
+
+    /// The names that one of those orders says.
+    pub fn names(self, all: &[&str]) -> Result<Vec<String>> {
+        let said = self.ask(all)?;
+        let names = said
+            .lines()
+            .map(|name| name.strip_prefix(OWN).unwrap_or(name));
+        Ok(names.map(str::to_string).collect())
+    }
+
+    /// What it knows of some containers.
+    pub fn facts(self, names: &[&str]) -> Result<Vec<Value>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let said = self.ask(&[&["container", "inspect"], names].concat())?;
+        serde_json::from_str(&said).map_err(|error| Error::new(Code::Hypervisor, error))
+    }
+
+    /// Points of each container, by the name of the container.
+    pub fn points(self) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut points = BTreeMap::<String, Vec<String>>::new();
+        for image in self.names(IMAGES)? {
+            if let Some((name, point)) = image.split_once(':') {
+                let own = points.entry(name.to_string()).or_default();
+                own.push(point.to_string());
+            }
+        }
+        Ok(points)
     }
 
     /// Downloads an image, which is verified because its reference has its digest. `say` receives
@@ -240,13 +324,14 @@ impl Engine {
         }
     }
 
-    /// Whether it can make a network whose addresses are of IPv6.
-    pub fn has_ipv6(self) -> bool {
+    /// Whether it can make a network whose addresses are of IPv6, or in which there is one for each
+    /// machine and no more. An older Docker keeps one of them for itself.
+    pub fn is_recent(self) -> bool {
         match self {
             Engine::Podman => true,
             Engine::Docker => self
                 .ask(&["version", "--format", "{{.Server.Version}}"])
-                .is_ok_and(|version| is_with_ipv6(&version)),
+                .is_ok_and(|version| is_recent(&version)),
         }
     }
 
@@ -312,24 +397,13 @@ impl Engine {
         }
     }
 
-    /// Leaves the network of a container that has just started as it should be: with its addresses, and
-    /// without a way to anything that is not the internet if it is going to have it. The container
-    /// cannot undo it, because it is not the administrator of its network.
-    pub fn arrange(self, name: &str, container: &Container) -> Result<()> {
-        let orders = orders(container);
-        if orders.is_empty() {
-            return Ok(());
-        }
-        let process = self.ask(&["inspect", "--format", "{{.State.Pid}}", name])?;
+    /// Changes the network of a container that has just started, by its process in this computer. The
+    /// container cannot undo it, because it is not the administrator of its network.
+    pub fn arrange(self, process: u64, orders: &str) -> Result<()> {
+        let process = process.to_string();
         // They are read as orders of `ip`, and never by a shell of this computer.
         let enter = [
-            "nsenter",
-            "--target",
-            process.trim(),
-            "--net",
-            "ip",
-            "-batch",
-            "-",
+            "nsenter", "--target", &process, "--net", "ip", "-batch", "-",
         ];
         let said = match is_root() {
             true => {
@@ -349,8 +423,6 @@ impl Engine {
         }
     }
 
-    // What no longer exists is already deleted.
-
     pub fn remove(self, name: &str) -> Result<()> {
         let mut order = vec!["rm", "--force", "--volumes"];
         // Podman waits for its programs to end.
@@ -358,67 +430,43 @@ impl Engine {
             order.extend(["--time", "0"]);
         }
         order.push(name);
-        self.remove_with(&order, &["container", "inspect", name])
+        self.remove_with(&order, name, CONTAINERS)
     }
 
     pub fn remove_image(self, name: &str) -> Result<()> {
-        self.remove_with(&["rmi", name], &["image", "inspect", name])
+        self.remove_with(&["rmi", name], name, IMAGES)
     }
 
     pub fn remove_network(self, name: &str) -> Result<()> {
-        self.remove_with(&["network", "rm", name], &["network", "inspect", name])
+        self.remove_with(&["network", "rm", name], name, NETWORKS)
     }
 
-    fn remove_with(self, order: &[&str], question: &[&str]) -> Result<()> {
-        match self.ask(order) {
-            Err(error) if self.ask(question).is_ok() => Err(error),
-            _ => Ok(()),
+    /// What no longer exists is already deleted, but only the engine can say that it does not.
+    fn remove_with(self, order: &[&str], name: &str, all: &[&str]) -> Result<()> {
+        let Err(error) = self.ask(order) else {
+            return Ok(());
+        };
+        let name = name.strip_prefix(OWN).unwrap_or(name);
+        match self.names(all)?.iter().any(|left| left == name) {
+            true => Err(error),
+            false => Ok(()),
         }
     }
 }
 
 /// Runs a program with something to read, and does not wait more than the limit.
-fn run(mut command: Command, input: &[u8], limit: Duration) -> io::Result<Said> {
-    command.stdin(Stdio::piped());
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut process = command.spawn()?;
-    let mut stdin = process.stdin.take().expect("it is piped");
-    let input = input.to_vec();
-    // It can end without having read it.
-    thread::spawn(move || stdin.write_all(&input));
-    fn collect(source: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-        thread::spawn(move || {
-            let mut content = Vec::new();
-            let _ = source.take(OUTPUT_LIMIT).read_to_end(&mut content);
-            content
-        })
+fn run(command: Command, input: &[u8], limit: Duration) -> io::Result<Said> {
+    #[cfg(test)]
+    if let Some(said) = super::pretended::answer(&command) {
+        return said;
     }
-    let output = collect(process.stdout.take().expect("it is piped"));
-    let errors = collect(process.stderr.take().expect("it is piped"));
-    let start = Instant::now();
-    let mut pause = Duration::from_millis(1);
-    let code = loop {
-        if let Some(status) = process.try_wait()? {
-            break Some(status.code().unwrap_or(-1));
-        }
-        if start.elapsed() > limit {
-            let _ = process.kill();
-            let _ = process.wait();
-            break None;
-        }
-        thread::sleep(pause);
-        pause = (pause * 2).min(PAUSE);
-    };
-    let errors = errors.join().unwrap_or_default();
-    Ok(Said {
-        code,
-        output: output.join().unwrap_or_default(),
-        errors: String::from_utf8_lossy(&errors).trim().to_string(),
-    })
+    run::run(command, input, limit)
 }
 
-/// What `ip` has to do in the network of a container, one order in each line.
-fn orders(container: &Container) -> String {
+/// What `ip` has to do in the network of a container that has just started, one order in each line: give
+/// it its addresses, and leave it without a way to anything that is not the internet if it is going to
+/// have it.
+pub fn orders(container: &Container) -> String {
     let mut orders = String::new();
     if container.is_open {
         for (index, card) in container.cards.iter().enumerate() {
@@ -439,12 +487,10 @@ fn orders(container: &Container) -> String {
     orders
 }
 
-/// Whether a version of Docker, such as `28.1.1`, can make networks of IPv6.
-fn is_with_ipv6(version: &str) -> bool {
+/// Whether a version of Docker, such as `28.1.1`, makes any network.
+fn is_recent(version: &str) -> bool {
     let first = version.trim().split('.').next().unwrap_or_default();
-    first
-        .parse()
-        .is_ok_and(|first: u32| first >= DOCKER_WITH_IPV6)
+    first.parse().is_ok_and(|first: u32| first >= RECENT_DOCKER)
 }
 
 #[cfg(unix)]
@@ -537,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recent_docker_has_networks_of_ipv6() {
+    fn only_a_recent_docker_makes_any_network() {
         for (version, has) in [
             ("28.0.0\n", true),
             ("29.1.3", true),
@@ -545,7 +591,7 @@ mod tests {
             ("26.1.5+dfsg1", false),
             ("", false),
         ] {
-            assert_eq!(is_with_ipv6(version), has, "{version}");
+            assert_eq!(is_recent(version), has, "{version}");
         }
     }
 

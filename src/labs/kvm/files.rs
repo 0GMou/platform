@@ -29,7 +29,10 @@ pub(super) fn create_disk_over(base: &Path, path: &str, size: &[&str]) -> Result
     run(DISK_TOOL, &[&arguments, size].concat()).map(drop)
 }
 
+/// Leaves a disk as the base of others. Its tool ends before everything is really in the disk of the computer,
+/// and after a power cut nobody would notice what is missing.
 pub(super) fn protect(disk: &Path) -> Result<()> {
+    fs::File::open(disk)?.sync_all()?;
     let mut permissions = fs::metadata(disk)?.permissions();
     permissions.set_readonly(true);
     Ok(fs::set_permissions(disk, permissions)?)

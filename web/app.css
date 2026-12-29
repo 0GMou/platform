@@ -150,8 +150,9 @@ p.bad { color: var(--bad); }
   border-bottom: 1px solid var(--line);
 }
 .top > button:first-child { display: none; }
-/* A screen that takes its time. */
-.work:has(> [aria-busy="true"]) > .top::after {
+/* A screen, or a dialog, that takes its time. */
+.work:has(> [aria-busy="true"]) > .top::after,
+dialog:has([aria-busy="true"]) > .actions::after {
   content: "";
   position: absolute;
   inset: auto 0 -1px;
@@ -159,9 +160,11 @@ p.bad { color: var(--bad); }
   background: linear-gradient(90deg, transparent, var(--accent), transparent) 50% 0 / 40% 100% no-repeat;
   animation: pass 1.2s linear infinite;
 }
+dialog:has([aria-busy="true"]) > .actions::after { inset: -1px 0 auto; }
 @keyframes pass { from { background-position: -70% 0; } to { background-position: 170% 0; } }
-#place { font-size: 20px; font-weight: 600; line-height: 1.25; }
-#place > a { text-decoration: none; }
+.heading > :last-child { font-size: 20px; font-weight: 600; line-height: 1.25; }
+.heading a { text-decoration: none; }
+.heading a:hover { color: var(--ink); text-decoration: underline; }
 
 main { container-type: inline-size; display: grid; gap: var(--gap); align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px; }
 /* With something above the columns, they end before too, so that nothing is moved without need. */
@@ -176,8 +179,6 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 main > header > .row:has(.working) { flex: 0 1 440px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }
-.trail a { text-decoration: none; }
-.trail a:hover, #place > a:hover { color: var(--ink); text-decoration: underline; }
 .trail .icon { width: 13px; height: 13px; }
 
 /* Three columns. `board.js` puts each piece, with its own height, under others. */
@@ -398,6 +399,7 @@ option { background: var(--plate); }
 .lamp.moving > .icon { width: 18px; height: 18px; stroke-width: 2; }
 
 .message { padding: 12px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+span.message { display: block; }
 .message.good { border-color: var(--soft); }
 .message.notice { border: 1px dashed var(--ink); }
 .message.bad { background: var(--accent-soft); border-color: var(--bad); }
@@ -655,7 +657,7 @@ dialog {
 dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); backdrop-filter: blur(6px); }
 dialog > .content { padding: 24px; }
-dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: var(--raised); border-top: 1px solid var(--line); }
+dialog > .actions { position: relative; justify-content: flex-end; padding: 14px 24px; background: var(--raised); border-top: 1px solid var(--line); }
 
 .toasts { position: fixed; inset: auto 16px 16px auto; z-index: 5; display: grid; gap: 8px; width: min(380px, calc(100vw - 32px)); }
 .toast { display: grid; gap: 6px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--corner); font-size: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }

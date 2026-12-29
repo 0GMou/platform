@@ -19,7 +19,7 @@ use crate::labs::provider::{Found, Inventory, Power, Provider};
 use crate::labs::{cml, console, images, pages, seed, support, windows};
 use crate::library::{Content, sorted};
 use crate::system::package;
-use crate::{exam, exercise};
+use crate::{attempts, exam, exercise};
 
 /// How old what another computer said of its disks can be, to show it. It takes a while to know it.
 const SIZES_AGE: Duration = Duration::from_secs(60);
@@ -37,11 +37,12 @@ impl App {
     pub fn labs(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
         let found = match labs.iter().any(|lab| self.shows_machines(lab)) {
-            true => self.inventory(&labs)?,
+            true => self.inventory(&labs),
             false => Inventory::default(),
         };
-        let used = self.images_in_use()?;
+        let used = self.images_of(&labs);
         let mut images = images::list_ready(&self.paths)?;
+        images.retain(|image| image["is-theirs"] != true);
         for image in &mut images {
             image["used"] = json!(used.iter().any(|used| image["id"] == **used));
             let provider = image["environment"]
@@ -84,7 +85,7 @@ impl App {
         let place = lab.place();
         let folder = lab.folder(&self.paths);
         let provider = self.provider_of(lab).ok();
-        let is_silent = found.silent.iter().any(|name| *name == lab.environment);
+        let is_silent = found.silent.contains(&lab.id);
         let absent = if is_silent { "silent" } else { "missing" };
         let consoles = lab.consoles();
         let machines = lab.machines.iter().map(|machine| {
@@ -149,6 +150,8 @@ impl App {
             .iter()
             .rev()
             .filter(|point| point.title.is_some() && !point.pending);
+        // What is left of another one can only be deleted.
+        let exam = self.exam_of(lab).ok().flatten().map(|(id, _)| id);
         let mut view = self.operation(&place, found);
         for (name, value) in [
             ("id", json!(lab.id)),
@@ -156,7 +159,7 @@ impl App {
             ("language", json!(lab.language)),
             ("certification-title", json!(lab.title)),
             ("title", lab.content["scenario"]["title"].clone()),
-            ("exam", json!(lab.exam.as_ref().map(|sitting| sitting.attempt))),
+            ("exam", json!(exam)),
             ("version", json!(lab.version)),
             ("created", json!(lab.created)),
             ("expires", json!(expiry(lab).map(|(date, _)| date))),
@@ -186,7 +189,6 @@ impl App {
                 json!(lab.current.as_ref().map(|current| json!({
                     "exercise": current.exercise,
                     "title": title(&current.exercise),
-                    "attempt": current.attempt,
                     "done": lab.done.contains(&current.exercise),
                 }))),
             ),
@@ -269,11 +271,13 @@ impl App {
         let declared_lab = &resolved["labs"][scenarios["lab"].as_str().unwrap_or_default()];
         let own_attempt = lab.as_ref().and_then(|lab| lab.current.as_ref());
         let own_attempt = own_attempt.filter(|current| current.exercise == id);
+        let own_attempt = own_attempt.map(|current| attempts::find(&self.store, &current.attempt));
         // It can have the answers of what an exam that is open asks.
         let own_attempt = own_attempt
-            .filter(|current| exam::refuse_practice(&self.store, current.attempt).is_ok());
-        let attempt =
-            own_attempt.and_then(|current| exercise::view(&self.store, current.attempt).ok());
+            .transpose()?
+            .flatten()
+            .filter(|attempt| exam::refuse_practice(&self.store, *attempt).is_ok());
+        let attempt = own_attempt.and_then(|attempt| exercise::view(&self.store, attempt).ok());
         // As what is practised, it could say what an exam that is open asks.
         let is_seen = attempt.is_none() && exam::refuse_open(&self.store, Some(key)).is_ok();
         let asks = is_seen.then(|| {
@@ -285,11 +289,19 @@ impl App {
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let inventory = match &lab {
             // The other labs can be what does not let it go on.
-            _ if has_problem => self.inventory(&lab::all(&self.paths)?)?,
-            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab)?,
+            _ if has_problem => self.inventory(&lab::all(&self.paths)?),
+            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab),
             _ => Inventory::default(),
         };
-        let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
+        let next = lab.as_ref().and_then(|lab| {
+            let provider = self.provider_of(lab).ok()?;
+            next_exercise(lab, id, |other| {
+                let other = &resolved["exercises"][other];
+                other.is_null()
+                    || support::problems_in(resolved, other, provider, &self.environments)
+                        .is_empty()
+            })
+        });
         let preferred = &self.settings()?["environment"];
         let place_of_lab = self.environments.in_order(resolved, declared, preferred);
         let place_of_lab = place_of_lab.first().copied();
@@ -297,10 +309,7 @@ impl App {
         let elsewhere = place_of_lab
             .filter(|first| !preferred.is_null() && *preferred != first.name())
             .map(|_| preferred.clone());
-        let needs = lab::minimum(
-            declared_lab,
-            place_of_lab.is_none_or(Provider::keeps_memory),
-        );
+        let needs = lab::minimum(&self.paths, declared_lab, &resolved["images"], place_of_lab);
         let record = support::record(declared, declared_lab, &resolved["images"], false);
         let missing = self.missing_images(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());

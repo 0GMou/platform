@@ -5,7 +5,7 @@ import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, said, tag, tool } from "./dom.js";
 import { apart, bytes, date, number, t } from "./i18n.js";
-import { attempt, confirm, dialog, problem, quietly, toast, visit } from "./ui.js";
+import { attempt, confirm, copy, dialog, problem, quietly, visit } from "./ui.js";
 
 const POWERS = { on: "good", off: "", saved: "notice", moving: "moving", missing: "bad", silent: "bad" };
 
@@ -14,6 +14,7 @@ const MIB = 1024 * 1024;
 // Operations of the record that happen in a lab. Its own screens already show them.
 export const OPERATIONS = [
   "exam-discard",
+  "exam-give-up",
   "exam-grade",
   "exam-pause",
   "exam-prepare",
@@ -88,6 +89,7 @@ export function lastProblem(view) {
   const free = error === "free-limit" && facts;
   const names = error === "not-admitted" && facts.names.join(", ");
   const message = [reasonOf(error, facts), facts?.["not-released"] && t("error.not-released"), names && t("own.admitted", { names }), free && t(`labs.free.${facts.what}`, facts), lacks && t(facts.promised ? "labs.missing.promised" : "labs.missing", { needed: amount("needed"), free: amount("free"), promised: facts.promised && amount("promised") })];
+  for (const one of facts?.why ?? []) message.push(reasonOf(one.error, one.facts));
   const can = facts?.["can-prepare"];
   return problem({ message: message.filter(Boolean).join(" "), detail }, labs.length > 0 && others(labs), can && preparation());
 }
@@ -96,7 +98,7 @@ export function lastProblem(view) {
 function preparation() {
   const prepare = async () => {
     const { next } = await post("hyper-v");
-    dialog(t("hyper-v.prepare"), h("p", {}, t(`hyper-v.${next}`)), (close) => [button(t("hyper-v.understood"), close, "main")]);
+    dialog(t("hyper-v.prepare"), h("p", {}, t(`hyper-v.${next}`)), (close) => [button(t("understood"), close, "main")]);
   };
   return h("div", { class: "stack tight" }, h("p", {}, t("hyper-v.help")), h("p", {}, t("hyper-v.power")), h("div", { class: "row" }, button(t("hyper-v.prepare"), () => attempt(prepare))));
 }
@@ -167,14 +169,19 @@ export function powers(lab) {
   // That of an exam only works during its time.
   if (lab.exam && !lab.current) return [];
   const disabled = lab.busy;
-  const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
+  const ask = (power) => () => post(`labs/${lab.id}/power`, { power });
+  const change = (power, name, tone = "") => button(t(name), () => attempt(ask(power)), tone, { disabled });
   const isInUse = lab.machines.some(isActive);
+  const isSaved = lab.machines.some(({ power }) => power === "saved");
+  // What a saved machine had in its memory is lost if it cannot be brought back.
+  const end = (power, name) => (isSaved ? button(t(name), () => confirm(t(name), t("labs.saved.question"), t(name), ask(power)), "", { disabled }) : change(power, name));
   return [
-    !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
+    // One that was left changing goes on with it.
+    !lab.machines.every(isOn) && !(disabled && isInUse) && change("on", "labs.start", "main"),
     // What is in a simulator is kept by its devices, so turning it off is enough.
     isInUse && !lab.simulator && change("saved", "labs.save"),
-    isInUse && change("restart", "labs.restart"),
-    isInUse && change("off", "labs.stop"),
+    isInUse && end("restart", "labs.restart"),
+    (isInUse || isSaved) && end("off", "labs.stop"),
   ];
 }
 
@@ -203,6 +210,7 @@ export const memoryIn = (machine) => h("span", { class: "small soft" }, bytes(ma
 export function inAccount(lab, size) {
   return card(
     { title: t("account.title", { name: nameOf(lab.account ?? lab.environment) }), image: "connections", flush: true, size },
+    lab.space.displaced && h("p", { class: "note" }, t("account.displaced")),
     h("div", { class: "note stack tight" }, h("p", { class: "small soft" }, t("account.help")), entrance(lab)),
     resources(lab),
   );
@@ -242,8 +250,8 @@ function inMachines(lab, more) {
   const enter = (machine) => {
     const { id, access, power, screen } = machine;
     const disabled = !isOn(machine);
-    const terminal = access && tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled });
-    if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
+    const terminal = access && tool("copy", t("labs.copy", { name: id }), () => copy(access), { disabled });
+    if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), () => copy(machine.console)), pressPower(lab, machine)];
     if (screen) return [tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal, ...pages(lab, machine)];
     if (access) return [terminal, ...pages(lab, machine)];
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
@@ -326,20 +334,8 @@ export function usage({ labs, images }, size) {
   );
 }
 
-async function copy(text, event) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(t("labs.copied"));
-  } catch {
-    // Some browsers do not let a page write there. It stays selected to copy it by hand.
-    const shown = event.target.closest(".command")?.querySelector("code");
-    if (shown) getSelection().selectAllChildren(shown);
-    toast(shown ? t("labs.not-copied") : text, shown ? 5 : 0);
-  }
-}
-
 function command({ access }, ...more) {
-  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)), more);
+  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), () => copy(access)), more);
 }
 
 export function points(lab, size) {
@@ -373,7 +369,7 @@ export function points(lab, size) {
 }
 
 function askPoint(lab) {
-  const input = h("input", { class: "input", id: "point-title", type: "text", maxlength: "80", autocomplete: "off" });
+  const input = h("input", { class: "input", id: "ui:point-title", type: "text", maxlength: "80", autocomplete: "off" });
   const send = () => {
     if (!input.value.trim()) return input.focus();
     input.closest("dialog").close();
@@ -383,7 +379,7 @@ function askPoint(lab) {
     event.preventDefault();
     send();
   };
-  const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "point-title" }, t("points.name")), input);
+  const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "ui:point-title" }, t("points.name")), input);
   dialog(t("points.add"), content, (close) => [button(t("cancel"), close), button(t("points.add"), send, "main")]);
 }
 

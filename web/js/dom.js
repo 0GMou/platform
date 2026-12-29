@@ -32,6 +32,7 @@ export function rich(html, tongue) {
   element.innerHTML = html ?? "";
   for (const block of element.querySelectorAll("pre")) copyable(block);
   for (const player of element.querySelectorAll("video, audio")) playable(player);
+  for (const image of element.querySelectorAll("img")) whenGone(image, (notice) => image.replaceWith(`${image.alt} `, notice));
   for (const quote of element.querySelectorAll("blockquote[class]")) {
     const kind = quote.className.replace("markdown-alert-", "");
     quote.className = `message ${kind}`;
@@ -69,6 +70,16 @@ function contents(block) {
   return copy.textContent.trimEnd();
 }
 
+// An attempt shows the files of its own version, which are no longer there after two more. What cannot be shown
+// for another reason stays as the browser leaves it.
+export function whenGone(shown, work, otherwise = () => {}) {
+  shown.addEventListener("error", async () => {
+    const found = await fetch(shown.src, { headers: { range: "bytes=0-0" } }).catch(() => null);
+    if (found?.status === 404) work(h("span", { class: "message notice", ...written(language) }, t("file.gone")));
+    else otherwise();
+  });
+}
+
 // When the browser does not know its format, the file can still be opened with another program.
 function playable(player) {
   for (const track of player.querySelectorAll("track")) {
@@ -76,10 +87,9 @@ function playable(player) {
     track.srclang = player.closest("[lang]")?.lang || language;
     if (player.matches("audio")) player.after(spoken(track.track));
   }
-  player.addEventListener("error", () => {
-    const name = player.getAttribute("aria-label");
-    player.replaceWith(h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name })));
-  });
+  const name = player.getAttribute("aria-label");
+  const download = () => h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name }));
+  whenGone(player, (notice) => player.replaceWith(`${name} `, notice), () => player.replaceWith(download()));
 }
 
 // A sound has no picture where the browser writes its subtitles.
@@ -92,7 +102,7 @@ function spoken(track) {
   return line;
 }
 
-const PICTURES = "img, video, audio";
+export const PICTURES = "img, video, audio";
 
 // Its words, and the description of its images, for where there is only room for text.
 export function plain(html) {
@@ -106,13 +116,51 @@ export const isPicture = (html) => rich(html).querySelector(PICTURES) !== null;
 // What is chosen before doing something, which nobody else knows.
 const KEPT = "[data-kept][id]";
 const WRITTEN = ":is(input:not([type=checkbox], [type=radio], [type=file]), textarea)[id]";
+// Fields in which the learner has written. What is in one of them can be again what it had when it was drawn.
+const touched = new WeakSet();
+document.addEventListener("input", (event) => touched.add(event.target), true);
+// Some programs that fill in forms do not say that they have written.
+const isWritten = (field) => touched.has(field) || field.value !== field.defaultValue;
 
-// Draws again the inside of an element, without losing the place of the keyboard nor what is written in
-// its fields.
+// What an element is called each time that it is drawn. The `name` of some fields is another one each time.
+const nameOf = (one) => one.id || one.getAttribute("href") || one.getAttribute("src") || [one.getAttribute("value"), one.getAttribute("aria-label"), one.textContent].join("\n");
+
+// How to find something of an element once it is drawn again. Of those that are called the same, it is the
+// one in the same place. With one more or one less nobody knows which one it was, and pressing another one
+// could do something else.
+function finder(element, one) {
+  const name = nameOf(one);
+  const alike = () => [...element.querySelectorAll(one.localName)].filter((other) => nameOf(other) === name);
+  const before = alike();
+  return () => {
+    const after = alike();
+    return after.length === before.length ? after[before.indexOf(one)] : undefined;
+  };
+}
+
+// What has begun to play goes on if it is moved as it is to the place of the new one.
+function playing(element) {
+  const begun = [...element.querySelectorAll("video, audio")].filter((player) => !player.paused || player.currentTime > 0).map((player) => [player, finder(element, player)]);
+  return () => {
+    for (const [player, find] of begun) {
+      const same = find();
+      if (!same) continue;
+      // The line of its subtitles listens to it.
+      const line = player.nextElementSibling;
+      if (line?.matches(".spoken")) same.nextElementSibling.replaceWith(line);
+      same.replaceWith(player);
+    }
+  };
+}
+
+// Draws again the inside of an element, without losing the place of the keyboard, also inside a text, what
+// is written in its fields nor what is playing.
 export function redraw(element, ...children) {
-  const name = (one) => one.id || one.getAttribute("href") || one.textContent;
-  const active = element.contains(document.activeElement) && document.activeElement;
-  const written = [...element.querySelectorAll(WRITTEN)].filter((one) => one.value !== one.defaultValue);
+  const active = document.activeElement;
+  const find = active !== element && element.contains(active) && finder(element, active);
+  const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = active;
+  const goOn = playing(element);
+  const written = [...element.querySelectorAll(WRITTEN)].filter(isWritten);
   const kept = [...element.querySelectorAll(KEPT)].map(({ id, value, checked }) => ({ id, value, checked }));
   element.replaceChildren(...children.flat(Infinity).filter(Boolean));
   for (const { id, value, checked } of kept) {
@@ -123,12 +171,14 @@ export function redraw(element, ...children) {
     const same = document.getElementById(id);
     if (same?.matches(WRITTEN)) same.value = value;
   }
-  if (!active || active === element) return;
-  const others = [...element.querySelectorAll(active.tagName)];
-  const same = others.find((other) => name(other) === name(active));
-  // What is gone leaves the keyboard at the beginning of the screen, and not at that of the page.
-  if (same) same.focus({ preventScroll: true });
-  else if (element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
+  goOn();
+  if (!find) return;
+  const same = find();
+  same?.focus({ preventScroll: true });
+  if (same && start != null) same.setSelectionRange(start, end, direction);
+  // What is gone, or cannot be pressed now, leaves the keyboard at the beginning of the screen, and not at
+  // that of the page.
+  if (!element.contains(document.activeElement) && element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
 }
 
 const CIRCLE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18";

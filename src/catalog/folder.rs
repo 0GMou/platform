@@ -23,15 +23,15 @@ pub fn index(root: &Path, staging: &Path) -> Result<Vec<u8>> {
         return Ok(index.into_bytes());
     }
     let mut broken: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    let mut of_catalog = Vec::new();
+    let mut of_catalog: Vec<&Diagnostic> = Vec::new();
     for found in report.diagnostics.iter().filter(|found| found.is_error()) {
         match certification_of(&found.file) {
             Some(name) => broken.entry(name).or_default().push(problem(found)),
-            None => of_catalog.push(found.display(Language::default()).to_string()),
+            None => of_catalog.push(found),
         }
     }
     if !of_catalog.is_empty() {
-        return Err(Error::new(Code::InvalidIndex, of_catalog.join("\n")));
+        return Err(Error::new(Code::InvalidIndex, told(of_catalog)));
     }
     let mut index = without_certifications(root, &staging.join(unique()))?;
     let mut entries: BTreeMap<String, Value> = BTreeMap::new();
@@ -41,7 +41,9 @@ pub fn index(root: &Path, staging: &Path) -> Result<Vec<u8>> {
             json!({ "id": name, "problems": problems }),
         );
     }
-    for folder in fs::read_dir(root.join(CERTIFICATIONS))?.flatten() {
+    for folder in fs::read_dir(root.join(CERTIFICATIONS))? {
+        // Without one that cannot be read, the learner would lose it without knowing why.
+        let folder = folder?;
         let name = folder.file_name().to_string_lossy().into_owned();
         if folder.path().is_dir() && !entries.contains_key(&name) {
             // What has just been changed is read again in a moment.
@@ -52,6 +54,23 @@ pub fn index(root: &Path, staging: &Path) -> Result<Vec<u8>> {
     }
     index["certifications"] = entries.into_values().collect();
     Ok(index.to_string().into_bytes())
+}
+
+/// Problems that a message tells. Its author solves these ones first.
+const TOLD: usize = 20;
+
+/// What the standard says, one in each line.
+pub fn told<'a>(found: impl IntoIterator<Item = &'a Diagnostic>) -> String {
+    let mut found = found.into_iter();
+    let first = found.by_ref().take(TOLD);
+    let mut lines: Vec<_> = first
+        .map(|found| found.display(Language::default()).to_string())
+        .collect();
+    let rest = found.count();
+    if rest > 0 {
+        lines.push(format!("+{rest}"));
+    }
+    lines.join("\n")
 }
 
 /// What the index says of the catalog. Only the standard knows how to read it.

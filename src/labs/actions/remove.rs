@@ -5,22 +5,24 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
+use serde_json::json;
+use standard::certification::list;
+
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::labs::lab::{self, Lab, mark};
+use crate::exercise;
+use crate::labs::lab::{self, Lab};
 use crate::labs::provider::Provider;
 use crate::labs::{Work, cml, images};
-use crate::{exam, exercise};
 
 impl App {
     pub fn delete_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         self.understand(id)?;
-        if let Some(sitting) = &self.lab(id)?.exam
-            && exam::clock(&self.store, sitting.attempt)?.is_some()
-        {
+        let lab = self.lab(id)?;
+        if self.exam_of(&lab)?.is_some() {
             return Err(Error::new(Code::ExamOpen, id));
         }
-        if self.lab(id)?.is_simulator() {
+        if lab.is_simulator() {
             self.refuse_labs(cml::NAME)?;
         }
         self.discard_lab(id)
@@ -35,13 +37,15 @@ impl App {
     pub fn forget_lab(self: &Arc<Self>, id: &str) -> Result<()> {
         let lab = self.lab(id)?;
         let is_here = !self.is_remote(&lab) && !self.found(&lab)?.is_empty();
-        if lab.complete || lab.exam.is_some() || !self.is_elsewhere(&lab) || is_here {
+        let is_in_use = lab.complete || self.exam_of(&lab)?.is_some();
+        if is_in_use || !self.is_elsewhere(&lab) || is_here {
             return Err(Error::new(Code::InvalidRequest, id));
         }
         self.operate_lab("lab-forget", id, |app, lab, _| {
+            app.leave_space(lab, |_| true)?;
             lab.remove_files(&app.paths)?;
             match &lab.current {
-                Some(current) => exercise::leave(&app.store, current.attempt),
+                Some(current) => exercise::leave(&app.store, &current.attempt),
                 None => Ok(()),
             }
         })
@@ -50,7 +54,7 @@ impl App {
     pub(in crate::labs) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         self.destroy_lab(lab, work)?;
         match lab.current.as_ref().filter(|_| lab.exam.is_none()) {
-            Some(current) => exercise::leave(&self.store, current.attempt),
+            Some(current) => exercise::leave(&self.store, &current.attempt),
             None => Ok(()),
         }
     }
@@ -58,10 +62,23 @@ impl App {
     /// Deletes what a previous run left halfway.
     pub(crate) fn recover_labs(self: &Arc<Self>) -> Result<()> {
         for id in lab::damaged(&self.paths)? {
-            self.find_again(&id)?;
+            // If it cannot be written, as with the disk full, it is found again in another start.
+            let _ = self.find_again(&id);
         }
-        lab::sweep(&self.paths)?;
         for lab in lab::all(&self.paths)? {
+            if !lab.lost.is_empty() {
+                let machines = lab
+                    .lost
+                    .iter()
+                    .flat_map(|one| list(&one["facts"]["machines"]));
+                let machines: Vec<_> = machines.collect();
+                let error = Error::new(Code::NotKept, &lab.id);
+                let error = error.with(json!({ "machines": machines, "why": lab.lost }));
+                self.lab_problems
+                    .lock()
+                    .unwrap()
+                    .insert(lab.place(), error.view());
+            }
             if !lab.complete {
                 // That of an exam that was being graded is deleted too, and the exam ends afterwards. One
                 // that has to wait for others is deleted in another start.
@@ -93,14 +110,14 @@ impl App {
     /// Writes the record of a lab again from what it has in the environments, to delete it. Nobody can
     /// enter in its machines without what was in the old one.
     fn find_again(&self, id: &str) -> Result<()> {
-        let prefix = format!("{}{id}-", mark());
-        let mut lost = None;
+        let prefix = lab::prefix_of(id);
+        let mut lost: Option<Lab> = None;
         let mut is_sure = true;
         for provider in self.environments.iter() {
             let found = provider.names(&prefix).ok();
             let found = found.and_then(|names| Some((names, provider.list(&prefix).ok()?)));
             let Some((names, found)) = found else {
-                is_sure &= provider.is_absent();
+                is_sure &= provider.is_absent(&self.paths.labs.join(id));
                 continue;
             };
             // If it is in none of them, there are only files.
@@ -108,7 +125,7 @@ impl App {
                 continue;
             }
             let mut lab = Lab::lost(id, provider.name(), &names);
-            self.adopt(&lab, provider, &names)?;
+            lab.adopt(provider);
             let is_network = |name: &String| found.networks.contains(name);
             lab.machines.retain(|machine| !is_network(&machine.name));
             lab.networks = found
@@ -119,10 +136,14 @@ impl App {
                     name: name.clone(),
                 })
                 .collect();
-            lost = Some(lab);
+            lost = Some(match lost {
+                Some(other) => other.join(lab),
+                None => lab,
+            });
         }
         match lost {
-            Some(lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+            Some(mut lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+                self.adopt_space(&mut lab)?;
                 lab.save(&self.paths)
             }
             // It could be where nobody has answered, so its files stay until another start.
@@ -140,8 +161,8 @@ impl App {
             thread::sleep(Duration::from_millis(100));
         }
         let saves = self.settings()?["labs-on-close"] == "save";
-        // One that fails does not leave the others on.
-        let mut labs = lab::all(&self.paths)?;
+        // One that fails does not leave the others on, nor one of which nothing can be read now.
+        let (mut labs, unread) = lab::look(&self.paths)?;
         let mut sealed = Vec::new();
         labs.retain(|lab| {
             // Nobody would be looking at what is made.
@@ -156,12 +177,15 @@ impl App {
         });
         // Where the devices are is the last one, because until then they are in it.
         labs.sort_by_key(Lab::is_simulator);
+        let has_simulator = labs.iter().any(Lab::is_simulator);
         let save = |lab: &Lab| match lab.is_simulator() {
             true => self.halt(lab),
+            false if has_simulator && lab.environment == cml::NAME => self.keep_or_tell(lab),
             false => self.save_machines(lab),
         };
         let saved: Vec<_> = labs.iter().map(save).collect();
-        saved.into_iter().chain(sealed).collect()
+        let unread = unread.map(Err);
+        saved.into_iter().chain(sealed).chain(unread).collect()
     }
 
     /// Whether something that was halfway has not been deleted.
@@ -173,7 +197,8 @@ impl App {
     pub fn remove_image(&self, id: &str) -> Result<()> {
         // Nothing can start using it meanwhile.
         let _turn = self.importing.wait(id)?;
-        if self.images_in_use()?.iter().any(|used| used == id) {
+        let used = self.images_of(&lab::every(&self.paths)?);
+        if used.iter().any(|used| used == id) {
             return Err(Error::new(Code::LabsExist, id));
         }
         if !self.paths.images.join(id).is_dir() {
@@ -187,8 +212,7 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn images_in_use(&self) -> Result<Vec<String>> {
-        let labs = lab::all(&self.paths)?;
+    pub(super) fn images_of(&self, labs: &[Lab]) -> Vec<String> {
         let used = labs.iter().flat_map(|lab| {
             // One that comes from what was kept does not need the images.
             let images = lab.content["images"].as_object();
@@ -199,6 +223,6 @@ impl App {
             });
             images.chain(lab.kept.clone())
         });
-        Ok(used.collect())
+        used.collect()
     }
 }

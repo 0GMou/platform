@@ -3,20 +3,27 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::machines::{Bench, bench, bench_with};
+use common::machines::{Bench, bench, bench_with, reopen};
 use common::wait;
+use platform::activity::Task;
 use platform::app::App;
 use platform::error::Code;
-use platform::exam;
+use platform::exam::{self, Attempt, Phase};
 use platform::paths::now;
 use platform::routes::{HEARTBEAT, Server};
 use serde_json::{Value, json};
 use web_server::{Body, Request};
 
 const HOUR: i64 = 3600;
+const OFFLINE: (&str, &str, &str) = (
+    "certifications/single-server/exams/accounts.toml",
+    "\"lab-offline\"",
+    "\"computer-offline\"",
+);
 
 fn sit(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, i64) {
     let bench = match changes {
@@ -45,6 +52,28 @@ fn move_clock(app: &App, id: i64, seconds: i64) {
 fn deadline(app: &App, id: i64) -> i64 {
     let clock = exam::clock(&app.store, id).unwrap().unwrap();
     clock.deadline.unwrap()
+}
+
+/// As with the disk full: these tables cannot be written, not even by whoever opens the data again.
+fn fill(app: &App, tables: &[&str]) {
+    for table in tables {
+        for change in ["INSERT", "UPDATE", "DELETE"] {
+            let full = format!(
+                "CREATE TRIGGER full_{table}_{change} BEFORE {change} ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            );
+            app.store.lock().execute_batch(&full).unwrap();
+        }
+    }
+}
+
+fn make_room(app: &App, tables: &[&str]) {
+    for table in tables {
+        for change in ["INSERT", "UPDATE", "DELETE"] {
+            let room = format!("DROP TRIGGER full_{table}_{change}");
+            app.store.lock().execute_batch(&room).unwrap();
+        }
+    }
 }
 
 fn until(mut is_ready: impl FnMut() -> bool) {
@@ -130,6 +159,76 @@ fn an_exam_ends_when_the_disk_has_room_again() {
     wait(app);
 }
 
+/// Whoever has no room left has to open the application to make some.
+#[test]
+fn a_full_disk_does_not_keep_the_application_closed() {
+    let (bench, id) = sit("trick-full-closed", &[]);
+    let tables = ["attempts", "activity"];
+    let mut app = bench.app.clone();
+    // However the exam was, and in the middle of something.
+    for phase in [
+        Phase::Ready,
+        Phase::Paused,
+        Phase::Resting,
+        Phase::Running,
+        Phase::Grading,
+    ] {
+        app.stop_labs().unwrap();
+        until(|| !app.has_exam_running());
+        exam::change(&app.store, id, |attempt| {
+            let state = &mut attempt.state;
+            state.phase = phase;
+            state.deadline = None;
+            state.left = Some(600);
+            state.rested = (phase == Phase::Resting).then(|| now() + 600);
+            // It waited for its machines.
+            state.held = (phase == Phase::Running).then(now);
+            Ok(())
+        })
+        .unwrap();
+        Task::start(&app.store, &app.events, "refresh", "");
+        fill(&app, &tables);
+        app = reopen(&bench.folder, &bench.fake, &bench.desk);
+        app.go_on_with_exam().unwrap();
+        wait(&app);
+        let clock = || exam::clock(&app.store, id).unwrap().unwrap();
+        assert_eq!(clock().phase, phase);
+        make_room(&app, &tables);
+        // Once there is room, the clock goes on by itself.
+        until(|| clock().held.is_none());
+    }
+    app.hand_in(id).unwrap();
+    until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(&app);
+}
+
+#[test]
+fn an_exam_that_a_full_disk_did_not_let_forget_can_be_discarded() {
+    let bench = bench("trick-full-preparing");
+    let id = bench
+        .app
+        .open_exam(&bench.key, "accounts", "es", None)
+        .unwrap();
+    wait(&bench.app);
+    bench.app.stop_labs().unwrap();
+    // The disk filled up with its machines.
+    exam::change(&bench.app.store, id, |attempt| {
+        attempt.state.phase = Phase::Preparing;
+        Ok(())
+    })
+    .unwrap();
+    let tables = ["attempts", "activity"];
+    fill(&bench.app, &tables);
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    assert!(exam::open(&app.store).unwrap().is_some());
+    make_room(&app, &tables);
+    app.discard_exam(id).unwrap();
+    wait(&app);
+    assert!(exam::open(&app.store).unwrap().is_none());
+    assert!(bench.fake.state().machines.is_empty());
+}
+
 struct Page(Server);
 
 impl Page {
@@ -143,6 +242,7 @@ impl Page {
     }
 
     fn ask(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let cookie = format!("{}=s", self.0.cookie());
         let response = self.0.respond(&Request {
             method: method.into(),
             path: path.split('/').map(str::to_string).collect(),
@@ -150,7 +250,7 @@ impl Page {
             headers: [
                 ("Host", "127.0.0.1:1"),
                 ("Origin", "http://127.0.0.1:1"),
-                ("Cookie", "platform-session-1=s"),
+                ("Cookie", cookie.as_str()),
             ]
             .map(|(a, b)| (a.into(), b.into()))
             .to_vec(),
@@ -212,17 +312,94 @@ fn the_answers_cannot_be_looked_up_during_the_exam() {
     assert_eq!(app.grade(lab).unwrap_err().code, Code::ExamOpen);
 }
 
+/// The number of an attempt that is forgotten is given to the next one, with its page still open.
+#[test]
+fn a_page_does_nothing_to_the_attempt_that_took_its_number() {
+    let bench = bench("trick-number");
+    let page = Page::of(&bench.app);
+    let shown = |path: &str| {
+        let (status, view) = page.ask("GET", path, &Value::Null);
+        assert_eq!(status, 200, "{path}: {view}");
+        view
+    };
+    let refused = |old: &Value, method: &str, action: &str, body: Value| {
+        let mut body = body;
+        body["code"] = old["code"].clone();
+        let path = format!("api/attempts/{}{action}", old["id"]);
+        let (_, answer) = page.ask(method, &path, &body);
+        assert_eq!(answer["error"], "not-found", "{method} {action}: {answer}");
+    };
+    let sent = |view: &Value| {
+        (
+            view["id"].clone(),
+            view["code"].as_str().unwrap().to_string(),
+        )
+    };
+
+    let exercise = format!("api/certifications/{}/exercises/create-group", bench.key);
+    bench.open("create-group");
+    let old = shown(&exercise)["attempt"].clone();
+    bench.open("create-group");
+    let new = shown(&exercise)["attempt"].clone();
+    assert!(
+        old["id"] == new["id"] && sent(&old) != sent(&new),
+        "{old} {new}"
+    );
+    refused(&old, "POST", "/hint", json!({}));
+    refused(&old, "POST", "/answers", json!({ "answer": { "a": "b" } }));
+    refused(&old, "POST", "/review", json!({ "checked": [] }));
+    let answers = json!({ "answer": {}, "code": new["code"] });
+    let path = format!("api/attempts/{}/answers", new["id"]);
+    assert_eq!(page.ask("POST", &path, &answers).0, 200);
+
+    let exam = format!("api/certifications/{}/exams/accounts", bench.key);
+    let prepare = || {
+        page.ask("POST", &exam, &json!({}));
+        wait(&bench.app);
+        shown(&exam)["open"].clone()
+    };
+    let old = prepare();
+    let path = format!("api/attempts/{}", old["id"]);
+    let discarded = page.ask("DELETE", &path, &json!({ "code": old["code"] }));
+    assert_eq!(discarded.0, 200, "{}", discarded.1);
+    wait(&bench.app);
+    let new = prepare();
+    assert!(
+        old["id"] == new["id"] && sent(&old) != sent(&new),
+        "{old} {new}"
+    );
+    refused(&old, "DELETE", "", json!({}));
+    refused(&old, "POST", "/start", json!({}));
+    let start = json!({ "code": new["code"] });
+    assert_eq!(page.ask("POST", &format!("{path}/start"), &start).0, 200);
+    wait(&bench.app);
+    for action in [
+        "cut", "visit", "answers", "marks", "go-on", "restore", "pause", "resume", "finish",
+        "give-up", "review",
+    ] {
+        refused(
+            &old,
+            "POST",
+            &format!("/{action}"),
+            json!({ "position": 1 }),
+        );
+    }
+    let view = shown(&path);
+    assert_eq!(sent(&view), sent(&new));
+    assert_eq!(
+        (&view["phase"], &view["position"]),
+        (&json!("running"), &json!(0))
+    );
+}
+
 #[test]
 fn beginning_twice_changes_nothing() {
-    let computer = (
-        "certifications/single-server/exams/accounts.toml",
-        "\"lab-offline\"",
-        "\"computer-offline\"",
-    );
-    let bench = bench_with("trick-twice", "single-server", &[computer]);
+    let bench = bench_with("trick-twice", "single-server", &[OFFLINE]);
     let app = &bench.app;
     let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
     wait(app);
+    let has_begun = || app.exam(&bench.key, "accounts", "es").unwrap()["begun"].clone();
+    assert_eq!(has_begun(), false);
     app.begin_exam(id, true, 0).unwrap();
     // While the first task is being opened.
     let again = app.begin_exam(id, false, 100);
@@ -231,11 +408,87 @@ fn beginning_twice_changes_nothing() {
     assert!(app.begin_exam(id, false, 100).is_err());
     let state = exam::read(&app.store, id).unwrap().state;
     assert!(state.whole_computer && state.extra == 0);
-    assert!(bench.desk.is_cut.load(std::sync::atomic::Ordering::Relaxed));
+    // Its page does not offer it.
+    assert_eq!(has_begun(), true);
+    assert!(bench.desk.is_cut.load(Ordering::Relaxed));
     app.hand_in(id).unwrap();
-    assert!(!bench.desk.is_cut.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!bench.desk.is_cut.load(Ordering::Relaxed));
     until(|| exam::clock(&app.store, id).unwrap().is_none());
     wait(app);
+}
+
+fn offline(name: &str) -> (Bench, i64) {
+    let bench = bench_with(name, "single-server", &[OFFLINE]);
+    let id = bench
+        .app
+        .open_exam(&bench.key, "accounts", "es", None)
+        .unwrap();
+    wait(&bench.app);
+    (bench, id)
+}
+
+/// The question of the system can stay open for minutes, and the time goes on.
+#[test]
+fn internet_is_not_cut_for_an_exam_that_ends_while_it_is_asked() {
+    let (bench, id) = offline("trick-cut-late");
+    let (app, desk) = (&bench.app, &bench.desk);
+    app.begin_exam(id, true, 0).unwrap();
+    wait(app);
+    // As when the application is opened again, without what cut it.
+    desk.is_cut.store(false, Ordering::Relaxed);
+    let asked = desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        let cut = scope.spawn(|| app.cut_again(id));
+        until(|| desk.asked.load(Ordering::Relaxed) > asked);
+        app.hand_in(id).unwrap();
+        assert_eq!(cut.join().unwrap().unwrap_err().code, Code::NotFound);
+    });
+    assert!(!desk.is_cut.load(Ordering::Relaxed));
+    until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(app);
+}
+
+/// A task that is being got ready stops the clock, but the exam goes on.
+#[test]
+fn internet_is_cut_although_the_clock_is_stopped_meanwhile() {
+    let (bench, id) = offline("trick-cut-held");
+    let (app, desk) = (&bench.app, &bench.desk);
+    app.begin_exam(id, true, 0).unwrap();
+    wait(app);
+    desk.is_cut.store(false, Ordering::Relaxed);
+    let asked = desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        let cut = scope.spawn(|| app.cut_again(id));
+        until(|| desk.asked.load(Ordering::Relaxed) > asked);
+        exam::change(&app.store, id, Attempt::hold).unwrap();
+        cut.join().unwrap().unwrap();
+    });
+    assert!(desk.is_cut.load(Ordering::Relaxed));
+}
+
+#[test]
+fn an_exam_that_does_not_get_to_begin_gives_internet_back() {
+    let (bench, id) = offline("trick-cut-early");
+    let (app, desk) = (&bench.app, &bench.desk);
+    let asked = desk.asked.load(Ordering::Relaxed);
+    fill(app, &["attempts"]);
+    let _ = app.begin_exam(id, true, 0);
+    wait(app);
+    assert_eq!(desk.asked.load(Ordering::Relaxed), asked + 1);
+    assert!(!desk.is_cut.load(Ordering::Relaxed));
+    make_room(app, &["attempts"]);
+    // From another page it is discarded while the learner is asked.
+    let asked = desk.asked.load(Ordering::Relaxed);
+    thread::scope(|scope| {
+        let begun = scope.spawn(|| app.begin_exam(id, true, 0));
+        until(|| desk.asked.load(Ordering::Relaxed) > asked);
+        app.discard_exam(id).unwrap();
+        assert!(begun.join().unwrap().is_err());
+    });
+    wait(app);
+    assert!(!desk.is_cut.load(Ordering::Relaxed));
+    assert!(exam::open(&app.store).unwrap().is_none());
+    bench.assert_nothing_left();
 }
 
 /// Everything that a page can ask, with anything inside, in each phase.
@@ -250,6 +503,7 @@ fn no_request_breaks_an_exam() {
         )],
     );
     let page = Page::of(&bench.app);
+    let code = bench.app.exam_attempt(id).unwrap()["code"].clone();
     let odd = [
         json!(null),
         json!(-1),
@@ -278,6 +532,10 @@ fn no_request_breaks_an_exam() {
                 // Going on for real is what the rest of the tests do.
                 if action == "visit" && body["position"] == 1 {
                     continue;
+                }
+                let mut body = body;
+                if body.is_object() {
+                    body["code"] = code.clone();
                 }
                 let (status, answer) =
                     page.ask("POST", &format!("api/attempts/{id}/{action}"), &body);

@@ -104,6 +104,10 @@ $found = Ask @{ do = 'script'; timeout = 60 } "`$ErrorActionPreference = 'Stop';
 Expect 'a script stops with the errors of the modules too' ($found.code -eq 1 -and $found.output -notlike '*after*')
 $found = Ask @{ do = 'script'; timeout = 60; environment = @{ WHO = 'x y' } } 'Write-Output $env:WHO; exit 3'
 Expect 'a script receives its values' ($found.code -eq 3 -and $found.output.Trim() -eq 'x y')
+$policies = New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell' -Force
+Set-ItemProperty $policies.PSPath EnableScripts 0
+Expect 'a policy that forbids the scripts does not end the checks' ((Ask @{ do = 'run'; command = '6 * 7'; timeout = 60 }).output.Trim() -eq '42')
+Remove-ItemProperty $policies.PSPath EnableScripts
 $start = Get-Date
 $found = Ask @{ do = 'run'; command = 'Start-Sleep 60'; timeout = 3 }
 Expect 'what takes too long is ended' (((Get-Date) - $start).TotalSeconds -lt 20)
@@ -133,11 +137,14 @@ function Ask-System($requests) {
     while ((Get-ScheduledTask trial).State -eq 'Running') { Start-Sleep 1 }
     Read-Answered
 }
+$asked = 'New-LocalGroup', 'ping', 'useradd'
 $found = @(Ask-System @(
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = $password },
-    @{ do = 'record'; on = $true }))
+    @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = 'another one' },
+    @{ do = 'record'; programs = $asked }))
 Expect 'it runs as the learner' ($found[0].output -match '\\learner\s+C:\\Users\\learner')
-Expect 'the programs are recorded' (-not $found[1].error)
+Expect 'it does although their password has changed' ($found[1].output -match '\\learner\s+C:\\Users\\learner')
+Expect 'the programs are recorded' (-not $found[2].error)
 
 $ssh = "$folder\ssh\ssh.exe"
 $options = '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-p', '1022'
@@ -145,9 +152,22 @@ $ErrorActionPreference = 'Continue'
 $said = & $ssh -i "$disc\learner_key" @options -o BatchMode=yes learner@127.0.0.1 'whoami; New-LocalGroup Archivists -Description trial | Out-Null; ping -n 1 127.0.0.1 | Out-Null' 2>&1
 Write-Host "        $said"
 Expect 'the learner enters with their key' ("$said" -match 'learner')
-$found = @(Ask-System @(, @{ do = 'procedure'; programs = @('New-LocalGroup', 'ping', 'useradd') }))
+$found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
 $programs = $found[0].used | ForEach-Object program
 Expect 'the record has the programs and the orders' ($programs -contains 'New-LocalGroup' -and $programs -contains 'ping')
+Expect 'the record is whole' (-not $found[0].error -and -not $found[0].gap)
+auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /failure:enable | Out-Null
+$found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
+Expect 'it still is when more things are written' (-not $found[0].error -and -not $found[0].gap)
+auditpol.exe /clear /y | Out-Null
+# The first question notices it, and the second one that it has been noticed although it is on again.
+$found = @(Ask-System @(@{ do = 'procedure'; programs = $asked }, @{ do = 'procedure'; programs = $asked }))
+Expect 'it says that the audit was turned off' ($found[0].gap -eq 'audit' -and $found[1].gap -eq 'audit')
+$found = @(Ask-System @(@{ do = 'record'; programs = $asked }, @{ do = 'procedure'; programs = $asked }))
+Expect 'a new record is whole again' (-not $found[1].error -and -not $found[1].gap)
+wevtutil.exe cl Security
+$found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
+Expect 'it says that a log was cleared' ($found[0].gap -eq 'log')
 
 $env:SETTINGS = @{ learner = 'learner'; admin = $false; cards = @() } | ConvertTo-Json
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$guest\settle.ps1"
