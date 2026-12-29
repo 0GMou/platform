@@ -536,7 +536,12 @@ impl App {
                 // Nor without what only the learner knows.
                 Err(error)
                     if start.elapsed() > limit
-                        || [Code::Unreachable, Code::UnclearResources].contains(&error.code) =>
+                        || [
+                            Code::Unreachable,
+                            Code::UnclearResources,
+                            Code::DamagedSpace,
+                        ]
+                        .contains(&error.code) =>
                 {
                     return Err(error);
                 }

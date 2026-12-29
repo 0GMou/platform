@@ -400,8 +400,8 @@ pub type Moment = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct Space {
     pub resources: Vec<(String, Resource)>,
     made: u64,
-    /// Whether the key of the lab can make anything.
-    pub is_open: bool,
+    /// The key of each lab, and whether it can make anything.
+    pub keys: BTreeMap<String, bool>,
     /// The key of a lab cannot manage anything of the certification.
     pub is_refused: bool,
 }
@@ -557,20 +557,32 @@ impl Account for Fake {
         }
     }
 
-    fn open(&self, _: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
-        self.space(|space| space.is_open = true)
+    fn open(&self, prefix: &str, _: &[String], _: &[&(String, String)]) -> Result<()> {
+        self.space(|space| {
+            space.keys.insert(self.key(prefix), true);
+        })
     }
 
-    fn enter(&self, _: &str) -> Result<Entry> {
-        Err(Code::NotSupported.into())
+    fn enter(&self, prefix: &str) -> Result<Entry> {
+        self.space(|space| assert!(space.keys[&self.key(prefix)]))?;
+        Ok(Entry {
+            address: String::new(),
+            variables: BTreeMap::new(),
+        })
     }
 
-    fn seal(&self, _: &str) -> Result<()> {
-        self.space(|space| space.is_open = false)
+    fn seal(&self, prefix: &str) -> Result<()> {
+        self.space(|space| {
+            if let Some(is_open) = space.keys.get_mut(&self.key(prefix)) {
+                *is_open = false;
+            }
+        })
     }
 
     fn close(&self, prefix: &str) -> Result<()> {
-        self.seal(prefix)
+        self.space(|space| {
+            space.keys.remove(&self.key(prefix));
+        })
     }
 
     fn list(&self, kinds: &[String]) -> Result<Vec<Resource>> {
@@ -592,9 +604,9 @@ impl Account for Fake {
         })
     }
 
-    fn make(&self, _: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
+    fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
         self.space(|space| {
-            assert!(space.is_open);
+            assert!(space.keys[&self.key(prefix)]);
             space.make(kind, name, properties)
         })
     }
@@ -867,6 +879,17 @@ impl Provider for Fake {
             self.cut_power(machine)?;
         }
         Ok(Box::new(Cursor::new(part.into_bytes())))
+    }
+
+    fn names(&self, prefix: &str) -> Result<Vec<String>> {
+        let found = Provider::list(self, prefix)?;
+        let mut names: Vec<_> = found.machines.into_iter().map(|one| one.name).collect();
+        names.extend(found.networks);
+        if self.account().is_some() {
+            let keys = self.space(|space| space.keys.keys().cloned().collect::<Vec<_>>())?;
+            names.extend(keys.into_iter().filter(|name| name.starts_with(prefix)));
+        }
+        Ok(names)
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
@@ -1400,6 +1423,30 @@ pub const WRITTEN: (&str, &str, &str) = (
 );
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
 pub const ROUTER: &str = "certifications/many-disks/images/openwrt.toml";
+
+/// The lab of a server also happens in the account of the learner. It cannot be in an exam without internet.
+pub const ACCOUNT: [(&str, &str, &str); 3] = [
+    (
+        "certifications/single-server/exams/accounts.toml",
+        "internet = \"lab-offline\"",
+        "internet = \"allowed\"",
+    ),
+    (
+        "certifications/single-server/exams/server.toml",
+        "internet = \"lab-offline\"",
+        "internet = \"allowed\"",
+    ),
+    (
+        SERVER,
+        "[[machines]]",
+        r#"[cloud]
+service = "aws"
+permissions = ["Create networks"]
+resources = ["AWS::EC2::VPC"]
+
+[[machines]]"#,
+    ),
+];
 
 /// With that of a single server.
 pub fn bench(name: &str) -> Bench {

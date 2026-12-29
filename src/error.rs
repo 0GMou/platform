@@ -92,6 +92,7 @@ codes! {
     CostNotAccepted "cost-not-accepted" 409
     SpendingLimit "spending-limit" 409
     UnclearResources "unclear-resources" 409
+    DamagedSpace "damaged-space" 409
     MissingResource "missing-resource" 409
     RolesInAccount "roles-in-account" 409
     // The certification asks for something that manages permissions, or that cannot be without them.

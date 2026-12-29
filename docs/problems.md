@@ -71,6 +71,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | **The cloud does not accept the key** | If you have just created it, wait a few minutes and try with the same one |
 | **Oracle has no Arm machines available** | Try later. It does not depend on your account |
 | **It does not fit in your account’s free tier** | Delete another lab: one that is off still counts |
+| **The record of what this lab has in your account is damaged** | Delete the lab: its machines are deleted and its key is closed. Then delete what you created for it in the console of the cloud, and choose **Forget it without deleting it** |
 | **There are leftovers from other labs** | They may cost money. If they do not belong to another computer of yours, choose **Delete** |
 
 ## With your data

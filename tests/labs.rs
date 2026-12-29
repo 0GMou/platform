@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::{
-    APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench, bench_with,
-    bench_with_routers, reopen, reopen_with,
+    ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, ROUTER, SERVER, START, Space, WRITTEN, bench,
+    bench_with, bench_with_routers, reopen, reopen_with,
 };
 use common::wait;
 use platform::error::Code;
@@ -2307,28 +2307,13 @@ fn machines_and_the_account_go_together() {
         "bridge",
         "single-server",
         &[
-            (
-                &format!("{folder}/exams/accounts.toml"),
-                "internet = \"lab-offline\"",
-                "internet = \"allowed\"",
-            ),
-            (
-                &format!("{folder}/exams/server.toml"),
-                "internet = \"lab-offline\"",
-                "internet = \"allowed\"",
-            ),
+            ACCOUNT[0],
+            ACCOUNT[1],
+            ACCOUNT[2],
             (
                 SERVER,
                 "[[machines]]",
-                r#"[cloud]
-service = "aws"
-permissions = ["Create networks"]
-resources = ["AWS::EC2::VPC"]
-
-[[prepare]]
-run = "groupadd helpers"
-
-[[machines]]"#,
+                "[[prepare]]\nrun = \"groupadd helpers\"\n\n[[machines]]",
             ),
             (
                 &format!("{folder}/scenarios/crew.toml"),

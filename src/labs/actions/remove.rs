@@ -60,7 +60,6 @@ impl App {
         for id in lab::damaged(&self.paths)? {
             self.find_again(&id)?;
         }
-        lab::sweep(&self.paths)?;
         for lab in lab::all(&self.paths)? {
             if !lab.complete {
                 // That of an exam that was being graded is deleted too, and the exam ends afterwards. One
@@ -94,7 +93,7 @@ impl App {
     /// enter in its machines without what was in the old one.
     fn find_again(&self, id: &str) -> Result<()> {
         let prefix = format!("{}{id}-", mark());
-        let mut lost = None;
+        let mut lost: Option<Lab> = None;
         let mut is_sure = true;
         for provider in self.environments.iter() {
             let found = provider.names(&prefix).ok();
@@ -108,7 +107,7 @@ impl App {
                 continue;
             }
             let mut lab = Lab::lost(id, provider.name(), &names);
-            self.adopt(&lab, provider, &names)?;
+            lab.adopt(provider);
             let is_network = |name: &String| found.networks.contains(name);
             lab.machines.retain(|machine| !is_network(&machine.name));
             lab.networks = found
@@ -119,10 +118,14 @@ impl App {
                     name: name.clone(),
                 })
                 .collect();
-            lost = Some(lab);
+            lost = Some(match lost {
+                Some(other) => other.join(lab),
+                None => lab,
+            });
         }
         match lost {
-            Some(lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+            Some(mut lab) if is_sure || !(lab.machines.is_empty() && lab.networks.is_empty()) => {
+                self.adopt_space(&mut lab)?;
                 lab.save(&self.paths)
             }
             // It could be where nobody has answered, so its files stay until another start.

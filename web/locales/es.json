@@ -854,6 +854,7 @@
   "error.spending-limit": "Has llegado a tu tope de gasto de este mes. Súbelo en «Servidores y nube» o espera al mes que viene.",
   "error.cost-not-accepted": "No se ha creado nada: el laboratorio cuesta dinero y no lo has aceptado.",
   "error.unclear-resources": "Hay recursos que quizá no son del laboratorio. Di cuáles lo son antes de borrarlo.",
+  "error.damaged-space": "El registro de lo que este laboratorio tiene en tu cuenta está dañado, y la aplicación no puede saber qué borrar en ella. Borra el laboratorio, borra a mano lo que creaste para él en la cuenta y después olvida el laboratorio.",
   "error.refused-kind": "El ejercicio pide en tu cuenta en la nube algo que gestiona permisos o que no puede existir sin ellos. Por tu seguridad, un laboratorio nunca lo hace. No se ha creado nada.",
   "error.roles-in-account": "En esta región ya hay algo en tu cuenta que funciona, o puede funcionar, con un rol, y con la clave del laboratorio se podrían usar los permisos de ese rol. Conecta otra región u otra cuenta para hacerlo.",
   "error.missing-resource": "Ya no está en tu cuenta algo que este ejercicio necesita. Borra el laboratorio y ábrelo otra vez.",

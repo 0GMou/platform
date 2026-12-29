@@ -48,6 +48,8 @@ struct Space {
     /// Whether the key of the lab cannot make anything now.
     is_sealed: bool,
     seen: i64,
+    /// Name of the cloud in which it is.
+    account: String,
 }
 
 impl Space {
@@ -128,15 +130,16 @@ impl App {
 
     fn space(&self, lab: &Lab) -> Result<Option<Space>> {
         match fs::read(self.space_file(lab)) {
-            Ok(written) => Ok(Some(serde_json::from_slice(&written)?)),
+            Ok(written) => serde_json::from_slice(&written)
+                .map(Some)
+                .map_err(|error| Error::new(Code::DamagedSpace, error)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
 
     fn account(&self, lab: &Lab) -> Result<&dyn Account> {
-        // Of one that was lost, only its environment is known.
-        let name = lab.cloud().unwrap_or_else(|| lab.environment.clone());
+        let name = lab.cloud().unwrap_or_default();
         let account = self.environments.get(&name)?.account();
         account.ok_or_else(|| Error::new(Code::NotSupported, name))
     }
@@ -176,6 +179,7 @@ impl App {
             kinds,
             is_sealed: true,
             seen: now(),
+            account: lab.cloud().unwrap_or_default(),
             ..Space::default()
         };
         write_whole(&self.space_file(lab), &serde_json::to_vec_pretty(&space)?)?;
@@ -208,13 +212,15 @@ impl App {
 
     /// Nothing else can be made with the key of the lab, and everything that it made is written down.
     pub(super) fn seal_space(&self, lab: &Lab) -> Result<()> {
-        match self.space(lab)? {
-            Some(space) if !space.is_sealed => {
+        match self.space(lab) {
+            Ok(Some(space)) if !space.is_sealed => {
                 self.account(lab)?.seal(&lab.prefix())?;
                 self.look_at_space(lab, |space| space.is_sealed = true)
                     .map(drop)
             }
-            _ => Ok(()),
+            Ok(_) => Ok(()),
+            // Nor when nobody knows what it had made.
+            Err(error) => self.account(lab)?.seal(&lab.prefix()).and(Err(error)),
         }
     }
 
@@ -301,15 +307,30 @@ impl App {
         }
     }
 
-    /// Closes the key of a lab of which nothing else is known.
-    pub(super) fn adopt_space(&self, lab: &Lab) -> Result<()> {
-        let space = Space {
-            is_sealed: true,
-            ..Space::default()
-        };
-        fs::create_dir_all(lab.folder(&self.paths))?;
-        let written = serde_json::to_vec_pretty(&space)?;
-        Ok(write_whole(&self.space_file(lab), &written)?)
+    /// Takes charge of what a lost lab has in an account. What it wrote down is still of use, and without it
+    /// only its key can be closed.
+    pub(super) fn adopt_space(&self, lab: &mut Lab) -> Result<()> {
+        match (self.space(lab), &lab.account) {
+            (Ok(Some(space)), _) => lab.account = Some(space.account),
+            (Ok(None), Some(account)) => {
+                let space = Space {
+                    is_sealed: true,
+                    account: account.clone(),
+                    ..Space::default()
+                };
+                fs::create_dir_all(lab.folder(&self.paths))?;
+                let written = serde_json::to_vec_pretty(&space)?;
+                write_whole(&self.space_file(lab), &written)?;
+            }
+            (Ok(None), None) => {}
+            // The learner is told when it cannot be deleted.
+            (Err(_), _) => {
+                let mut all = self.environments.iter();
+                let own = all.find(|provider| provider.account().is_some());
+                lab.account = lab.account.take().or(own.map(|one| one.name().to_string()));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn remove_space(&self, lab: &Lab) -> Result<()> {

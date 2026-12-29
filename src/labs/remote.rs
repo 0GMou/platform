@@ -119,18 +119,11 @@ impl App {
     pub fn delete_lost(self: &Arc<Self>, name: &str, id: &str) -> Result<()> {
         let names = self.find_lost(name)?.remove(id);
         let names = names.ok_or_else(|| Error::new(Code::NotFound, id))?;
-        let lab = Lab::lost(id, name, &names);
-        self.adopt(&lab, self.environments.get(name)?, &names)?;
+        let mut lab = Lab::lost(id, name, &names);
+        lab.adopt(self.environments.get(name)?);
+        self.adopt_space(&mut lab)?;
         lab.save(&self.paths)?;
         self.delete_lab(id)
-    }
-
-    /// Takes charge of what a lost lab has in an account, if it has something there.
-    pub(super) fn adopt(&self, lab: &Lab, provider: &dyn Provider, names: &[String]) -> Result<()> {
-        match provider.account() {
-            Some(account) if names.contains(&account.key(&lab.prefix())) => self.adopt_space(lab),
-            _ => Ok(()),
-        }
     }
 
     fn find_lost(&self, name: &str) -> Result<BTreeMap<String, Vec<String>>> {

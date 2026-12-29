@@ -118,6 +118,9 @@ pub struct Lab {
     /// Point to which its machines go back whenever its account is emptied.
     #[serde(default)]
     pub ground: Option<String>,
+    /// Cloud in whose account a lost one has something. The others have it in their content.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
@@ -356,9 +359,32 @@ impl Lab {
         }
     }
 
+    /// Writes down that a lost lab has something in the account of an environment, if its key is there.
+    pub fn adopt(&mut self, provider: &dyn Provider) {
+        let key = provider
+            .account()
+            .map(|account| account.key(&self.prefix()));
+        let is_key = |machine: &Machine| Some(&machine.name) == key.as_ref();
+        if self.machines.iter().any(is_key) {
+            self.machines.retain(|machine| !is_key(machine));
+            self.account = Some(provider.name().to_string());
+        }
+    }
+
+    /// Joins what two environments have of a lost lab. Its machines are all in one of them, and its account
+    /// can be in the other one.
+    pub fn join(self, other: Self) -> Self {
+        let account = self.account.clone().or_else(|| other.account.clone());
+        let main = match self.machines.is_empty() && self.networks.is_empty() {
+            true => other,
+            false => self,
+        };
+        Lab { account, ..main }
+    }
+
     /// Name of the cloud in whose account part of it happens, or all of it.
     pub fn cloud(&self) -> Option<String> {
-        cloud(&self.content["lab"])
+        cloud(&self.content["lab"]).or_else(|| self.account.clone())
     }
 
     /// Whether the lab itself makes something in the account, so what it prepares is lost with it.
@@ -660,17 +686,6 @@ pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
 /// Whether it is the identifier of a lab. What is called in another way is not of the application.
 pub fn is_id(name: &str) -> bool {
     is_code(name, 2 * ID_BYTES)
-}
-
-/// Folders without a record. It is written first and deleted last, so they only have files.
-pub fn sweep(paths: &Paths) -> Result<()> {
-    for entry in fs::read_dir(&paths.labs)?.flatten() {
-        let is_own = is_id(&entry.file_name().to_string_lossy());
-        if is_own && !entry.path().join(RECORD).exists() {
-            let _ = crate::paths::remove_folder(&entry.path());
-        }
-    }
-    Ok(())
 }
 
 /// Memory, processors and disk that a machine cannot go without.
