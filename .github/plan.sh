@@ -67,6 +67,7 @@ kvm ubuntu-26.04 start 1 night
 kvm ubuntu-24.04 all 2 night
 podman ubuntu-24.04 all 4 night
 docker ubuntu-24.04 all 4 night
+kvm-windows ubuntu-26.04 all 1 night
 '
 
 # What the programs of a part receive to run only its functions.
@@ -108,7 +109,7 @@ brand/logo.
 brand/theme.css
 brand/typography
 src/labs/hyperv/         hyper-v
-src/labs/kvm/            kvm cml cml-machine
+src/labs/kvm/            kvm kvm-windows cml cml-machine
 src/labs/proxmox/        proxmox
 src/labs/container/      podman docker
 src/labs/cml/            cml cml-machine
@@ -121,18 +122,18 @@ guest/simulator.         cml cml-machine
 guest/aws.py             cloud
 guest/oci.py             cloud
 tests/
-tests/common/            hyper-v kvm proxmox cloud podman docker cml cml-machine
+tests/common/            hyper-v kvm kvm-windows proxmox cloud podman docker cml cml-machine
 tests/common/accounts.rs cloud
-tests/common/battery.rs  hyper-v kvm proxmox cloud
-tests/common/computer.rs hyper-v kvm
+tests/common/battery.rs  hyper-v kvm kvm-windows proxmox cloud
+tests/common/computer.rs hyper-v kvm kvm-windows
 tests/common/kvm.rs      kvm
 tests/common/server.rs   proxmox
 tests/common/cloud.rs    cloud
 tests/common/oracle.rs   cloud
 tests/common/machines.rs cml
-tests/common/windows.rs
+tests/common/windows.rs  kvm-windows
 tests/common/system.ks
-tests/real.rs            hyper-v kvm
+tests/real.rs            hyper-v kvm kvm-windows
 tests/proxmox.rs         proxmox
 tests/containers.rs      podman docker
 tests/cml.rs             cml cml-machine
@@ -154,6 +155,7 @@ for folder in "$mocks"/certifications/*/; do
         ! grep --quiet "\"${id}[\"/]" "$platform/tests/$file" || named+=" $tests"
     done << 'END'
 common/battery.rs hyper-v kvm proxmox cloud
+common/windows.rs kvm-windows
 containers.rs podman docker
 cml.rs cml cml-machine
 cloud.rs cloud
