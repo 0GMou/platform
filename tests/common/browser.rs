@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use websocket::{Socket, TEXT};
 
 /// What a screen can take. The computers of GitHub do many other things meanwhile.
-pub const PATIENCE: Duration = Duration::from_secs(60);
+pub const PATIENCE: Duration = Duration::from_secs(180);
 const PAUSE: Duration = Duration::from_millis(10);
 /// What a person does in a page.
 const PERSON: &str = include_str!("browser.js");
@@ -283,6 +283,11 @@ impl Window {
             (
                 "Emulation.setFocusEmulationEnabled",
                 json!({ "enabled": true }),
+            ),
+            // Drawing what turns is most of the work of the browser.
+            (
+                "Emulation.setEmulatedMedia",
+                json!({ "features": [{ "name": "prefers-reduced-motion", "value": "reduce" }] }),
             ),
             (
                 "Emulation.setUserAgentOverride",

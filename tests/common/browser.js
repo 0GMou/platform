@@ -190,19 +190,21 @@ globalThis.person = (() => {
     return asked > 0 || isClosing() || document.readyState !== "complete" || !main?.childElementCount || main.ariaBusy === "true";
   }
 
-  // Milliseconds that the page waits by itself until it can do something, and between two looks.
+  // Milliseconds that the page waits by itself until it can do something, and between two looks, which are longer
+  // each time: looking at all of the page is work too.
   const TURN = 500;
   const PAUSE = 10;
 
   // Does one of the things of below as soon as it can. It gives what is wrong in the page, and what was missing
   // to do it if it has not been done yet.
   async function act(name, values) {
-    for (const start = performance.now(); ; ) {
+    const start = performance.now();
+    for (let pause = PAUSE; ; pause *= 1.5) {
       const isEarly = name !== "meanwhile" && isOnItsWay();
       const found = isEarly ? [] : faults();
       const lack = isEarly ? "the screen is on its way" : ACTS[name](values);
       if (!lack || found.length || performance.now() - start > TURN) return [found, lack];
-      await new Promise((resolve) => later(resolve, PAUSE));
+      await new Promise((resolve) => later(resolve, pause));
     }
   }
 
