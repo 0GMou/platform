@@ -9,6 +9,10 @@ use std::ptr::{null, null_mut};
 use std::sync::{Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::{ERROR_LOGON_FAILURE, LUID, NTSTATUS, STATUS_SUCCESS};
+use windows_sys::Win32::NetworkManagement::NetManagement::{
+    NERR_Success, NetApiBufferFree, NetUserGetInfo, NetUserModalsGet, USER_INFO_2,
+    USER_MODALS_INFO_3,
+};
 use windows_sys::Win32::Security::Authentication::Identity::{
     KERB_S4U_LOGON, KerbS4ULogon, LSA_STRING, LSA_UNICODE_STRING, LsaDeregisterLogonProcess,
     LsaFreeReturnBuffer, LsaLogonUser, LsaLookupAuthenticationPackage, LsaNtStatusToWinError,
@@ -33,11 +37,11 @@ const WHO: PCSTR = windows_sys::s!("agent");
 static CHANGED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// With their password and as from the network, so that they can also go to other machines. If it is no
-/// longer theirs, without it, which only the system can do.
+/// longer theirs, or if finding it out could lock the account, without it, which only the system can do.
 pub fn enter(name: &str, password: &str) -> io::Result<OwnedHandle> {
     let domain = domain(name)?;
     let mut changed = CHANGED.lock().unwrap_or_else(PoisonError::into_inner);
-    if !changed.contains(name) {
+    if !changed.contains(name) && !is_last_try(name) {
         match with_password(name, &domain, password) {
             Ok(token) => return Ok(token),
             Err(error) if error.raw_os_error() == Some(ERROR_LOGON_FAILURE as i32) => {
@@ -50,6 +54,27 @@ pub fn enter(name: &str, password: &str) -> io::Result<OwnedHandle> {
     // What is wrong with the account itself, as being locked, is only said here.
     without_password(name, &domain)
         .map_err(|error| io::Error::new(error.kind(), format!("{name} cannot enter: {error}")))
+}
+
+/// Whether an account would be locked with one more password that is not right.
+fn is_last_try(name: &str) -> bool {
+    let name = wide(name);
+    let (mut policy, mut account) = (null_mut(), null_mut());
+    // SAFETY: the name lives until the calls end, and what Windows makes is of its level, and is released
+    // after it is read.
+    unsafe {
+        let is_known = NetUserModalsGet(null(), 3, &raw mut policy) == NERR_Success
+            && NetUserGetInfo(null(), name.as_ptr(), 2, &raw mut account) == NERR_Success;
+        let is_last = is_known && {
+            let limit = (*policy.cast::<USER_MODALS_INFO_3>()).usrmod3_lockout_threshold;
+            let failed = (*account.cast::<USER_INFO_2>()).usri2_bad_pw_count;
+            limit > 0 && failed.saturating_add(1) >= limit
+        };
+        for place in [policy, account] {
+            NetApiBufferFree(place.cast());
+        }
+        is_last
+    }
 }
 
 /// Where someone is from: this machine, or its domain.
