@@ -15,7 +15,7 @@ use guest::{PATIENCE, interpreter};
 use serde_json::{Value, json};
 
 use super::facts::User;
-use super::{checked, scratch, temporary};
+use super::{TEMPORARY, checked, scratch, temporary};
 use crate::Result;
 use crate::agent::{number, text};
 
@@ -68,6 +68,9 @@ fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
         environment.insert("HOME".into(), user.home);
         environment.insert("USER".into(), user.name.clone());
         environment.insert("LOGNAME".into(), user.name);
+    }
+    if let Some(folder) = unusual(&temporary()?) {
+        environment.insert("TMPDIR".into(), folder);
     }
     for (name, value) in request["environment"].as_object().into_iter().flatten() {
         let value = value
@@ -127,9 +130,18 @@ fn run(arguments: &[impl AsRef<str>], request: &Value) -> Result<Value> {
     Ok(json!({ "code": code, "output": read(output)?, "errors": read(errors)? }))
 }
 
+/// The folder of what is temporary, if there is no room in the usual one. What a program starts would not know
+/// it: some shells write there what an order reads.
+fn unusual(place: &Path) -> Option<String> {
+    let folder = place
+        .parent()
+        .filter(|folder| *folder != Path::new(TEMPORARY[0]))?;
+    Some(folder.display().to_string())
+}
+
 /// Ends a program and everything that hangs from it, also what has a group or a session of its own. What
 /// hangs from the system, as a service does, was left apart on purpose.
-fn end_with_all(program: i32) {
+pub fn end_with_all(program: i32) {
     // SAFETY: it only sends a signal.
     let send = |process: i32, signal| unsafe { libc::kill(process, signal) };
     let mut family = BTreeSet::new();
@@ -186,6 +198,18 @@ mod tests {
         assert_eq!(code("kill -TERM $$"), 143);
         assert_eq!(code("kill -KILL $$"), 137);
         assert_eq!(code("exit 3"), 3);
+    }
+
+    #[test]
+    fn a_program_is_told_where_there_is_room() {
+        assert_eq!(unusual(Path::new("/tmp/lab-1")), None);
+        assert_eq!(
+            unusual(Path::new("/dev/shm/lab-1")).as_deref(),
+            Some("/dev/shm")
+        );
+        let request = json!({ "command": "echo \"$TMPDIR\"", "timeout": 20 });
+        let usual = super::command(&request).unwrap()["output"].clone();
+        assert_eq!(usual, "\n");
     }
 
     #[test]
