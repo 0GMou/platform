@@ -20,13 +20,6 @@ const STEPS: usize = 20_000;
 /// Times that a group begins before saying that it is impossible.
 const ROUNDS: usize = 20;
 
-/// Addresses need the networks, lookups the choices, and texts everything else.
-const TURNS: [&[&str]; 3] = [
-    &["network", "choice", "integer", "string"],
-    &["address", "lookup"],
-    &["text"],
-];
-
 /// Generates the values of several groups. `groups` are the tables of `variables/`.
 pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
     let mut values = Values::new();
@@ -34,7 +27,8 @@ pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
         let Some(group) = group.as_object() else {
             continue;
         };
-        let generated = (0..ROUNDS).find_map(|_| generate_group(group, random));
+        let order = order(group);
+        let generated = (0..ROUNDS).find_map(|_| generate_group(group, &order, random));
         values.extend(generated.ok_or_else(|| {
             let names: Vec<_> = group.keys().map(String::as_str).collect();
             Error::new(Code::ImpossibleValues, names.join(", "))
@@ -43,22 +37,50 @@ pub fn generate(groups: &[&Value], random: &mut Random) -> Result<Values> {
     Ok(values)
 }
 
-fn generate_group(group: &Map<String, Value>, random: &mut Random) -> Option<Values> {
-    let order = TURNS.iter().flat_map(|kinds| {
-        let own = group.iter().filter(|(_, one)| kinds.contains(&kind(one)));
-        let own = own.map(|(name, one)| (amount(one), name.as_str()));
-        // The others would take the values of one that has few.
-        let mut own: Vec<_> = own.collect();
-        own.sort_unstable();
-        own
-    });
+/// The variables of a group in the order in which they get their value, with how many each one can have. The
+/// first ones are those with few, which the others would take. One that comes from others goes just after
+/// them, so that what cannot be is known before going on.
+fn order(group: &Map<String, Value>) -> Vec<(u128, &str)> {
+    let mut pending: Vec<_> = group
+        .iter()
+        .map(|(name, variable)| (amount(variable), name.as_str(), sources(group, variable)))
+        .collect();
+    pending.sort_unstable();
+    let mut order = Vec::new();
+    let mut known = BTreeSet::new();
+    while let Some(next) = pending.iter().position(|(.., own)| own.is_subset(&known)) {
+        let (amount, name, _) = pending.remove(next);
+        known.insert(name);
+        order.push((amount, name));
+    }
+    order
+}
+
+/// The variables of the group from which one takes its value.
+fn sources<'a>(group: &'a Map<String, Value>, variable: &'a Value) -> BTreeSet<&'a str> {
+    let text = |name: &str| variable[name].as_str();
+    let names: Vec<_> = match kind(variable) {
+        "address" => text("network").into_iter().collect(),
+        "lookup" => text("from").into_iter().collect(),
+        "text" => named(text("value").unwrap_or_default()).collect(),
+        _ => Vec::new(),
+    };
+    let own = names.into_iter().filter(|name| group.contains_key(*name));
+    own.collect()
+}
+
+fn generate_group(
+    group: &Map<String, Value>,
+    order: &[(u128, &str)],
+    random: &mut Random,
+) -> Option<Values> {
     let mut draft = Draft {
         group,
         different: different(group),
         values: Values::new(),
         steps: STEPS,
     };
-    let is_whole = draft.complete(&order.collect::<Vec<_>>(), random);
+    let is_whole = draft.complete(order, random);
     is_whole.then_some(draft.values)
 }
 
@@ -146,7 +168,7 @@ impl Draft<'_> {
                 network.address(position as u128).to_string()
             }
             "lookup" => plain(variable["values"].get(known("from")?)?),
-            _ => compose(self.group, name, &self.values),
+            _ => text::replace(variable["value"].as_str()?, lookup(&self.values)),
         })
     }
 }
@@ -193,14 +215,10 @@ fn pool(variable: &Value) -> Option<(Network, u32)> {
     pool.contains_prefix(prefix).then_some((pool, prefix))
 }
 
-/// Text composed from other variables, which can be texts too.
-fn compose(group: &Map<String, Value>, name: &str, values: &Values) -> String {
-    let template = group[name]["value"].as_str().unwrap_or_default();
-    text::replace(template, |placeholder| match placeholder {
-        Placeholder::Variable(other) => Some(match values.get(other) {
-            Some(value) => value.clone(),
-            None => compose(group, other, values),
-        }),
+/// The variables that a text has.
+fn named(text: &str) -> impl Iterator<Item = &str> {
+    text::placeholders(text).filter_map(|(placeholder, _)| match placeholder {
+        Placeholder::Variable(name) => Some(name),
         _ => None,
     })
 }
@@ -221,11 +239,7 @@ fn different(group: &Map<String, Value>) -> BTreeMap<&str, BTreeSet<&str>> {
 /// Some of the values that a text can have, among them those with the ends of each variable. `groups` are
 /// the tables that it can use.
 pub fn samples(groups: &[&Value], text: &str) -> Vec<String> {
-    let names = text::placeholders(text).filter_map(|(placeholder, _)| match placeholder {
-        Placeholder::Variable(name) => Some(name),
-        _ => None,
-    });
-    let known: BTreeMap<_, _> = names.map(|name| (name, ends(groups, name))).collect();
+    let known: BTreeMap<_, _> = named(text).map(|name| (name, ends(groups, name))).collect();
     let turns = known.values().map(Vec::len).max().unwrap_or(0).max(1);
     let turn = |turn: usize| {
         text::replace(text, |placeholder| match placeholder {
@@ -410,6 +424,25 @@ mod tests {
         let ring: Value = ring.collect::<Map<_, _>>().into();
         for seed in 0..20 {
             generate(&[&ring], &mut Random::new(seed)).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_comes_from_others_can_be_different_too() {
+        // It has nothing to do with them, and has more values than what can be tried.
+        let mut group = json!({ "other": { "kind": "integer", "minimum": 1, "maximum": 10_000 } });
+        for index in 0..5 {
+            let own = |name: &str, index: usize| format!("{name}-{index}");
+            let others: Vec<_> = (0..index).map(|other| own("desk", other)).collect();
+            group[own("person", index)] =
+                json!({ "kind": "choice", "values": ["a", "b", "c", "d", "e"] });
+            group[own("desk", index)] = json!({
+                "kind": "lookup", "from": own("person", index), "distinct-from": others,
+                "values": { "a": 1, "b": 2, "c": 3, "d": 4, "e": 5 },
+            });
+        }
+        for seed in 0..100 {
+            generate(&[&group], &mut Random::new(seed)).unwrap();
         }
     }
 
