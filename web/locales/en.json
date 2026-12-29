@@ -332,6 +332,7 @@
   "labs.restart": "Restart",
   "labs.save": "Save and stop",
   "labs.save-other": "Save “{name}” ({amount})",
+  "labs.saved.question": "This lab is saved. First it goes on from where it was, so that its systems shut down well. If this computer can no longer recover what was in memory, whatever had not been written to the disks is lost.",
   "labs.see": "View",
   "labs.start": "Turn on",
   "labs.state": "State",

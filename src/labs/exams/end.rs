@@ -150,7 +150,7 @@ impl App {
                         let has_consoles = !lab.consoles().is_empty();
                         let silent = match has_consoles && !is_new {
                             true => {
-                                self.start_machines(&lab, work)?;
+                                self.start_anyway(&lab, work)?;
                                 self.restart_machines(&lab, work)?
                             }
                             false => self.wake(&lab, work)?,

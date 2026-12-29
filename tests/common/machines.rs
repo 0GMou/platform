@@ -337,6 +337,8 @@ pub struct State {
     pub is_container: bool,
     /// Going back to a point stops what was running, as in a container or in a cloud.
     pub is_forgetful: bool,
+    /// It cannot bring back what the machines had in their memory, as after a change of its processor.
+    pub loses_memory: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
     /// That program is not even installed.
@@ -895,7 +897,13 @@ impl Provider for Fake {
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         for machine in machines {
-            let free = self.state().free_memory();
+            let (free, loses_memory) = {
+                let state = self.state();
+                (state.free_memory(), state.loses_memory)
+            };
+            if loses_memory && self.change(machine, |made| made.power == Power::Saved)? {
+                return Err(Error::new(Code::Hypervisor, *machine));
+            }
             self.alter("start", machine, |made| {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);

@@ -201,7 +201,7 @@ impl App {
             self.turn_off(&mut lab, work)?;
             lab.offline = false;
         }
-        self.start_machines(&lab, work)?;
+        self.start_anyway(&lab, work)?;
         if is_halfway {
             self.restart_machines(&lab, work)?;
         }

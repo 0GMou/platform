@@ -48,6 +48,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | **I cannot copy the command** | If the browser does not allow it, the page shows it already selected: press `Ctrl+C` |
 | **The OpenSSH client is missing** | Install it. On Windows it is in **Settings**, **Optional features** |
 | **A machine is not responding** | In the lab, choose **Restart**. If that is not enough, go back to a point or **Start again** |
+| **A saved lab does not turn on again** | After some updates of the computer, what its machines had in memory can no longer be recovered. Choose **Shut down** and then **Turn on**: the disks are kept, and only what had not been written to them is lost |
 | **A machine is missing** | Someone deleted it from outside. Delete the lab and start again |
 | **The console shows nothing** | Press Enter. If the application is grading, wait until it gives it back to you |
 | **An objective is not achieved and I think it is right** | **See why** shows what was expected and what was found. If the exercise is wrong, use **Report a mistake**, in **About** in the certification |

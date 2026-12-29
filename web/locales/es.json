@@ -332,6 +332,7 @@
   "labs.restart": "Reiniciar",
   "labs.save": "Guardar y parar",
   "labs.save-other": "Guardar «{name}» ({amount})",
+  "labs.saved.question": "Este laboratorio está guardado. Primero sigue desde donde estaba, para que sus sistemas se apaguen bien. Si este ordenador ya no puede recuperar lo que había en memoria, se pierde lo que no se había escrito en los discos.",
   "labs.see": "Ver",
   "labs.start": "Encender",
   "labs.state": "Estado",

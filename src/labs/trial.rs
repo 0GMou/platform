@@ -89,7 +89,7 @@ impl App {
             if !list(&exercise["console"]).is_empty() {
                 // It cannot be solved from inside once it does not start.
                 self.go_back(lab, &current.start)?;
-                self.turn_on(lab, work)?;
+                self.turn_on_anyway(lab, work)?;
                 self.run_steps(lab, &exercise["prepare"], Some(id), work)?;
                 lab.current = Some(current);
                 lab.save(&self.paths)?;

@@ -48,6 +48,7 @@ Has abierto la página desde un marcador o una pestaña antigua. Inicia la aplic
 | **No puedo copiar la orden** | Si el navegador no deja, la página la muestra ya seleccionada: pulsa `Ctrl+C` |
 | **Falta el cliente OpenSSH** | Instálalo. En Windows está en **Configuración**, **Características opcionales** |
 | **Una máquina no responde** | En el laboratorio, elige **Reiniciar**. Si no basta, vuelve a un punto o **Empezar de nuevo** |
+| **Un laboratorio guardado no vuelve a encenderse** | Tras algunas actualizaciones del ordenador ya no se puede recuperar lo que sus máquinas tenían en memoria. Elige **Apagar** y después **Encender**: los discos se conservan, y solo se pierde lo que no se había escrito en ellos |
 | **Falta una máquina** | Alguien la ha borrado por fuera. Borra el laboratorio y empieza de nuevo |
 | **La consola no muestra nada** | Pulsa Intro. Si la aplicación está corrigiendo, espera a que te la devuelva |
 | **Un objetivo no se consigue y creo que está bien** | **Ver el motivo** enseña qué se esperaba y qué hay. Si el error es del ejercicio, usa **Avisar de un error**, en **Información** de la certificación |

@@ -246,6 +246,50 @@ fn a_lab_goes_back_to_its_points() {
     assert_eq!(kept(), 1);
 }
 
+#[test]
+fn machines_whose_memory_cannot_come_back_go_on_from_their_disks() {
+    let bench = bench("lost-memory");
+    bench.open("create-user");
+    bench.create_user();
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Done").unwrap();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    let after = |power: Power| {
+        let view = bench.labs().remove(0);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        assert_eq!(bench.fake.state().machine("").power, power);
+    };
+    let change = |wanted: &str| bench.app.change_power(&lab, wanted).unwrap();
+    bench.fake.state().loses_memory = true;
+
+    // Only the learner decides to lose what was not written yet.
+    change("saved");
+    after(Power::Saved);
+    change("on");
+    assert_eq!(bench.labs()[0]["problem"]["error"], "hypervisor");
+    change("off");
+    after(Power::Off);
+    change("on");
+    after(Power::On);
+    change("saved");
+    after(Power::Saved);
+    change("restart");
+    after(Power::On);
+
+    // A point also has what there was in their memory.
+    bench
+        .app
+        .restore_point(&lab, point.as_str().unwrap())
+        .unwrap();
+    after(Power::On);
+    let last = activity::list(&bench.app.store).unwrap().remove(0);
+    assert!(last["log"].as_str().unwrap().contains("from its disk"));
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+    bench.open("create-user");
+    after(Power::On);
+    assert_eq!(bench.grade("create-user")["points"], 0.0);
+}
+
 /// The number of an attempt that is forgotten is given to the next one.
 #[test]
 fn a_point_does_not_take_the_attempt_of_another_exercise() {

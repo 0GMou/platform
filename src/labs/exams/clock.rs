@@ -74,7 +74,8 @@ impl App {
             None => resume(),
             Some(mut lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
                 app.settle_lab(&mut lab)?;
-                app.turn_on(&mut lab, work)?;
+                // Nothing else could be done with an exam that cannot go on.
+                app.turn_on_anyway(&mut lab, work)?;
                 resume()
             }),
         }
