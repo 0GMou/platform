@@ -71,6 +71,7 @@ Install Podman or Docker. A container starts in a moment and takes up very littl
 - **Internet:** only on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
 - **Addresses:** with Docker, two labs cannot use the same ones at once.
 - **If you have both:** new labs are made with Podman, and those you already have stay in the one that made them.
+- **On Windows:** both work inside a virtual machine, and labs only have its memory and processors. If you have limited them, it is in `.wslconfig` or in the settings of the program.
 
 ## Exercises with Windows
 

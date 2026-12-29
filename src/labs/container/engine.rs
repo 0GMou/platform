@@ -47,6 +47,12 @@ pub enum Engine {
     Docker,
 }
 
+/// All that an engine has to share out. It can run in a virtual machine, which has less than its computer.
+pub struct Size {
+    pub processors: u64,
+    pub memory_mib: u64,
+}
+
 /// What a program has said and its exit code, if it ended in time.
 pub struct Said {
     pub code: Option<i32>,
@@ -132,6 +138,23 @@ impl Engine {
             Code::Hypervisor,
             format!("{program} {order}: {detail}"),
         ))
+    }
+
+    pub fn size(self) -> Result<Size> {
+        let format = match self {
+            Engine::Podman => "{{.Host.CPUs}} {{.Host.MemTotal}}",
+            Engine::Docker => "{{.NCPU}} {{.MemTotal}}",
+        };
+        let said = self.ask(&["info", "--format", format])?;
+        let numbers = said.split_whitespace().map_while(|word| word.parse().ok());
+        // It could write zeros instead of failing.
+        match numbers.filter(|number| *number > 0).collect::<Vec<u64>>()[..] {
+            [processors, memory] => Ok(Size {
+                processors,
+                memory_mib: memory / (1024 * 1024),
+            }),
+            _ => Err(Error::new(Code::Hypervisor, said)),
+        }
     }
 
     /// The names that one of those orders says.

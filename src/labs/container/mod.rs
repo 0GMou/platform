@@ -6,7 +6,7 @@ mod inside;
 #[cfg(test)]
 mod pretended;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -198,6 +198,19 @@ impl Containers {
         Ok(engines)
     }
 
+    /// The memory of each container of the labs that is on in an engine, and how much of it is taken.
+    fn memory_on(&self, engine: Engine) -> Vec<(u64, u64)> {
+        // One that does not answer has nothing on that is known.
+        let all = self.list_in(engine, &mark()).unwrap_or_default().machines;
+        let on = all.iter().filter(|found| found.power == Power::On);
+        let on = on.map(|found| {
+            // One that has just ended has not taken anything.
+            let taken = inside::used_memory(engine, &found.name).unwrap_or(0);
+            (found.memory_mib, taken)
+        });
+        on.collect()
+    }
+
     /// Everything whose name starts like this in an engine.
     fn list_in(&self, engine: Engine, prefix: &str) -> Result<Inventory> {
         let own = |all: &[&str]| -> Result<Vec<String>> {
@@ -263,7 +276,9 @@ impl Home {
     fn create(&self, container: &Container) -> Result<()> {
         let Home { engine, folder } = self;
         let memory = format!("{}m", container.memory_mib);
-        let processors = container.processors.to_string();
+        // Docker refuses more than it has, which can have changed since the lab was made.
+        let most = engine.size().map_or(u64::MAX, |size| size.processors);
+        let processors = container.processors.min(most).to_string();
         let mut arguments: Vec<String> = [
             "create",
             // What the image starts is what runs. If it is a shell, it waits for someone to write.
@@ -405,18 +420,30 @@ impl Provider for Containers {
     }
 
     fn capacity(&self, folder: &Path) -> Result<Capacity> {
-        computer::capacity(folder)
+        let mut free = computer::capacity(folder)?;
+        let new = self.engine().ok();
+        let used = self.engines(&mark())?.into_keys();
+        let mut most = None;
+        for engine in used.chain(new).collect::<BTreeSet<_>>() {
+            // One that does not answer says it when it is needed.
+            let Ok(size) = engine.size() else {
+                continue;
+            };
+            if new == Some(engine) {
+                free.processors = free.processors.min(size.processors);
+            }
+            let taken: u64 = self.memory_on(engine).iter().map(|(_, taken)| taken).sum();
+            // It can be for a lab of any of them.
+            most = most.max(Some(size.memory_mib.saturating_sub(taken)));
+        }
+        free.memory_mib = free.memory_mib.min(most.unwrap_or(u64::MAX));
+        Ok(free)
     }
 
     fn promised_memory(&self) -> Result<u64> {
-        let all = self.list(&mark())?.machines;
-        let on = all.iter().filter(|found| found.power == Power::On);
-        // One that has just ended has not taken anything.
-        let left = on.map(|found| {
-            let home = self.home(&found.name);
-            let used = home.and_then(|home| inside::used_memory(home.engine, &found.name));
-            found.memory_mib.saturating_sub(used.unwrap_or(0))
-        });
+        let engines = self.engines(&mark())?.into_keys();
+        let on = engines.flat_map(|engine| self.memory_on(engine));
+        let left = on.map(|(memory, taken)| memory.saturating_sub(taken));
         Ok(left.sum())
     }
 
@@ -892,6 +919,37 @@ mod tests {
         pretended::install(Engine::Podman);
         pretended::uninstall(Engine::Docker);
         assert!(bench.containers.is_absent(&folder));
+    }
+
+    #[test]
+    fn the_labs_only_have_what_their_engine_has() {
+        let bench = Bench::new();
+        let containers = &bench.containers;
+        let is_free = || containers.capacity(&bench.paths.labs).unwrap();
+        pretended::install(Engine::Docker);
+        let limit = |processors: u64, memory_mib: u64| {
+            pretended::with(Engine::Docker, |docker| {
+                (docker.processors, docker.memory_mib) = (processors, memory_mib);
+            });
+        };
+        limit(1, 2048);
+        // It asks for four processors, and so does the point.
+        let lab = bench.make(None);
+        let name = bench.name(&lab, "box");
+        containers.add_point(&[&name], "start").unwrap();
+        containers.restore_point(&[&name], "start").unwrap();
+        containers.start(&[&name], false).unwrap();
+        pretended::with(Engine::Docker, |docker| {
+            docker.containers.get_mut(&name).unwrap().used_mib = 48;
+        });
+        let free = is_free();
+        assert_eq!(free.processors, 1);
+        assert!(free.memory_mib <= 2000, "{}", free.memory_mib);
+        // One that is smaller does not take anything from the labs that are in another one.
+        pretended::install(Engine::Podman);
+        pretended::with(Engine::Podman, |podman| podman.memory_mib = 256);
+        containers.check().unwrap();
+        assert!(is_free().memory_mib > 256);
     }
 
     #[test]

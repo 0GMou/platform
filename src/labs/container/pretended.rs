@@ -12,6 +12,8 @@ use super::engine::{Engine, Said};
 #[derive(Default)]
 pub struct Pretended {
     pub is_closed: bool,
+    pub processors: u64,
+    pub memory_mib: u64,
     pub containers: BTreeMap<String, Made>,
     pub networks: BTreeSet<String>,
     pub images: BTreeSet<String>,
@@ -20,6 +22,8 @@ pub struct Pretended {
 pub struct Made {
     status: &'static str,
     networks: BTreeSet<String>,
+    /// Memory that its programs have taken.
+    pub used_mib: u64,
 }
 
 thread_local! {
@@ -28,7 +32,11 @@ thread_local! {
 }
 
 pub fn install(engine: Engine) {
-    let new = Pretended::default();
+    let new = Pretended {
+        processors: 64,
+        memory_mib: 1 << 20,
+        ..Pretended::default()
+    };
     ENGINES.with_borrow_mut(|engines| engines.insert(engine.program(), new));
 }
 
@@ -75,6 +83,9 @@ impl Pretended {
         let lines = |names: Vec<&String>| names.iter().map(|name| format!("{name}\n")).collect();
         let last = words.last().unwrap().to_string();
         match words {
+            ["info", _, format] if format.contains("MemTotal") => {
+                return Ok(format!("{} {}\n", self.processors, self.memory_mib << 20));
+            }
             ["info" | "version", ..] => return Ok("linux\n".into()),
             ["ps", ..] => return Ok(lines(self.containers.keys().collect())),
             ["network", "ls", ..] => return Ok(lines(self.networks.iter().collect())),
@@ -98,10 +109,15 @@ impl Pretended {
                     let pairs = words.windows(2).filter(move |pair| pair[0] == option);
                     pairs.map(|pair| pair[1])
                 };
+                let processors: u64 = after("--cpus").next().unwrap().parse().unwrap();
+                if processors > self.processors {
+                    return Err(format!("only {} CPUs available", self.processors));
+                }
                 let networks = after("--network").map(|network| network.split(':').next().unwrap());
                 let made = Made {
                     status: "created",
                     networks: networks.map(str::to_string).collect(),
+                    used_mib: 0,
                 };
                 let name = after("--name").next().unwrap().to_string();
                 self.containers.insert(name, made);
@@ -135,8 +151,8 @@ impl Pretended {
                 }
             }
             ["update", .., name] => drop(self.made(name)?),
-            // Nobody has taken anything.
-            ["exec", ..] => return Ok("0".into()),
+            // It is only asked for its memory.
+            ["exec", _, name, ..] => return Ok((self.made(name)?.used_mib << 20).to_string()),
             _ => return Err(format!("wrong: {}", words.join(" "))),
         }
         Ok(String::new())

@@ -71,6 +71,7 @@ Instala Podman o Docker. Un contenedor arranca en un momento y ocupa muy poco, p
 - **Internet:** solo en Linux con Podman, `ip` y `nsenter`, porque con Docker vería tu red.
 - **Direcciones:** con Docker, dos laboratorios no pueden usar las mismas a la vez.
 - **Si tienes los dos:** los laboratorios nuevos se hacen con Podman, y los que ya tienes se quedan en el programa que los hizo.
+- **En Windows:** los dos trabajan dentro de una máquina virtual, y los laboratorios solo tienen la memoria y los procesadores de ella. Si los has limitado, está en `.wslconfig` o en los ajustes del programa.
 
 ## Ejercicios con Windows
 
