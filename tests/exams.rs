@@ -957,6 +957,22 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
 }
 
 #[test]
+fn nobody_enters_in_a_machine_that_takes_long_to_be_saved() {
+    let sitting = sit("exam-slow", "single-server", "accounts", &[PAUSABLE]);
+    let fake = &sitting.bench.fake;
+    let is_closed = || fake.state().machine("").inside.is_closed;
+    sitting.begin();
+    fake.state().saving = Duration::from_secs(25);
+    sitting.app().pause_exam(sitting.id).unwrap();
+    wait_until(is_closed);
+    // It opens by itself after a while.
+    fake.state().machine("").inside.is_closed = false;
+    wait(sitting.app());
+    assert_eq!(sitting.power(), ["saved"].into());
+    assert!(is_closed());
+}
+
+#[test]
 fn an_exam_goes_on_although_its_machine_does_not_answer_after_a_pause() {
     let sitting = sit("exam-mute", "single-server", "accounts", &[PAUSABLE]);
     let app = sitting.app();

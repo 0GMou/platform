@@ -350,6 +350,8 @@ pub struct State {
     pub ended: Option<Instant>,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
+    /// What the computer takes to save each machine.
+    pub saving: Duration,
     /// Seconds that the machines take to begin a record.
     pub slowness: u64,
     /// They are containers, and not whole computers.
@@ -1068,8 +1070,9 @@ impl Provider for Fake {
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
-        let keeps_nested = self.keeps_nested();
+        let (keeps_nested, saving) = (self.keeps_nested(), self.state().saving);
         for machine in machines {
+            thread::sleep(saving);
             self.alter("save", machine, |made| {
                 assert!(keeps_nested || !made.is_nested);
                 made.power = Power::Saved;

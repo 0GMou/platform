@@ -25,7 +25,7 @@ const WINDOWS_STOP_LIMIT: Duration = Duration::from_secs(15 * 60);
 const BUTTON_LIMIT: Duration = Duration::from_secs(20);
 
 /// How often the machines that nobody can enter yet are told again, before they open by themselves.
-const HELD_AGAIN: Duration = Duration::from_secs(30);
+const HELD_AGAIN: Duration = Duration::from_secs(20);
 
 /// How many times one of those is asked to stop. The first one, it could have just gone on.
 const CONSOLE_TRIES: usize = 3;
@@ -153,6 +153,21 @@ impl App {
             }
             Ok(())
         })
+    }
+
+    /// Does something for which nobody can enter meanwhile in some machines of an exam. Each one opens by
+    /// itself after a while, and a busy computer can take longer to freeze them.
+    pub(in crate::labs) fn while_held<T>(
+        &self,
+        lab: &Lab,
+        machines: &[Machine],
+        work: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.hold_access(lab, machines)?;
+        let again = || {
+            let _ = self.hold_access(lab, machines);
+        };
+        repeating(HELD_AGAIN, again, work)
     }
 
     /// Lets the learner enter in the machines that go on in an exam. Those that were already on could

@@ -272,7 +272,9 @@ impl App {
             if has_next && is_shared {
                 continue;
             }
-            let end = self.add_point(&mut lab, None, insists, work)?;
+            let (left, on) = (lab.clone(), self.machines_on(&lab)?);
+            let add_point = || self.add_point(&mut lab, None, insists, work);
+            let end = self.while_held(&left, &on, add_point)?;
             for task in &mut lab.sitting()?.tasks {
                 if is_shared || task.exercise == current.exercise {
                     task.end = Some(end.clone());
