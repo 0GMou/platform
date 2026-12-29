@@ -102,7 +102,7 @@ function spoken(track) {
   return line;
 }
 
-const PICTURES = "img, video, audio";
+export const PICTURES = "img, video, audio";
 
 // Its words, and the description of its images, for where there is only room for text.
 export function plain(html) {

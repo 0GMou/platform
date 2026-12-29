@@ -2,7 +2,7 @@
 
 import { get } from "./api.js";
 import { layOut } from "./board.js";
-import { bar, h, icon, redraw, said } from "./dom.js";
+import { PICTURES, bar, h, icon, redraw, said } from "./dom.js";
 import { listen } from "./events.js";
 import { t, useLanguage } from "./i18n.js";
 import { OPERATIONS, updateStage } from "./labs.js";
@@ -123,9 +123,20 @@ async function paint(turn) {
     return;
   }
   const target = document.getElementById(nameIn(location));
-  if (target) target.scrollIntoView();
+  if (target) reach(target);
   else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
+}
+
+// Goes to a heading, and again when what is before it receives its size, unless the learner moves first.
+function reach(heading) {
+  heading.scrollIntoView();
+  const watch = new AbortController();
+  const options = { once: true, passive: true, signal: watch.signal };
+  for (const picture of main.querySelectorAll(PICTURES)) {
+    for (const sized of ["load", "loadedmetadata"]) picture.addEventListener(sized, () => heading.scrollIntoView(), options);
+  }
+  for (const move of ["wheel", "touchmove", "pointerdown", "keydown"]) addEventListener(move, () => watch.abort(), options);
 }
 
 // The heading that an address names. A person can have written it badly.
@@ -187,7 +198,7 @@ document.addEventListener("click", (event) => {
     const own = link.closest(".text")?.querySelector(`#${CSS.escape(nameIn(link))}`);
     if (!own || own === document.getElementById(own.id)) return;
     event.preventDefault();
-    own.scrollIntoView();
+    reach(own);
     return;
   }
   event.preventDefault();
