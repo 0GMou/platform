@@ -69,18 +69,18 @@ impl App {
 
     /// The exam that is open, for any page.
     pub fn open_exam_summary(&self) -> Result<Value> {
-        let Some(open) = exam::open(&self.store)? else {
-            return Ok(Value::Null);
-        };
-        let attempt = exam::read(&self.store, open.id)?;
-        Ok(json!({
-            "id": open.id,
-            "language": attempts::language(&self.store, open.id)?,
-            "title": attempt.content["title"],
-            "phase": attempt.state.phase,
-            "pausable": attempt.content["pausable"],
-            "deadline": attempt.state.deadline,
-            "left": attempt.state.left,
-        }))
+        let summary = exam::read_open(&self.store, |open| {
+            let attempt = exam::read(&self.store, open.id)?;
+            Ok(json!({
+                "id": open.id,
+                "language": attempts::language(&self.store, open.id)?,
+                "title": attempt.content["title"],
+                "phase": attempt.state.phase,
+                "pausable": attempt.content["pausable"],
+                "deadline": attempt.state.deadline,
+                "left": attempt.state.left,
+            }))
+        })?;
+        Ok(summary.unwrap_or_default())
     }
 }

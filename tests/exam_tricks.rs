@@ -3,7 +3,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -227,6 +227,29 @@ fn an_exam_that_a_full_disk_did_not_let_forget_can_be_discarded() {
     wait(&app);
     assert!(exam::open(&app.store).unwrap().is_none());
     assert!(bench.fake.state().machines.is_empty());
+}
+
+#[test]
+fn an_exam_that_is_discarded_while_it_is_looked_at_is_not_an_error() {
+    let bench = bench_with("trick-discard-seen", "paper-exams", &[]);
+    let (app, key) = (&bench.app, &bench.key);
+    let is_over = AtomicBool::new(false);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    app.exam(key, "review", "en").unwrap();
+                    app.open_exam_summary().unwrap();
+                }
+            });
+        }
+        for _ in 0..100 {
+            let id = app.open_exam(key, "review", "en", None).unwrap();
+            app.discard_exam(id).unwrap();
+            wait(app);
+        }
+        is_over.store(true, Ordering::Relaxed);
+    });
 }
 
 struct Page(Server);
