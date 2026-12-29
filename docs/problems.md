@@ -67,6 +67,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | --- | --- |
 | **The system’s credential store is not responding** | On Linux, install GNOME Keyring or KWallet, and `secret-tool` |
 | **The key is missing a permission** | In Proxmox, paste the script again. In the cloud, copy the permissions again. Both are in **Servers and cloud** |
+| **The server has left a machine locked** | It happens if the server goes off while it does something with the machine. Copy the command in the technical details, and run it in the shell of the server |
 | **The server’s certificate is not the one you accepted** | Compare the fingerprint again. If you do not recognize it, do not go on |
 | **The cloud does not accept the key** | If you have just created it, wait a few minutes and try with the same one |
 | **Oracle has no Arm machines available** | Try later. It does not depend on your account |

@@ -142,7 +142,7 @@ impl Provider for Proxmox {
         let file = fs::read_to_string(base)?;
         let server = self.server()?;
         match file.starts_with(INSTALLED) {
-            true => Ok(Self::installed(&server, &file)?.is_some()),
+            true => Ok(!Self::named(&server, &file)?.is_empty()),
             false => Ok(server.files("import")?.contains(&file)),
         }
     }
@@ -151,8 +151,7 @@ impl Provider for Proxmox {
         let file = fs::read_to_string(base)?;
         let server = self.server()?;
         if file.starts_with(INSTALLED) {
-            let machine = Self::installed(&server, &file)?;
-            return machine.map_or(Ok(()), |machine| Self::destroy(&server, &machine));
+            return Self::destroy(&server, &file, None);
         }
         match server.files("import")?.contains(&file) {
             true => server.remove_file("import", &file),
@@ -394,23 +393,8 @@ impl Provider for Proxmox {
         // The application could have ended without knowing that the server was still making it. Until
         // that ends, the key does not even see it.
         let written = fs::read_to_string(folder.join(format!("{machine}.{NUMBER}")));
-        if let Some(number) = written.ok().and_then(|number| number.parse().ok()) {
-            Self::settle(&server, &[number])?;
-        }
-        for found in Self::machines(&server, machine)? {
-            if found.name != machine {
-                continue;
-            }
-            if Self::settle(&server, &[found.number])? {
-                return self.remove_machine(machine, folder);
-            }
-            if found.is_locked {
-                Self::ask_to_stop(&server, &found)?;
-            } else if matches!(found.power, Power::On | Power::Moving) {
-                let _ = server.run("POST", &found.path(STOP), &[]);
-            }
-            Self::destroy(&server, &found)?;
-        }
+        let making = written.ok().and_then(|number| number.parse().ok());
+        Self::destroy(&server, machine, making)?;
         let kept = server.files("iso")?;
         let discs = [disc, installer_disc(machine)].into_iter();
         discs

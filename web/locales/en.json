@@ -843,6 +843,7 @@
   "error.no-cml": "There is no Cisco Modeling Labs ready at that address.",
   "error.no-cml-access": "Cisco Modeling Labs does not accept the user or the password.",
   "error.no-device": "Your Cisco Modeling Labs is missing a device image. Add the Cisco image disc (“refplat”) and try again.",
+  "error.proxmox-backup": "The server is making a backup of a machine of the labs, and nothing can be done with it until it ends. Try again later.",
   "error.proxmox-lock": "The server has left a machine locked. Run the command in the technical details in its shell and try again.",
   "error.cloud": "The cloud could not complete the operation.",
   "error.cloud-limit": "Your account does not allow more machines or addresses in this region. Ask your provider to raise the limit, or delete some.",
