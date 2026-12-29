@@ -5,10 +5,10 @@ import { button, h, icon, tool } from "./dom.js";
 import { language, t } from "./i18n.js";
 
 export function dialog(title, content, actions) {
-  const element = h("dialog", { "aria-labelledby": "dialog-title" });
+  const element = h("dialog", { "aria-labelledby": "ui:dialog-title" });
   const close = () => element.close();
   element.append(
-    h("div", { class: "content stack" }, h("h2", { id: "dialog-title" }, title), content),
+    h("div", { class: "content stack" }, h("h2", { id: "ui:dialog-title" }, title), content),
     h("div", { class: "row actions" }, actions(close)),
   );
   element.addEventListener("close", () => element.remove());
@@ -85,6 +85,7 @@ export function toast(content, seconds = 5) {
 export function warn(...content) {
   const close = tool("cross", t("notice.close"), () => element.remove());
   const element = toast(h("div", { class: "row" }, h("div", { class: "grow" }, content), close), 0);
+  return element;
 }
 
 // Whether it ended because the learner asked for it, which is not a failure.
@@ -131,6 +132,19 @@ export function source({ title, url, checked }) {
 
 export function empty(image, text, ...actions) {
   return h("div", { class: "card empty long" }, icon(image), h("p", {}, text), actions);
+}
+
+// Copies a text. Some browsers do not let a page do it. Then it is shown, already selected, to copy it by
+// hand.
+export async function copy(text, done = t("labs.copied")) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    const shown = h("pre", { class: "log" }, text);
+    dialog(t("copy"), [h("p", {}, t("labs.not-copied")), shown], (close) => [button(t("understood"), close, "main")]);
+    getSelection().selectAllChildren(shown);
+  }
 }
 
 // Opens in another tab the address that a request gives.

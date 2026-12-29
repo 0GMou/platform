@@ -5,7 +5,7 @@ import { state } from "./app.js";
 import { deleted, entrance, nameOf, rate, resources } from "./costs.js";
 import { bar, button, card, facts, h, icon, lamp, line, lines, said, tag, tool } from "./dom.js";
 import { apart, bytes, date, number, t } from "./i18n.js";
-import { attempt, confirm, dialog, problem, quietly, toast, visit } from "./ui.js";
+import { attempt, confirm, copy, dialog, problem, quietly, visit } from "./ui.js";
 
 const POWERS = { on: "good", off: "", saved: "notice", moving: "moving", missing: "bad", silent: "bad" };
 
@@ -96,7 +96,7 @@ export function lastProblem(view) {
 function preparation() {
   const prepare = async () => {
     const { next } = await post("hyper-v");
-    dialog(t("hyper-v.prepare"), h("p", {}, t(`hyper-v.${next}`)), (close) => [button(t("hyper-v.understood"), close, "main")]);
+    dialog(t("hyper-v.prepare"), h("p", {}, t(`hyper-v.${next}`)), (close) => [button(t("understood"), close, "main")]);
   };
   return h("div", { class: "stack tight" }, h("p", {}, t("hyper-v.help")), h("p", {}, t("hyper-v.power")), h("div", { class: "row" }, button(t("hyper-v.prepare"), () => attempt(prepare))));
 }
@@ -242,8 +242,8 @@ function inMachines(lab, more) {
   const enter = (machine) => {
     const { id, access, power, screen } = machine;
     const disabled = !isOn(machine);
-    const terminal = access && tool("copy", t("labs.copy", { name: id }), (event) => copy(access, event), { disabled });
-    if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), (event) => copy(machine.console, event)), pressPower(lab, machine)];
+    const terminal = access && tool("copy", t("labs.copy", { name: id }), () => copy(access), { disabled });
+    if (machine.console) return [tool("copy", t("labs.console.copy", { name: id }), () => copy(machine.console)), pressPower(lab, machine)];
     if (screen) return [tool("screen", t("labs.screen.of", { name: id }), () => show(lab, machine), { disabled }), terminal, ...pages(lab, machine)];
     if (access) return [terminal, ...pages(lab, machine)];
     return canEnter && power !== "moving" && h("span", { class: "small soft" }, t("labs.closed"));
@@ -326,20 +326,8 @@ export function usage({ labs, images }, size) {
   );
 }
 
-async function copy(text, event) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(t("labs.copied"));
-  } catch {
-    // Some browsers do not let a page write there. It stays selected to copy it by hand.
-    const shown = event.target.closest(".command")?.querySelector("code");
-    if (shown) getSelection().selectAllChildren(shown);
-    toast(shown ? t("labs.not-copied") : text, shown ? 5 : 0);
-  }
-}
-
 function command({ access }, ...more) {
-  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), (event) => copy(access, event)), more);
+  return h("div", { class: "command" }, h("code", {}, access), tool("copy", t("copy"), () => copy(access)), more);
 }
 
 export function points(lab, size) {
@@ -373,7 +361,7 @@ export function points(lab, size) {
 }
 
 function askPoint(lab) {
-  const input = h("input", { class: "input", id: "point-title", type: "text", maxlength: "80", autocomplete: "off" });
+  const input = h("input", { class: "input", id: "ui:point-title", type: "text", maxlength: "80", autocomplete: "off" });
   const send = () => {
     if (!input.value.trim()) return input.focus();
     input.closest("dialog").close();
@@ -383,7 +371,7 @@ function askPoint(lab) {
     event.preventDefault();
     send();
   };
-  const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "point-title" }, t("points.name")), input);
+  const content = h("form", { class: "stack tight", onsubmit }, h("label", { for: "ui:point-title" }, t("points.name")), input);
   dialog(t("points.add"), content, (close) => [button(t("cancel"), close), button(t("points.add"), send, "main")]);
 }
 

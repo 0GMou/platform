@@ -44,7 +44,7 @@ export function feedback(item) {
 // Without the marks of the thousands, which are not the same in every language.
 const NUMBER = /^\s*[-+]?(\d+([.,]\d*)?|[.,]\d+)(e[-+]?\d+)?\s*$/i;
 
-function isBlank(answer) {
+export function isBlank(answer) {
   if (answer === null || typeof answer === "number") return answer === null;
   return typeof answer === "string" ? !answer.trim() : Object.values(answer).every(isBlank);
 }
@@ -61,6 +61,18 @@ let names = 0;
 // it shows the correction instead.
 export function control(item) {
   return KINDS[item.kind](item, item.result);
+}
+
+// The last answer written, and to which question of which attempt. The screen can be drawn again before it is
+// sent or saved.
+let last = {};
+
+// The control of a question that is being answered, which goes on with what was written in it.
+export function answering(item, place) {
+  if (last.place === place && !item.result) item.given = last.value();
+  const answer = control(item);
+  answer.element.addEventListener("input", () => (last = { place, value: answer.value }));
+  return answer;
 }
 
 const KINDS = {

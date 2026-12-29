@@ -101,7 +101,7 @@ function incompatible(item) {
 function link() {
   const input = h("input", {
     class: "input",
-    id: "catalog-address",
+    id: "ui:catalog-address",
     type: "text",
     autocomplete: "off",
     spellcheck: "false",
@@ -130,7 +130,7 @@ function link() {
         send(() => input.closest("dialog").close());
       },
     },
-    h("label", { for: "catalog-address" }, t("catalog.address")),
+    h("label", { for: "ui:catalog-address" }, t("catalog.address")),
     input,
     h("p", { class: "small soft" }, t("catalog.address.help")),
     h("p", { class: "message notice" }, t("catalog.trust", { name: state.brand.name })),

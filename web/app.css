@@ -160,8 +160,9 @@ p.bad { color: var(--bad); }
   animation: pass 1.2s linear infinite;
 }
 @keyframes pass { from { background-position: -70% 0; } to { background-position: 170% 0; } }
-#place { font-size: 20px; font-weight: 600; line-height: 1.25; }
-#place > a { text-decoration: none; }
+.heading > :last-child { font-size: 20px; font-weight: 600; line-height: 1.25; }
+.heading a { text-decoration: none; }
+.heading a:hover { color: var(--ink); text-decoration: underline; }
 
 main { container-type: inline-size; display: grid; gap: var(--gap); align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px; }
 /* With something above the columns, they end before too, so that nothing is moved without need. */
@@ -176,8 +177,6 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 main > header > .row:has(.working) { flex: 0 1 440px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }
-.trail a { text-decoration: none; }
-.trail a:hover, #place > a:hover { color: var(--ink); text-decoration: underline; }
 .trail .icon { width: 13px; height: 13px; }
 
 /* Three columns. `board.js` puts each piece, with its own height, under others. */

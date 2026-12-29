@@ -118,8 +118,8 @@ function languages(item) {
   const options = item.languages.map((tag) =>
     h("option", { value: tag, selected: tag === item.language }, languageName(tag)),
   );
-  const select = h("select", { id: "content-language", onchange: change }, options);
-  return h("div", { class: "stack tight" }, h("label", { for: "content-language", class: "small soft" }, t("about.language")), select);
+  const select = h("select", { id: "ui:content-language", onchange: change }, options);
+  return h("div", { class: "stack tight" }, h("label", { for: "ui:content-language", class: "small soft" }, t("about.language")), select);
 }
 
 export function confirmRemoval(item) {

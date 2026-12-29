@@ -11,7 +11,7 @@ import { against, apart, date, lasting, number, percent, percentage, t } from ".
 import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { pointName } from "../modules/blocks.js";
 import { passMark } from "../modules/exam.js";
-import { control, feedback, penalty, statement } from "../questions.js";
+import { answering, control, feedback, isBlank, penalty, statement } from "../questions.js";
 import { attempt as run, confirm, fold, missing, quietly, source } from "../ui.js";
 import { keep, saved } from "../writing.js";
 
@@ -133,10 +133,10 @@ function begin(item, key) {
 function ready({ open, rules, busy, "can-cut": canCut }) {
   const asks = rules.internet === "computer-offline";
   const without = t(rules.machines ? "exam.cut.machines" : "exam.cut.nothing");
-  const whole = toggle({ id: "whole-computer", "data-kept": "", title: t("exam.cut"), text: `${t("exam.cut.help")} ${without}` });
+  const whole = toggle({ id: "ui:whole-computer", "data-kept": "", title: t("exam.cut"), text: `${t("exam.cut.help")} ${without}` });
   const cuts = () => asks && canCut && whole.control.checked;
   const extras = [0, 25, 50, 100].map((extra) => h("option", { value: `${extra}` }, extra ? t("exam.extra.more", { extra }) : t("exam.extra.none")));
-  const extra = h("select", { id: "extra-time", "data-kept": "" }, extras);
+  const extra = h("select", { id: "ui:extra-time", "data-kept": "" }, extras);
   const begin = async () => {
     await post(`attempts/${open}/start`, { "whole-computer": cuts(), extra: Number(extra.value) });
     await go(`/attempts/${open}`);
@@ -155,7 +155,7 @@ function ready({ open, rules, busy, "can-cut": canCut }) {
       (canCut
         ? h("div", { class: "lines" }, whole)
         : h("p", { class: "message" }, t(rules.machines ? "exam.cut.impossible" : "exam.cut.impossible.alone"))),
-    lines([line({ title: h("label", { for: "extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
+    lines([line({ title: h("label", { for: "ui:extra-time" }, t("exam.extra")), text: t("exam.extra.help"), side: extra })]),
     button(t("exam.start"), start, "main big", { disabled: busy }),
     button(t("exam.discard"), discard, "", { disabled: busy }),
   ];
@@ -207,13 +207,8 @@ export function of(attempt) {
   };
 }
 
-// The last answer written. The page can be drawn again before it is saved.
-let last = {};
-
-function write(attempt, answer) {
-  const { id, position } = attempt;
-  last = { id, position, answer };
-  keep(`attempts/${id}/answers`, () => ({ position, answer: answer.value() }));
+function write({ id, position }, value) {
+  keep(`attempts/${id}/answers`, () => ({ position, answer: value() }));
 }
 
 // How each place is, for those who cannot see its colour.
@@ -264,7 +259,7 @@ function running(attempt) {
   const ways = [
     free && attempt.items[position - 1]?.open && button(t("exam.previous"), visit(position - 1), "", { disabled: busy }),
     !isLast && button(t(endsPart ? "exam.part.end" : "question.next"), visit(position + 1), "main", { disabled: busy }),
-    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { id: "mark", disabled: attempt.held }),
+    free && button(t(isMarked ? "exam.unmark" : "exam.mark"), () => run(act("marks", { position, marked: !isMarked })), "", { id: "ui:mark", disabled: attempt.held }),
     isOpen && restore(attempt, act),
   ].filter(Boolean);
   const steps = ways.length > 0 && h("div", { class: "row last" }, ways);
@@ -332,17 +327,12 @@ function places({ items, position, total, rules }, canGo, visit) {
   return h("div", { class: "stack" }, bar(seen, total, label), h("nav", { class: "dots", "aria-label": t("exam.parts") }, items.map(one)));
 }
 
-const isBlank = (value) => value === null || value === "" || (typeof value === "object" && Object.values(value).every(isBlank));
-
 function inQuestion(attempt, steps) {
   const { item, position, total } = attempt;
-  if (last.id === attempt.id && last.position === position) {
-    item.given = last.answer.value();
-    attempt.items[position].answered = !isBlank(item.given);
-  }
-  const answer = control(item);
+  const answer = answering(item, `${attempt.id} ${position}`);
+  attempt.items[position].answered = !isBlank(item.given);
   const oninput = () => {
-    write(attempt, answer);
+    write(attempt, answer.value);
     place(attempt, answer.value());
   };
   return h(
@@ -366,7 +356,7 @@ function waiting({ item }, steps) {
 function inExercise(attempt, steps) {
   const { item, position, total } = attempt;
   const oninput = (value) => {
-    write(attempt, { value });
+    write(attempt, value);
     place(attempt, value());
   };
   const end = [...treated(item), steps].filter(Boolean);
