@@ -448,24 +448,32 @@ mod tests {
         }
     }
 
-    /// Machines that lost their disk or were left without room for it.
+    /// Machines that lost their disk or were left without room for it, as their service says them.
     const CRITICAL: &str = r"
         $made = [ordered]@{}
-        foreach ($state in 'Running', 'PausedCritical', 'OffCritical', 'SavedCritical') {
-            $folder = 'C:\lab\' + $state
-            $made[$state] = [pscustomobject]@{ Name = $state; Id = $state; State = $state; Path = $folder }
+        $kinds = @{ Running = 2, 5; PausedCritical = 9, 20; OffCritical = 3, 20; SavedCritical = 6, 20 }
+        foreach ($name in $kinds.Keys) {
+            $state, $health = $kinds[$name]
+            $id = [string](New-Guid)
+            $folder = 'C:\lab\' + $name
+            $made[$name] = [pscustomobject]@{ Name = $name; Id = $id; State = $state; Health = $health; Path = $folder }
+        }
+        function Get-CimInstance($Namespace, $ClassName, $Filter) {
+            if ($ClassName -ne 'Msvm_ComputerSystem') { return }
+            $asked = @($made.Values | Where-Object { -not $Filter -or $Filter.Contains($_.Id) })
+            foreach ($one in $asked) {
+                @{ ElementName = $one.Name; Name = $one.Id; EnabledState = $one.State; HealthState = $one.Health }
+            }
         }
         function Get-VM { @($made.Values) }
-        function Get-VMSwitch { }
-        function Get-VMCheckpoint { }
         function Start-VM($VM) { throw 'It cannot start.' }
-        function Resume-VM($VM) { $VM.State = 'Running' }
+        function Resume-VM($VM) { $VM.State, $VM.Health = 2, 5 }
         function Stop-VM($VM) {
-            if ($VM.State -notmatch '^(Running|Paused)') { throw 'It is not on.' }
-            $VM.State = 'Off'
+            if ($VM.State -notin 2, 9) { throw 'It is not on.' }
+            $VM.State = 3
         }
         function Remove-VM($VM) {
-            if ($VM.State -match '^(Running|Paused)') { throw 'It is on.' }
+            if ($VM.State -in 2, 9) { throw 'It is on.' }
             $made.Remove($VM.Name)
         }";
 
@@ -489,26 +497,61 @@ mod tests {
         assert_eq!(hyperv.list("Running").unwrap().machines.len(), 1);
     }
 
+    /// What takes long is done by another PowerShell, and the orders of this one take some seconds to say it.
+    #[test]
+    fn what_another_program_does_to_a_machine_is_known_at_once() {
+        let hyperv = after(
+            r"
+            $id = [string](New-Guid)
+            $one = @{ ElementName = 'one'; Name = $id; EnabledState = 6; HealthState = 5 }
+            function Get-CimInstance($Namespace, $ClassName, $Filter) {
+                $mine = 'Microsoft:' + $id
+                switch ($ClassName) {
+                    'Msvm_ComputerSystem' { $one }
+                    'Msvm_MemorySettingData' { @{ InstanceID = $mine + '\one\0'; VirtualQuantity = 512 } }
+                    'Msvm_VirtualSystemSettingData' {
+                        $point = 'Microsoft:Hyper-V:Snapshot:Realized'
+                        @{ VirtualSystemIdentifier = $id; VirtualSystemType = $point; ElementName = 'before' }
+                    }
+                    'Msvm_VirtualEthernetSwitch' { @{ ElementName = 'one-office' }, @{ ElementName = 'other' } }
+                }
+            }
+            function Get-VM { [pscustomobject]@{ Name = 'one'; Id = $id; State = 'Running'; MemoryStartup = 1GB } }
+            function Start-VM { $one.EnabledState = 2 }",
+        );
+        let look = || {
+            let mut found = hyperv.list("one").unwrap();
+            assert_eq!(found.networks, ["one-office"]);
+            found.machines.remove(0)
+        };
+        let found = look();
+        assert_eq!((found.power, found.memory_mib), (Power::Saved, 512));
+        assert_eq!(found.points, ["before"]);
+        hyperv.tell("start", json!({ "names": ["one"] })).unwrap();
+        assert_eq!(look().power, Power::On);
+    }
+
     #[test]
     fn only_what_cannot_pass_loses_the_memory_of_a_machine() {
-        let start = |state: &str, failure: &str, is_present: bool| {
+        let start = |state: u16, failure: &str, is_present: bool| {
             let hyperv = after(&format!(
-                "function Get-VM {{ [pscustomobject]@{{ Name = 'one'; State = '{state}' }} }}
+                "function Get-VM {{ [pscustomobject]@{{ Name = 'one'; Id = 'one' }} }}
                 function Start-VM {{ throw '{failure}' }}
-                function Get-CimInstance {{ @{{ HypervisorPresent = ${is_present} }} }}"
+                function Get-CimInstance {{ @{{ HypervisorPresent = ${is_present}; EnabledState = {state} }} }}"
             ));
             let order = json!({ "names": ["one"] });
             why(hyperv.tell("start", order).unwrap_err()).code
         };
+        let (off, saved) = (3, 6);
         let other = "Its processor is another one.";
-        assert_eq!(start("Saved", other, true), Code::LostMemory);
-        assert_eq!(start("Saved", other, false), Code::Hypervisor);
-        assert_eq!(start("Off", other, true), Code::Hypervisor);
+        assert_eq!(start(saved, other, true), Code::LostMemory);
+        assert_eq!(start(saved, other, false), Code::Hypervisor);
+        assert_eq!(start(off, other, true), Code::Hypervisor);
         let in_use = "Its disk is in use (0x80070020).";
-        assert_eq!(start("Saved", in_use, true), Code::Hypervisor);
+        assert_eq!(start(saved, in_use, true), Code::Hypervisor);
         let full = "It does not fit (0x8007000E).";
-        assert_eq!(start("Saved", full, true), Code::NotEnoughMemory);
-        assert_eq!(start("Off", full, true), Code::NotEnoughMemory);
+        assert_eq!(start(saved, full, true), Code::NotEnoughMemory);
+        assert_eq!(start(off, full, true), Code::NotEnoughMemory);
     }
 
     /// The service of the disks takes the path of one as it is, and does the long work in a job.
