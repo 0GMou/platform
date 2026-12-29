@@ -2,15 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread;
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
+use super::clock::TICK;
 use crate::app::App;
 use crate::attempts;
 use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
-use crate::exam::{self, Attempt, Phase, choice};
+use crate::exam::{self, Attempt, Clock, Phase, choice};
 use crate::labs::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
 use crate::labs::making::Groups;
 use crate::labs::provider::{Inventory, Kind, Provider};
@@ -455,5 +458,33 @@ impl App {
         let title = attempt.content["title"].as_str();
         let title = title.unwrap_or(&attempt.exam).to_string();
         self.operate(kind, place, title, work)
+    }
+
+    /// The same as soon as nothing else is using its labs, unless the exam has gone on to another phase.
+    pub(super) fn operate_when_free(
+        self: &Arc<Self>,
+        kind: &'static str,
+        attempt: Attempt,
+        work: impl Fn(&App, &Work) -> Result<()> + Copy + Send + 'static,
+    ) {
+        let app = self.clone();
+        // Says whether it has to be asked again.
+        let is_busy = move || {
+            let clock = exam::clock(&app.store, attempt.id);
+            let is_same = |clock: Clock| clock.phase == attempt.state.phase;
+            let is_wanted = clock.is_ok_and(|clock| clock.is_some_and(is_same))
+                && !app.closing.load(Ordering::Relaxed);
+            is_wanted
+                && app
+                    .operate_exam(kind, &attempt, work)
+                    .is_err_and(|error| error.code == Code::Busy)
+        };
+        if is_busy() {
+            thread::spawn(move || {
+                while is_busy() {
+                    thread::sleep(TICK);
+                }
+            });
+        }
     }
 }

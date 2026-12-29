@@ -61,7 +61,8 @@ impl App {
             // Nobody enters in a machine that still has to go back.
             Phase::Running if is_halfway => {
                 self.watch_exam(open.id);
-                self.end_going_back(&attempt)
+                self.end_going_back(attempt);
+                Ok(())
             }
             Phase::Running | Phase::Resting => {
                 self.watch_exam(open.id);
@@ -74,7 +75,7 @@ impl App {
                     if attempt.state.phase == Phase::Running
                         && current.any(|lab| app.is_frozen(lab) || app.is_stopped(lab))
                     {
-                        let _ = app.end_going_back(&attempt);
+                        app.end_going_back(attempt);
                     }
                     app.let_in(open.id);
                 });
@@ -85,11 +86,11 @@ impl App {
         }
     }
 
-    fn end_going_back(self: &Arc<Self>, attempt: &Attempt) -> Result<()> {
+    fn end_going_back(self: &Arc<Self>, attempt: Attempt) {
         let id = attempt.id;
-        self.operate_exam("exam-task", attempt, move |app, work| {
+        self.operate_when_free("exam-task", attempt, move |app, work| {
             app.without_clock(id, || app.settle_exam(id, work))
-        })
+        });
     }
 
     /// Ends going back in the labs in which the application was killed meanwhile.

@@ -2,12 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::thread;
 
 use serde_json::Value;
 
-use super::clock::TICK;
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Graded, Phase};
@@ -43,24 +40,8 @@ impl App {
             return self.finish_exam(id, &BTreeSet::new());
         }
         // Something could be happening in the lab, such as going to another exercise.
-        let app = self.clone();
-        thread::spawn(move || {
-            while !app.closing.load(Ordering::Relaxed) {
-                // It could have been asked twice.
-                let clock = exam::clock(&app.store, id);
-                if !clock
-                    .is_ok_and(|clock| clock.is_some_and(|clock| clock.phase == Phase::Grading))
-                {
-                    return;
-                }
-                let asked = app.operate_exam("exam-grade", &attempt, move |app, work| {
-                    app.grade_exam(id, work)
-                });
-                if !asked.is_err_and(|error| error.code == Code::Busy) {
-                    return;
-                }
-                thread::sleep(TICK);
-            }
+        self.operate_when_free("exam-grade", attempt, move |app, work| {
+            app.grade_exam(id, work)
         });
         Ok(())
     }

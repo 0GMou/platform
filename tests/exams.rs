@@ -1233,6 +1233,29 @@ fn an_exam_goes_on_in_the_start_that_deletes_what_is_left_of_another() {
     assert_eq!(bench.labs().len(), 1);
 }
 
+/// Something else can be using them for minutes.
+#[test]
+fn an_exam_goes_on_as_soon_as_its_machines_are_free() {
+    let sitting = sit("exam-start-busy", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    let saving = slow(bench, "save");
+    let turn = saving.lock().unwrap();
+    app.change_power(&bench.lab(), "saved").unwrap();
+    // It was killed while it went back to a point.
+    let mut own = lab::all(&app.paths).unwrap().remove(0);
+    own.unsettled = Some(own.current.as_ref().unwrap().start.clone());
+    own.save(&app.paths).unwrap();
+
+    app.go_on_with_exam().unwrap();
+    let is_halfway = || app.lab(&own.id).unwrap().unsettled.is_some();
+    assert!(is_halfway());
+    drop(turn);
+    wait_until(|| !is_halfway());
+    assert!(sitting.running()["lab"].is_object());
+    assert_eq!(sitting.power(), ["on"].into());
+}
+
 /// As when the server in which they were is no longer connected.
 #[test]
 fn the_machines_of_an_exam_that_nobody_remembers_are_deleted_when_opening_it_again() {

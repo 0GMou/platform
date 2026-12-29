@@ -82,7 +82,8 @@ fn serve(root: &Path, options: &Options) -> Result<()> {
     app.watch_remote();
     app.watch_folders();
     app.finish_labs()?;
-    app.go_on_with_exam()?;
+    // Whatever happens to an exam, it is in the application where the learner can see it and end it.
+    let _ = app.go_on_with_exam();
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
     if let Some(address) = news::address() {
