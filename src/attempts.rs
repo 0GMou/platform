@@ -88,6 +88,15 @@ pub fn find(store: &Store, attempt: &Reference) -> Result<Option<i64>> {
     Ok(found.optional()?)
 }
 
+/// Refuses what is asked from a page that was opened when the number was of another attempt.
+pub fn refuse_other(store: &Store, id: i64, code: &Value) -> Result<()> {
+    let code = code.as_str().unwrap_or_default().to_string();
+    let found = find(store, &Reference { id, code })?;
+    found
+        .map(drop)
+        .ok_or_else(|| Error::new(Code::NotFound, id))
+}
+
 /// Whether an attempt is of this kind.
 pub fn is_of(store: &Store, kind: &str, id: i64) -> Result<bool> {
     let connection = store.lock();

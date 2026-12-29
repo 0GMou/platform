@@ -55,6 +55,10 @@ function review(attempt) {
   };
 }
 
+// Asks something of an attempt of questions. The code says which one is seen here, because the number can
+// be already of another one.
+const ask = ({ id, code }, action, body) => post(`attempts/${id}/${action}`, { ...body, code });
+
 function question(attempt) {
   const { questions } = attempt;
   const pending = questions.findIndex((item) => !item.result);
@@ -77,7 +81,7 @@ function question(attempt) {
     if (lacks) return toast(t(`question.lacks.${lacks}`));
     run(async () => {
       places.set(attempt.code, place);
-      const after = await post(`attempts/${attempt.id}/answers`, { position: place, answer: given });
+      const after = await ask(attempt, "answers", { position: place, answer: given });
       // The last answer closes the attempt, but its correction is seen first.
       if (after.finished) closing.add(attempt.code);
       await draw();
@@ -85,7 +89,7 @@ function question(attempt) {
   };
   const finish = () =>
     run(async () => {
-      await post(`attempts/${attempt.id}/finish`);
+      await ask(attempt, "finish");
       await draw({ moved: true });
     });
   const see = () => {
@@ -156,12 +160,12 @@ function dots(questions, place, move) {
 }
 
 function result(attempt) {
-  const start = (path) => () =>
+  const start = (begin) => () =>
     run(async () => {
-      const { id } = await post(path);
+      const { id } = await begin();
       await go(`/attempts/${id}`);
     });
-  const again = `certifications/${attempt.certification}/sets/${attempt.set}`;
+  const again = () => post(`certifications/${attempt.certification}/sets/${attempt.set}`);
   const { questions } = attempt;
   return {
     content: h(
@@ -180,7 +184,7 @@ function result(attempt) {
     side: [
       card({ title: t("progress.result"), image: "progress" }, exercise.score(attempt), button(t("test.again"), start(again), "main")),
       counts(questions),
-      attempt.generated && exercise.repeating(t("test.repeat.help"), start(`attempts/${attempt.id}/repeat`)),
+      attempt.generated && exercise.repeating(t("test.repeat.help"), start(() => ask(attempt, "repeat"))),
     ],
   };
 }

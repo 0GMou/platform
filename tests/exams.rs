@@ -1245,7 +1245,19 @@ fn a_page_can_do_a_whole_exam() {
         .unwrap()
         .to_string();
     let set = format!("api/certifications/{}/sets/{set}", bench.key);
-    let practice = format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
+    let begin = || format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
+    let practice = begin();
+    let code_of = |path: &str| json!({ "code": ask("GET", path, json!({}))["code"] });
+    let mut old = code_of(&practice);
+    old["position"] = json!(0);
+    // Another tab begins it again. The one that was left blank gives its number to the new one.
+    assert_eq!(begin(), practice);
+    for action in ["answers", "finish", "repeat"] {
+        let (_, answer) = try_to("POST", &format!("{practice}/{action}"), old.clone());
+        assert_eq!(answer["error"], "not-found", "{action}: {answer}");
+    }
+    let finish = format!("{practice}/finish");
+    assert!(ask("POST", &finish, code_of(&practice))["finished"].is_i64());
     let exam = format!("api/certifications/{}/exams/general", bench.key);
     assert!(ask("GET", "api/exam", json!({})).is_null());
     assert!(ask("GET", &exam, json!({}))["needs"].is_null());

@@ -17,7 +17,7 @@ use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
 use crate::system::permission;
-use crate::{activity, backup, exam, exercise, install, practice, progress};
+use crate::{activity, attempts, backup, exam, exercise, install, practice, progress};
 
 /// The secret, in the address that opens the application.
 const SESSION: &str = "session";
@@ -327,21 +327,20 @@ impl Server {
     fn practice(&self, id: i64, action: &str, body: &dyn Fn() -> Result<Value>) -> Result<Value> {
         let store = &self.app.store;
         exam::refuse_practice(store, id)?;
+        if exercise::is_one(store, id)? {
+            match action {
+                "hint" => exercise::hint(store, id)?,
+                "answers" => exercise::answer(store, id, &body()?["answer"])?,
+                "review" => exercise::review(store, id, &body()?["checked"])?,
+                _ => return Err(Error::new(Code::NotFound, action)),
+            }
+            return exercise::view(store, id);
+        }
+        let body = body().unwrap_or_default();
+        // Another page can have begun the questions again, and this one goes on showing the old ones.
+        attempts::refuse_other(store, id, &body["code"])?;
         match action {
-            "hint" => {
-                exercise::hint(store, id)?;
-                return exercise::view(store, id);
-            }
-            "answers" if exercise::is_one(store, id)? => {
-                exercise::answer(store, id, &body()?["answer"])?;
-                return exercise::view(store, id);
-            }
-            "review" if exercise::is_one(store, id)? => {
-                exercise::review(store, id, &body()?["checked"])?;
-                return exercise::view(store, id);
-            }
             "answers" => {
-                let body = body()?;
                 let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
                 practice::answer(store, id, position as usize, &body["answer"])?;
             }
