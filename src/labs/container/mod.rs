@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::computer;
-use super::lab::{Lab, folder_of, host, mark, prefix_of};
+use super::lab::{Lab, folder_of, host, is_id, mark, prefix_of};
 use super::provider::{Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
 use crate::paths::{Paths, patiently, write_synced, write_whole};
@@ -188,21 +188,28 @@ impl Containers {
         }
     }
 
-    /// The engines of the labs that can have something whose name starts like this, each one with the
-    /// identifiers of its labs.
-    fn engines(&self, prefix: &str) -> Result<BTreeMap<Engine, Vec<String>>> {
-        let mut engines = BTreeMap::<_, Vec<_>>::new();
-        for lab in fs::read_dir(&self.labs)?.flatten() {
+    /// The labs with containers that can have something whose name starts like this, by their identifiers,
+    /// and where each one has them.
+    fn homes(&self, prefix: &str) -> Result<impl Iterator<Item = (String, Result<Home>)>> {
+        let labs = fs::read_dir(&self.labs)?.flatten().filter_map(move |lab| {
             let id = lab.file_name().to_string_lossy().into_owned();
             let own = prefix_of(&id);
-            if !own.starts_with(prefix) && !prefix.starts_with(&own) {
-                continue;
+            let is_asked = own.starts_with(prefix) || prefix.starts_with(&own);
+            if !is_id(&id) || !is_asked {
+                return None;
             }
-            if let Some(home) = Home::read(&lab.path())? {
-                engines.entry(home.engine).or_default().push(id);
-            }
-        }
-        Ok(engines)
+            Some((id, Home::read(&lab.path()).transpose()?))
+        });
+        Ok(labs)
+    }
+
+    /// The engines in which there are labs.
+    fn engines(&self) -> Result<BTreeSet<Engine>> {
+        let prefix = mark();
+        let engines = self
+            .homes(&prefix)?
+            .filter_map(|(_, home)| Some(home.ok()?.engine));
+        Ok(engines.collect())
     }
 
     /// The containers of the labs that have their memory in an engine.
@@ -478,8 +485,7 @@ impl Provider for Containers {
     }
 
     fn promised_memory(&self) -> Result<u64> {
-        let engines = self.engines(&mark())?.into_keys();
-        let left = engines.flat_map(|engine| {
+        let left = self.engines()?.into_iter().flat_map(|engine| {
             // A frozen one does not say what it has taken.
             let on = self.on(engine).filter(|found| found.power == Power::On);
             on.map(move |found| {
@@ -492,8 +498,8 @@ impl Provider for Containers {
     }
 
     fn own_memory(&self) -> Result<Option<u64>> {
-        let used = self.engines(&mark())?.into_keys();
-        let engines: BTreeSet<_> = used.chain(self.engine().ok()).collect();
+        let mut engines = self.engines()?;
+        engines.extend(self.engine().ok());
         let left = engines.into_iter().filter_map(|engine| {
             let given: u64 = self.on(engine).map(|found| found.memory_mib).sum();
             Some(engine.size().ok()?.memory_mib.saturating_sub(given))
@@ -593,9 +599,16 @@ impl Provider for Containers {
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
         let mut all = Inventory::default();
+        let mut engines = BTreeMap::<_, Vec<_>>::new();
         let mut asked = 0;
-        for (engine, labs) in self.engines(prefix)? {
-            asked += labs.len();
+        for (id, home) in self.homes(prefix)? {
+            asked += 1;
+            match home {
+                Ok(home) => engines.entry(home.engine).or_default().push(id),
+                Err(error) => all.add(vec![id], Err(error)),
+            }
+        }
+        for (engine, labs) in engines {
             all.add(labs, self.list_in(engine, prefix));
         }
         all.answered(asked)
@@ -952,6 +965,25 @@ mod tests {
                 assert_eq!(engine.images, Default::default());
             });
         }
+    }
+
+    #[test]
+    fn what_is_wrong_in_the_folder_of_the_labs_only_hides_itself() {
+        let bench = Bench::new();
+        pretended::install(Engine::Docker);
+        let [first, second] = [bench.make(None), bench.make(None)];
+        // The programs that show folders leave files in them.
+        fs::write(bench.paths.labs.join(".directory"), "").unwrap();
+        fs::write(first.folder(&bench.paths).join(ENGINE), "").unwrap();
+        let found = bench.containers.list(&mark()).unwrap();
+        assert_eq!(found.silent, [first.id.as_str()]);
+        let is_found = |lab: &Lab| {
+            let name = bench.name(lab, "box");
+            found.machines.iter().any(|found| found.name == name)
+        };
+        assert!(is_found(&second));
+        assert!(bench.containers.list(&first.prefix()).is_err());
+        assert!(bench.containers.promised_memory().is_ok());
     }
 
     #[test]
