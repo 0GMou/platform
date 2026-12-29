@@ -193,6 +193,7 @@ impl App {
             }
             app.store.set_setting(STARTED, &json!(now()))?;
         }
+        catalog::sweep(&app.store, &app.paths)?;
         // With the disk full it is not possible, and the learner has to open it to make room.
         app.save_copy();
         app.recover_exams()?;

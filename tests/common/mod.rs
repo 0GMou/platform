@@ -29,7 +29,7 @@ pub struct Catalog {
     pub folder: PathBuf,
     pub address: String,
     pub online: Arc<AtomicBool>,
-    /// Whether it begins to send each file and says nothing else.
+    /// Whether it stops in the middle of each file.
     pub silent: Arc<AtomicBool>,
 }
 
@@ -72,11 +72,12 @@ impl Catalog {
                     Ok(content) if is_silent.load(Ordering::Relaxed) => {
                         let is_silent = is_silent.clone();
                         let begin = move |stream: &mut dyn Write| {
-                            stream.write_all(&content[..content.len() / 2])?;
+                            let (sent, rest) = content.split_at(content.len() / 2);
+                            stream.write_all(sent)?;
                             while is_silent.load(Ordering::Relaxed) {
                                 thread::sleep(Duration::from_millis(50));
                             }
-                            Ok(())
+                            stream.write_all(rest)
                         };
                         Response {
                             body: Body::Stream(Box::new(begin)),

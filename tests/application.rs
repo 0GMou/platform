@@ -508,6 +508,31 @@ fn a_download_stops_as_soon_as_it_is_asked() {
 }
 
 #[test]
+fn nothing_is_left_of_a_catalog_that_is_unlinked() {
+    let (app, server, folder) = start("unlinked");
+    let key = catalog::list(&app.store).unwrap().remove(0).key;
+    let copy = app.paths.cache.join(&key);
+    assert!(copy.is_dir());
+    // While it is being read.
+    server.silent.store(true, Ordering::Relaxed);
+    app.refresh().unwrap();
+    thread::sleep(Duration::from_secs(1));
+    app.unlink(&key).unwrap();
+    server.silent.store(false, Ordering::Relaxed);
+    wait(&app);
+    assert!(!copy.exists());
+
+    // When it could not be deleted then, it is in the next start.
+    let other = app.paths.cache.join("other");
+    drop(app);
+    for folder in [&copy, &other] {
+        fs::create_dir(folder).unwrap();
+    }
+    open(&folder.join("app"));
+    assert!(!copy.exists() && other.exists());
+}
+
+#[test]
 fn a_folder_of_this_computer_is_a_catalog_too() {
     let folder = workspace("folder");
     let catalog = Catalog::serve(&folder);

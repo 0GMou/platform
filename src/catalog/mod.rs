@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::activity::Task;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, digest, key, now, remove_folder, write_whole};
+use crate::paths::{Paths, digest, is_unique, key, now, remove_folder, write_whole};
 use crate::store::Store;
 use index::{Entry, Index};
 use source::{Check, Source};
@@ -58,7 +58,7 @@ pub fn link(store: &Store, paths: &Paths, written: &str, check: Check) -> Result
     if known.is_some() {
         return Err(Error::new(Code::AlreadyLinked, address));
     }
-    download(paths, &key, &address, &source, check)?;
+    download(paths, &key, &address, &source, check).inspect_err(|_| forget(paths, &key))?;
     remember(store, &address, Some(now()))
 }
 
@@ -79,7 +79,26 @@ pub fn unlink(store: &Store, paths: &Paths, key: &str) -> Result<()> {
     if removed == 0 {
         return Err(Error::new(Code::NotFound, key));
     }
-    Ok(remove_folder(&paths.cache.join(key))?)
+    forget(paths, key);
+    Ok(())
+}
+
+/// Deletes the copy of a catalog. If something of it is in use, it goes in the next start.
+fn forget(paths: &Paths, key: &str) {
+    let _ = remove_folder(&paths.cache.join(key));
+}
+
+/// Deletes the copies of the catalogs that are not linked.
+pub fn sweep(store: &Store, paths: &Paths) -> Result<()> {
+    let linked = list(store)?;
+    for entry in fs::read_dir(&paths.cache)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // What is called in another way is not the copy of a catalog.
+        if is_unique(&name) && !linked.iter().any(|catalog| catalog.key == name) {
+            forget(paths, &name);
+        }
+    }
+    Ok(())
 }
 
 /// Reads all the catalogs again. One that fails keeps its last copy.
@@ -107,11 +126,15 @@ pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog, check: Check)
         return result;
     }
     let problem = problem.map(Code::name);
-    store.lock().execute(
+    let known = store.lock().execute(
         "UPDATE catalogs SET problem = ?1,
          refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
         (problem, now(), &catalog.key),
     )?;
+    if known == 0 {
+        // It was unlinked meanwhile.
+        forget(paths, &catalog.key);
+    }
     result
 }
 
