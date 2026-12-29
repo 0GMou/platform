@@ -22,10 +22,10 @@ export class Failure extends Error {
   }
 }
 
-async function request(method, path, body) {
+async function request(method, path, body, more) {
   // To see if it can keep the answer, the browser makes those who ask for the same thing wait for each other,
   // also in other tabs. The answers of the application are never kept.
-  const options = { method, cache: "no-store" };
+  const options = { method, cache: "no-store", ...more };
   if (body !== undefined) options.body = typeof body === "string" ? body : JSON.stringify(body);
   let response;
   try {
@@ -46,5 +46,5 @@ export const remove = (path, body) => request("DELETE", path, body);
 // Asks something of an attempt. The code says which one is seen here, because the number can be already of
 // another one.
 export const ask = ({ id, code }, action, body) => post(`attempts/${id}/${action}`, { ...body, code });
-// The same from a page that goes away, which cannot wait for the answer.
-export const leave = ({ id, code }, action, body) => navigator.sendBeacon(`/api/attempts/${id}/${action}`, JSON.stringify({ ...body, code }));
+// The same from a page that goes away, which does not take it with it.
+export const leave = ({ id, code }, action, body) => request("POST", `attempts/${id}/${action}`, { ...body, code }, { keepalive: true });

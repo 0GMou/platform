@@ -97,8 +97,7 @@ async function paint(turn) {
   } catch (failure) {
     if (failure.code === "closed") return;
     if (!failure.code) failed(failure);
-    // Any change can be the one that it needed.
-    result = { title: t("error.title"), content: problem(failure), live: Object.keys(LOOKS) };
+    result = { title: t("error.title"), content: problem(failure), hasFailed: true };
   } finally {
     clearTimeout(waiting);
   }
@@ -285,7 +284,9 @@ function changed(what) {
     if (changes.includes("settings")) await readState();
     // Another language changes everything.
     if (state.settings.language !== language) return start();
-    if (state.warnings.join() !== warnings || shown.live?.some((name) => changes.includes(name))) draw();
+    // Of what a screen needed to be shown, any change can be the one.
+    const isOld = shown.hasFailed || shown.live?.some((name) => changes.includes(name));
+    if (state.warnings.join() !== warnings || isOld) draw();
     changes.forEach(look);
   }, 80);
 }
