@@ -130,7 +130,9 @@ fn what_is_found_out_is_written_and_graded_with_the_machines() {
 
     write(json!({ "member": format!("  The  {} ", team.to_uppercase()) })).unwrap();
     assert_eq!(bench.grade("create-user")["points"], 4.0);
-    assert!(write(json!({ "member": "late" })).is_err());
+    // A page can still show it as it was before it ended.
+    let late = write(json!({ "member": "late" }));
+    assert_eq!(late.unwrap_err().code, Code::NotFound);
 }
 
 #[test]
