@@ -408,6 +408,8 @@ pub struct Space {
     pub keys: BTreeMap<String, bool>,
     /// The key of a lab cannot manage anything of the certification.
     pub is_refused: bool,
+    /// Name of what is not made until this changes.
+    pub stuck: Option<String>,
 }
 
 impl Space {
@@ -609,6 +611,9 @@ impl Account for Fake {
     }
 
     fn make(&self, prefix: &str, kind: &str, name: &str, properties: &Value) -> Result<String> {
+        while self.space(|space| space.stuck.as_deref() == Some(name))? {
+            thread::sleep(Duration::from_millis(5));
+        }
         self.space(|space| {
             assert!(space.keys[&self.key(prefix)]);
             space.make(kind, name, properties)

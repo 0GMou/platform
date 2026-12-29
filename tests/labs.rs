@@ -2600,23 +2600,90 @@ fn in_account(app: &Arc<App>, lab: &str) -> (Vec<String>, bool) {
     (own.collect(), space["displaced"] == true)
 }
 
-#[test]
-fn what_a_lab_has_in_the_account_is_not_of_another_one() {
-    let mut bench = bench_with("two-in-account", "other-environments", &[]);
+/// Another place where the exercises can happen, with an account that already has something.
+fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
+    let mut bench = bench_with(name, "other-environments", changes);
     let cloud = Fake::default();
     let mut space = Space::default();
     space.make("AWS::EC2::VPC", "mine", &Value::Null);
     cloud.state().account = Some(space);
     let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
     bench.app = reopen_with(&bench.folder, all, &bench.desk);
+    (bench, cloud)
+}
+
+/// Begins an exercise that can cost money. The answer is its lab.
+fn begin(bench: &Bench, id: &str) -> String {
+    let opened = bench.app.open_exercise(&bench.key, id, "es", None, true);
+    opened.unwrap();
+    let view = bench.exercise(id);
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    view["lab"]["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
+    let part = |file: &str| format!("certifications/other-environments/{file}.toml");
+    let (lab, scenario) = (part("labs/clock"), part("scenarios/clock"));
+    let exercise = part("exercises/set-clock");
+    let (bench, cloud) = bench_with_account(
+        "turns-in-account",
+        &[
+            (
+                &lab,
+                "",
+                "title = \"The time\"\n\n[cloud]\nservice = \"aws\"\n\
+                 permissions = [\"Create and delete the options of the time\"]\n\
+                 resources = [\"AWS::EC2::DHCPOptions\"]\n",
+            ),
+            (&scenario, "", "title = \"The time\"\nlab = \"clock\"\n"),
+            (&exercise, "scenario = \"door\"", "scenario = \"clock\""),
+        ],
+    );
     let app = &bench.app;
-    let begin = |id: &str| {
-        let opened = app.open_exercise(&bench.key, id, "es", None, true);
-        opened.unwrap();
-        let view = bench.exercise(id);
-        assert!(view["problem"].is_null(), "{}", view["problem"]);
-        view["lab"]["id"].as_str().unwrap().to_string()
+    let first = begin(&bench, "create-network");
+    let stuck = |name: Option<&str>| {
+        let mut state = cloud.state();
+        state.account.as_mut().unwrap().stuck = name.map(str::to_string);
     };
+    // What another one is making takes minutes.
+    stuck(Some("annex"));
+    let open = |id: &str| app.open_exercise(&bench.key, id, "es", None, true);
+    open("add-room").unwrap();
+    open("set-clock").unwrap();
+    let busy = |id: &str| app.exercise(&bench.key, id, "es").unwrap()["busy"] == true;
+    let start = Instant::now();
+    while busy("set-clock") && start.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let waited = (busy("set-clock"), busy("add-room"));
+    // Whoever waits can give up.
+    let place = app.lab(&first).unwrap().place();
+    let entered = thread::scope(|scope| {
+        let entered = scope.spawn(|| app.enter_space(&first));
+        while !busy("create-network") {
+            thread::sleep(Duration::from_millis(5));
+        }
+        app.cancel(&place);
+        let start = Instant::now();
+        while !entered.is_finished() && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        stuck(None);
+        entered.join().unwrap()
+    });
+    assert_eq!(waited, (false, true));
+    assert_eq!(entered.err().unwrap().code, Code::Cancelled);
+    for id in ["add-room", "set-clock"] {
+        assert!(bench.exercise(id)["problem"].is_null());
+    }
+}
+
+#[test]
+fn what_a_lab_has_in_the_account_is_not_of_another_one() {
+    let (bench, cloud) = bench_with_account("two-in-account", &[]);
+    let app = &bench.app;
+    let begin = |id: &str| begin(&bench, id);
     let make = |name: &str| {
         let mut state = cloud.state();
         let space = state.account.as_mut().unwrap();

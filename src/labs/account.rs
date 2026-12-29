@@ -192,7 +192,11 @@ impl App {
 
     fn write_space(&self, lab: &Lab, space: &Space) -> Result<()> {
         let written = serde_json::to_vec_pretty(space)?;
-        Ok(write_whole(&self.space_file(lab), &written)?)
+        match write_whole(&self.space_file(lab), &written) {
+            // The lab has been deleted while it was looked at.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            written => Ok(written?),
+        }
     }
 
     /// The other labs of the account that can make some of the same things, with their records.
@@ -244,11 +248,22 @@ impl App {
         }
     }
 
-    /// Its account, for one lab at a time. Opening one closes others, and what is being made in them would
-    /// stop halfway.
-    fn turn_in_account(&self, lab: &Lab, goes_on: impl Fn() -> Result<()>) -> Result<Turn<'_>> {
-        let name = format!("account/{}", lab.cloud().unwrap_or_default());
-        self.importing.take(&name, goes_on)
+    /// Each kind of things of its account, for one lab at a time. Opening one closes those that share some, and
+    /// what is being made in them would stop halfway.
+    fn turns_in_account(
+        &self,
+        lab: &Lab,
+        goes_on: impl Fn() -> Result<()>,
+    ) -> Result<Vec<Turn<'_>>> {
+        let cloud = lab.cloud().unwrap_or_default();
+        let kinds = self.space(lab)?.unwrap_or_default().kinds;
+        // Everyone takes them in the same order, so that no two wait for each other.
+        let kinds: BTreeSet<_> = kinds.into_iter().collect();
+        let turns = kinds.iter().map(|kind| {
+            let name = format!("account/{cloud}/{kind}");
+            self.importing.take(&name, &goes_on)
+        });
+        turns.collect()
     }
 
     /// Prepares the account for a lab, if it happens in it.
@@ -271,7 +286,7 @@ impl App {
         if lab.cloud().is_none() {
             return Ok(());
         }
-        let _turn = self.turn_in_account(lab, || work.check())?;
+        let _turns = self.turns_in_account(lab, || work.check())?;
         self.open_sealed(lab, work)
     }
 
@@ -282,7 +297,7 @@ impl App {
         }
     }
 
-    /// Lets the learner make things. It needs the turn in the account.
+    /// Lets the learner make things. It needs the turns in the account.
     fn open_space(&self, lab: &Lab, goes_on: impl Fn() -> Result<()>) -> Result<()> {
         let Some(space) = self.space(lab)? else {
             return Ok(());
@@ -359,7 +374,7 @@ impl App {
         values: &Values,
         work: &Work,
     ) -> Result<()> {
-        let _turn = self.turn_in_account(lab, || work.check())?;
+        let _turns = self.turns_in_account(lab, || work.check())?;
         self.open_sealed(lab, work)?;
         let step = self.filled_step(lab, step, values)?;
         let text = |name: &str| step[name].as_str().unwrap_or_default();
@@ -540,8 +555,9 @@ impl App {
         if !lab.complete || self.space(&lab)?.is_none() {
             return Err(Error::new(Code::NotFound, id));
         }
-        let _open = self.turn_in_account(&lab, || Ok(()))?;
-        self.open_space(&lab, || Ok(()))?;
+        let goes_on = || self.check_cancelled(&lab.place());
+        let _turns = self.turns_in_account(&lab, goes_on)?;
+        self.open_space(&lab, goes_on)?;
         self.change_space(&lab, |space| space.lent = Some(now() + KEY_LIFE))?;
         // Another one could have been closed.
         self.events.changed("labs");
