@@ -40,7 +40,8 @@ impl App {
         }
         // Those labs are deleted with everything that was left halfway.
         for lab in lab::all(&self.paths)? {
-            if lab.exam.is_some() && self.exam_of(&lab)?.is_none() {
+            // What is not known of one is not that it has ended.
+            if lab.exam.is_some() && self.exam_of(&lab).is_ok_and(|exam| exam.is_none()) {
                 let _ = self.leave_behind(&lab.id);
             }
         }
@@ -112,7 +113,9 @@ impl App {
         let id = attempt.id;
         let is_on = |lab: &Lab| {
             let found = self.inventory_of(lab).unwrap_or_default();
-            found.machines.iter().any(|made| made.power == Power::On)
+            let mut machines = found.machines.iter();
+            // One that was frozen for an operation also takes its memory.
+            machines.any(|made| matches!(made.power, Power::On | Power::Moving))
         };
         let labs = self.known_exam_labs(id).unwrap_or_default();
         if labs.iter().any(is_on) {

@@ -734,7 +734,14 @@ fn a_pause_stops_the_clock_and_the_machines() {
 /// Then nobody closes the application, nor has anyone to do it after it.
 #[test]
 fn an_exam_that_can_be_paused_does_not_go_on_with_the_computer_off() {
-    let sitting = sit("exam-off", "single-server", "accounts", &[PAUSABLE]);
+    // Without going off, as when signing out, its machines stay on, or frozen for an operation.
+    for (name, power) in [("exam-off", Power::On), ("exam-frozen", Power::Moving)] {
+        open_after_going_off(name, power);
+    }
+}
+
+fn open_after_going_off(name: &str, power: Power) {
+    let sitting = sit(name, "single-server", "accounts", &[PAUSABLE]);
     let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);
     sitting.begin();
     app.close();
@@ -748,6 +755,7 @@ fn an_exam_that_can_be_paused_does_not_go_on_with_the_computer_off() {
         Ok(())
     })
     .unwrap();
+    bench.fake.state().machine("").power = power;
 
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
@@ -756,7 +764,6 @@ fn an_exam_that_can_be_paused_does_not_go_on_with_the_computer_off() {
         (&view["phase"], &view["left"]),
         (&json!("paused"), &json!(600))
     );
-    // Without going off, as when signing out, its machines are still on.
     wait_until(|| sitting.power() == ["saved"].into());
     wait(&app);
     app.resume_exam(id).unwrap();
