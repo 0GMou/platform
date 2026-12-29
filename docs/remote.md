@@ -26,6 +26,8 @@ You need version 9 or later.
 2. At the end it shows the address, the token, the secret and the fingerprint. Enter them in the application.
 3. Compare the fingerprint the application shows you with the one from the script. If they are different, do not go on.
 
+To use the same server from another computer, do the same there. Each one has its own token.
+
 The key only manages what you have set up for the labs, and cannot see your other machines. Exercises with only a console, or with Windows, need Proxmox VE 9.1. The Windows desktop opens on the server's web page, where you must have logged in before.
 
 ## Cisco Modeling Labs

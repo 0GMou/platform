@@ -749,7 +749,7 @@
   "connection.proxmox.step-2": "Crea un usuario, un almacenamiento y dos redes solo para los laboratorios. La clave no puede ver tus otras máquinas.",
   "connection.proxmox.step-3": "Al terminar muestra la dirección, el token, el secreto y la huella.",
   "connection.proxmox.limits": "Necesita Proxmox VE 9 o posterior. Si este equipo deja de responder, las máquinas se apagan solas a las cuatro horas.",
-  "connection.proxmox.undo": "Borra los laboratorios, pégalo como root en la consola del servidor y después desconéctalo aquí.",
+  "connection.proxmox.undo": "Borra los laboratorios, pégalo como root en la consola del servidor y después desconéctalo aquí. Si usas el servidor también desde otros equipos, se quedan sin él.",
   "connection.proxmox.forget": "La clave se borra de este equipo. Para deshacer lo preparado en el servidor, usa su script.",
   "connection.proxmox.address": "Dirección",
   "connection.proxmox.token": "Token",

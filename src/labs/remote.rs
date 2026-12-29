@@ -40,8 +40,8 @@ impl App {
             })
         };
         let scripts = json!({
-            "prepare": proxmox::script("prepare"),
-            "remove": proxmox::script("remove"),
+            "prepare": proxmox::script("prepare", &self.paths),
+            "remove": proxmox::script("remove", &self.paths),
         });
         // Until it is known, whoever copies it writes it.
         let amazon = self.connections.settings(aws::NAME).unwrap_or_default();

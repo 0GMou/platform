@@ -749,7 +749,7 @@
   "connection.proxmox.step-2": "It creates a user, a storage and two networks just for the labs. The key cannot see your other machines.",
   "connection.proxmox.step-3": "At the end it shows the address, the token, the secret and the fingerprint.",
   "connection.proxmox.limits": "It needs Proxmox VE 9 or later. If this computer stops responding, the machines shut themselves down after four hours.",
-  "connection.proxmox.undo": "Delete the labs, paste this into the server’s shell as root, and then disconnect it here.",
+  "connection.proxmox.undo": "Delete the labs, paste this into the server’s shell as root, and then disconnect it here. If you use the server from other computers too, they are left without it.",
   "connection.proxmox.forget": "The key is deleted from this computer. To undo the setup on the server, use its script.",
   "connection.proxmox.address": "Address",
   "connection.proxmox.token": "Token",

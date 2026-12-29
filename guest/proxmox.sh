@@ -6,6 +6,8 @@ set -eu
 umask 022
 action=@action@
 name=@name@
+# Of the computer from which this is pasted. The others that use this server have their own.
+token=@token@
 node=$(hostname)
 user="$name@pve"
 folder="/var/lib/$name"
@@ -102,8 +104,8 @@ systemctl enable --quiet "$unit"
 systemctl restart "$unit"
 
 quietly pveum user add "$user"
-quietly pveum user token remove "$user" labs
-secret=$(pveum user token add "$user" labs --privsep 0 --output-format json | sed 's/.*"value" *: *"\([^"]*\)".*/\1/')
+quietly pveum user token remove "$user" "$token"
+secret=$(pveum user token add "$user" "$token" --privsep 0 --output-format json | sed 's/.*"value" *: *"\([^"]*\)".*/\1/')
 for path in "/pool/$name" "/storage/$name" "/nodes/$node" /sdn/zones/localnetwork/labs /sdn/zones/localnetwork/labsout; do
     pveum acl modify "$path" --users "$user" --roles "$name"
 done
@@ -111,7 +113,7 @@ certificate=/etc/pve/local/pveproxy-ssl.pem
 [ -f "$certificate" ] || certificate=/etc/pve/local/pve-ssl.pem
 echo
 echo "Address:     https://$(hostname -I | awk '{ print $1 }'):8006"
-echo "Token:       $user!labs"
+echo "Token:       $user!$token"
 echo "Secret:      $secret"
 echo "Fingerprint: $(openssl x509 -in "$certificate" -noout -fingerprint -sha256 | cut -d= -f2)"
 )
