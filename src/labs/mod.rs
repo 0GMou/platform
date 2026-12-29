@@ -172,13 +172,11 @@ impl Work<'_> {
         })
     }
 
+    /// Without a total, nobody knows how much there is left, and nothing is shown.
     pub fn progress(&self, done: u64, total: u64) {
-        let percent = done
-            .saturating_mul(100)
-            .checked_div(total)
-            .unwrap_or(0)
-            .min(100);
-        self.app.set_progress(self.place, percent);
+        if let Some(percent) = done.saturating_mul(100).checked_div(total) {
+            self.app.set_progress(self.place, percent.min(100));
+        }
     }
 
     pub fn log(&self, line: &str) {
