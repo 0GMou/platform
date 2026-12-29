@@ -570,6 +570,26 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
 }
 
 #[test]
+fn a_lab_is_deleted_although_there_is_no_answer_at_first() {
+    let bench = bench("delete-late");
+    let delete = |misses: usize| {
+        let lab = bench.lab();
+        bench.fake.state().misses = misses;
+        bench.app.delete_lab(&lab).unwrap();
+        wait(&bench.app);
+    };
+    bench.open("create-user");
+    delete(2);
+    bench.assert_nothing_left();
+    // Nothing is waited for from who never answers.
+    bench.open("create-user");
+    delete(usize::MAX);
+    assert_eq!(bench.labs()[0]["problem"]["error"], "unreachable");
+    delete(0);
+    bench.assert_nothing_left();
+}
+
+#[test]
 fn a_lab_is_deleted_although_there_is_no_room_to_write() {
     let bench = bench("delete-full");
     bench.open("create-user");

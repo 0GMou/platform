@@ -4,6 +4,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -33,6 +34,8 @@ const DELETE_LIMIT: (Duration, Duration) = (Duration::from_secs(60), Duration::f
 /// Another computer can be ending what it was asked for before.
 const REMOTE_DELETE_LIMIT: (Duration, Duration) =
     (Duration::from_secs(5 * 60), Duration::from_secs(10));
+/// How many times in a row it does not answer before leaving it for later. One that has much to do can miss some.
+const DELETE_MISSES: usize = 3;
 
 /// Values of each group of variables.
 pub type Groups = BTreeMap<String, Values>;
@@ -518,6 +521,7 @@ impl App {
         };
         // What an interrupted creation was asking for can appear after it ended.
         let mut turns = if lab.complete { 1 } else { 2 };
+        let mut misses = 0;
         // If this is also interrupted, the next start ends it. There may be no room for it until something
         // is deleted.
         let mut halfway = lab.clone();
@@ -529,7 +533,14 @@ impl App {
         // Said when it is certain, even if the application is closed by force now.
         work.stage("delete");
         loop {
-            let result = remove().and_then(|()| {
+            let result = remove();
+            misses = match &result {
+                Err(error) if error.code == Code::Unreachable => misses + 1,
+                _ => 0,
+            };
+            let is_away =
+                misses >= DELETE_MISSES || misses > 0 && self.closing.load(Ordering::Relaxed);
+            let result = result.and_then(|()| {
                 turns -= 1;
                 match turns {
                     0 => {
@@ -546,13 +557,9 @@ impl App {
                 // Without a way to it, waiting here is of no use: it is tried again later.
                 // Nor without what only the learner knows.
                 Err(error)
-                    if start.elapsed() > limit
-                        || [
-                            Code::Unreachable,
-                            Code::UnclearResources,
-                            Code::DamagedSpace,
-                        ]
-                        .contains(&error.code) =>
+                    if is_away
+                        || start.elapsed() > limit
+                        || [Code::UnclearResources, Code::DamagedSpace].contains(&error.code) =>
                 {
                     return Err(error);
                 }

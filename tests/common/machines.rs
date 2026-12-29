@@ -360,6 +360,8 @@ pub struct State {
     pub is_absent: bool,
     /// It cannot be reached to delete anything.
     pub is_unreachable: bool,
+    /// How many times it does not answer when it has to delete a machine.
+    pub misses: usize,
     /// The cards that it says that each machine has.
     pub cards: Vec<Card>,
     /// Memory of the computer, for the machines and what is always left free.
@@ -1147,9 +1149,12 @@ impl Provider for Fake {
     }
 
     fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
-        if self.state().is_unreachable {
+        let mut state = self.state();
+        if state.is_unreachable || state.misses > 0 {
+            state.misses = state.misses.saturating_sub(1);
             return Err(Error::new(Code::Unreachable, machine));
         }
+        drop(state);
         self.moment("remove_machine");
         self.state().machines.remove(machine);
         self.moment("remove_machine");
