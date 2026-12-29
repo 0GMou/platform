@@ -76,9 +76,11 @@ solutions ubuntu-26.04 bare-rack 1 night
 solutions ubuntu-26.04 far-harbour 1 night
 solutions ubuntu-26.04 night-shift 1 night
 solutions ubuntu-26.04 rest 1 night
+solutions-podman ubuntu-26.04 all 1 night
+solutions-docker ubuntu-26.04 all 1 night
 '
 
-# The certifications of a part of `solutions`. In `rough-sea` everything goes wrong on purpose, and the ones of
+# The certifications of a part of `solutions`, or `all` those that can be in a container. In `rough-sea` everything goes wrong on purpose, and the ones of
 # `broken-start` are already tried by `start`.
 solutions() {
     local folder id
@@ -87,7 +89,11 @@ solutions() {
         case $id in
             "$1") echo "$id" ;;
             rough-sea | broken-start) ;;
-            *) [[ $1 != rest || $jobs == *" $id "* ]] || printf '%s ' "$id" ;;
+            *) if [[ $1 == all ]]; then
+                ! grep --quiet '^kind = "container"' "$folder"../images/*.toml || printf '%s ' "$id"
+            else
+                [[ $1 != rest || $jobs == *" $id "* ]] || printf '%s ' "$id"
+            fi ;;
         esac
     done
 }
@@ -95,7 +101,7 @@ solutions() {
 # What the programs of a part receive to run only its functions.
 filter() {
     local test=$1 os=$2 part=$3 other name
-    if [[ $test == solutions ]]; then
+    if [[ $test == solutions* ]]; then
         solutions "$part"
         return
     fi
@@ -129,7 +135,7 @@ installer/ -
 .github/workflows/description.yml -
 .github/workflows/release.yml -
 .github/quick.sh
-.github/solutions.sh     solutions
+.github/solutions.sh     solutions solutions-podman solutions-docker
 .gitattributes
 web/
 brand/logo.
@@ -138,7 +144,7 @@ brand/typography
 src/labs/hyperv/         hyper-v
 src/labs/kvm/            kvm kvm-windows solutions cml cml-machine
 src/labs/proxmox/        proxmox
-src/labs/container/      podman docker solutions
+src/labs/container/      podman docker solutions solutions-podman solutions-docker
 src/labs/cml/            cml cml-machine
 src/labs/aws/            cloud
 src/labs/oci/            cloud
@@ -177,7 +183,7 @@ mocks/servers/cml/       cml cml-machine
 # A certification changes the tests that name it.
 for folder in "$mocks"/certifications/*/; do
     id=$(basename "$folder")
-    named=' solutions'
+    named=' solutions solutions-podman solutions-docker'
     while read -r file tests; do
         ! grep --quiet "\"${id}[\"/]" "$platform/tests/$file" || named+=" $tests"
     done << 'END'
@@ -241,7 +247,7 @@ while read -r test os part threads when; do
     of=${test/#lint/quick}
     [[ ${contents[$of]:-} ]] || contents[$of]=$(content "$of")
     functions=$(filter "$test" "$os" "$part")
-    [[ $test != solutions || $functions ]] || fail "There is no certification $part with exercises"
+    [[ $test != solutions* || $functions ]] || fail "There is no certification $part with exercises"
     mark=$(sha256sum <<< "${contents[$of]} $threads $functions" | cut -c 1-16)
     wanted+=("$test $os $part $threads passed-$test-$os-$part-$mark $functions")
 done <<< "$jobs"
