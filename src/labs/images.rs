@@ -17,7 +17,7 @@ use super::provider::Provider;
 use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique};
+use crate::paths::{Paths, folder_size, key, patiently, remove_folder, unique, write_whole};
 use disk::Format;
 
 /// Space that the preparation needs for each MiB of the download, which is compressed.
@@ -171,9 +171,21 @@ pub fn ensure(
     }
     let staging = paths.staging.join(unique());
     fs::create_dir_all(&staging)?;
-    let result = bring(paths, provider, source, &staging, lab, work);
+    let made = bring(provider, source, &staging, lab, work);
+    let placed = made.and_then(|made| place(paths, provider, image, source, made));
     let _ = remove_folder(&staging);
-    let (path, disk) = result?;
+    placed
+}
+
+/// Puts an image with the others. What says which one it is goes first, because without it nobody would
+/// know what it is, nor delete what it has elsewhere, and a power cut can come between the two.
+fn place(
+    paths: &Paths,
+    provider: &dyn Provider,
+    image: &Value,
+    source: &Value,
+    (made, disk): (PathBuf, Option<u64>),
+) -> Result<PathBuf> {
     // One of the learner is not that of the certification, so it also says its file.
     let own = source["path"].as_str().map(Path::new);
     let own = own.and_then(|path| path.file_name()?.to_str());
@@ -183,20 +195,21 @@ pub fn ensure(
     // The file of a container only says which one it is, and so does that of another computer.
     let size = (source["kind"] == "container").then(|| &source["size-mib"]);
     details["size-mib"] = json!(size);
-    details["size"] = json!(provider.image_size(&path).unwrap_or(None));
+    details["size"] = json!(provider.image_size(&made).unwrap_or(None));
     details["disk-mib"] = json!(disk);
     details["is-elsewhere"] = json!(provider.is_remote());
     for name in ["url", "checksum", "reference", "kind"] {
         details[name] = source[name].clone();
     }
-    // It is only for showing the list. Without it, the image still works.
-    let _ = fs::write(path.with_extension(DETAILS), details.to_string());
+    let path = paths.images.join(made.file_name().unwrap_or_default());
+    let file = path.with_extension(DETAILS);
+    write_whole(&file, details.to_string().as_bytes())?;
+    patiently(|| fs::rename(&made, &path))?;
     Ok(path)
 }
 
-/// Gives also the MiB of its disk, if they are not known until it is here.
+/// Prepares an image apart. Gives also the MiB of its disk, if they are not known until it is here.
 fn bring(
-    paths: &Paths,
     provider: &dyn Provider,
     source: &Value,
     staging: &Path,
@@ -205,11 +218,6 @@ fn bring(
 ) -> Result<(PathBuf, Option<u64>)> {
     let text = |name: &str| source[name].as_str().unwrap_or_default();
     let packed = staging.join("download");
-    let keep = |imported: PathBuf, disk| {
-        let ready = paths.images.join(imported.file_name().unwrap_or_default());
-        patiently(|| fs::rename(&imported, &ready))?;
-        Ok((ready, disk))
-    };
     let own = id(source, provider.name());
     if ["container", "cloud", "simulator"].contains(&text("kind")) {
         let reference = match text("kind") {
@@ -228,7 +236,7 @@ fn bring(
             }
             work.check()
         })?;
-        return keep(pulled, None);
+        return Ok((pulled, None));
     }
     let changed = |detail: String| Error::new(Code::ChangedImage, detail);
     if text("format") == "iso" {
@@ -245,7 +253,7 @@ fn bring(
         // It takes a lot of memory and of the disk.
         let _turn = work.turn(INSTALLATION)?;
         let installed = unattended::install(provider, source, &staging.join(own), lab, work)?;
-        return keep(installed, None);
+        return Ok((installed, None));
     }
     if source["kind"] == "own" {
         work.stage("verify");
@@ -314,7 +322,7 @@ fn bring(
         work.check()
     };
     let imported = provider.import(&disk, &staging.join(own), &mut say)?;
-    keep(imported, size)
+    Ok((imported, size))
 }
 
 /// Saves what there is in a place while it verifies it.
