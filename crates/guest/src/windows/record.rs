@@ -1,6 +1,6 @@
 //! What people run: the programs that they start and the orders of PowerShell, as Windows itself writes
-//! them in its logs. What the system or the application does is not there. If Windows has not written
-//! something, or no longer has it, the record says so, because then nobody knows what was not used.
+//! them in its logs. What nobody has asked for is not there. If Windows has not written something, or no
+//! longer has it, the record says so, because then nobody knows what was not used.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -16,19 +16,22 @@ use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EVT_VARIANT, EvtClose, EvtCreateRenderContext, EvtNext, EvtQuery,
     EvtQueryChannelPath, EvtQueryForwardDirection, EvtQueryReverseDirection, EvtRender,
     EvtRenderContextValues, EvtRenderEventValues, EvtVarTypeFileTime, EvtVarTypeGuid,
-    EvtVarTypeSid, EvtVarTypeString, EvtVarTypeUInt64,
+    EvtVarTypeHexInt32, EvtVarTypeHexInt64, EvtVarTypeSid, EvtVarTypeSizeT, EvtVarTypeString,
+    EvtVarTypeUInt32, EvtVarTypeUInt64,
 };
 
 use super::native::{self, checked, random, registry, wide};
+use super::starts::{self, OWN, Start, Starts};
 use super::{complain, tool};
 use crate::Result;
 use crate::uses::Uses;
 
 const PROGRAMS: &str = "Security";
 const ORDERS: &str = "Microsoft-Windows-PowerShell/Operational";
-/// The events that say that a process has begun, that PowerShell has run an order, and that something is
-/// written, or is no longer.
+/// The events that say that a process has begun, that a session has, that PowerShell has run an order, and
+/// that something is written, or is no longer.
 const CREATED: u32 = 4688;
+const OPENED: u32 = 4624;
 const ORDERED: u32 = 4103;
 const CHANGED: u32 = 4719;
 /// The creation of processes among what can be written, by the name that it has in every language.
@@ -38,8 +41,6 @@ const CREATION: &str = "{0CCE922B-69AE-11D9-BED3-505054503030}";
 const REMOVED: &str = "%%8448";
 const AUDIT: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit";
 const POLICIES: &str = r"SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging";
-/// The system and its own services.
-const OWN: [&str; 3] = ["S-1-5-18", "S-1-5-19", "S-1-5-20"];
 const WAIT: u32 = 10_000;
 /// Time for what has just happened to be written.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -77,7 +78,8 @@ impl Record {
     pub fn start(&self) -> Result<()> {
         let is_told = turn_on().and_then(|()| is_told());
         let gap = (!said(is_told)).then_some(gap::AUDIT);
-        self.keep(&json!({ "marks": [last(PROGRAMS)?, last(ORDERS)?], "gap": gap }))
+        let marks = [last(PROGRAMS)?, last(ORDERS)?];
+        self.keep(&json!({ "marks": marks, "gap": gap, "scheduler": starts::scheduler()? }))
     }
 
     /// What has been done with some programs, and why there may be more, if there may be.
@@ -102,7 +104,8 @@ impl Record {
         if let Some(cause) = about["gap"].as_str() {
             uses.lose(cause);
         }
-        for (_, program, arguments) in found_after(asked, programs, orders)? {
+        let starts = Starts::new(about["scheduler"].as_u64().unwrap_or(0))?;
+        for (_, program, arguments) in found_after(asked, programs, orders, starts)? {
             uses.add(&program, &arguments);
         }
         Ok(uses.answer(asked))
@@ -141,7 +144,7 @@ fn is_told() -> Result<bool> {
     )?;
     let has = |log, kind, (number, _): Mark, name| -> Result<bool> {
         let mut is_there = false;
-        each(log, &after(kind, number), &[data(name)], |values| {
+        each(log, &after(&[kind], number), &[data(name)], |values| {
             is_there |= values.iter().any(|value| value.text().contains(&mark));
         })?;
         Ok(is_there)
@@ -168,7 +171,7 @@ fn said(is_told: Result<bool>) -> bool {
 fn has_stopped((number, _): Mark) -> Result<bool> {
     let mut has_stopped = false;
     let asked = [data("SubcategoryGuid"), data("AuditPolicyChanges")];
-    each(PROGRAMS, &after(CHANGED, number), &asked, |values| {
+    each(PROGRAMS, &after(&[CHANGED], number), &asked, |values| {
         has_stopped |= is_stop(values);
     })?;
     Ok(has_stopped)
@@ -187,7 +190,12 @@ fn is_there(log: &str, mark: Mark) -> Result<bool> {
 }
 
 /// What people have run after some marks, in order.
-fn found_after(asked: &Value, programs: Mark, orders: Mark) -> Result<Vec<Use>> {
+fn found_after(
+    asked: &Value,
+    programs: Mark,
+    orders: Mark,
+    mut starts: Starts,
+) -> Result<Vec<Use>> {
     let asked = asked.as_array().into_iter().flatten();
     let asked: Vec<&str> = asked.filter_map(Value::as_str).collect();
     let mut used: Vec<Use> = Vec::new();
@@ -199,26 +207,51 @@ fn found_after(asked: &Value, programs: Mark, orders: Mark) -> Result<Vec<Use>> 
     let time = "Event/System/TimeCreated/@SystemTime".to_string();
     let parts = [
         time.clone(),
-        data("SubjectUserSid"),
+        data("NewProcessId"),
         data("NewProcessName"),
         data("CommandLine"),
+        data("ProcessId"),
+        data("ParentProcessName"),
+        data("SubjectUserSid"),
+        data("SubjectLogonId"),
+        data("TargetUserSid"),
+        data("TargetLogonId"),
+        data("LogonType"),
     ];
-    each(PROGRAMS, &after(CREATED, programs.0), &parts, |values| {
-        // Whoever it runs as, it is of whoever started it.
-        if let [Known::Number(time), who, Known::Text(program), command] = values
-            && !OWN.contains(&who.text())
-        {
-            add(*time, program, rest(command.text()));
+    let events = after(&[CREATED, OPENED], programs.0);
+    each(PROGRAMS, &events, &parts, |values| {
+        let text = |place: usize| values[place].text();
+        let number = |place: usize| values[place].number();
+        // Only a session has a kind.
+        if let Known::Number(kind) = values[10] {
+            return starts.open(number(9), kind);
+        }
+        let start = Start {
+            time: number(0),
+            process: number(1),
+            program: text(2),
+            command: text(3),
+            parent: number(4),
+            starter: text(5),
+            who: text(6),
+            session: number(7),
+            given: text(8),
+            given_session: number(9),
+        };
+        if starts.is_asked(&start) {
+            add(start.time, start.program, rest(start.command));
         }
     })?;
     let parts = [
         time,
         "Event/System/Security/@UserID".into(),
+        "Event/System/Execution/@ProcessID".into(),
         data("Payload"),
     ];
-    each(ORDERS, &after(ORDERED, orders.0), &parts, |values| {
-        if let [Known::Number(time), Known::Text(who), payload] = values
+    each(ORDERS, &after(&[ORDERED], orders.0), &parts, |values| {
+        if let [Known::Number(time), Known::Text(who), process, payload] = values
             && !OWN.contains(&who.as_str())
+            && !starts.is_automatic(process.number(), *time)
         {
             for (order, arguments) in invocations(payload.text()) {
                 add(*time, &order, &arguments);
@@ -234,9 +267,13 @@ fn data(name: &str) -> String {
     format!("Event/EventData/Data[@Name='{name}']")
 }
 
-/// The events of a kind that came after another one.
-fn after(kind: u32, number: u64) -> String {
-    format!("*[System[EventID={kind} and EventRecordID>{number}]]")
+/// The events of some kinds that came after another one.
+fn after(kinds: &[u32], number: u64) -> String {
+    let kinds: Vec<_> = kinds.iter().map(|kind| format!("EventID={kind}")).collect();
+    format!(
+        "*[System[({}) and EventRecordID>{number}]]",
+        kinds.join(" or ")
+    )
 }
 
 /// The last event of a log.
@@ -280,6 +317,13 @@ impl Known {
         match self {
             Known::Text(text) => text,
             _ => "",
+        }
+    }
+
+    fn number(&self) -> u64 {
+        match self {
+            Known::Number(number) => *number,
+            _ => 0,
         }
     }
 }
@@ -354,7 +398,15 @@ impl Events {
                     kind if kind == EvtVarTypeGuid => {
                         Known::Text(native::identifier(&*value.Anonymous.GuidVal))
                     }
-                    kind if kind == EvtVarTypeUInt64 => Known::Number(value.Anonymous.UInt64Val),
+                    kind if [EvtVarTypeUInt64, EvtVarTypeHexInt64].contains(&kind) => {
+                        Known::Number(value.Anonymous.UInt64Val)
+                    }
+                    kind if [EvtVarTypeUInt32, EvtVarTypeHexInt32].contains(&kind) => {
+                        Known::Number(value.Anonymous.UInt32Val.into())
+                    }
+                    kind if kind == EvtVarTypeSizeT => {
+                        Known::Number(value.Anonymous.SizeTVal as u64)
+                    }
                     kind if kind == EvtVarTypeFileTime => {
                         Known::Number(value.Anonymous.FileTimeVal)
                     }
@@ -366,7 +418,7 @@ impl Events {
 }
 
 /// Windows does not distinguish between capital letters, nor needs the ending of a program.
-fn bare(program: &str) -> String {
+pub fn bare(program: &str) -> String {
     let name = program
         .rsplit('\\')
         .next()

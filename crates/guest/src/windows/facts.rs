@@ -23,9 +23,9 @@ use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
-    SERVICE_AUTO_START, SERVICE_DEMAND_START, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
-    SERVICE_STATUS,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_AUTO_START, SERVICE_DEMAND_START, SERVICE_QUERY_STATUS,
+    SERVICE_RUNNING, SERVICE_STATUS_PROCESS,
 };
 
 use super::native::{self, checked, registry, right, wide};
@@ -183,32 +183,41 @@ pub fn group(request: &Value) -> Result<Value> {
     Ok(json!({ "exists": exists }))
 }
 
-pub fn service(request: &Value) -> Result<Value> {
-    let name = text(request, "name")?;
-    let mut status = SERVICE_STATUS::default();
+/// How a service is, and which process it has.
+pub fn status(name: &str) -> io::Result<SERVICE_STATUS_PROCESS> {
+    let mut status = SERVICE_STATUS_PROCESS::default();
     // SAFETY: the texts and the status live until the calls end, and what is opened is closed once.
-    let asked = unsafe {
+    unsafe {
         let services = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
         checked((!services.is_null()).into())?;
         let service = OpenServiceW(services, wide(name).as_ptr(), SERVICE_QUERY_STATUS);
         let asked = match service.is_null() {
             true => Err(io::Error::last_os_error()),
-            false => checked(QueryServiceStatus(service, &raw mut status)),
+            false => checked(QueryServiceStatusEx(
+                service,
+                SC_STATUS_PROCESS_INFO,
+                (&raw mut status).cast(),
+                size_of_val(&status) as u32,
+                &mut 0,
+            )),
         };
         if !service.is_null() {
             CloseServiceHandle(service);
         }
         CloseServiceHandle(services);
-        asked
-    };
-    if let Err(error) = asked {
-        return match error.raw_os_error() {
-            Some(code) if code as u32 == ERROR_SERVICE_DOES_NOT_EXIST => {
-                Ok(json!({ "running": "inactive", "enabled": "not-found" }))
-            }
-            _ => Err(error.into()),
-        };
+        asked?;
     }
+    Ok(status)
+}
+
+pub fn service(request: &Value) -> Result<Value> {
+    let name = text(request, "name")?;
+    let status = match status(name) {
+        Err(error) if error.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) => {
+            return Ok(json!({ "running": "inactive", "enabled": "not-found" }));
+        }
+        status => status?,
+    };
     let is_running = status.dwCurrentState == SERVICE_RUNNING;
     let start = registry::number(
         registry::MACHINE,
