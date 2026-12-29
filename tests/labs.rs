@@ -220,6 +220,50 @@ fn a_program_that_starts_again_while_it_is_asked_is_asked_again() {
 }
 
 #[test]
+fn a_machine_that_goes_off_while_it_is_graded_is_not_waited_for() {
+    let bench = bench("ends-off");
+    for asked in ["procedure", "user"] {
+        bench.open("create-user");
+        {
+            let mut state = bench.fake.state();
+            (state.ends_at, state.ends_off) = (Some(asked), true);
+        }
+        let start = Instant::now();
+        bench.app.grade(&bench.lab()).unwrap();
+        let view = bench.exercise("create-user");
+        assert_eq!(view["problem"]["error"], "no-answer", "{asked}: {view}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{asked}");
+        // The next time it is turned on.
+        assert!(bench.grade("create-user")["points"].is_number(), "{asked}");
+    }
+}
+
+#[test]
+fn waiting_for_a_machine_that_does_not_answer_can_be_cancelled() {
+    let bench = bench("ends-mute");
+    for asked in ["procedure", "user"] {
+        bench.open("create-user");
+        bench.fake.state().ends_at = Some(asked);
+        bench.app.grade(&bench.lab()).unwrap();
+        while bench.fake.state().ends_at.is_some() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        bench.fake.state().silent = true;
+        let start = Instant::now();
+        let place = bench.app.labs().unwrap()["labs"][0]["place"].clone();
+        bench.app.cancel(place.as_str().unwrap());
+        assert!(
+            bench.exercise("create-user")["problem"].is_null(),
+            "{asked}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(10), "{asked}");
+        let last = activity::list(&bench.app.store).unwrap().remove(0);
+        assert_eq!(last["problem"], "cancelled", "{asked}");
+        bench.fake.state().silent = false;
+    }
+}
+
+#[test]
 fn a_limit_that_may_have_been_broken_gives_no_points() {
     let bench = bench_with("limit-gap", "small-network", &[]);
     let grade = || {

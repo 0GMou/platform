@@ -157,7 +157,16 @@ impl Bench {
     /// The groups that a card of a machine has, by their names.
     fn groups(&self, machine: &str) -> Vec<Vec<String>> {
         let name = self.name(machine);
-        let fields = [("Filter.1.Name", "tag:Name"), ("Filter.1.Value.1", &name)];
+        // Those that another run deleted are still in the list, with the same name.
+        let fields = [
+            ("Filter.1.Name", "tag:Name"),
+            ("Filter.1.Value.1", &name),
+            ("Filter.2.Name", "instance-state-name"),
+            ("Filter.2.Value.1", "pending"),
+            ("Filter.2.Value.2", "running"),
+            ("Filter.2.Value.3", "stopping"),
+            ("Filter.2.Value.4", "stopped"),
+        ];
         let found = self.cloud.machines("DescribeInstances", &fields).unwrap();
         let cards = &found["reservationSet"][0]["instancesSet"][0]["networkInterfaceSet"];
         let groups = list(cards).iter().map(|card| {

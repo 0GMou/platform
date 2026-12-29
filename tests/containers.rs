@@ -143,6 +143,19 @@ impl Bench {
             .collect()
     }
 
+    /// What the program has of labs that are not in this test nor in those that run at once.
+    fn lost(&self) -> Vec<String> {
+        let mut left = self.left(common::identifier());
+        for test in fs::read_dir(self.folder.parent().unwrap()).unwrap() {
+            let labs = fs::read_dir(test.unwrap().path().join("app/labs"));
+            for lab in labs.into_iter().flatten().flatten() {
+                let lab = lab.file_name().to_string_lossy().into_owned();
+                left.retain(|name| !name.contains(&lab));
+            }
+        }
+        left
+    }
+
     fn delete(&self, lab: &str) {
         self.app.delete_lab(lab).unwrap();
         finish(&self.app);
@@ -237,7 +250,13 @@ fn a_container_from_beginning_to_end() {
         // It could have ended before.
         match bench.app.labs().unwrap()["labs"][0]["id"].as_str() {
             Some(lab) => bench.delete(lab),
-            None => assert_eq!(bench.left(common::identifier()), Vec::<String>::new()),
+            None => {
+                // Another test can be deleting its own now.
+                if !bench.lost().is_empty() {
+                    thread::sleep(Duration::from_secs(10));
+                }
+                assert_eq!(bench.lost(), Vec::<String>::new());
+            }
         }
     }
     bench.app.remove_image(image.as_str().unwrap()).unwrap();

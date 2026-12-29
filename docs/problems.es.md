@@ -38,7 +38,7 @@ Has abierto la página desde un marcador o una pestaña antigua. Inicia la aplic
 | **Faltan KVM o QEMU** | Sigue [los pasos de KVM](prepare.es.md#kvm) y comprueba la virtualización en la BIOS |
 | **Tu usuario no puede usar KVM** | Haz los pasos 2 y 3 [de KVM](prepare.es.md#kvm), cierra la sesión y vuelve a entrar |
 | **Se necesita Podman o Docker para hacer contenedores** | Instala uno de los dos, o ábrelo si ya lo tienes. Con Docker en Linux, tu usuario tiene que estar en el grupo `docker`: mira [Contenedores](prepare.es.md#contenedores) |
-| **El laboratorio se hizo con Docker, que ahora no responde** (o con Podman) | Cada laboratorio se queda en el programa que lo hizo: abre ese para usarlo. Si ya no está instalado, el laboratorio solo se puede borrar |
+| **El laboratorio se hizo con Docker, que ahora no responde** (o con Podman) | Cada laboratorio se queda en el programa que lo hizo: abre ese para usarlo. Si Docker ya está abierto en Linux, falta tu usuario en el grupo `docker`: mira [Contenedores](prepare.es.md#contenedores). Si ya no está instalado, el laboratorio solo se puede borrar |
 | **No hay memoria libre suficiente** | Guarda otro laboratorio, cierra programas o baja **Memoria siempre libre** en **Ajustes** |
 | **No hay espacio libre suficiente** | Borra laboratorios que no uses y, en **Imágenes**, las que estén sin usar |
 | **Hyper-V no puede dárselo: falta su red «Default Switch»** | Es la red con la que Hyper-V da internet. Reinicia el equipo para que Windows la vuelva a crear |

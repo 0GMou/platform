@@ -109,7 +109,7 @@ impl Engine {
 
     /// The learner has to open it to go on with a lab that is in it.
     fn closed(self, detail: String) -> Error {
-        Error::new(Code::ClosedEngine, detail).with(json!({ "name": self.title() }))
+        Error::new(Code::ClosedEngine, detail).with(json!({ "engine": self.title() }))
     }
 
     fn command<T: AsRef<OsStr>>(self, arguments: &[T]) -> Command {

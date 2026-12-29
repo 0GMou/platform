@@ -225,15 +225,20 @@ pub const PARTIAL: &str = "partial";
 pub fn write_whole(path: &Path, content: &[u8]) -> io::Result<()> {
     let partial = path.with_extension(PARTIAL);
     let written = write_synced(&partial, content);
-    let placed = written.and_then(|()| patiently(|| fs::rename(&partial, path)));
+    let placed = written.and_then(|()| place_synced(&partial, path));
     if placed.is_err() {
         // With the disk full, it would keep the last room there is.
         let _ = fs::remove_file(&partial);
-        return placed;
     }
-    // What comes next, as making a machine in another computer, counts on finding this again.
+    placed
+}
+
+/// Puts in its place a file that is in the disk. What comes next, as making a machine in another computer,
+/// counts on finding it there after a power cut.
+pub fn place_synced(file: &Path, place: &Path) -> io::Result<()> {
+    patiently(|| fs::rename(file, place))?;
     #[cfg(unix)]
-    if let Some(folder) = path.parent() {
+    if let Some(folder) = place.parent() {
         fs::File::open(folder)?.sync_all()?;
     }
     Ok(())

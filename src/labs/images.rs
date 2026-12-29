@@ -19,7 +19,7 @@ use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{
-    PARTIAL, Paths, folder_size, key, patiently, remove_folder, unique, write_whole,
+    PARTIAL, Paths, folder_size, key, patiently, place_synced, remove_folder, unique, write_whole,
 };
 use disk::Format;
 
@@ -208,7 +208,7 @@ fn place(
     let path = paths.images.join(made.file_name().unwrap_or_default());
     let file = path.with_extension(DETAILS);
     write_whole(&file, details.to_string().as_bytes())?;
-    patiently(|| fs::rename(&made, &path))?;
+    place_synced(&made, &path)?;
     Ok(path)
 }
 

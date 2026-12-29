@@ -999,7 +999,7 @@ mod tests {
         // The learner has to know which one to open, although the other one answers.
         let closed = containers.start(&[&name], false).unwrap_err();
         assert_eq!(closed.code, Code::ClosedEngine);
-        assert_eq!(closed.facts, json!({ "name": "Docker" }));
+        assert_eq!(closed.facts, json!({ "engine": "Docker" }));
         let network = bench.name(&first, "net");
         assert!(containers.remove_network(&network).is_err());
 

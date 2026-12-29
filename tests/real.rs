@@ -7,5 +7,8 @@ mod battery;
 mod common;
 #[path = "common/computer.rs"]
 mod computer;
+#[cfg(target_os = "linux")]
+#[path = "common/kvm.rs"]
+mod kvm;
 #[path = "common/windows.rs"]
 mod windows;

@@ -215,31 +215,52 @@ impl<'a> Guest<'a> {
     }
 
     /// Whether what it was asked is the only thing that failed, so it can still be asked the rest. Its
-    /// program can be starting again, by itself or because someone has asked for it.
-    pub fn goes_on_after(&self, error: &Error) -> bool {
+    /// program can be starting again, by itself or because someone has asked for it, but not if the
+    /// machine has gone off.
+    fn goes_on_after(&self, error: &Error) -> Result<bool> {
         let start = Instant::now();
         match error.code {
-            Code::StepFailed => true,
+            Code::StepFailed => Ok(true),
             Code::NoAnswer => loop {
+                self.check()?;
                 match self.boot() {
-                    Ok(_) => break true,
-                    Err(error) if error.code != Code::NoAnswer => break false,
-                    Err(_) if start.elapsed() > PATIENCE => break false,
+                    Ok(_) => break Ok(true),
+                    Err(error) if error.code == Code::Cancelled => break Err(error),
+                    Err(error) if error.code != Code::NoAnswer => break Ok(false),
+                    Err(_) if start.elapsed() > PATIENCE || self.is_off() => break Ok(false),
                     Err(_) => thread::sleep(PAUSE),
                 }
             },
-            _ => false,
+            _ => Ok(false),
         }
     }
 
-    /// Asks again something that changes nothing if the program of the machine has started again meanwhile.
-    /// What has been waited for in vain would not answer the second time either.
-    pub fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+    /// Whether nothing is going to answer in it until someone turns it on.
+    fn is_off(&self) -> bool {
+        let name = &self.machine.name;
+        let is_on =
+            |found: &Found| found.name == *name && matches!(found.power, Power::On | Power::Moving);
+        let found = self.provider.list(name);
+        found.is_ok_and(|found| !found.machines.iter().any(is_on))
+    }
+
+    /// Asks something that changes nothing, and asks it again if the program of the machine has started
+    /// again meanwhile. What has been waited for in vain would not answer the second time either.
+    fn ask_again<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
         let start = Instant::now();
         let is_cut = |error: &Error| error.code == Code::NoAnswer && start.elapsed() < PATIENCE;
         match ask() {
-            Err(error) if is_cut(&error) && self.goes_on_after(&error) => ask(),
+            Err(error) if is_cut(&error) && self.goes_on_after(&error)? => ask(),
             answer => answer,
+        }
+    }
+
+    /// The same, but it only fails if nothing else can be asked to the machine. What it returns can also
+    /// be a failure, if it is only of what it was asked. A whole start can take longer than one wait.
+    pub fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<Result<T>> {
+        match self.ask_again(ask) {
+            Err(error) if !self.goes_on_after(&error)? => Err(error),
+            answer => Ok(answer),
         }
     }
 
@@ -587,7 +608,7 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Ok(false);
         }
-        let known = self.insist(|| self.ask(&json!({ "do": "hello" }), &[]))?;
+        let known = self.ask_again(|| self.ask(&json!({ "do": "hello" }), &[]))?;
         Ok(known["records"] == true)
     }
 

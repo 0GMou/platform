@@ -90,13 +90,12 @@ impl App {
     ) -> Result<(Value, f64, f64)> {
         let exercise = lab.filled(id);
         let unable = match procedure::is_needed(&exercise) {
-            true => self.without_record(lab, silent)?,
+            true => self.without_record(lab, silent, work)?,
             false => BTreeSet::new(),
         };
         // It is of what the learner has done, so it is read before anything changes the machines.
-        let records = self.records(lab, &procedure::programs(&exercise), |id| {
-            silent.contains_key(id) || unable.contains(id)
-        })?;
+        let is_skipped = |id: &str| silent.contains_key(id) || unable.contains(id);
+        let records = self.records(lab, &procedure::programs(&exercise), is_skipped, work)?;
         let mut usage = Usage::default();
         for (machine, record) in &records {
             usage.add(machine, record);
@@ -190,11 +189,11 @@ impl App {
     }
 
     /// Machines of a lab made by a version that did not record the programs.
-    fn without_record(&self, lab: &Lab, silent: &Silent) -> Result<BTreeSet<String>> {
+    fn without_record(&self, lab: &Lab, silent: &Silent, work: &Work) -> Result<BTreeSet<String>> {
         let folder = lab.folder(&self.paths);
         let mut unable = BTreeSet::new();
         for machine in lab.systems() {
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder).during(work);
             if !silent.contains_key(&machine.id) && !guest.can_record()? {
                 unable.insert(machine.id.clone());
             }
@@ -208,6 +207,7 @@ impl App {
         lab: &Lab,
         programs: &BTreeSet<String>,
         skips: impl Fn(&str) -> bool,
+        work: &Work,
     ) -> Result<Records> {
         let folder = lab.folder(&self.paths);
         let question = json!({ "do": "procedure", "programs": programs, "timeout": RECORD_LIMIT });
@@ -215,13 +215,12 @@ impl App {
             !programs.is_empty() && !skips(&machine.id) && !is_device(lab, machine)
         };
         let ask = |machine: &Machine| {
-            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder);
-            let record = match guest.insist(|| guest.ask(&question, &[])) {
+            let guest = Guest::new(self.provider_of(lab)?, lab, machine, &folder).during(work);
+            let record = match guest.insist(|| guest.ask(&question, &[]))? {
                 Ok(facts) => Record::deserialize(&facts)
                     .unwrap_or_else(|error| Record::unknown(error.to_string())),
                 // Everything else can still be graded.
-                Err(error) if guest.goes_on_after(&error) => Record::unknown(error.detail),
-                Err(error) => return Err(error),
+                Err(error) => Record::unknown(error.detail),
             };
             Ok((machine.id.clone(), record))
         };
@@ -315,7 +314,7 @@ impl App {
                     _ => guest.ask(&question, &[]),
                 });
                 let reasons = match facts {
-                    Ok(facts) => checks::judge(check, &facts),
+                    Ok(Ok(facts)) => checks::judge(check, &facts),
                     // Nothing else can be looked at in it, and it is something of the learner.
                     Err(error) if error.code == Code::Locked => {
                         let mut reason = reason("locked", "");
@@ -324,7 +323,7 @@ impl App {
                         return Ok(wrong);
                     }
                     // It cannot say it, such as with a user that does not exist or a file that never ends.
-                    Err(error) if guest.goes_on_after(&error) => unanswered(error.detail),
+                    Ok(Err(error)) => unanswered(error.detail),
                     Err(error) => return Err(error),
                 };
                 if reasons.is_empty() || start.elapsed() >= limit {

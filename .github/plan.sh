@@ -124,6 +124,7 @@ tests/
 tests/common/            hyper-v kvm proxmox cloud podman docker cml cml-machine
 tests/common/battery.rs  hyper-v kvm proxmox cloud
 tests/common/computer.rs hyper-v kvm
+tests/common/kvm.rs      kvm
 tests/common/server.rs   proxmox
 tests/common/cloud.rs    cloud
 tests/common/oracle.rs   cloud

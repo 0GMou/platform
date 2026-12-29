@@ -81,8 +81,8 @@ impl App {
         };
         drop(turn);
         self.operate_exam("exam-task", &attempt, move |app, work| {
-            app.open_task(id, &first, true, work)?;
-            beginning.run()
+            let opened = app.open_task(id, &first, true, work);
+            app.save_after(id, opened.and_then(|()| beginning.run()), work)
         })
     }
 
@@ -238,7 +238,8 @@ impl App {
         }
         self.operate_exam("exam-task", &attempt, move |app, work| match &task {
             Some(task) => app.without_clock(id, || app.open_task(id, task, true, work)),
-            None => app.leave_task(id, None, true, work),
+            // The break may have begun.
+            None => app.save_after(id, app.leave_task(id, None, true, work), work),
         })
     }
 
@@ -274,7 +275,14 @@ impl App {
             }
             let (left, on) = (lab.clone(), self.machines_on(&lab)?);
             let add_point = || self.add_point(&mut lab, None, insists, work);
-            let end = self.while_held(&left, &on, add_point)?;
+            let end = match self.while_held(&left, &on, add_point) {
+                // The learner goes on in it.
+                Err(error) if self.goes_on_without(&left, &error) => {
+                    self.give_access(&left, &on)?;
+                    return Err(error);
+                }
+                end => end?,
+            };
             for task in &mut lab.sitting()?.tasks {
                 if is_shared || task.exercise == current.exercise {
                     task.end = Some(end.clone());
@@ -297,7 +305,12 @@ impl App {
         let (mut lab, task) = self.task(id, exercise)?;
         if let Some(current) = &mut lab.current {
             current.exercise = task.exercise;
-            return lab.save(&self.paths);
+            lab.save(&self.paths)?;
+            // A failure before the clock began, or during a break, leaves them saved.
+            return match self.machines_on(&lab)?.is_empty() {
+                true => self.turn_on_anyway(&mut lab, work),
+                false => Ok(()),
+            };
         }
         self.enter_task(
             &mut lab,

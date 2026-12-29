@@ -19,6 +19,8 @@ const RECORD: &str = "machine";
 pub const SERIAL: &str = "serial";
 pub const LINE: &str = "line";
 pub const SCREEN: &str = "screen";
+/// Its first disk, as QEMU calls it, which is also the one that keeps what it has in its memory.
+pub const MEMORY: &str = "disk";
 
 /// Most disks and discs of each controller for Windows.
 const PLACES: usize = 6;
@@ -138,7 +140,7 @@ impl Machine {
     /// The disks that it writes, with the name that each one has inside QEMU.
     pub fn disks(&self) -> Vec<(String, String)> {
         let extra = (1..=self.extra_disks).map(|number| format!("extra{number}"));
-        let names = ["disk".to_string()].into_iter().chain(extra);
+        let names = [MEMORY.to_string()].into_iter().chain(extra);
         let settings = self.firmware.is_some().then(|| "settings".to_string());
         let names = names.chain(settings);
         names
@@ -337,7 +339,7 @@ impl Machine {
     /// What an order about the points of a machine that is on needs to know.
     pub fn moment(&self, tag: &str) -> Value {
         let disks: Vec<_> = self.disks().into_iter().map(|(name, _)| name).collect();
-        json!({ "tag": tag, "vmstate": "disk", "devices": disks })
+        json!({ "tag": tag, "vmstate": MEMORY, "devices": disks })
     }
 
     /// Number of its process, if it lives.
