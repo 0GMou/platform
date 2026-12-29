@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use rusqlite::types::{Value as Cell, ValueRef};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, ErrorCode, params_from_iter};
 use serde_json::{Map, Value, json};
 
 use crate::embedded::BRAND;
@@ -164,9 +164,13 @@ fn replace(connection: &mut Connection, backup: &Value) -> Result<()> {
                 .map(|column| from_json(&row[column.as_str()]));
             let cells: Option<Vec<Cell>> = cells.collect();
             let cells = cells.ok_or_else(|| invalid(&table))?;
-            insert
-                .execute(params_from_iter(cells))
-                .map_err(|error| invalid(&format!("{table}: {error}")))?;
+            insert.execute(params_from_iter(cells)).map_err(|error| {
+                match error.sqlite_error_code() {
+                    // There is nothing wrong in the copy.
+                    Some(ErrorCode::DiskFull | ErrorCode::SystemIoFailure) => error.into(),
+                    _ => invalid(&format!("{table}: {error}")),
+                }
+            })?;
         }
     }
     Ok(transaction.commit()?)
@@ -284,14 +288,18 @@ pub fn read(paths: &Paths, date: i64) -> Result<Value> {
     serde_json::from_slice(&content).map_err(|error| Error::new(Code::InvalidBackup, error))
 }
 
-/// Puts in their place the data of the newest copy that is sound. It says which one, if there is any.
+/// Puts in their place the data of the newest copy that is sound. It says which one, if there is any. It
+/// fails if the data cannot be written, as with the disk full: an older copy would lose more.
 pub fn import_last(store: &Store, paths: &Paths) -> Result<Option<PathBuf>> {
-    let is_sound = |date: &i64| {
-        let copy = read(paths, *date);
-        copy.and_then(|copy| import(store, &copy)).is_ok()
-    };
-    let last = list(paths)?.into_iter().find(is_sound);
-    Ok(last.map(|date| path(paths, date)))
+    for date in list(paths)? {
+        let copy = read(paths, date);
+        match copy.and_then(|copy| import(store, &copy)) {
+            Ok(()) => return Ok(Some(path(paths, date))),
+            Err(error) if error.code == Code::Storage => return Err(error),
+            Err(_) => {}
+        }
+    }
+    Ok(None)
 }
 
 fn path(paths: &Paths, date: i64) -> PathBuf {
@@ -316,6 +324,38 @@ mod tests {
         save(&store, &paths).unwrap();
         assert!(!halfway.exists() && other.exists());
         assert_eq!(list(&paths).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_does_not_make_a_copy_wrong() {
+        let root = std::env::temp_dir().join(format!("backup-{}", crate::paths::unique()));
+        let paths = Paths::create(&root).unwrap();
+        let store = Store::open(&paths.data.join("data.sqlite")).unwrap();
+        store.migrate(VERSION).unwrap();
+        save(&store, &paths).unwrap();
+        // The newest one is damaged, and the one before has much more than the oldest.
+        let long = json!("x".repeat(10_000));
+        for number in 0..300 {
+            let name = format!("setting-{number}");
+            store.set_setting(&name, &long).unwrap();
+        }
+        save(&store, &paths).unwrap();
+        let [last, _] = list(&paths).unwrap()[..] else {
+            panic!("there are two copies")
+        };
+        fs::write(path(&paths, last + 1), "{").unwrap();
+        let is_empty = || store.setting("setting-1").unwrap().is_null();
+        let empty = "DELETE FROM settings; VACUUM; PRAGMA max_page_count = 100";
+        store.lock().execute_batch(empty).unwrap();
+        assert_eq!(import_last(&store, &paths).unwrap_err().code, Code::Storage);
+        assert!(is_empty());
+        let room = "PRAGMA max_page_count = 100000";
+        store.lock().execute_batch(room).unwrap();
+        let taken = import_last(&store, &paths).unwrap();
+        assert_eq!(taken, Some(path(&paths, last)));
+        assert!(!is_empty());
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 
