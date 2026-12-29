@@ -109,6 +109,8 @@ codes! {
     // The learner has put a password that nobody else knows.
     Locked "locked" 409
     MissingMachine "missing-machine" 409
+    // The computer cannot go on with what the machines had in it when they were saved.
+    LostMemory "lost-memory" 409
     NotSupported "not-supported" 409
     NotEnoughMemory "not-enough-memory" 409
     NotEnoughProcessors "not-enough-processors" 409

@@ -112,7 +112,7 @@ impl App {
     fn save_paused(self: &Arc<Self>, attempt: Attempt) {
         let id = attempt.id;
         let is_on = |lab: &Lab| {
-            let found = self.inventory_of(lab).unwrap_or_default();
+            let found = self.inventory_of(lab);
             let mut machines = found.machines.iter();
             // One that was frozen for an operation also takes its memory.
             machines.any(|made| matches!(made.power, Power::On | Power::Moving))
@@ -139,7 +139,7 @@ impl App {
         for mut lab in self.exam_labs(id)? {
             self.settle_lab(&mut lab)?;
             if lab.current.is_some() {
-                self.turn_on(&mut lab, work)?;
+                self.turn_on_anyway(&mut lab, work)?;
             }
         }
         Ok(())

@@ -37,7 +37,7 @@ impl App {
     pub fn labs(&self) -> Result<Value> {
         let labs = lab::all(&self.paths)?;
         let found = match labs.iter().any(|lab| self.shows_machines(lab)) {
-            true => self.inventory(&labs)?,
+            true => self.inventory(&labs),
             false => Inventory::default(),
         };
         let used = self.images_of(&labs);
@@ -84,7 +84,7 @@ impl App {
         let place = lab.place();
         let folder = lab.folder(&self.paths);
         let provider = self.provider_of(lab).ok();
-        let is_silent = found.silent.iter().any(|name| *name == lab.environment);
+        let is_silent = found.silent.contains(&lab.id);
         let absent = if is_silent { "silent" } else { "missing" };
         let consoles = lab.consoles();
         let machines = lab.machines.iter().map(|machine| {
@@ -288,8 +288,8 @@ impl App {
         let has_problem = self.lab_problems.lock().unwrap().contains_key(&place);
         let inventory = match &lab {
             // The other labs can be what does not let it go on.
-            _ if has_problem => self.inventory(&lab::all(&self.paths)?)?,
-            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab)?,
+            _ if has_problem => self.inventory(&lab::all(&self.paths)?),
+            Some(lab) if self.shows_machines(lab) => self.inventory_of(lab),
             _ => Inventory::default(),
         };
         let next = lab.as_ref().and_then(|lab| next_exercise(lab, id));
@@ -300,10 +300,7 @@ impl App {
         let elsewhere = place_of_lab
             .filter(|first| !preferred.is_null() && *preferred != first.name())
             .map(|_| preferred.clone());
-        let needs = lab::minimum(
-            declared_lab,
-            place_of_lab.is_none_or(Provider::keeps_memory),
-        );
+        let needs = lab::minimum(&self.paths, declared_lab, &resolved["images"], place_of_lab);
         let record = support::record(declared, declared_lab, &resolved["images"], false);
         let missing = self.missing_images(resolved, [(declared_lab, place_of_lab)].into_iter());
         let is_rented = place_of_lab.is_some_and(|first| first.is_rented());

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::guest::is_by_console;
 use super::lab::{Lab, Machine, written_hardware};
 use super::provider::{Channel, Provider};
-use super::{AGENT_PORT, agent, plain, windows};
+use super::{AGENT_PORT, agent, keys, plain, windows};
 use crate::embedded::BRAND;
 use crate::paths::random_bytes;
 
@@ -385,7 +385,7 @@ pub fn is_entered(lab: &Lab, machine: &Machine) -> bool {
 
 /// Settings with which the terminal of the learner enters each machine.
 pub fn access(lab: &Lab, folder: &std::path::Path, proxy: impl Fn(&Machine) -> String) -> String {
-    let path = |name: &str| folder.join(name).display().to_string().replace('\\', "/");
+    let path = |name: &str| keys::written(&folder.join(name));
     let accessible = lab.machines.iter();
     let hosts = accessible
         .filter(|one| is_entered(lab, one))

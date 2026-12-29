@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::cloud::{SETTLING, insist_for};
 use super::guest::{Guest, is_nested};
-use super::lab::{self, Lab, Machine, mark, minimum};
+use super::lab::{self, Lab, Machine, minimum};
 use super::provider::{Found, Power, Provider};
 use super::{Work, seed, windows};
 use crate::app::App;
@@ -141,7 +141,10 @@ impl App {
             promised += own.unwrap_or(0);
         }
         let reserve = self.settings()?["memory-reserve-mib"].as_i64();
-        Ok(free as i64 - promised as i64 - reserve.unwrap_or(0))
+        let free = free as i64 - promised as i64 - reserve.unwrap_or(0);
+        // What is left for the other programs and environments does not come out of this one.
+        let own = provider.own_memory()?;
+        Ok(own.map_or(free, |own| free.min(own as i64)))
     }
 
     /// Space that the labs that exist can still take, because it was promised to them.
@@ -154,12 +157,10 @@ impl App {
                 None => lab.size(&self.paths),
             };
             let used = used / (1024 * 1024);
-            let keeps = self
-                .provider_of(lab)
-                .is_ok_and(|provider| provider.keeps_memory());
-            minimum(&lab.content["lab"], keeps)
-                .disk_mib
-                .saturating_sub(used)
+            let (declared, images) = (&lab.content["lab"], &lab.content["images"]);
+            let provider = self.provider_of(lab).ok();
+            let promised = minimum(&self.paths, declared, images, provider);
+            promised.disk_mib.saturating_sub(used)
         });
         Ok(left.sum())
     }
@@ -178,7 +179,14 @@ impl App {
     fn find_memory(&self, provider: &dyn Provider, needed: u64) -> Result<(i64, Vec<Holder<'_>>)> {
         let free = self.free_memory(provider)?;
         let holders = match needed as i64 > free {
-            true => self.holders(&self.labs_beside(provider.name())?)?,
+            true => {
+                let mut labs = self.labs_beside(provider.name())?;
+                // What another environment gives up does not reach one whose own memory is full.
+                if provider.own_memory()?.is_some_and(|own| own < needed) {
+                    labs.retain(|lab| lab.environment == provider.name());
+                }
+                self.holders(&labs)?
+            }
             false => Vec::new(),
         };
         let spare: u64 = holders.iter().map(|holder| holder.spare).sum();
@@ -193,10 +201,8 @@ impl App {
 
     /// The machines of some labs that could give up memory now.
     fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder<'_>>> {
-        let found = self
-            .environments
-            .list(&lab::environments(labs), &mark())?
-            .machines;
+        // Without knowing what any of them has, it would seem that there is no room.
+        let found = self.inventory(labs).answered(labs.len())?.machines;
         let mut holders = Vec::new();
         for lab in labs {
             let provider = self.provider_of(lab)?;

@@ -246,7 +246,7 @@ impl Provider for Oracle {
                 .iter()
                 .map(|one| name_of(one).to_string())
                 .collect(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 

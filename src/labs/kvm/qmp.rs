@@ -8,10 +8,9 @@ use std::{io, thread};
 use serde_json::{Value, json};
 
 use crate::error::{Code, Error, Result};
+use crate::labs::provider::PATIENCE_WITH_MEMORY;
 
 const PATIENCE: Duration = Duration::from_secs(120);
-/// Keeping or bringing back the memory of a machine reads or writes it whole.
-const PATIENCE_WITH_MEMORY: Duration = Duration::from_secs(900);
 const PAUSE: Duration = Duration::from_millis(20);
 
 pub struct Control {
@@ -49,7 +48,7 @@ impl Control {
                 return Ok(());
             }
             if start.elapsed() > PATIENCE_WITH_MEMORY {
-                return Err(Error::new(Code::Hypervisor, "query-jobs: no answer"));
+                return Err(Error::new(Code::NoAnswer, "query-jobs"));
             }
             thread::sleep(PAUSE);
         }
@@ -63,7 +62,13 @@ impl Control {
             _ => Ok(serde_json::from_str(&line)?),
         }) {
             Ok(value) => Ok(value),
-            Err(error) => Err(Error::new(Code::Hypervisor, format!("QEMU: {error}"))),
+            Err(error) => {
+                let code = match error.kind() {
+                    io::ErrorKind::WouldBlock => Code::NoAnswer,
+                    _ => Code::Hypervisor,
+                };
+                Err(Error::new(code, format!("QEMU: {error}")))
+            }
         }
     }
 
@@ -95,6 +100,9 @@ impl Control {
     pub fn work(&mut self, order: &str, mut arguments: Value) -> Result<()> {
         let id = format!("job-{}", crate::paths::unique());
         arguments["job-id"] = json!(id);
+        // It does not answer anything while it reads or writes the memory of the machine.
+        let stream = self.stream.get_ref();
+        stream.set_read_timeout(Some(PATIENCE_WITH_MEMORY))?;
         self.ask(order, arguments)?;
         let start = Instant::now();
         loop {
@@ -112,7 +120,7 @@ impl Control {
                 };
             }
             if start.elapsed() > PATIENCE_WITH_MEMORY {
-                return Err(Error::new(Code::Hypervisor, format!("{order}: no answer")));
+                return Err(Error::new(Code::NoAnswer, order));
             }
             thread::sleep(PAUSE);
         }
@@ -120,6 +128,7 @@ impl Control {
 
     /// Ends the machine at once. It does not always have time to answer.
     pub fn quit(mut self) {
+        let _ = self.stream.get_ref().set_read_timeout(Some(PATIENCE));
         let _ = self.ask("quit", json!({}));
     }
 }

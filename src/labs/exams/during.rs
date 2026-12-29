@@ -318,7 +318,7 @@ impl App {
 
     fn enter_task(&self, lab: &mut Lab, task: &Task, point: &str, work: &Work) -> Result<()> {
         self.go_to_task(lab, task, point, work)?;
-        self.turn_on(lab, work)
+        self.turn_on_anyway(lab, work)
     }
 
     pub(super) fn go_to_task(

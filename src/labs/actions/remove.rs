@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exercise;
-use crate::labs::lab::{self, Lab, mark};
+use crate::labs::lab::{self, Lab};
 use crate::labs::provider::Provider;
 use crate::labs::{Work, cml, images};
 
@@ -94,14 +94,14 @@ impl App {
     /// Writes the record of a lab again from what it has in the environments, to delete it. Nobody can
     /// enter in its machines without what was in the old one.
     fn find_again(&self, id: &str) -> Result<()> {
-        let prefix = format!("{}{id}-", mark());
+        let prefix = lab::prefix_of(id);
         let mut lost = None;
         let mut is_sure = true;
         for provider in self.environments.iter() {
             let found = provider.names(&prefix).ok();
             let found = found.and_then(|names| Some((names, provider.list(&prefix).ok()?)));
             let Some((names, found)) = found else {
-                is_sure &= provider.is_absent();
+                is_sure &= provider.is_absent(&self.paths.labs.join(id));
                 continue;
             };
             // If it is in none of them, there are only files.

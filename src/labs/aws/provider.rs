@@ -257,7 +257,7 @@ impl Provider for Amazon {
         Ok(Inventory {
             machines,
             networks: networks.map(|(_, name)| name).collect(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 

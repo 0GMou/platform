@@ -186,7 +186,7 @@ fn a_full_disk_does_not_keep_the_application_closed() {
             Ok(())
         })
         .unwrap();
-        Task::start(&app.store, &app.events, "refresh", "").unwrap();
+        Task::start(&app.store, &app.events, "refresh", "");
         fill(&app, &tables);
         app = reopen(&bench.folder, &bench.fake, &bench.desk);
         app.go_on_with_exam().unwrap();

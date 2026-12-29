@@ -327,6 +327,11 @@ pub fn mark() -> String {
     format!("{}-", BRAND["identifier"].as_str().unwrap_or_default())
 }
 
+/// The same of what a lab makes, by its identifier.
+pub fn prefix_of(id: &str) -> String {
+    format!("{}{id}-", mark())
+}
+
 impl Lab {
     /// The record of a lab of which only what it left in an environment is known, to delete it.
     pub fn lost(id: &str, environment: &str, names: &[String]) -> Self {
@@ -385,7 +390,7 @@ impl Lab {
 
     /// Start of the names of everything it has outside its folder.
     pub fn prefix(&self) -> String {
-        format!("{}{}-", mark(), self.id)
+        prefix_of(&self.id)
     }
 
     /// Names of its machines in the environment.
@@ -595,7 +600,7 @@ pub fn exam_place(certification: &str, exam: &str) -> String {
 pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
     let is_own = |folder: &PathBuf| {
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
-        name.starts_with(&format!("{}{id}-", mark()))
+        name.starts_with(&prefix_of(&id))
     };
     let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
     let found = folders.find(is_own);
@@ -755,9 +760,25 @@ pub fn needs<'a>(lab: &'a Value, images: &'a Value, provider: &dyn Provider) -> 
     needs.collect()
 }
 
-/// `keeps_memory` says whether the environment writes the memory of a machine that is saved.
-pub fn minimum(lab: &Value, keeps_memory: bool) -> Minimum {
+/// The same for a whole lab. Without an environment, it is what it would take in this computer.
+pub fn minimum(
+    paths: &Paths,
+    lab: &Value,
+    images: &Value,
+    provider: Option<&dyn Provider>,
+) -> Minimum {
     let machines = list(&lab["machines"]).iter();
+    // It writes the memory of a machine that is saved.
+    let keeps_memory = provider.is_none_or(Provider::keeps_memory);
+    // The disk of a machine is never smaller than that of its image.
+    let disk_of_image = |machine: &Value| {
+        let image = &images[machine["image"].as_str()?];
+        images::disk_mib(
+            paths,
+            images::source_for(image, provider?)?,
+            provider?.name(),
+        )
+    };
     let zero = Minimum {
         memory_mib: 0,
         processors: 0,
@@ -769,11 +790,13 @@ pub fn minimum(lab: &Value, keeps_memory: bool) -> Minimum {
         let extra: u64 = extra.map(|disk| number(&disk["size-gib"])).sum();
         let memory = number(&machine["memory-mib"]["minimum"]);
         let written = if keeps_memory { memory } else { 0 };
+        let system = number(&machine["disk-gib"]) * 1024;
+        let system = system.max(disk_of_image(machine).unwrap_or(0));
         Minimum {
             memory_mib: total.memory_mib + memory,
             // Machines share the processors, so the one that needs the most decides.
             processors: total.processors.max(number(&machine["cpus"]["minimum"])),
-            disk_mib: total.disk_mib + (number(&machine["disk-gib"]) + extra) * 1024 + written,
+            disk_mib: total.disk_mib + system + extra * 1024 + written,
         }
     })
 }

@@ -4,6 +4,8 @@
 #[cfg(windows)]
 pub mod administrator;
 #[cfg(windows)]
+pub mod awake;
+#[cfg(windows)]
 pub mod cut;
 pub mod keys;
 #[cfg(windows)]

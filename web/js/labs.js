@@ -168,14 +168,19 @@ export function powers(lab) {
   // That of an exam only works during its time.
   if (lab.exam && !lab.current) return [];
   const disabled = lab.busy;
-  const change = (power, name, tone = "") => button(t(name), () => attempt(() => post(`labs/${lab.id}/power`, { power })), tone, { disabled });
+  const ask = (power) => () => post(`labs/${lab.id}/power`, { power });
+  const change = (power, name, tone = "") => button(t(name), () => attempt(ask(power)), tone, { disabled });
   const isInUse = lab.machines.some(isActive);
+  const isSaved = lab.machines.some(({ power }) => power === "saved");
+  // What a saved machine had in its memory is lost if it cannot be brought back.
+  const end = (power, name) => (isSaved ? button(t(name), () => confirm(t(name), t("labs.saved.question"), t(name), ask(power)), "", { disabled }) : change(power, name));
   return [
-    !lab.machines.every(isActive) && !(disabled && isInUse) && change("on", "labs.start", "main"),
+    // One that was left changing goes on with it.
+    !lab.machines.every(isOn) && !(disabled && isInUse) && change("on", "labs.start", "main"),
     // What is in a simulator is kept by its devices, so turning it off is enough.
     isInUse && !lab.simulator && change("saved", "labs.save"),
-    isInUse && change("restart", "labs.restart"),
-    isInUse && change("off", "labs.stop"),
+    isInUse && end("restart", "labs.restart"),
+    (isInUse || isSaved) && end("off", "labs.stop"),
   ];
 }
 

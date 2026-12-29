@@ -37,7 +37,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | **It was already set up**, and it does not work | Restart the computer. If nothing changes, turn on processor virtualization in the BIOS |
 | **KVM or QEMU is missing** | Follow [the KVM steps](prepare.md#kvm) and check virtualization in the BIOS |
 | **Your user cannot use KVM** | Do steps 2 and 3 [of KVM](prepare.md#kvm), log out and back in |
-| **Creating containers requires Podman or Docker** | Install one of them, or open it if you already have it. With Docker on Linux, your user has to be in the `docker` group: see [Containers](prepare.md#containers) |
+| **Creating containers requires Podman or Docker** | Install one of them, or open it if you already have it. Each lab stays in the one that made it: open that one to use the lab. If it is no longer installed, the lab can only be deleted. With Docker on Linux, your user has to be in the `docker` group: see [Containers](prepare.md#containers) |
 | **There is not enough free memory** | Save another lab, close programs or lower **Memory to keep free** in **Settings** |
 | **There is not enough free space on the disk** | Delete labs you do not use and, in **Images**, the ones that are unused |
 | **Hyper-V cannot provide it: its “Default Switch” network is missing** | It is the network through which Hyper-V gives internet. Restart the computer so that Windows creates it again |
@@ -50,6 +50,7 @@ You opened the page from a bookmark or an old tab. Start the application and it 
 | **I cannot copy the command** | If the browser does not allow it, the page shows it already selected: press `Ctrl+C` |
 | **The OpenSSH client is missing** | Install it. On Windows it is in **Settings**, **Optional features** |
 | **A machine is not responding** | In the lab, choose **Restart**. If that is not enough, go back to a point or **Start again** |
+| **A saved lab does not turn on again** | After some updates of the computer, what its machines had in memory can no longer be recovered. Choose **Shut down** and then **Turn on**: the disks are kept, and only what had not been written to them is lost |
 | **A machine is missing** | Someone deleted it from outside. Delete the lab and start again |
 | **The console shows nothing** | Press Enter. If the application is grading, wait until it gives it back to you |
 | **An objective is not achieved and I think it is right** | **See why** shows what was expected and what was found. If the exercise is wrong, use **Report a mistake**, in **About** in the certification |

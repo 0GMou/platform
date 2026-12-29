@@ -113,7 +113,7 @@ impl App {
         let images = known["images"].as_object().cloned().unwrap_or_default();
         let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
-        let least = minimum(declared, provider.keeps_memory());
+        let least = minimum(&self.paths, declared, &resolved["images"], Some(provider));
         let of_images = match kept {
             Some(_) => 0,
             None => {
@@ -359,7 +359,7 @@ impl App {
             let expires = guest.expiry()?;
             if is_computer && !is_device(lab, machine) {
                 provider.eject(&machine.name)?;
-                fs::remove_file(folder.join(format!("{}.iso", machine.id)))?;
+                work.discard(&folder.join(format!("{}.iso", machine.id)));
             }
             lab.machines[index].expires = expires;
         }
@@ -467,12 +467,6 @@ impl App {
     pub(super) fn destroy_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
-        if lab.is_simulator() {
-            let settings = self.connections.settings(cml::NAME);
-            if settings.is_some_and(|settings| settings["lab"] == lab.id) {
-                self.connections.remove(cml::NAME)?;
-            }
-        }
         self.wake_simulator(provider, work)?;
         self.release(lab, work);
         let start = Instant::now();
@@ -496,26 +490,36 @@ impl App {
             // The account can take minutes, and the machines of a cloud cost money until they are deleted.
             // Each part is deleted although the other one cannot be.
             let space = sealed.and_then(|()| self.remove_space(lab));
-            machines?;
-            for network in &lab.networks {
-                provider.remove_network(&network.name)?;
-            }
-            provider.remove_rest(&prefix)?;
-            let left = provider.list(&prefix)?;
-            let machines = left.machines.into_iter().map(|machine| machine.name);
-            let left: Vec<_> = machines.chain(left.networks).collect();
-            match left.is_empty() {
-                true => space,
-                false => Err(Error::new(Code::Hypervisor, left.join(", "))),
+            let rest = || {
+                for network in &lab.networks {
+                    provider.remove_network(&network.name)?;
+                }
+                provider.remove_rest(&prefix)?;
+                let left = provider.list(&prefix)?;
+                let machines = left.machines.into_iter().map(|machine| machine.name);
+                let left: Vec<_> = machines.chain(left.networks).collect();
+                match left.is_empty() {
+                    true => Ok(()),
+                    false => Err(Error::new(Code::Hypervisor, left.join(", "))),
+                }
+            };
+            match machines.and_then(|()| rest()) {
+                // What could delete them is not in this computer, so only the files are left.
+                Err(_) if provider.is_absent(&folder) => space,
+                Err(error) => Err(error),
+                Ok(()) => space,
             }
         };
         // What an interrupted creation was asking for can appear after it ended.
         let mut turns = if lab.complete { 1 } else { 2 };
-        // If this is also interrupted, the next start ends it.
+        // If this is also interrupted, the next start ends it. There may be no room for it until something
+        // is deleted.
         let mut halfway = lab.clone();
         halfway.complete = false;
         halfway.holds = false;
-        halfway.save(&self.paths)?;
+        if let Err(error) = halfway.save(&self.paths) {
+            work.log(&error.to_string());
+        }
         // Said when it is certain, even if the application is closed by force now.
         work.stage("delete");
         loop {
@@ -524,6 +528,7 @@ impl App {
                 match turns {
                     0 => {
                         self.close_pages(&lab.id);
+                        self.leave_simulator(lab)?;
                         lab.remove_files(&self.paths)
                     }
                     _ => Ok(()),
@@ -546,6 +551,16 @@ impl App {
                     thread::sleep(Duration::from_secs(1));
                 }
             }
+        }
+    }
+
+    /// Forgets the simulator that there was in a lab, if it is still the one that is used.
+    fn leave_simulator(&self, lab: &Lab) -> Result<()> {
+        let settings = self.connections.settings(cml::NAME);
+        let is_used = settings.is_some_and(|settings| settings["lab"] == lab.id);
+        match lab.is_simulator() && is_used {
+            true => self.connections.remove(cml::NAME),
+            false => Ok(()),
         }
     }
 }

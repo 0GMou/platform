@@ -164,7 +164,7 @@ impl App {
             work.stage("restore");
             app.go_back(lab, &point)?;
             app.tidy_points(lab)?;
-            app.turn_on(lab, work)
+            app.turn_on_anyway(lab, work)
         })
     }
 
@@ -291,7 +291,7 @@ impl App {
                 // What stopped was going to end with them on, and going back can leave them frozen. One
                 // that is rented is off, and only the learner decides when it costs.
                 match was_on || !is_rented {
-                    true => app.turn_on(lab, work),
+                    true => app.turn_on_anyway(lab, work),
                     false => Ok(()),
                 }
             });

@@ -17,6 +17,9 @@ use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
 use disk::Format;
 
+/// How long an environment of this computer has to write or read the memory of the machines.
+pub const PATIENCE_WITH_MEMORY: Duration = Duration::from_secs(900);
+
 pub trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
@@ -169,6 +172,11 @@ pub trait Provider: Send + Sync {
     /// Memory that its machines have been given and still have not taken, so it only seems free.
     fn promised_memory(&self) -> Result<u64> {
         Ok(0)
+    }
+    /// What is left for its machines of the memory that it has for all of them, if it can be less than that
+    /// of its computer.
+    fn own_memory(&self) -> Result<Option<u64>> {
+        Ok(None)
     }
 
     /// What the disks of its machines take in bytes, by name, if it is not known by the files of this
@@ -354,8 +362,9 @@ pub trait Provider: Send + Sync {
         let machines = found.machines.into_iter().map(|machine| machine.name);
         Ok(machines.chain(found.networks).collect())
     }
-    /// Whether what makes its machines is not even installed, so there cannot be any.
-    fn is_absent(&self) -> bool {
+    /// Whether what makes the machines of a lab, whose folder it receives, is not even installed. Then
+    /// nobody can say that there are none, nor use or delete them.
+    fn is_absent(&self, _folder: &Path) -> bool {
         false
     }
     /// Gives back what is paid for although the machines of a lab are off.
@@ -583,9 +592,35 @@ pub struct NewCard<'a> {
 pub struct Inventory {
     pub machines: Vec<Found>,
     pub networks: Vec<String>,
-    /// Environments that have not answered, so nothing is known of what they have.
+    /// Labs of which nothing is known, by their identifiers, because what makes them has not answered.
     #[serde(skip)]
-    pub silent: Vec<&'static str>,
+    pub silent: Vec<String>,
+    /// Why the first one of those has not.
+    #[serde(skip)]
+    pub problem: Option<Error>,
+}
+
+impl Inventory {
+    /// Adds what one of those that make them has said of some labs.
+    pub fn add(&mut self, labs: Vec<String>, said: Result<Inventory>) {
+        let said = said.unwrap_or_else(|error| Inventory {
+            silent: labs,
+            problem: Some(error),
+            ..Inventory::default()
+        });
+        self.machines.extend(said.machines);
+        self.networks.extend(said.networks);
+        self.silent.extend(said.silent);
+        self.problem = self.problem.take().or(said.problem);
+    }
+
+    /// Fails if nothing is known of any of the labs, by how many they are.
+    pub fn answered(mut self, labs: usize) -> Result<Self> {
+        match self.problem.take_if(|_| self.silent.len() == labs) {
+            Some(error) => Err(error),
+            None => Ok(self),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

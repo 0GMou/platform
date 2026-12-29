@@ -348,6 +348,8 @@ pub struct State {
     pub is_container: bool,
     /// Going back to a point stops what was running, as in a container or in a cloud.
     pub is_forgetful: bool,
+    /// It cannot bring back what the machines had in their memory, as after a change of its processor.
+    pub loses_memory: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
     /// That program is not even installed.
@@ -358,6 +360,8 @@ pub struct State {
     pub cards: Vec<Card>,
     /// Memory of the computer, for the machines and what is always left free.
     pub memory_mib: Option<u64>,
+    /// What it has for all its machines, when it is less.
+    pub own_mib: Option<u64>,
     /// All the memory of the computer, also what other programs have.
     pub whole_mib: Option<u64>,
     /// The machines see from their start all the memory that they could have later.
@@ -396,6 +400,9 @@ pub struct State {
     pub last_limit: u64,
     /// What had inside each machine that was kept.
     pub kept: Vec<Inside>,
+    /// Keeping a machine fails, but its disk goes on being copied for this long.
+    pub late_copy: Option<Duration>,
+    pub is_copying: bool,
     /// It is a cloud, which only has what is made in the account of the learner.
     pub account: Option<Space>,
     /// What its disk has free.
@@ -435,13 +442,18 @@ impl Space {
 }
 
 impl State {
-    pub fn free_memory(&self) -> u64 {
+    /// What its machines leave of some memory.
+    fn left_of(&self, memory_mib: u64) -> u64 {
         let on = self
             .machines
             .values()
             .filter(|made| made.power == Power::On);
         let taken: u64 = on.map(|made| made.memory_mib).sum();
-        self.memory_mib.unwrap_or(16 * 1024).saturating_sub(taken)
+        memory_mib.saturating_sub(taken)
+    }
+
+    pub fn free_memory(&self) -> u64 {
+        self.left_of(self.memory_mib.unwrap_or(16 * 1024))
     }
 
     /// The only machine whose name ends like this.
@@ -687,7 +699,7 @@ impl Provider for Fake {
         }
     }
 
-    fn is_absent(&self) -> bool {
+    fn is_absent(&self, _: &Path) -> bool {
         self.state().is_absent
     }
 
@@ -700,6 +712,11 @@ impl Provider for Fake {
 
     fn whole_memory(&self) -> Result<u64> {
         Ok(self.state().whole_mib.unwrap_or(4096))
+    }
+
+    fn own_memory(&self) -> Result<Option<u64>> {
+        let state = self.state();
+        Ok(state.own_mib.map(|own| state.left_of(own)))
     }
 
     fn shows_limit(&self) -> bool {
@@ -818,6 +835,17 @@ impl Provider for Fake {
         let mut state = self.state();
         state.kept.push(inside);
         fs::write(target, format!("kept {}", state.kept.len() - 1)).unwrap();
+        if let Some(time) = state.late_copy {
+            state.is_copying = true;
+            let copy = open_alone(target).unwrap();
+            let fake = self.clone();
+            thread::spawn(move || {
+                thread::sleep(time);
+                fake.state().is_copying = false;
+                drop(copy);
+            });
+            return Err(Error::new(Code::Hypervisor, machine));
+        }
         Ok(vec![target.to_path_buf()])
     }
 
@@ -904,13 +932,22 @@ impl Provider for Fake {
                 .filter(|name| name.starts_with(prefix))
                 .cloned()
                 .collect(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
         for machine in machines {
-            let free = self.state().free_memory();
+            let (free, loses_memory) = {
+                let state = self.state();
+                if state.is_copying {
+                    return Err(Error::new(Code::Hypervisor, "its disk is in use"));
+                }
+                (state.free_memory(), state.loses_memory)
+            };
+            if loses_memory && self.change(machine, |made| made.power == Power::Saved)? {
+                return Err(Error::new(Code::LostMemory, *machine));
+            }
             self.alter("start", machine, |made| {
                 made.is_offline = !internet;
                 assert!(made.power != Power::On && made.memory_mib <= free);
@@ -1423,7 +1460,16 @@ pub const WRITTEN: (&str, &str, &str) = (
     "group = \"{{var.team}}\" } }]\naccepted = [\"{{var.team}} team\", \"the {{var.team}}\"]",
 );
 pub const SERVER: &str = "certifications/single-server/labs/server.toml";
+pub const NETWORK: &str = "certifications/small-network/labs/network.toml";
 pub const ROUTER: &str = "certifications/many-disks/images/openwrt.toml";
+
+/// Nobody else can use it meanwhile, where the system has a way.
+fn open_alone(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::File::options();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    options.read(true).open(path)
+}
 
 /// With that of a single server.
 pub fn bench(name: &str) -> Bench {

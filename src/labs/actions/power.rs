@@ -93,7 +93,7 @@ impl App {
                     app.stop_machines(lab)?;
                     return app.turn_on(lab, work);
                 }
-                app.turn_on(lab, work)?;
+                app.turn_on_anyway(lab, work)?;
                 let silent = app.restart_machines(lab, work)?;
                 app.renew_expiry(lab, |machine| !silent.contains_key(&machine.id))?;
                 match silent.into_values().next() {
@@ -239,6 +239,48 @@ impl App {
         })
     }
 
+    /// The same when nothing is lost without what the machines had in their memory, which cannot always be
+    /// brought back: those of a point were kept some time ago.
+    pub(in crate::labs) fn turn_on_anyway(&self, lab: &mut Lab, work: &Work) -> Result<()> {
+        match self.turn_on(lab, work) {
+            Err(error) if error.code == Code::LostMemory => {
+                self.drop_memory(lab, &error, work)?;
+                self.turn_on(lab, work)
+            }
+            result => result,
+        }
+    }
+
+    /// The same without waiting for them. Returns the names of those that it turns on, and of those that
+    /// were off.
+    pub(in crate::labs) fn start_anyway(&self, lab: &Lab, work: &Work) -> Result<[Vec<String>; 2]> {
+        let off = self.off(lab)?;
+        match self.start_machines(lab, work) {
+            Err(error) if error.code == Code::LostMemory => {
+                self.drop_memory(lab, &error, work)?;
+                let off = self.off(lab)?;
+                Ok([self.start_machines(lab, work)?, off])
+            }
+            started => Ok([started?, off]),
+        }
+    }
+
+    /// Leaves off the machines that are still saved after a failure to turn them on. What they had in their
+    /// memory is only of use with the same processor, which an update of the computer can change. Their
+    /// disks are whole.
+    fn drop_memory(&self, lab: &Lab, error: &Error, work: &Work) -> Result<()> {
+        work.log(&error.to_string());
+        let provider = self.provider_of(lab)?;
+        let mut found = self.found(lab)?.into_iter();
+        found.try_for_each(|found| {
+            if found.power != Power::Saved {
+                return Ok(());
+            }
+            work.log(&format!("{}: it starts from its disk", found.name));
+            provider.cut_power(&found.name)
+        })
+    }
+
     /// An evaluation can be again as it was in a point, and with internet it is activated by itself some
     /// minutes after its first start.
     fn renew_expiry(&self, lab: &mut Lab, is_asked: impl Fn(&Machine) -> bool) -> Result<()> {
@@ -296,8 +338,8 @@ impl App {
     /// Turns on the machines to grade them. The learner can have broken one so that it does not start:
     /// that is a result, and not a failure. Returns those, and why.
     pub(in crate::labs) fn wake(&self, lab: &Lab, work: &Work) -> Result<Silent> {
-        let off = self.off(lab)?;
-        let started = self.start_machines(lab, work)?;
+        // Before grading, they have gone back to a point or were off.
+        let [started, off] = self.start_anyway(lab, work)?;
         let folder = lab.folder(&self.paths);
         let consoles = lab.consoles();
         let provider = self.provider_of(lab)?;
@@ -393,7 +435,15 @@ impl App {
         let found = self.found(lab)?;
         // Without what is in its memory, a saved machine would lose what it had not written yet.
         if found.iter().any(|machine| machine.power == Power::Saved) {
-            self.turn_on(lab, work)?;
+            match self.turn_on(lab, work) {
+                // Its power is cut, as with any other that does not stop by itself.
+                Err(error) if error.code == Code::NoAnswer => work.log(&error.to_string()),
+                // The learner knows that it can be lost, and there would be no other way out.
+                Err(error) if [Code::LostMemory, Code::Hypervisor].contains(&error.code) => {
+                    self.drop_memory(lab, &error, work)?;
+                }
+                result => result?,
+            }
         }
         work.stage("stop");
         self.halt(lab)

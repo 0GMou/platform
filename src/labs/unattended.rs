@@ -18,7 +18,7 @@ use super::lab::Lab;
 use super::provider::{Installer, Key, Power, Provider};
 use super::{Work, computer, windows};
 use crate::error::{Code, Error, Result};
-use crate::paths::write_private;
+use crate::paths::{patiently, write_private};
 
 const MEMORY_MIB: u64 = 3072;
 const WINDOWS_MEMORY_MIB: u64 = 4096;
@@ -65,6 +65,9 @@ const PAUSE_IN_MENU: Duration = Duration::from_secs(10);
 const LIMIT_OF_SILENCE: Duration = Duration::from_secs(20 * 60);
 const PATIENCE_TO_LISTEN: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(1);
+/// The most that is counted between two looks. In Windows the clock goes on while the computer sleeps, and
+/// the installation does not. It is not less, because on a busy computer a look can take long.
+const LONGEST_TURN: Duration = Duration::from_secs(60);
 /// What is kept of what the machine says, which could have no end.
 const LONGEST_LINE: u64 = 1000;
 const MOST_LINES: usize = 2000;
@@ -154,7 +157,10 @@ pub fn install(
                 can_fail = false;
                 work.log(&error.to_string());
                 provider.remove_machine(&name, &folder)?;
-                remove(&disk)?;
+                // The next one goes in its place.
+                if disk.exists() {
+                    patiently(|| fs::remove_file(&disk))?;
+                }
             }
             Err(error) => return Err(error),
         }
@@ -163,16 +169,9 @@ pub fn install(
     work.stage("import");
     let base = provider.import(&disk, target, &mut say)?;
     provider.remove_machine(&name, &folder)?;
-    remove(&disk)?;
-    remove(&seed)?;
+    work.discard(&disk);
+    work.discard(&seed);
     Ok(base)
-}
-
-fn remove(file: &Path) -> Result<()> {
-    if file.exists() {
-        fs::remove_file(file)?;
-    }
-    Ok(())
 }
 
 /// Waits until the machine turns itself off, and fails if it has not said that everything went well.
@@ -188,12 +187,14 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
     };
     let mut lines = read_lines(port);
     let mut state = State::default();
-    let mut looked = Instant::now();
-    let mut pressed = Instant::now();
+    // What each thing took is counted from when the machine started.
+    let mut watch = Watch::new(start.elapsed());
+    let (mut looked, mut pressed) = (watch.time, watch.time);
     // It repeats which package it is with, and what matters, because the port loses some letters.
-    let mut said = (Instant::now(), String::new());
+    let mut said = (watch.time, String::new());
     loop {
         work.check()?;
+        let time = watch.look();
         if !state.has_begun {
             // The disc of Windows only starts if someone presses a key in the first seconds. When the machine
             // starts again nobody does, so it goes on from its disk. The others have a menu where "Install" is
@@ -203,22 +204,22 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
                 true => (TIME_FOR_MENU, &[Key::Enter][..]),
                 false => (LIMIT_TO_BEGIN, &[Key::Up, Key::Enter][..]),
             };
-            if machine.is_windows && start.elapsed() < TIME_FOR_KEYS {
+            if machine.is_windows && time < TIME_FOR_KEYS {
                 provider.press(name, Key::Enter)?;
-                pressed = Instant::now();
-            } else if start.elapsed() < time_for_menu && pressed.elapsed() > PAUSE_IN_MENU {
+                pressed = time;
+            } else if time < time_for_menu && time - pressed > PAUSE_IN_MENU {
                 // It can be already off, if something went wrong.
                 for key in keys {
                     let _ = provider.press(name, *key);
                 }
-                pressed = Instant::now();
+                pressed = time;
             }
         }
         match lines.recv_timeout(PAUSE) {
             Ok(line) => {
                 let new = without_dots(&line);
                 if new != said.1 {
-                    said = (Instant::now(), new.to_string());
+                    said = (time, new.to_string());
                     state.hear(&line, work);
                 }
             }
@@ -231,20 +232,20 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
                 }
             }
         }
-        if looked.elapsed() < PAUSE {
+        if time - looked < PAUSE {
             continue;
         }
-        looked = Instant::now();
+        looked = time;
         computer::check_disk(machine.folder)?;
         let found = provider.list(name)?.machines;
         let found = found.iter().find(|machine| machine.name == name);
         if found.is_none_or(|machine| machine.power == Power::Off) {
             break;
         }
-        if !state.has_begun && start.elapsed() > LIMIT_TO_BEGIN {
+        if !state.has_begun && time > LIMIT_TO_BEGIN {
             return Err(Error::new(Code::IgnoredAnswers, "it has not begun"));
         }
-        if !machine.is_windows && state.has_begun && said.0.elapsed() > LIMIT_OF_SILENCE {
+        if !machine.is_windows && state.has_begun && time - said.0 > LIMIT_OF_SILENCE {
             let detail = format!(
                 "nothing new in {} min\n{}",
                 LIMIT_OF_SILENCE.as_secs() / 60,
@@ -252,7 +253,7 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
             );
             return Err(Error::new(Code::FailedInstallation, detail));
         }
-        if start.elapsed() > LIMIT {
+        if time > LIMIT {
             let detail = format!("more than {} min", LIMIT.as_secs() / 60);
             return Err(Error::new(Code::FailedInstallation, detail));
         }
@@ -276,6 +277,32 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
         (_, true) => Ok(()),
         (true, false) => Err(Error::new(Code::FailedInstallation, last)),
         (false, false) => Err(Error::new(Code::IgnoredAnswers, last)),
+    }
+}
+
+/// How long the computer has been awake with a machine.
+struct Watch {
+    time: Duration,
+    looked: Instant,
+}
+
+impl Watch {
+    fn new(time: Duration) -> Self {
+        Watch {
+            time,
+            looked: Instant::now(),
+        }
+    }
+
+    fn look(&mut self) -> Duration {
+        let turn = self.looked.elapsed();
+        self.looked += turn;
+        self.count(turn)
+    }
+
+    fn count(&mut self, turn: Duration) -> Duration {
+        self.time += turn.min(LONGEST_TURN);
+        self.time
     }
 }
 
@@ -457,6 +484,14 @@ mod tests {
         fs::write(&disk, vec![0; 3 << 20]).unwrap();
         assert_eq!(said_in(&disk).unwrap(), None);
         fs::remove_file(disk).unwrap();
+    }
+
+    #[test]
+    fn a_night_asleep_does_not_count_as_an_installation() {
+        let mut watch = Watch::new(Duration::ZERO);
+        watch.count(PAUSE);
+        watch.count(Duration::from_secs(8 * 60 * 60));
+        assert_eq!(watch.count(PAUSE), PAUSE * 2 + LONGEST_TURN);
     }
 
     #[test]

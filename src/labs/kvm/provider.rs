@@ -257,8 +257,7 @@ impl Provider for Kvm {
         });
         Ok(Inventory {
             machines: machines.collect(),
-            networks: Vec::new(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 
