@@ -26,6 +26,8 @@ const PATIENCE: u32 = 3;
 /// Sessions that the learner can have open, each one inside the last one. A console that goes on the same
 /// after closing so many never closes.
 const SESSIONS: usize = 8;
+/// Times that something is asked for until it says the same twice.
+const READINGS: usize = 6;
 /// Longest text that is kept of an answer.
 const LIMIT: usize = 4 * 1024 * 1024;
 
@@ -137,6 +139,8 @@ pub struct Console<'a> {
     is_echoing: bool,
     /// How much there was to see after answering it. While there is no more, it is still thinking.
     seen: Option<usize>,
+    /// Lines that there were then. What it asked in them must not be found again.
+    answered: usize,
     /// What the learner has left in it can be interrupted.
     interrupts: bool,
     user_expression: Regex,
@@ -160,6 +164,7 @@ impl<'a> Console<'a> {
             written: None,
             is_echoing: false,
             seen: None,
+            answered: 0,
             interrupts: false,
             user_expression: expression(r"(?i)(login|user ?name|user)\s*:\s*$"),
             password_expression: expression(r"(?i)password[^:]*:\s*$"),
@@ -278,6 +283,29 @@ impl<'a> Console<'a> {
         Ok(json!({ "code": code, "output": output, "errors": "" }))
     }
 
+    /// Runs something whose answer has to be exact. A notice can fall in the middle of it, so it is asked for
+    /// until it says the same twice.
+    pub fn run_twice(&mut self, commands: &str, limit: Duration) -> Result<Value> {
+        // The time of the last change, or a counter, are others each time.
+        let fixed = |facts: &Value| {
+            let output = facts["output"].as_str().unwrap_or_default();
+            (
+                facts["code"].clone(),
+                output.replace(|c: char| c.is_ascii_digit(), ""),
+            )
+        };
+        let mut last = self.run(commands, limit)?;
+        for _ in 1..READINGS {
+            let facts = self.run(commands, limit)?;
+            if fixed(&facts) == fixed(&last) {
+                return Ok(facts);
+            }
+            last = facts;
+        }
+        let detail = "it writes by itself in the middle of what it is asked for";
+        Err(Error::new(Code::NoAnswer, detail))
+    }
+
     /// Ends the session, so that whoever comes next begins their own.
     pub fn end(&mut self) -> Result<()> {
         self.write(b"exit")?;
@@ -289,9 +317,10 @@ impl<'a> Console<'a> {
         let _ = self.write(INTERRUPT);
     }
 
-    /// Reads until it has nothing else to say.
+    /// Reads until it has nothing else to say, or until it is clear that it writes by itself.
     fn listen(&mut self) -> Result<()> {
-        while self.read()? {}
+        let start = Instant::now();
+        while self.read()? && start.elapsed() < NUDGE {}
         Ok(())
     }
 
@@ -320,6 +349,9 @@ impl<'a> Console<'a> {
         if let Some(place) = lines.iter().position(|line| is_echo(line, command)) {
             self.is_echoing = true;
             lines.drain(..=place);
+            // Its answer ends where it waits for a command again.
+            let end = lines.iter().position(|line| self.is_known(line));
+            lines.truncate(end.unwrap_or(lines.len()));
         }
         lines.retain(|line| !self.is_known(line));
         Ok(lines.iter().flat_map(|line| [line, "\n"]).collect())
@@ -381,8 +413,8 @@ impl<'a> Console<'a> {
     }
 
     fn answer(&mut self, text: &str) -> Result<()> {
-        // What it asked must not be found again.
         self.screen.end_line();
+        self.answered = self.screen.text().lines().count();
         // The answer itself is repeated.
         self.seen = Some(self.visible() + text.len());
         self.write(text.as_bytes())?;
@@ -390,7 +422,7 @@ impl<'a> Console<'a> {
     }
 
     fn wait(&mut self, end: Instant) -> Result<Wait> {
-        let mut heard = Instant::now();
+        let (mut heard, mut silence) = (Instant::now(), Instant::now());
         let mut nudges = 0;
         loop {
             let has_ended = !self.read()?;
@@ -406,8 +438,14 @@ impl<'a> Console<'a> {
                 }
                 return Ok(found);
             }
-            if !has_ended {
-                heard = Instant::now();
+            match has_ended {
+                true => silence = Instant::now(),
+                false => heard = Instant::now(),
+            }
+            // It writes by itself, so what it waits for is only seen between notices.
+            let is_noisy = silence.elapsed() >= NUDGE;
+            if is_noisy && let Some(found) = self.find_hidden() {
+                return Ok(found);
             }
             if Instant::now() >= end {
                 let detail = format!("it does not wait for a command: {line}");
@@ -419,7 +457,9 @@ impl<'a> Console<'a> {
                 let has_more = self.seen.is_none_or(|seen| self.visible() > seen);
                 has_more && (!self.shell.tells || self.seems_to_wait(&line))
             };
-            if is_silent && (is_waiting() || heard.elapsed() >= ANSWER_NUDGE) {
+            if (is_silent && (is_waiting() || heard.elapsed() >= ANSWER_NUDGE))
+                || (is_noisy && self.interrupts)
+            {
                 self.seen = None;
                 nudges += 1;
                 if self.interrupts && nudges % PATIENCE == 0 {
@@ -429,7 +469,32 @@ impl<'a> Console<'a> {
                 self.is_nudged = true;
                 heard = Instant::now();
             }
+            if is_noisy {
+                silence = Instant::now();
+            }
         }
+    }
+
+    /// The last thing that it waits for, although other lines have come after it.
+    fn find_hidden(&mut self) -> Option<Wait> {
+        let text = self.screen.text();
+        let mut lines: Vec<_> = text.lines().skip(self.answered).collect();
+        if let Some(written) = &self.written {
+            // A notice can also have broken it.
+            let echo = lines.iter().position(|line| is_echo(line, written));
+            lines.drain(..echo.map_or(0, |echo| echo + 1));
+        }
+        // The space with which many end is not kept.
+        let recognize = |line: &str| {
+            self.recognize(line)
+                .or_else(|| self.recognize(&format!("{line} ")))
+        };
+        let found = |line: &&str| recognize(line).map(|found| (line.to_string(), found));
+        let (line, found) = lines.iter().rev().find_map(found)?;
+        if found == Wait::Command {
+            self.prompts.insert(line);
+        }
+        Some(found)
     }
 
     /// Whether something that has been written looks as if it waited for the learner, although a notice
@@ -441,6 +506,7 @@ impl<'a> Console<'a> {
     fn clear(&mut self) {
         self.screen.clear();
         self.seen = None;
+        self.answered = 0;
     }
 
     /// How much there is to see.
@@ -521,6 +587,8 @@ fn is_echo(line: &str, command: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::thread;
 
@@ -576,6 +644,12 @@ mod tests {
         /// What ends a session, and what is done when there is nothing else open.
         way_out: (&'static str, End),
         is_closed: bool,
+        /// Notices that fall in the middle of its configuration, one each time that it is written.
+        notices: Vec<&'static str>,
+        /// It writes by itself all the time.
+        is_noisy: Arc<AtomicBool>,
+        /// What the learner left running, which does not end by itself.
+        is_running: bool,
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -609,6 +683,9 @@ mod tests {
             match byte {
                 0x15 => self.line.clear(),
                 0x03 => {
+                    if std::mem::take(&mut self.is_running) {
+                        self.is_noisy.store(false, Ordering::Relaxed);
+                    }
                     self.line.clear();
                     if self.mode == Some("(config)#") {
                         self.mode = Some("#");
@@ -623,6 +700,7 @@ mod tests {
                         self.show_prompt();
                     }
                 }
+                _ if self.is_running => {}
                 b'\r' => {
                     let line = std::mem::take(&mut self.line);
                     self.say("\r\n");
@@ -700,6 +778,11 @@ mod tests {
                 (Some("#"), "show vlan") => {
                     self.say("VLAN Name\r\n10   \x1b[1msales\x1b[0m   \r\n");
                 }
+                (Some("#"), "show run") => {
+                    let notice = self.notices.pop().unwrap_or_default();
+                    self.say("! Last change at 10:00:01\r\nhostname S1\r\n");
+                    self.say(&format!("{notice}ip address 10.0.0.1\r\nend\r\n"));
+                }
                 (Some("#"), "sleep") => {
                     self.say("wait");
                     thread::sleep(Duration::from_secs(4));
@@ -740,8 +823,21 @@ mod tests {
             others: Vec::new(),
             way_out: ("exit", End::Close),
             is_closed: false,
+            notices: Vec::new(),
+            is_noisy: Arc::default(),
+            is_running: false,
         };
         change(&mut switch);
+        let (is_noisy, notices) = (switch.is_noisy.clone(), switch.said.clone());
+        thread::spawn(move || {
+            while is_noisy.load(Ordering::Relaxed)
+                && notices
+                    .send(b"\r\n*Mar  1 00:00:01.123: IP: s=10.0.0.1\r\n".to_vec())
+                    .is_ok()
+            {
+                thread::sleep(SILENCE / 3);
+            }
+        });
         thread::spawn(move || {
             for content in keys {
                 content.iter().for_each(|byte| switch.read(*byte));
@@ -849,6 +945,47 @@ mod tests {
         let strange = switch(|switch| switch.way_out = ("bye", End::Close));
         let mut console = Console::new(strange, &shell);
         assert_eq!(console.enter(LIMIT).unwrap_err().code, Code::Locked);
+    }
+
+    #[test]
+    fn one_that_writes_by_itself_is_also_entered() {
+        let shell = shell(&[["", "secret"]]);
+        let noisy = |switch: &mut Switch| {
+            switch.is_noisy.store(true, Ordering::Relaxed);
+            switch.secret = Some("secret");
+        };
+        let mut console = Console::new(switch(noisy), &shell);
+        console.enter(LIMIT * 3).unwrap();
+        let facts = console.run("show vlan", LIMIT).unwrap();
+        assert!(
+            facts["output"].as_str().unwrap().contains("10   sales"),
+            "{facts}"
+        );
+        // It only stops when it is told to.
+        let running = |switch: &mut Switch| {
+            switch.is_noisy.store(true, Ordering::Relaxed);
+            (switch.is_running, switch.mode) = (true, Some("#"));
+        };
+        let mut console = Console::new(switch(running), &shell);
+        console.enter(LIMIT).unwrap();
+        let facts = console.run("show vlan", LIMIT).unwrap();
+        assert_eq!(facts["output"], "VLAN Name\n10   sales\n");
+    }
+
+    #[test]
+    fn a_notice_does_not_get_into_what_has_to_be_exact() {
+        let shell = shell(&[]);
+        let read = |notices: Vec<&'static str>| {
+            let mut console = Console::new(switch(|switch| switch.notices = notices), &shell);
+            console.enter(LIMIT).unwrap();
+            console.run_twice("show run", LIMIT)
+        };
+        let notices = vec!["ip addr\r\n*Mar  1: CDP\r\n", "*Mar  1: CDP\r\n"];
+        let facts = read(notices).unwrap();
+        let right = "! Last change at 10:00:01\nhostname S1\nip address 10.0.0.1\nend\n";
+        assert_eq!(facts["output"], right);
+        let notices: Vec<_> = ["a\r\n", "b\r\n"].into_iter().cycle().take(100).collect();
+        assert_eq!(read(notices).unwrap_err().code, Code::NoAnswer);
     }
 
     #[test]

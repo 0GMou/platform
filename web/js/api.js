@@ -5,7 +5,8 @@ import { has, language, t } from "./i18n.js";
 // What to say of an error. Closing programs of this computer does nothing if it is another one that
 // lacks something.
 export function reasonOf(code, facts) {
-  if (code === "locked" && facts?.machines) return t("error.locked.machines", { machines: facts.machines.join(", ") });
+  const inside = `error.${code}.machines`;
+  if (facts?.machines && has(inside)) return t(inside, { machines: facts.machines.join(", ") });
   const elsewhere = `error.${code}.elsewhere`;
   return facts?.environment && has(elsewhere) ? t(elsewhere, { name: t(`environment.${facts.environment}`) }) : t(`error.${code}`);
 }

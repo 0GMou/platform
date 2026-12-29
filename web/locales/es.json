@@ -241,6 +241,7 @@
   "error.missing-machine": "Falta una máquina. Borra el laboratorio y empieza de nuevo.",
   "error.no-access-tool": "Falta el cliente OpenSSH, que se usa para entrar en las máquinas.",
   "error.no-answer": "Una máquina no responde.",
+  "error.no-answer.machines": "{machines} no espera ninguna orden en su consola. Si escribe sin parar por su cuenta, como con un debug, quítalo y prueba de nuevo.",
   "error.network-in-use": "Otro laboratorio de contenedores, u otra red de este equipo, ya usa las mismas direcciones. Borra ese laboratorio y prueba de nuevo.",
   "error.no-container-internet": "Un contenedor necesita internet, y sin acceso a tu red solo se le puede dar en Linux con Podman, las herramientas «ip» y «nsenter», y sin abrir la aplicación como administrador.",
   "error.no-pages": "La aplicación no puede abrir las páginas de esta máquina: necesita «bash» o «nc», y su imagen no tiene ninguno. Instala uno de los dos en ella, o pide la página desde dentro.",

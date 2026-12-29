@@ -241,6 +241,7 @@
   "error.missing-machine": "A machine is missing. Delete the lab and start again.",
   "error.no-access-tool": "The OpenSSH client is missing. It is needed to connect to the machines.",
   "error.no-answer": "A machine is not responding.",
+  "error.no-answer.machines": "{machines} does not wait for a command in its console. If it writes by itself all the time, as with a debug, turn that off and try again.",
   "error.network-in-use": "Another container lab, or another network on this computer, already uses the same addresses. Delete that lab and try again.",
   "error.no-container-internet": "A container needs internet access. Without exposing your network, that is only possible on Linux with Podman and the “ip” and “nsenter” tools, and without running the application as root.",
   "error.no-pages": "The application cannot open the pages of this machine: it needs “bash” or “nc”, and its image has neither. Install one of them in it, or ask for the page from inside.",

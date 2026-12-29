@@ -169,7 +169,7 @@ impl<'a> Guest<'a> {
         done.map_err(|error| {
             let named = Error::new(error.code, format!("{id}: {}", error.detail));
             match error.code {
-                Code::Locked => named.with(json!({ "machines": [id] })),
+                Code::Locked | Code::NoAnswer => named.with(json!({ "machines": [id] })),
                 _ => named,
             }
         })
@@ -741,14 +741,14 @@ impl<'a> Guest<'a> {
             console.enter(ENTER_LIMIT)?;
             // An exam can ask that what the learner has not saved is lost.
             if is_in_exam && !shell.saved.is_empty() {
-                let facts = console.run(&shell.saved, PATIENCE)?;
+                let facts = console.run_twice(&shell.saved, PATIENCE)?;
                 // It is wrong when it has nothing.
                 let written = facts["output"].as_str().filter(|_| facts["code"] == 0);
                 before = Some(written.unwrap_or_default().to_string());
             }
             let saved = console.run(&shell.save.join("\n"), PATIENCE)?;
             match saved["code"] == 0 {
-                true => console.run(&shell.configuration, PATIENCE),
+                true => console.run_twice(&shell.configuration, PATIENCE),
                 false => Ok(saved),
             }
         })?;
