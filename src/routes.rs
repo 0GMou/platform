@@ -22,7 +22,8 @@ use crate::{activity, backup, exam, exercise, install, practice, progress};
 /// The secret, in the address that opens the application.
 const SESSION: &str = "session";
 /// And as a cookie. The browser shares them between all the programs of `127.0.0.1`, whatever their port
-/// is, so its name says whose it is, and the port tells apart two of this one.
+/// is, and keeps them after they end, so its name says whose it is and the folder of its data. With the
+/// port, which is another one in each run, they would pile up.
 const COOKIE: &str = "platform-session";
 const PAGE: &str = "index.html";
 /// The most that the page sends, apart from a copy of the data.
@@ -52,8 +53,9 @@ impl Server {
         format!("http://127.0.0.1:{}/?{SESSION}={}", self.port, self.session)
     }
 
-    fn cookie(&self) -> String {
-        format!("{COOKIE}-{}", self.port)
+    /// Name of the cookie. Each run of a folder replaces that of the one before.
+    pub fn cookie(&self) -> String {
+        format!("{COOKIE}-{}", self.app.paths.id)
     }
 
     pub fn respond(&self, request: &Request) -> Response {
@@ -85,7 +87,11 @@ impl Server {
             ["api" | "cards" | "content", ..] if !has_session => Err(Code::NoSession.into()),
             ["api", path @ ..] => self.api(request, path),
             ["cards", catalog, name] => self.card(catalog, name),
-            ["content", key, path @ ..] => self.content(key, &path.join("/"), request),
+            // An attempt shows the files of its own version.
+            ["content", key, "versions", version, path @ ..] => {
+                self.content(key, Some(version), &path.join("/"), request)
+            }
+            ["content", key, path @ ..] => self.content(key, None, &path.join("/"), request),
             // The page also has to speak without a session.
             ["locales"] => {
                 let known = json!(languages().collect::<Vec<_>>());
@@ -431,17 +437,25 @@ impl Server {
         file(&self.app.paths.cache.join(catalog).join(name))
     }
 
-    fn content(&self, key: &str, path: &str, request: &Request) -> Result<Response> {
+    fn content(
+        &self,
+        key: &str,
+        version: Option<&str>,
+        path: &str,
+        request: &Request,
+    ) -> Result<Response> {
         let missing = || Error::new(Code::NotFound, path);
         if !(markdown::is_open(path) && is_plain(key)) {
             return Err(missing());
         }
         let installed = install::read(&self.app.paths, key).ok_or_else(missing)?;
+        // The name of a folder is never made from an address.
+        let kept = installed.kept(version).ok_or_else(missing)?;
         let is_download = markdown::is_download(path);
-        if is_download && !self.app.gives_file(key, path)? {
+        if is_download && !self.app.gives_file(key, version, path)? {
             return Err(missing());
         }
-        let folder = install::folder(&self.app.paths, key, &installed.current);
+        let folder = install::folder(&self.app.paths, key, kept);
         let response = file(&folder.join(path))?;
         Ok(match is_download {
             true => response.with("Content-Disposition", "attachment"),

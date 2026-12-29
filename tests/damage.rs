@@ -54,6 +54,7 @@ fn look(app: &Arc<App>, key: &str) -> Vec<String> {
         session: "s".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=s", server.cookie());
     let ask = |path: &str| {
         let request = Request {
             method: "GET".into(),
@@ -61,7 +62,7 @@ fn look(app: &Arc<App>, key: &str) -> Vec<String> {
             query: vec![("language".into(), "es".into())],
             headers: vec![
                 ("Host".into(), "127.0.0.1:1".into()),
-                ("Cookie".into(), "platform-session-1=s".into()),
+                ("Cookie".into(), cookie.clone()),
             ],
             content: Vec::new().into(),
         };

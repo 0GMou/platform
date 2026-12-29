@@ -22,6 +22,8 @@ pub struct Reason {
 
 /// Properties that are regular expressions.
 const EXPRESSIONS: [&str; 3] = ["matches", "output-matches", "arguments"];
+/// Tables in which the author chooses the names, which can be those of an expression.
+const NAMED_BY_AUTHOR: [&str; 2] = ["parameters", "properties"];
 
 /// Puts the values in an exercise. In its texts and in its regular expressions they are only themselves.
 pub fn fill(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
@@ -35,9 +37,10 @@ fn fill_rest(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>
         Value::Array(items) => items.iter_mut().for_each(|item| fill_rest(item, value)),
         Value::Object(entries) => {
             for (name, item) in entries {
-                match EXPRESSIONS.contains(&name.as_str()) {
-                    true => fill_with(item, &escaped),
-                    false => fill_rest(item, value),
+                match name.as_str() {
+                    name if EXPRESSIONS.contains(&name) => fill_with(item, &escaped),
+                    name if NAMED_BY_AUTHOR.contains(&name) => fill_with(item, value),
+                    _ => fill_rest(item, value),
                 }
             }
         }
@@ -59,8 +62,7 @@ pub fn question(check: &Value) -> Option<Value> {
         // Without a connection, no answer does not say whether it is open.
         "port" if !check["from"].is_null() && check["protocol"] == "udp" => return None,
         "port" => {
-            let port = check["port"].as_u64();
-            let port = port.or_else(|| check["port"].as_str()?.parse().ok());
+            let port = number(&check["port"]);
             match check["from"].is_null() {
                 true => json!({ "do": "port", "port": port, "protocol": check["protocol"] }),
                 // The address depends on the lab.
@@ -194,12 +196,16 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                 return reasons;
             }
             // With these names, the fact is called as the property.
-            let same = [
-                "type", "owner", "group", "target", "uid", "gid", "home", "shell",
-            ];
-            for name in same {
+            for name in ["type", "owner", "group", "target", "home", "shell"] {
                 if let Some(expected) = declared(name) {
                     expect(name, plain(expected) == plain(&facts[name]), &facts[name]);
+                }
+            }
+            for name in ["uid", "gid"] {
+                if let Some(expected) = declared(name) {
+                    let is_same =
+                        number(expected).is_some_and(|id| number(&facts[name]) == Some(id));
+                    expect(name, is_same, &facts[name]);
                 }
             }
             if let Some(expected) = declared("mode") {
@@ -272,6 +278,11 @@ fn shorten(text: &str) -> String {
         short.push('…');
     }
     short
+}
+
+/// One that can come from a variable, and be written with zeros in front.
+fn number(value: &Value) -> Option<u64> {
+    plain(value).parse().ok()
 }
 
 fn plain(value: &Value) -> String {
@@ -509,6 +520,34 @@ mod tests {
         assert!(matches(expression, "1.5 {{var.a}}") && !matches(expression, "1x5 {{var.a}}"));
         assert!(matches(expression, "1.5 {{var.a}}\n"));
         assert_eq!(check.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_the_author_names_is_not_an_expression_whatever_its_name() {
+        let mut exercise = json!({ "objectives": [{ "checks": [
+            { "kind": "script", "parameters": { "arguments": "{{var.a}}", "matches": 1 } },
+            { "kind": "cloud-resource", "properties": { "arguments": "{{var.a}}" } },
+            { "kind": "procedure", "used": [{ "program": "ls", "arguments": "{{var.a}}" }] },
+        ] }] });
+        fill(&mut exercise, &|_| Some("/srv/my-team".to_string()));
+        let checks = &exercise["objectives"][0]["checks"];
+        assert_eq!(checks[0]["parameters"]["arguments"], "/srv/my-team");
+        assert_eq!(checks[1]["properties"]["arguments"], "/srv/my-team");
+        assert_eq!(checks[2]["used"][0]["arguments"], r"/srv/my\-team");
+    }
+
+    #[test]
+    fn a_number_is_the_same_with_zeros_in_front() {
+        let facts = json!({ "exists": true, "uid": 123, "gid": "50" });
+        let check = |uid: &str, gid: &str| {
+            let check = json!({ "kind": "user", "exists": true, "uid": uid, "gid": gid });
+            wrong(check, facts.clone())
+        };
+        assert!(check("0123", "00050").is_empty());
+        assert_eq!(check("1230", "5"), ["uid", "gid"]);
+        let unknown = json!({ "exists": true });
+        let root = json!({ "kind": "user", "exists": true, "uid": "0" });
+        assert_eq!(wrong(root, unknown), ["uid"]);
     }
 
     #[test]

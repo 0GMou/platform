@@ -18,11 +18,13 @@ use platform::error::Code;
 use platform::labs::environments::Environments;
 use platform::paths::unique;
 use platform::routes::{HEARTBEAT, Server};
+use platform::store::{Store, VERSION};
 use platform::system::permission;
-use platform::{activity, backup, install, practice, progress};
+use platform::{activity, backup, catalog, install, practice, progress};
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
 use standard::certification::list;
+use web_server::Request;
 
 const THEORY: &str = "reading-room";
 const LABS: &str = "small-network";
@@ -401,6 +403,19 @@ fn a_backup_recovers_everything_on_another_computer() {
         assert_eq!(other.import(&copy).unwrap_err().code, code);
         assert_eq!(other.certification(&key, "es").unwrap()["done"], 6);
     }
+
+    // One without settings is not data that was lost.
+    let mut bare = copy.clone();
+    bare["tables"]["settings"] = json!([]);
+    bare["tables"]["answers"] = json!([]);
+    other.import(&bare).unwrap();
+    drop(other);
+    let other = open(&folder.join("other"));
+    assert!(other.warnings().is_empty());
+    assert_eq!(
+        backup::export(&other.store).unwrap()["tables"]["answers"],
+        json!([])
+    );
 }
 
 #[test]
@@ -448,6 +463,108 @@ fn an_interrupted_run_is_repaired() {
 }
 
 #[test]
+fn data_that_is_gone_comes_back_from_the_last_copy() {
+    let (app, catalog, folder) = start("gone");
+    assert!(app.warnings().is_empty());
+    let key = catalog.key(THEORY);
+    bring(&app, &key);
+    pass(&app, &key, "geography");
+    backup::save(&app.store, &app.paths).unwrap();
+    let file = app.paths.data.join("data.sqlite");
+    drop(app);
+
+    let open = || open(&folder.join("app"));
+    for case in ["missing", "empty", "new"] {
+        fs::remove_file(&file).unwrap();
+        match case {
+            "empty" => fs::write(&file, "").unwrap(),
+            // The computer went off while the copy was taking its place.
+            "new" => Store::open(&file).unwrap().migrate(VERSION).unwrap(),
+            _ => {}
+        }
+        let app = open();
+        assert_eq!(app.warnings(), ["recovered"], "{case}");
+        assert_eq!(last(&app)["kind"], "recover", "{case}");
+        assert_eq!(app.certification(&key, "es").unwrap()["done"], 5, "{case}");
+        drop(app);
+        assert!(open().warnings().is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn a_download_stops_as_soon_as_it_is_asked() {
+    let (app, server, _) = start("stopped");
+    let key = server.key(THEORY);
+    server.silent.store(true, Ordering::Relaxed);
+    let stops = |ask: &dyn Fn()| {
+        thread::sleep(Duration::from_secs(1));
+        assert!(app.is_busy());
+        let start = Instant::now();
+        ask();
+        wait(&app);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(last(&app)["problem"], "cancelled");
+        assert!(is_empty(&app.paths.staging));
+    };
+    app.install(&key).unwrap();
+    stops(&|| app.cancel(&key));
+    assert!(install::read(&app.paths, &key).is_none());
+
+    app.refresh().unwrap();
+    stops(&|| {
+        app.close();
+        app.stop_labs().unwrap();
+    });
+    // There is nothing wrong in the catalog.
+    let known = catalog::list(&app.store).unwrap().remove(0);
+    assert!(known.problem.is_none() && catalog::saved(&app.paths, &known).is_some());
+}
+
+#[test]
+fn nothing_is_left_of_a_catalog_that_is_unlinked() {
+    let (app, server, folder) = start("unlinked");
+    let key = catalog::list(&app.store).unwrap().remove(0).key;
+    let copy = app.paths.cache.join(&key);
+    assert!(copy.is_dir());
+    // While it is being read.
+    server.silent.store(true, Ordering::Relaxed);
+    app.refresh().unwrap();
+    thread::sleep(Duration::from_secs(1));
+    app.unlink(&key).unwrap();
+    // Nobody waits for a server that says nothing, and there is nothing wrong in the others.
+    let start = Instant::now();
+    wait(&app);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!copy.exists());
+    let refresh = &activity::list(&app.store).unwrap()[1];
+    assert_eq!(
+        (&refresh["kind"], &refresh["state"]),
+        (&json!("refresh"), &json!("done"))
+    );
+
+    // It is linked again while another page had begun to, and stops.
+    server.silent.store(false, Ordering::Relaxed);
+    let link = |check| catalog::link(&app.store, &app.paths, &server.address, check);
+    let error = link(&|| {
+        link(&|| Ok(())).unwrap();
+        Err(Code::Cancelled.into())
+    });
+    assert_eq!(error.unwrap_err().code, Code::Cancelled);
+    assert!(copy.is_dir());
+    app.unlink(&key).unwrap();
+    assert!(!copy.exists());
+
+    // When it could not be deleted then, it is in the next start.
+    let other = app.paths.cache.join("other");
+    drop(app);
+    for folder in [&copy, &other] {
+        fs::create_dir(folder).unwrap();
+    }
+    open(&folder.join("app"));
+    assert!(!copy.exists() && other.exists());
+}
+
+#[test]
 fn a_folder_of_this_computer_is_a_catalog_too() {
     let folder = workspace("folder");
     let catalog = Catalog::serve(&folder);
@@ -477,6 +594,7 @@ fn only_the_page_of_the_application_can_use_it() {
         session,
         heartbeat,
     };
+    let (name, address) = (server.cookie(), server.entry());
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
 
     let own = format!("127.0.0.1:{port}");
@@ -493,8 +611,7 @@ fn only_the_page_of_the_application_can_use_it() {
     };
     let status = |answer: String| answer.split(' ').nth(1).unwrap().to_string();
     // Another application of this computer, and another run of this one with its own folder.
-    let cookie =
-        format!("Cookie: session=1; platform-session-1=other; platform-session-{port}=secret\r\n");
+    let cookie = format!("Cookie: session=1; {name}1=other; {name}=secret\r\n");
     let cookie = cookie.as_str();
     let origin = format!("{cookie}Origin: http://{own}\r\n");
     let foreign = format!("{cookie}Origin: https://example.org\r\n");
@@ -505,14 +622,11 @@ fn only_the_page_of_the_application_can_use_it() {
     let policy =
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\n";
     assert!(ask("GET", &image, &own, cookie).contains(policy));
-    let wrong = format!("Cookie: platform-session-{port}=other\r\n");
+    let wrong = format!("Cookie: {name}=other\r\n");
+    let another = format!("Cookie: {name}1=secret\r\n");
     for (path, host, extra) in [
         ("/api/state", own.as_str(), ""),
-        (
-            "/api/state",
-            own.as_str(),
-            "Cookie: platform-session-1=secret\r\n",
-        ),
+        ("/api/state", own.as_str(), another.as_str()),
         ("/api/state", own.as_str(), wrong.as_str()),
         ("/api/state", "example.org", cookie),
         (image.as_str(), own.as_str(), ""),
@@ -560,7 +674,35 @@ fn only_the_page_of_the_application_can_use_it() {
     // The secret is changed for a cookie that other pages cannot send.
     let entry = ask("GET", "/?session=secret", &own, "");
     assert!(entry.contains("Location: /\r\n") && entry.contains("HttpOnly; SameSite=Strict"));
+    assert_eq!(common::cookie(&address), format!("{name}=secret"));
     assert!(!ask("GET", "/?session=wrong", &own, "").contains("Set-Cookie"));
+}
+
+#[test]
+fn a_browser_only_keeps_the_last_cookie_of_a_folder() {
+    let folder = workspace("cookies");
+    let [app, other] = ["app", "other"].map(|name| open(&folder.join(name)));
+    // Each run has its own port and its own secret.
+    let cookie = |app: &Arc<App>, port| {
+        let server = Server {
+            app: app.clone(),
+            port,
+            session: format!("secret-{port}"),
+            heartbeat: HEARTBEAT,
+        };
+        let answer = server.respond(&Request {
+            method: "GET".into(),
+            path: Vec::new(),
+            query: vec![("session".into(), server.session.clone())],
+            headers: vec![("Host".into(), format!("127.0.0.1:{port}"))],
+            content: Vec::new().into(),
+        });
+        let mut headers = answer.headers.into_iter();
+        let (_, cookie) = headers.find(|(name, _)| *name == "Set-Cookie").unwrap();
+        cookie.split('=').next().unwrap().to_string()
+    };
+    assert_eq!(cookie(&app, 1), cookie(&app, 2));
+    assert_ne!(cookie(&app, 1), cookie(&other, 1));
 }
 
 #[test]
@@ -574,10 +716,11 @@ fn closing_the_last_page_is_noticed_without_any_event() {
         session: "secret".to_string(),
         heartbeat: Duration::from_millis(20),
     };
+    let name = server.cookie();
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let page = || {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: platform-session-{port}=secret");
+        let host = format!("Host: 127.0.0.1:{port}\r\nCookie: {name}=secret");
         write!(stream, "GET /api/events HTTP/1.1\r\n{host}\r\n\r\n").unwrap();
         stream.read_exact(&mut [0; 12]).unwrap();
         stream
@@ -612,11 +755,12 @@ fn preparing_hyper_v_says_what_is_left_to_do() {
         session: "secret".to_string(),
         heartbeat: HEARTBEAT,
     };
+    let name = server.cookie();
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     let own = format!("127.0.0.1:{port}");
     let prepare = || {
         let mut stream = TcpStream::connect(&own).unwrap();
-        let session = format!("Cookie: platform-session-{port}=secret\r\nOrigin: http://{own}");
+        let session = format!("Cookie: {name}=secret\r\nOrigin: http://{own}");
         write!(
             stream,
             "POST /api/hyper-v HTTP/1.1\r\nHost: {own}\r\n{session}\r\n\r\n"

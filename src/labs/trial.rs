@@ -165,7 +165,7 @@ fn holds(old: &Path, new: &Path) -> bool {
 /// What the two gradings say of an exercise: `passed`, `failed`, or `unsolved` if it does not say how to
 /// solve it.
 fn judge(exercise: &Value, before: &Value, after: &Value, certification: &str) -> Value {
-    let mut objectives = exercise::objectives_view(exercise, after, certification);
+    let mut objectives = exercise::objectives_view(exercise, after, certification.into());
     let (mut fails, mut starts_done) = (false, true);
     let declared = list(&exercise["objectives"]);
     for (position, objective) in objectives.as_array_mut().into_iter().flatten().enumerate() {

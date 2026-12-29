@@ -3,6 +3,7 @@
 mod common;
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, WRITTEN, bench, reopen};
 use common::{Catalog, wait, workspace};
@@ -167,6 +168,50 @@ fn what_is_saved_is_seen_at_once() {
         files.all(|file| file.as_str().unwrap().starts_with(own)),
         "{found}"
     );
+}
+
+#[test]
+fn an_open_exam_only_makes_its_own_certification_wait() {
+    let bench = draft("follow-exam", "single-server");
+    let app = &bench.app;
+    let later = "small-network";
+    let other = key(&[bench.catalog.folder.to_str().unwrap(), later]);
+    app.install(&other).unwrap();
+    wait(app);
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    for name in ["single-server", later] {
+        let file = format!("certifications/{name}/certification.toml");
+        bench.catalog.change(&file, "title = \"", "title = \"New ");
+    }
+    let is_new = |key: &str| {
+        let installed = platform::install::read(&app.paths, key);
+        installed.unwrap().title.starts_with("New ")
+    };
+    let until = |key: &str| {
+        let start = Instant::now();
+        while !is_new(key) {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "{key} is not read"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let _page = app.events.listen();
+    app.watch_folders();
+    until(&other);
+    assert!(!is_new(&bench.key));
+    // What waits does not make everything be read again.
+    wait(app);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        assert!(!app.is_busy());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    app.discard_exam(id).unwrap();
+    until(&bench.key);
 }
 
 #[test]

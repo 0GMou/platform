@@ -854,12 +854,26 @@ impl<'a> Guest<'a> {
             }
         }
         request["environment"] = environment;
-        self.ask(&request, &self.material(script)?)
+        self.ask(&request, &as_read(script, self.material(script)?))
     }
 
     fn material(&self, path: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.folder.join(path))?)
     }
+}
+
+/// What a machine reads of a script. In Linux, the `\r` of one that was written in Windows would be a part of
+/// each one of its orders.
+fn as_read(path: &str, content: Vec<u8>) -> Vec<u8> {
+    if !path.ends_with(".sh") {
+        return content;
+    }
+    let lines = content.split_inclusive(|byte| *byte == b'\n');
+    let lines = lines.flat_map(|line| match line.strip_suffix(b"\r\n") {
+        Some(line) => [line, b"\n"],
+        None => [line, b""],
+    });
+    lines.flatten().copied().collect()
 }
 
 /// The image of a machine, as the certification describes it.
@@ -915,6 +929,16 @@ fn variable(scope: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_for_linux_can_be_written_in_windows() {
+        let written = b"#!/bin/sh\r\nif true; then\r\n  printf 'a\rb'\r\nfi";
+        let read = b"#!/bin/sh\nif true; then\n  printf 'a\rb'\nfi";
+        assert_eq!(as_read("scripts/one.sh", written.to_vec()), read);
+        assert_eq!(as_read("scripts/one.sh", read.to_vec()), read);
+        // Windows reads them as they are, and one of its scripts can have a signature.
+        assert_eq!(as_read("scripts/one.ps1", written.to_vec()), written);
+    }
 
     #[test]
     fn a_machine_that_never_ends_its_answer_is_left() {

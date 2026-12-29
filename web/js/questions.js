@@ -1,6 +1,6 @@
 // How each kind of question is answered, and how its correction is seen.
 
-import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag } from "./dom.js";
+import { EMPTY, h, icon, isPicture, lamp, plain, rich, tag, whenGone } from "./dom.js";
 import { against, apart, exact, language, percent, t, written } from "./i18n.js";
 
 export function resultOf(item) {
@@ -220,23 +220,14 @@ function number(item, result) {
   return { element, value: () => input.value };
 }
 
-const GAP = /\{\{gap\.([^{}]*)\}\}/;
-
-// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file.
+// The gaps go inside the text, wherever they are: in a sentence, in a command or in a file. The application
+// marks them, because the value of a variable can be written as one of them.
 function gaps(item, result) {
   const element = rich(item.text, item.language);
   element.classList.add("statement", "gaps");
   const known = new Map(item.gaps.map((gap) => [gap.id, gap]));
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const texts = [];
-  while (walker.nextNode()) texts.push(walker.currentNode);
-  let position = 0;
-  for (const node of texts) {
-    // The odd parts are the names of the gaps.
-    const parts = node.data.split(new RegExp(GAP, "g"));
-    if (parts.length === 1) continue;
-    node.replaceWith(...parts.map((part, index) => (index % 2 && known.has(part) ? gap(known.get(part), ++position, item, result) : part)));
-  }
+  const marks = [...element.querySelectorAll("[data-gap]")].filter((mark) => known.has(mark.dataset.gap));
+  marks.forEach((mark, index) => mark.replaceWith(gap(known.get(mark.dataset.gap), index + 1, item, result)));
   const fields = () => [...element.querySelectorAll("[name]")].filter((one) => one.value !== "");
   return { element, value: () => Object.fromEntries(fields().map((one) => [one.name, one.value])) };
 }
@@ -282,11 +273,18 @@ function hotspot(item, result) {
     element.style.zIndex = `${item.areas.filter((other) => size(other) > size(area)).length}`;
     return element;
   });
+  const image = h("img", { src: item.image, alt: "" });
+  const board = h("div", { class: "hotspot" }, image, areas);
+  // The areas have no place without it, but what was marked in them is still the answer.
+  whenGone(image, (notice) => {
+    board.before(notice);
+    board.hidden = true;
+  });
   const element = h(
     "fieldset",
     { class: "choices", "aria-label": t("question.hotspot") },
     item.several && !result && h("p", { class: "soft" }, t("question.multiple")),
-    h("div", { class: "hotspot" }, h("img", { src: item.image, alt: "" }), areas),
+    board,
     result && chosenOf(item, given),
   );
   return { element, value: () => [...element.querySelectorAll("input:checked")].map((input) => input.value) };

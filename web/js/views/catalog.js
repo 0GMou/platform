@@ -6,7 +6,7 @@ import { problemsOf } from "../author.js";
 import { button, card, each, facts, h, picture, rich, said, section, tag } from "../dom.js";
 import { bytes, date, language, languageName, t, written } from "../i18n.js";
 import { modulesOf } from "../modules/index.js";
-import { attempt, confirm, dialog, empty } from "../ui.js";
+import { attempt, confirm, dialog, empty, quietly } from "../ui.js";
 
 export async function show() {
   const catalogs = await get("catalogs");
@@ -77,7 +77,7 @@ function offer(item, catalog) {
 }
 
 function actions(item, catalog) {
-  if (item.busy) return tag(t("activity.state.running"), "", "running");
+  if (item.busy) return [tag(t("activity.state.running"), "", "running"), button(t("cancel"), (event) => stop(item, event.target))];
   if (item.compatibility !== "supported") return h("p", { class: "message notice small" }, incompatible(item));
   if (!item.installed) return button(t("install"), () => ask(item, catalog), "main");
   return [
@@ -86,6 +86,11 @@ function actions(item, catalog) {
       : tag(t("installed"), "good"),
     h("a", { class: "button", href: `/certifications/${item.key}` }, t("open")),
   ];
+}
+
+function stop(item, pressed) {
+  pressed.disabled = true;
+  quietly(() => post("cancel", { place: item.key }));
 }
 
 function incompatible(item) {

@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use markdown::render;
+use markdown::{Origin, render};
 use rusqlite::{OptionalExtension, Row};
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
@@ -256,7 +256,7 @@ pub fn achieved_in(store: &Store, lab: &Lab) -> Result<BTreeSet<String>> {
 }
 
 /// The objectives of an exercise, with what each one gave in a grading.
-pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) -> Value {
+pub fn objectives_view(exercise: &Value, result: &Value, origin: Origin) -> Value {
     let objectives = list(&exercise["objectives"]).iter().enumerate();
     let is_graded = result["objectives"].is_array();
     let objectives = objectives.map(|(position, objective)| {
@@ -275,21 +275,21 @@ pub fn objectives_view(exercise: &Value, result: &Value, certification: &str) ->
             "asks": checks::asks(objective),
             "supported": checks::is_supported(objective) && is_known,
             "result": result,
-            "advice": advice.map(|text| render(text, certification)),
+            "advice": advice.map(|text| render(text, origin)),
         })
     });
     objectives.collect()
 }
 
 /// A written work, which the learner reviews once its time begins, when what asks for it ends.
-pub fn work(declared: &Value, ended: Option<i64>, checked: &Value, certification: &str) -> Value {
+pub fn work(declared: &Value, ended: Option<i64>, checked: &Value, origin: Origin) -> Value {
     let mut work = declared.clone();
     let text = work["instructions"].as_str().unwrap_or_default();
-    work["instructions"] = json!(render(text, certification));
+    work["instructions"] = json!(render(text, origin));
     let points = list(&declared["checklist"])
         .iter()
         .filter_map(Value::as_str);
-    work["checklist"] = points.map(|text| render(text, certification)).collect();
+    work["checklist"] = points.map(|text| render(text, origin)).collect();
     let end = ended.zip(work["minutes"].as_i64());
     work["until"] = json!(end.map(|(ended, minutes)| ended + minutes * 60));
     work["checked"] = checked.clone();
@@ -321,8 +321,9 @@ pub fn restarts(content: &Value) -> bool {
 
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
+    let origin = Origin::of(&attempt.certification, &attempt.version);
     let html = |text: &Value| match text.as_str() {
-        Some(text) => json!(render(text, &attempt.certification)),
+        Some(text) => json!(render(text, origin)),
         None => Value::Null,
     };
     let content = &attempt.content;
@@ -337,12 +338,8 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         .iter()
         .filter(|work| !work.is_null())
         .map(|declared| {
-            let mut work = work(
-                declared,
-                attempt.finished,
-                &content["review"][0],
-                &attempt.certification,
-            );
+            let checked = &content["review"][0];
+            let mut work = work(declared, attempt.finished, checked, origin);
             // Its points can say what is missing.
             if attempt.finished.is_none() {
                 work["checklist"] = Value::Null;
@@ -365,7 +362,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
         "applies": clean::is_needed(content),
         "grading": content["grading"],
         "given": content["given"],
-        "objectives": objectives_view(content, &attempt.result, &attempt.certification),
+        "objectives": objectives_view(content, &attempt.result, origin),
         "tool-limits": content["tool-limits"],
         // Those of an old version did not say it.
         "records": content["records"].as_bool().unwrap_or_else(|| procedure::is_needed(content)),
@@ -420,7 +417,7 @@ mod tests {
             "objectives": [objective("gate"), objective("desk")],
             "unrecorded": ["gate"],
         });
-        let view = objectives_view(&exercise, &Value::Null, "c");
+        let view = objectives_view(&exercise, &Value::Null, "c".into());
         let supported: Vec<_> = list(&view).iter().map(|one| &one["supported"]).collect();
         assert_eq!(supported, [&json!(false), &json!(true)]);
     }

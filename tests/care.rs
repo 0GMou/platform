@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
-use common::{Catalog, assert_copied, connections, open, wait, workspace};
+use common::{Catalog, assert_copied, connections, open, start, wait, workspace};
 use platform::app::App;
 use platform::connections::{Connections, Entered};
 use platform::exam::{self, Phase};
@@ -18,23 +18,24 @@ use platform::labs::lab;
 use platform::paths::Paths;
 use platform::routes::{HEARTBEAT, Server};
 use platform::system::keys::{KeyStore, Secret};
-use platform::{activity, backup, news, program};
+use platform::{activity, backup, install, news, practice, program};
 use serde_json::{Value, json};
-use web_server::{Body, Request};
+use web_server::{Body, Request, Response};
 
-fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
+fn answer(app: &Arc<App>, method: &str, path: &str) -> Response {
     let server = Server {
         app: app.clone(),
         port: 1,
         session: "s".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=s", server.cookie());
     let headers = [
         ("Host", "127.0.0.1:1"),
         ("Origin", "http://127.0.0.1:1"),
-        ("Cookie", "platform-session-1=s"),
+        ("Cookie", cookie.as_str()),
     ];
-    let answer = server.respond(&Request {
+    server.respond(&Request {
         method: method.into(),
         path: path.split('/').map(str::to_string).collect(),
         query: Vec::new(),
@@ -42,7 +43,11 @@ fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
             .map(|(name, value)| (name.into(), value.into()))
             .into(),
         content: Vec::new().into(),
-    });
+    })
+}
+
+fn ask(app: &Arc<App>, method: &str, path: &str) -> (u16, Value) {
+    let answer = answer(app, method, path);
     let content = match answer.body {
         Body::Whole(content) => serde_json::from_slice(&content).unwrap_or_default(),
         _ => Value::Null,
@@ -406,6 +411,76 @@ fn only_the_files_that_a_text_gives_can_be_downloaded() {
     app.begin_exam(id, false, 0).unwrap();
     wait(app);
     assert_eq!(all(), [404, 200, 404]);
+}
+
+#[test]
+fn an_attempt_shows_the_files_of_its_version() {
+    let (app, catalog, _) = start("care-versions");
+    let key = catalog.key("paper-exams");
+    let folder = "certifications/paper-exams";
+    let [manifest, set] =
+        ["certification", "questions/kinds"].map(|name| format!("{folder}/{name}.toml"));
+    let [image, notes] =
+        ["assets/lights.svg", "files/notes.txt"].map(|name| format!("{folder}/{name}"));
+    let publish = |from: &str, to: &str| {
+        catalog.publish(
+            &manifest,
+            &format!("version = \"{from}\""),
+            &format!("version = \"{to}\""),
+        );
+        app.refresh().unwrap();
+        wait(&app);
+        app.install(&key).unwrap();
+        wait(&app);
+        let installed = install::read(&app.paths, &key).unwrap();
+        assert_eq!(installed.current.version, to);
+    };
+    let read = |address: &str| {
+        let answer = answer(&app, "GET", address.trim_start_matches('/'));
+        match answer.body {
+            Body::Whole(content) if answer.status == 200 => {
+                Some(String::from_utf8(content.to_vec()).unwrap())
+            }
+            _ => None,
+        }
+    };
+    // The addresses of the image of an area and of the file that a new attempt has.
+    let start = || {
+        let content = app.content(&key, "en").unwrap();
+        let id = practice::start(&app.store, &content, "kinds").unwrap();
+        let view = practice::view(&app.store, id).unwrap();
+        let questions = view["questions"].as_array().unwrap();
+        let image = questions
+            .iter()
+            .find_map(|question| question["image"].as_str());
+        let text = questions[0]["text"].as_str().unwrap();
+        let file = text.split('"').find(|part| part.starts_with("/content/"));
+        [image, file].map(|address| address.unwrap_or_default().to_string())
+    };
+    catalog.change(&notes, "", "first");
+    catalog.change(&set, "text = \"", "text = \"[Notes](files/notes.txt). ");
+    publish("1.0.0", "1.1.0");
+    let first = start();
+    let drawn = fs::read_to_string(catalog.folder.join(&image)).unwrap();
+    let old = [Some(drawn.clone()), Some("first".to_string())];
+    assert_eq!(first.each_ref().map(|address| read(address)), old);
+
+    // The new version has another image, and does not give the file.
+    catalog.change(&image, "<svg", "<svg id=\"new\"");
+    catalog.change(&set, "[Notes](files/notes.txt). ", "");
+    publish("1.1.0", "1.2.0");
+    assert_eq!(first.each_ref().map(|address| read(address)), old);
+    let [second, _] = start();
+    assert_eq!(
+        read(&second),
+        Some(drawn.replacen("<svg", "<svg id=\"new\"", 1))
+    );
+    assert_eq!(read(&format!("/content/{key}/files/notes.txt")), None);
+
+    // Only the last two are kept, and another one is never shown in place of the one that is gone.
+    publish("1.2.0", "1.3.0");
+    assert_eq!(first.each_ref().map(|address| read(address)), [None, None]);
+    assert!(read(&second).is_some());
 }
 
 #[test]

@@ -32,6 +32,7 @@ export function rich(html, tongue) {
   element.innerHTML = html ?? "";
   for (const block of element.querySelectorAll("pre")) copyable(block);
   for (const player of element.querySelectorAll("video, audio")) playable(player);
+  for (const image of element.querySelectorAll("img")) whenGone(image, (notice) => image.replaceWith(`${image.alt} `, notice));
   for (const quote of element.querySelectorAll("blockquote[class]")) {
     const kind = quote.className.replace("markdown-alert-", "");
     quote.className = `message ${kind}`;
@@ -69,6 +70,16 @@ function contents(block) {
   return copy.textContent.trimEnd();
 }
 
+// An attempt shows the files of its own version, which are no longer there after two more. What cannot be shown
+// for another reason stays as the browser leaves it.
+export function whenGone(shown, work, otherwise = () => {}) {
+  shown.addEventListener("error", async () => {
+    const found = await fetch(shown.src, { headers: { range: "bytes=0-0" } }).catch(() => null);
+    if (found?.status === 404) work(h("span", { class: "message notice", ...written(language) }, t("file.gone")));
+    else otherwise();
+  });
+}
+
 // When the browser does not know its format, the file can still be opened with another program.
 function playable(player) {
   for (const track of player.querySelectorAll("track")) {
@@ -76,10 +87,9 @@ function playable(player) {
     track.srclang = player.closest("[lang]")?.lang || language;
     if (player.matches("audio")) player.after(spoken(track.track));
   }
-  player.addEventListener("error", () => {
-    const name = player.getAttribute("aria-label");
-    player.replaceWith(h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name })));
-  });
+  const name = player.getAttribute("aria-label");
+  const download = () => h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name }));
+  whenGone(player, (notice) => player.replaceWith(`${name} `, notice), () => player.replaceWith(download()));
 }
 
 // A sound has no picture where the browser writes its subtitles.
