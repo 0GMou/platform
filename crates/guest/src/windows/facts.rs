@@ -38,15 +38,15 @@ const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn write(request: &Value, content: &[u8]) -> Result<Value> {
-    let place = text(request, "path")?;
-    let path = Path::new(place);
+    let place = expanded(text(request, "path")?)?;
+    let path = Path::new(&place);
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     fs::write(path, content)?;
     if let Some(owner) = request["owner"].as_str().filter(|owner| !owner.is_empty()) {
         // Here the owner of a file cannot write in it just because of that.
         let everything = format!("{owner}:F");
         for right in [["/setowner", owner], ["/grant", &everything]] {
-            tool("icacls.exe", &[&[place], &right[..]].concat())?;
+            tool("icacls.exe", &[&[place.as_str()], &right[..]].concat())?;
         }
     }
     Ok(json!({}))
@@ -326,6 +326,16 @@ mod tests {
         let own = format!("{}:(f)", owner.to_lowercase());
         assert!(rights.contains(&own), "{rights}");
         assert!(refused);
+    }
+
+    #[test]
+    fn a_file_is_written_where_a_variable_of_the_machine_says() {
+        let name = native::random().unwrap();
+        let path = std::env::temp_dir().join(&name);
+        write(&json!({ "path": format!("%TEMP%\\{name}") }), b"one").unwrap();
+        let content = fs::read(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(content.unwrap(), b"one");
     }
 
     #[test]
