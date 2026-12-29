@@ -325,6 +325,11 @@ pub fn mark() -> String {
     format!("{}-", BRAND["identifier"].as_str().unwrap_or_default())
 }
 
+/// The same of what a lab makes, by its identifier.
+pub fn prefix_of(id: &str) -> String {
+    format!("{}{id}-", mark())
+}
+
 impl Lab {
     /// The record of a lab of which only what it left in an environment is known, to delete it.
     pub fn lost(id: &str, environment: &str, names: &[String]) -> Self {
@@ -383,7 +388,7 @@ impl Lab {
 
     /// Start of the names of everything it has outside its folder.
     pub fn prefix(&self) -> String {
-        format!("{}{}-", mark(), self.id)
+        prefix_of(&self.id)
     }
 
     /// Names of its machines in the environment.
@@ -586,7 +591,7 @@ pub fn exam_place(certification: &str, exam: &str) -> String {
 pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
     let is_own = |folder: &PathBuf| {
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
-        name.starts_with(&format!("{}{id}-", mark()))
+        name.starts_with(&prefix_of(&id))
     };
     let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
     let found = folders.find(is_own);

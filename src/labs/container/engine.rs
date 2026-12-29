@@ -1,6 +1,6 @@
 //! The program that runs the containers. Podman and Docker understand almost the same orders.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::IpAddr;
@@ -10,6 +10,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
+use serde_json::Value;
 use standard::network::Network;
 
 use super::super::computer::own_addresses;
@@ -33,7 +34,14 @@ const PRIVATE: [&str; 6] = [
     "224.0.0.0/3",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Orders with which an engine says the names of all that it has.
+pub const CONTAINERS: &[&str] = &["ps", "--all", "--format", "{{.Names}}"];
+pub const NETWORKS: &[&str] = &["network", "ls", "--format", "{{.Name}}"];
+pub const IMAGES: &[&str] = &["images", "--format", "{{.Repository}}:{{.Tag}}"];
+/// Where the images that nobody has published seem to be. Docker does not say it.
+const OWN: &str = "localhost/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Engine {
     Podman,
     Docker,
@@ -47,13 +55,17 @@ pub struct Said {
 }
 
 impl Engine {
-    /// The first one that answers. Podman does not need any administrator.
+    /// From the one that is preferred. Podman does not need any administrator.
+    pub const ALL: [Engine; 2] = [Engine::Podman, Engine::Docker];
+
+    /// The first one that answers.
     pub fn find() -> Result<Self> {
         let mut problems = Vec::new();
-        for (engine, question) in [
-            (Engine::Podman, ["info", "--format", "{{.Host.OS}}"]),
-            (Engine::Docker, ["version", "--format", "{{.Server.Os}}"]),
-        ] {
+        for engine in Self::ALL {
+            let question = match engine {
+                Engine::Podman => ["info", "--format", "{{.Host.OS}}"],
+                Engine::Docker => ["version", "--format", "{{.Server.Os}}"],
+            };
             match engine.ask(&question) {
                 Ok(system) if system.trim() == "linux" => return Ok(engine),
                 // Docker can also have containers of Windows.
@@ -64,12 +76,10 @@ impl Engine {
         Err(Error::new(Code::NoContainers, problems.join("\n")))
     }
 
-    /// Whether this computer has one of them, even if it does not answer.
-    pub fn is_any_installed() -> bool {
-        [Engine::Podman, Engine::Docker].iter().any(|engine| {
-            let said = run(engine.command(&["--version"]), &[], PATIENCE);
-            !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        })
+    /// Whether this computer has it, even if it does not answer.
+    pub fn is_installed(self) -> bool {
+        let said = run(self.command(&["--version"]), &[], PATIENCE);
+        !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     }
 
     pub fn program(self) -> &'static str {
@@ -122,6 +132,36 @@ impl Engine {
             Code::Hypervisor,
             format!("{program} {order}: {detail}"),
         ))
+    }
+
+    /// The names that one of those orders says.
+    pub fn names(self, all: &[&str]) -> Result<Vec<String>> {
+        let said = self.ask(all)?;
+        let names = said
+            .lines()
+            .map(|name| name.strip_prefix(OWN).unwrap_or(name));
+        Ok(names.map(str::to_string).collect())
+    }
+
+    /// What it knows of some containers.
+    pub fn facts(self, names: &[&str]) -> Result<Vec<Value>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let said = self.ask(&[&["container", "inspect"], names].concat())?;
+        serde_json::from_str(&said).map_err(|error| Error::new(Code::Hypervisor, error))
+    }
+
+    /// Points of each container, by the name of the container.
+    pub fn points(self) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut points = BTreeMap::<String, Vec<String>>::new();
+        for image in self.names(IMAGES)? {
+            if let Some((name, point)) = image.split_once(':') {
+                let own = points.entry(name.to_string()).or_default();
+                own.push(point.to_string());
+            }
+        }
+        Ok(points)
     }
 
     /// Downloads an image, which is verified because its reference has its digest. `say` receives
@@ -349,8 +389,6 @@ impl Engine {
         }
     }
 
-    // What no longer exists is already deleted.
-
     pub fn remove(self, name: &str) -> Result<()> {
         let mut order = vec!["rm", "--force", "--volumes"];
         // Podman waits for its programs to end.
@@ -358,27 +396,36 @@ impl Engine {
             order.extend(["--time", "0"]);
         }
         order.push(name);
-        self.remove_with(&order, &["container", "inspect", name])
+        self.remove_with(&order, name, CONTAINERS)
     }
 
     pub fn remove_image(self, name: &str) -> Result<()> {
-        self.remove_with(&["rmi", name], &["image", "inspect", name])
+        self.remove_with(&["rmi", name], name, IMAGES)
     }
 
     pub fn remove_network(self, name: &str) -> Result<()> {
-        self.remove_with(&["network", "rm", name], &["network", "inspect", name])
+        self.remove_with(&["network", "rm", name], name, NETWORKS)
     }
 
-    fn remove_with(self, order: &[&str], question: &[&str]) -> Result<()> {
-        match self.ask(order) {
-            Err(error) if self.ask(question).is_ok() => Err(error),
-            _ => Ok(()),
+    /// What no longer exists is already deleted, but only the engine can say that it does not.
+    fn remove_with(self, order: &[&str], name: &str, all: &[&str]) -> Result<()> {
+        let Err(error) = self.ask(order) else {
+            return Ok(());
+        };
+        let name = name.strip_prefix(OWN).unwrap_or(name);
+        match self.names(all)?.iter().any(|left| left == name) {
+            true => Err(error),
+            false => Ok(()),
         }
     }
 }
 
 /// Runs a program with something to read, and does not wait more than the limit.
 fn run(mut command: Command, input: &[u8], limit: Duration) -> io::Result<Said> {
+    #[cfg(test)]
+    if let Some(said) = super::pretended::answer(&command) {
+        return said;
+    }
     command.stdin(Stdio::piped());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut process = command.spawn()?;

@@ -70,6 +70,7 @@ Install Podman or Docker. A container starts in a moment and takes up very littl
 - **When it is saved** it keeps its files, but not what was running.
 - **Internet:** only on Linux with Podman, `ip` and `nsenter`, because with Docker it would see your network.
 - **Addresses:** with Docker, two labs cannot use the same ones at once.
+- **If you have both:** new labs are made with Podman, and those you already have stay in the one that made them.
 
 ## Exercises with Windows
 

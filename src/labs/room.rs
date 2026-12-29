@@ -191,12 +191,8 @@ impl App {
 
     /// The machines of some labs that could give up memory now.
     fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder<'_>>> {
-        let found = self.inventory(labs);
         // Without knowing what any of them has, it would seem that there is no room.
-        if let Some(error) = found.problem.filter(|_| found.silent.len() == labs.len()) {
-            return Err(error);
-        }
-        let found = found.machines;
+        let found = self.inventory(labs).answered(labs.len())?.machines;
         let mut holders = Vec::new();
         for lab in labs {
             let provider = self.provider_of(lab)?;

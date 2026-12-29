@@ -3,6 +3,8 @@
 
 mod engine;
 mod inside;
+#[cfg(test)]
+mod pretended;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,17 +16,18 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use standard::certification::list;
 
 use super::computer;
-use super::lab::{Lab, folder_of, host};
+use super::lab::{Lab, folder_of, host, mark, prefix_of};
 use super::provider::{Capacity, Found, Inventory, Kind, NewMachine, Power, Provider, Stream};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, write_synced, write_whole};
-use engine::Engine;
+use crate::paths::{Paths, patiently, write_synced, write_whole};
+use engine::{CONTAINERS, Engine, IMAGES, NETWORKS};
 pub use inside::{UNUSED_MEMORY, welcome};
 
 const RECORD: &str = "container";
+/// File of a lab that says in which engine its containers are.
+const ENGINE: &str = "engine";
 /// The most programs that a container can have at once. Without it, one could leave the computer without
 /// room for any other.
 const PROGRAMS: &str = "2048";
@@ -33,8 +36,15 @@ const GRACE: &str = "3";
 
 pub struct Containers {
     labs: PathBuf,
-    /// The program that is used, once it has answered.
+    /// The program with which the new labs are made, once it has answered.
     engine: Mutex<Option<Engine>>,
+}
+
+/// Where the containers of a lab are. They stay in the engine that made them, although the learner
+/// installs another one later, or only opens that one.
+struct Home {
+    engine: Engine,
+    folder: PathBuf,
 }
 
 /// What is needed to make a container again, which is how it goes back to a point.
@@ -132,6 +142,7 @@ impl Containers {
         }
     }
 
+    /// The one of what is new.
     fn engine(&self) -> Result<Engine> {
         let mut known = self
             .engine
@@ -143,29 +154,114 @@ impl Containers {
         Ok(known.expect("it has just been found"))
     }
 
-    fn find(&self, name: &str) -> Result<(PathBuf, Container)> {
+    /// Where the lab to which something belongs has its containers, by the name of that.
+    fn home(&self, name: &str) -> Result<Home> {
+        let home = Home::read(&folder_of(&self.labs, name)?)?;
+        home.ok_or_else(|| Error::new(Code::MissingMachine, name))
+    }
+
+    /// The same for what is going to be made in a lab. The first thing decides it.
+    fn settle(&self, folder: &Path) -> Result<Home> {
+        if let Some(home) = Home::read(folder)? {
+            return Ok(home);
+        }
+        let engine = self.engine()?;
+        write_whole(&folder.join(ENGINE), engine.program().as_bytes())?;
+        Ok(Home {
+            engine,
+            folder: folder.to_path_buf(),
+        })
+    }
+
+    /// Does something with some containers of a lab, where they are.
+    fn at_home(&self, names: &[&str], work: impl FnOnce(&Home) -> Result<()>) -> Result<()> {
+        match names.first() {
+            Some(first) => work(&self.home(first)?),
+            None => Ok(()),
+        }
+    }
+
+    /// The engines of the labs that can have something whose name starts like this, each one with the
+    /// identifiers of its labs.
+    fn engines(&self, prefix: &str) -> Result<BTreeMap<Engine, Vec<String>>> {
+        let mut engines = BTreeMap::<_, Vec<_>>::new();
         for lab in fs::read_dir(&self.labs)?.flatten() {
-            if let Ok(record) = fs::read(Container::path(&lab.path(), name)) {
-                return Ok((lab.path(), serde_json::from_slice(&record)?));
+            let id = lab.file_name().to_string_lossy().into_owned();
+            let own = prefix_of(&id);
+            if !own.starts_with(prefix) && !prefix.starts_with(&own) {
+                continue;
+            }
+            if let Some(home) = Home::read(&lab.path())? {
+                engines.entry(home.engine).or_default().push(id);
             }
         }
-        Err(Error::new(Code::MissingMachine, name))
+        Ok(engines)
     }
 
-    /// What the engine knows of some containers.
-    fn facts(&self, names: &[&str]) -> Result<Vec<Value>> {
-        if names.is_empty() {
-            return Ok(Vec::new());
-        }
-        let arguments = [&["container", "inspect"], names].concat();
-        let said = self.engine()?.ask(&arguments)?;
-        let facts = serde_json::from_str::<Value>(&said);
-        let facts = facts.map_err(|error| Error::new(Code::Hypervisor, error))?;
-        Ok(list(&facts).to_vec())
+    /// Everything whose name starts like this in an engine.
+    fn list_in(&self, engine: Engine, prefix: &str) -> Result<Inventory> {
+        let own = |all: &[&str]| -> Result<Vec<String>> {
+            let names = engine.names(all)?.into_iter();
+            Ok(names.filter(|name| name.starts_with(prefix)).collect())
+        };
+        let names = own(CONTAINERS)?;
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let networks = own(NETWORKS)?;
+        let facts = match engine.facts(&names) {
+            Ok(facts) => facts,
+            // One of them has been deleted meanwhile.
+            Err(_) => {
+                let each = names.iter().filter_map(|name| engine.facts(&[name]).ok());
+                each.flatten().collect()
+            }
+        };
+        let mut points = match facts.is_empty() {
+            true => BTreeMap::new(),
+            false => engine.points()?,
+        };
+        let machines = facts.iter().map(|facts| {
+            let name = name(facts);
+            let known = self.home(name).and_then(|home| home.find(name));
+            Found {
+                name: name.to_string(),
+                id: name.to_string(),
+                power: power(facts),
+                memory_mib: known.map_or_else(|_| memory(facts), |known| known.memory_mib),
+                points: points.remove(name).unwrap_or_default(),
+            }
+        });
+        Ok(Inventory {
+            machines: machines.collect(),
+            networks,
+            ..Inventory::default()
+        })
+    }
+}
+
+impl Home {
+    /// Nothing has been made in a lab without it.
+    fn read(folder: &Path) -> Result<Option<Self>> {
+        let name = match patiently(|| fs::read_to_string(folder.join(ENGINE))) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            name => name?,
+        };
+        let mut all = Engine::ALL.into_iter();
+        let engine = all.find(|engine| engine.program() == name);
+        let engine = engine.ok_or_else(|| Error::new(Code::NoContainers, name))?;
+        Ok(Some(Home {
+            engine,
+            folder: folder.to_path_buf(),
+        }))
     }
 
-    fn create(&self, folder: &Path, container: &Container) -> Result<()> {
-        let engine = self.engine()?;
+    fn find(&self, name: &str) -> Result<Container> {
+        let record = fs::read(Container::path(&self.folder, name));
+        let record = record.map_err(|_| Error::new(Code::MissingMachine, name))?;
+        Ok(serde_json::from_slice(&record)?)
+    }
+
+    fn create(&self, container: &Container) -> Result<()> {
+        let Home { engine, folder } = self;
         let memory = format!("{}m", container.memory_mib);
         let processors = container.processors.to_string();
         let mut arguments: Vec<String> = [
@@ -208,29 +304,29 @@ impl Containers {
     }
 
     /// Connects a container to the internet or takes it away.
-    fn connect_outside(&self, folder: &Path, container: &mut Container, on: bool) -> Result<()> {
+    fn connect_outside(&self, container: &mut Container, on: bool) -> Result<()> {
         if container.is_connected == on {
             return Ok(());
         }
         let order = if on { "connect" } else { "disconnect" };
         let outside = container.outside();
-        self.engine()?
-            .ask(&["network", order, &outside, &container.name])?;
+        let order = ["network", order, &outside, &container.name];
+        self.engine.ask(&order)?;
         container.is_connected = on;
-        container.save(folder)
+        container.save(&self.folder)
     }
 
     fn give_memory(&self, container: &Container) -> Result<()> {
         let memory = format!("{}m", container.memory_mib);
         let order = ["update", "--memory", &memory, "--memory-swap", &memory];
         let order = [&order[..], &[&container.name]].concat();
-        self.engine()?.ask(&order).map(drop)
+        self.engine.ask(&order).map(drop)
     }
 
     /// Freezes the containers that are on while something is done.
     fn frozen(&self, names: &[&str], work: impl FnOnce() -> Result<()>) -> Result<()> {
-        let engine = self.engine()?;
-        let facts = self.facts(names)?;
+        let engine = self.engine;
+        let facts = engine.facts(names)?;
         let is_on = |facts: &&Value| power(facts) == Power::On;
         let on: Vec<&str> = facts.iter().filter(is_on).map(name).collect();
         if on.is_empty() {
@@ -243,20 +339,27 @@ impl Containers {
         done.and(resumed.map(drop))
     }
 
-    /// Points of each container, by the name of the container.
-    fn points(&self) -> Result<BTreeMap<String, Vec<String>>> {
-        let format = "{{.Repository}}:{{.Tag}}";
-        let said = self.engine()?.ask(&["images", "--format", format])?;
-        let mut points: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for image in said.lines() {
-            // Docker does not write the first part.
-            let image = image.strip_prefix("localhost/").unwrap_or(image);
-            if let Some((name, point)) = image.split_once(':') {
-                let own = points.entry(name.to_string()).or_default();
-                own.push(point.to_string());
+    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
+        let mut container = self.find(machine)?;
+        let image = container.point(point);
+        let is_used = container.image == image;
+        container.stale.retain(|stale| stale != point);
+        if is_used {
+            container.stale.push(point.to_string());
+        }
+        container.save(&self.folder)?;
+        if is_used {
+            return Ok(());
+        }
+        self.engine.remove_image(&image)?;
+        for file in self.engine.own_files() {
+            let file = container.file_of(&self.folder, point, file);
+            match patiently(|| fs::remove_file(&file)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
             }
         }
-        Ok(points)
+        Ok(())
     }
 }
 
@@ -306,15 +409,25 @@ impl Provider for Containers {
     }
 
     fn promised_memory(&self) -> Result<u64> {
-        let all = self.list(&super::lab::mark())?.machines;
+        let all = self.list(&mark())?.machines;
         let on = all.iter().filter(|found| found.power == Power::On);
-        let engine = self.engine()?;
         // One that has just ended has not taken anything.
         let left = on.map(|found| {
-            let used = inside::used_memory(engine, &found.name).unwrap_or(0);
-            found.memory_mib.saturating_sub(used)
+            let home = self.home(&found.name);
+            let used = home.and_then(|home| inside::used_memory(home.engine, &found.name));
+            found.memory_mib.saturating_sub(used.unwrap_or(0))
         });
         Ok(left.sum())
+    }
+
+    fn has(&self, base: &Path) -> Result<bool> {
+        let engine = self.engine()?;
+        let reference = fs::read_to_string(base)?;
+        if engine.ask(&["image", "inspect", &reference]).is_ok() {
+            return Ok(true);
+        }
+        // Without an answer, nobody knows it.
+        engine.names(IMAGES).map(|_| false)
     }
 
     fn pull(
@@ -333,7 +446,7 @@ impl Provider for Containers {
     fn forget(&self, base: &Path) -> Result<()> {
         let reference = fs::read_to_string(base)?;
         // Others can be using it, or have deleted it. It is not only of the application.
-        if let Ok(engine) = self.engine() {
+        for engine in Engine::ALL {
             let _ = engine.ask(&["rmi", &reference]);
         }
         Ok(())
@@ -349,14 +462,17 @@ impl Provider for Containers {
     }
 
     fn create_network(&self, name: &str, range: &str) -> Result<()> {
-        let lab = Lab::read(&folder_of(&self.labs, name)?)?;
+        let folder = folder_of(&self.labs, name)?;
+        let lab = Lab::read(&folder)?;
         let cards = lab.machines.iter().flat_map(|machine| &machine.cards);
         let used = cards.filter_map(|card| card.host()?.parse().ok());
-        self.engine()?.create_network(name, range, &used.collect())
+        let home = self.settle(&folder)?;
+        home.engine.create_network(name, range, &used.collect())
     }
 
     fn create_machine(&self, machine: &NewMachine) -> Result<String> {
-        let engine = self.engine()?;
+        let home = self.settle(machine.folder)?;
+        let engine = home.engine;
         let cards = machine.cards.iter().map(|card| Card {
             network: card.network.to_string(),
             address: card.address.to_string(),
@@ -384,112 +500,88 @@ impl Provider for Containers {
         if container.has_internet {
             engine.create_outside(&container.outside())?;
         }
-        self.create(machine.folder, &container)?;
+        home.create(&container)?;
         // Its identifier changes when it goes back, and its name does not.
         Ok(container.name)
     }
 
-    fn is_absent(&self, _: &Path) -> bool {
-        !Engine::is_any_installed()
+    fn is_absent(&self, folder: &Path) -> bool {
+        matches!(Home::read(folder), Ok(Some(home)) if !home.engine.is_installed())
     }
 
     fn list(&self, prefix: &str) -> Result<Inventory> {
-        let engine = self.engine()?;
-        let said = engine.ask(&["ps", "--all", "--format", "{{.Names}}"])?;
-        let names: Vec<&str> = said
-            .lines()
-            .filter(|name| name.starts_with(prefix))
-            .collect();
-        let said = engine.ask(&["network", "ls", "--format", "{{.Name}}"])?;
-        let networks = said.lines().filter(|name| name.starts_with(prefix));
-        let networks = networks.map(str::to_string).collect();
-        let facts = match self.facts(&names) {
-            Ok(facts) => facts,
-            // One of them has been deleted meanwhile.
-            Err(_) => {
-                let each = names.iter().filter_map(|name| self.facts(&[name]).ok());
-                each.flatten().collect()
-            }
-        };
-        let mut points = match facts.is_empty() {
-            true => BTreeMap::new(),
-            false => self.points()?,
-        };
-        let machines = facts.iter().map(|facts| Found {
-            name: name(facts).to_string(),
-            id: name(facts).to_string(),
-            power: power(facts),
-            memory_mib: match self.find(name(facts)) {
-                Ok((_, container)) => container.memory_mib,
-                Err(_) => memory(facts),
-            },
-            points: points.remove(name(facts)).unwrap_or_default(),
-        });
-        Ok(Inventory {
-            machines: machines.collect(),
-            networks,
-            ..Inventory::default()
-        })
+        let mut all = Inventory::default();
+        let mut asked = 0;
+        for (engine, labs) in self.engines(prefix)? {
+            asked += labs.len();
+            all.add(labs, self.list_in(engine, prefix));
+        }
+        all.answered(asked)
     }
 
     fn start(&self, machines: &[&str], internet: bool) -> Result<()> {
-        let engine = self.engine()?;
-        for facts in self.facts(machines)? {
-            let name = name(&facts);
-            let (folder, mut container) = self.find(name)?;
-            match power(&facts) {
-                Power::On => {}
-                Power::Moving => drop(engine.ask(&["unpause", name])?),
-                _ => {
-                    self.connect_outside(&folder, &mut container, false)?;
-                    engine.ask(&["start", name])?;
-                    let arranged = engine.arrange(name, &container);
-                    let arranged = arranged.and_then(|()| match memory(&facts) {
-                        own if own == container.memory_mib => Ok(()),
-                        _ => self.give_memory(&container),
-                    });
-                    if let Err(error) = arranged {
-                        // On, it would be taken as one that is ready.
-                        engine.ask(&["kill", name])?;
-                        return Err(error);
+        self.at_home(machines, |home| {
+            let engine = home.engine;
+            for facts in engine.facts(machines)? {
+                let name = name(&facts);
+                let mut container = home.find(name)?;
+                match power(&facts) {
+                    Power::On => {}
+                    Power::Moving => drop(engine.ask(&["unpause", name])?),
+                    _ => {
+                        home.connect_outside(&mut container, false)?;
+                        engine.ask(&["start", name])?;
+                        let arranged = engine.arrange(name, &container);
+                        let arranged = arranged.and_then(|()| match memory(&facts) {
+                            own if own == container.memory_mib => Ok(()),
+                            _ => home.give_memory(&container),
+                        });
+                        if let Err(error) = arranged {
+                            // On, it would be taken as one that is ready.
+                            engine.ask(&["kill", name])?;
+                            return Err(error);
+                        }
                     }
                 }
+                if container.has_internet {
+                    home.connect_outside(&mut container, internet)?;
+                }
             }
-            if container.has_internet {
-                self.connect_outside(&folder, &mut container, internet)?;
-            }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn cut_internet(&self, machines: &[&str]) -> Result<()> {
-        for name in machines {
-            let (folder, mut container) = self.find(name)?;
-            self.connect_outside(&folder, &mut container, false)?;
-        }
-        Ok(())
+        self.at_home(machines, |home| {
+            let mut each = machines.iter();
+            each.try_for_each(|name| home.connect_outside(&mut home.find(name)?, false))
+        })
     }
 
     /// What was running is lost, as when it is turned off.
     fn save(&self, machines: &[&str]) -> Result<()> {
-        for facts in self.facts(machines)? {
-            if power(&facts) == Power::Moving {
-                self.engine()?.ask(&["unpause", name(&facts)])?;
+        self.at_home(machines, |Home { engine, .. }| {
+            for facts in engine.facts(machines)? {
+                if power(&facts) == Power::Moving {
+                    engine.ask(&["unpause", name(&facts)])?;
+                }
             }
-        }
-        let arguments = [&["stop", "--time", GRACE], machines].concat();
-        self.engine()?.ask(&arguments).map(drop)
+            let arguments = [&["stop", "--time", GRACE], machines].concat();
+            engine.ask(&arguments).map(drop)
+        })
     }
 
     fn stop(&self, machine: &str) -> Result<bool> {
-        self.engine()?.ask(&["stop", "--time", GRACE, machine])?;
+        let order = ["stop", "--time", GRACE, machine];
+        self.home(machine)?.engine.ask(&order)?;
         Ok(true)
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
-        match self.facts(&[machine])?.first().map(power) {
+        let engine = self.home(machine)?.engine;
+        match engine.facts(&[machine])?.first().map(power) {
             Some(Power::Off) | None => Ok(()),
-            _ => self.engine()?.ask(&["kill", machine]).map(drop),
+            _ => engine.ask(&["kill", machine]).map(drop),
         }
     }
 
@@ -498,82 +590,70 @@ impl Provider for Containers {
     }
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
-        let (folder, mut container) = self.find(machine)?;
+        let home = self.home(machine)?;
+        let mut container = home.find(machine)?;
         container.memory_mib = memory_mib;
         // Otherwise it receives it when it starts.
-        if self.facts(&[machine])?.first().map(power) != Some(Power::Off) {
-            self.give_memory(&container)?;
+        let facts = home.engine.facts(&[machine])?;
+        if facts.first().map(power) != Some(Power::Off) {
+            home.give_memory(&container)?;
         }
-        container.save(&folder)
+        container.save(&home.folder)
     }
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
-        let engine = self.engine()?;
-        self.frozen(machines, || {
-            for name in machines {
-                let (folder, container) = self.find(name)?;
-                for file in engine.own_files() {
-                    let kept = container.file_of(&folder, point, file);
-                    fs::copy(container.file(&folder, file), kept)?;
+        self.at_home(machines, |home| {
+            let Home { engine, folder } = home;
+            home.frozen(machines, || {
+                for name in machines {
+                    let container = home.find(name)?;
+                    for file in engine.own_files() {
+                        let kept = container.file_of(folder, point, file);
+                        fs::copy(container.file(folder, file), kept)?;
+                    }
+                    engine.ask(&["commit", name, &container.point(point)])?;
                 }
-                engine.ask(&["commit", name, &container.point(point)])?;
+                Ok(())
+            })
+        })
+    }
+
+    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        self.at_home(machines, |home| {
+            let Home { engine, folder } = home;
+            for name in machines {
+                let mut container = home.find(name)?;
+                engine.remove(name)?;
+                container.is_connected = false;
+                container.image = container.point(point);
+                container.save(folder)?;
+                // They are the same files, because the container could be reading them.
+                for file in engine.own_files() {
+                    let kept = container.file_of(folder, point, file);
+                    fs::copy(kept, container.file(folder, file))?;
+                }
+                home.create(&container)?;
+                for stale in &container.stale {
+                    home.remove_point(name, stale)?;
+                }
             }
             Ok(())
         })
     }
 
-    fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
-        let engine = self.engine()?;
-        for name in machines {
-            let (folder, mut container) = self.find(name)?;
-            engine.remove(name)?;
-            container.is_connected = false;
-            container.image = container.point(point);
-            container.save(&folder)?;
-            // They are the same files, because the container could be reading them.
-            for file in engine.own_files() {
-                let kept = container.file_of(&folder, point, file);
-                fs::copy(kept, container.file(&folder, file))?;
-            }
-            self.create(&folder, &container)?;
-            for stale in container.stale.clone() {
-                self.remove_point(name, &stale)?;
-            }
-        }
-        Ok(())
-    }
-
     fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
-        let (folder, mut container) = self.find(machine)?;
-        let image = container.point(point);
-        let is_used = container.image == image;
-        container.stale.retain(|stale| stale != point);
-        if is_used {
-            container.stale.push(point.to_string());
-        }
-        container.save(&folder)?;
-        if is_used {
-            return Ok(());
-        }
-        let engine = self.engine()?;
-        engine.remove_image(&image)?;
-        for file in engine.own_files() {
-            match fs::remove_file(container.file_of(&folder, point, file)) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-                _ => {}
-            }
-        }
-        Ok(())
+        self.home(machine)?.remove_point(machine, point)
     }
 
     fn remove_machine(&self, machine: &str, folder: &Path) -> Result<()> {
-        let engine = self.engine()?;
         // Only what the application wrote down before making it.
-        if !Container::path(folder, machine).exists() {
+        let record = Container::path(folder, machine);
+        let home = Home::read(folder)?.filter(|_| record.exists());
+        let Some(Home { engine, .. }) = home else {
             return Ok(());
-        }
+        };
         engine.remove(machine)?;
-        for point in self.points()?.remove(machine).unwrap_or_default() {
+        for point in engine.points()?.remove(machine).unwrap_or_default() {
             engine.remove_image(&format!("{}{point}", points(machine)))?;
         }
         engine.remove_network(&outside(machine))?;
@@ -582,21 +662,24 @@ impl Provider for Containers {
             let file = file.to_string_lossy();
             let is_own = |own: &&str| file.ends_with(&format!(".{own}"));
             if file.starts_with(&format!("{machine}.")) && engine.own_files().iter().any(is_own) {
-                fs::remove_file(entry.path())?;
+                patiently(|| fs::remove_file(entry.path()))?;
             }
         }
-        Ok(fs::remove_file(Container::path(folder, machine))?)
+        Ok(patiently(|| fs::remove_file(&record))?)
     }
 
     fn remove_network(&self, name: &str) -> Result<()> {
-        self.engine()?.remove_network(name)
+        match Home::read(&folder_of(&self.labs, name)?)? {
+            Some(home) => home.engine.remove_network(name),
+            None => Ok(()),
+        }
     }
 
     /// There is no program inside that answers, because the image could not have what it needs. What
     /// is asked to it is done from here.
     fn connect(&self, id: &str, _: u32, _: Duration) -> Result<Box<dyn Stream>> {
         Ok(Box::new(Conversation {
-            engine: self.engine()?,
+            engine: self.home(id)?.engine,
             machine: id.to_string(),
             asked: Vec::new(),
             answer: None,
@@ -608,16 +691,13 @@ impl Provider for Containers {
     }
 
     fn access(&self, machine: &str) -> Option<String> {
-        let engine = self.engine().ok()?;
-        Some(format!(
-            "{} exec -it {machine} {}",
-            engine.program(),
-            inside::entrance()
-        ))
+        let program = self.home(machine).ok()?.engine.program();
+        let entrance = inside::entrance();
+        Some(format!("{program} exec -it {machine} {entrance}"))
     }
 
     fn reach_port(&self, machine: &str, port: u64) -> Option<Command> {
-        let mut command = Command::new(self.engine().ok()?.program());
+        let mut command = Command::new(self.home(machine).ok()?.engine.program());
         command
             .args(["exec", "-i", machine, "sh", "-c", inside::JOIN, "sh"])
             .arg(port.to_string());
@@ -625,7 +705,7 @@ impl Provider for Containers {
     }
 
     fn refuse_without_ports(&self, machine: &str) -> Result<()> {
-        inside::refuse_without_ports(self.engine()?, machine)
+        inside::refuse_without_ports(self.home(machine)?.engine, machine)
     }
 }
 
@@ -673,6 +753,166 @@ impl Read for Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::labs::lab::new_id;
+    use crate::labs::provider::{Firmware, NewCard};
+
+    /// The labs of a folder, and some of them.
+    struct Bench {
+        paths: Paths,
+        containers: Containers,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let folder = std::env::temp_dir().join(crate::paths::unique());
+            let paths = Paths::create(&folder).unwrap();
+            let containers = Containers::new(&paths);
+            Bench { paths, containers }
+        }
+
+        /// Makes a lab with a container and its network, whose names end in `box` and `net`.
+        fn make(&self, internet: Option<&str>) -> Lab {
+            let lab = Lab {
+                id: new_id(),
+                environment: self.containers.name().to_string(),
+                ..Lab::default()
+            };
+            lab.save(&self.paths).unwrap();
+            let (network, name) = (self.name(&lab, "net"), self.name(&lab, "box"));
+            self.containers.check().unwrap();
+            let base = self.paths.images.join("base");
+            fs::write(&base, "image").unwrap();
+            let range = "10.0.1.0/24";
+            self.containers.create_network(&network, range).unwrap();
+            let machine = NewMachine {
+                name: &name,
+                host: "box",
+                folder: &lab.folder(&self.paths),
+                base: Some(&base),
+                seed: None,
+                files: &[],
+                memory_mib: 64,
+                memory_limit_mib: 64,
+                processors: 4,
+                disk_gib: 1,
+                extra_disks_gib: Vec::new(),
+                extra_bases: &[],
+                cards: vec![NewCard {
+                    network: &network,
+                    hardware: "021F3C005A9E",
+                    address: "10.0.1.5/24",
+                }],
+                internet,
+                nested: false,
+                firmware: Firmware::Any,
+                is_windows: false,
+                by_network: false,
+            };
+            self.containers.create_machine(&machine).unwrap();
+            self.containers.start(&[&name], internet.is_some()).unwrap();
+            lab
+        }
+
+        fn name(&self, lab: &Lab, what: &str) -> String {
+            format!("{}{what}", lab.prefix())
+        }
+
+        fn delete(&self, lab: &Lab) -> Result<()> {
+            let (network, name) = (self.name(lab, "net"), self.name(lab, "box"));
+            let folder = lab.folder(&self.paths);
+            self.containers.remove_machine(&name, &folder)?;
+            self.containers.remove_network(&network)
+        }
+
+        /// In the order of their names.
+        fn powers(&self, prefix: &str) -> Vec<(String, Power)> {
+            let mut found = self.containers.list(prefix).unwrap().machines;
+            found.sort_by(|one, other| one.name.cmp(&other.name));
+            let found = found.into_iter();
+            found.map(|found| (found.name, found.power)).collect()
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.paths.root());
+        }
+    }
+
+    #[test]
+    fn each_lab_stays_in_its_engine() {
+        let bench = Bench::new();
+        let containers = &bench.containers;
+        pretended::install(Engine::Docker);
+        let first = bench.make(None);
+        let name = bench.name(&first, "box");
+        containers.add_point(&[&name], "start").unwrap();
+        // The learner installs the one that is preferred for what is new.
+        pretended::install(Engine::Podman);
+        let second = bench.make(None);
+        let other = bench.name(&second, "box");
+        let on = |name: &str| (name.to_string(), Power::On);
+        assert_eq!(bench.powers(&first.prefix()), [on(&name)]);
+        let mut all = [&name, &other];
+        all.sort();
+        assert_eq!(bench.powers(&mark()), all.map(|name| on(name)));
+        assert!(containers.access(&name).unwrap().starts_with("docker "));
+        assert!(containers.access(&other).unwrap().starts_with("podman "));
+        containers.restore_point(&[&name], "start").unwrap();
+        containers.start(&[&name], false).unwrap();
+
+        // While one is closed, only its labs are not known, and nothing of them is taken as deleted.
+        pretended::with(Engine::Docker, |docker| docker.is_closed = true);
+        let found = containers.list(&mark()).unwrap();
+        assert_eq!(found.silent, [first.id.as_str()]);
+        assert_eq!(found.machines[0].name, other);
+        assert!(containers.promised_memory().is_ok());
+        assert!(containers.list(&first.prefix()).is_err());
+        assert!(bench.delete(&first).is_err());
+        let network = bench.name(&first, "net");
+        assert!(containers.remove_network(&network).is_err());
+
+        pretended::with(Engine::Docker, |docker| docker.is_closed = false);
+        for (lab, engine) in [(&first, Engine::Docker), (&second, Engine::Podman)] {
+            bench.delete(lab).unwrap();
+            pretended::with(engine, |engine| {
+                assert!(engine.containers.is_empty() && engine.networks.is_empty());
+                assert_eq!(engine.images, Default::default());
+            });
+        }
+    }
+
+    #[test]
+    fn a_lab_only_misses_the_engine_that_made_it() {
+        let bench = Bench::new();
+        pretended::install(Engine::Docker);
+        let lab = bench.make(None);
+        let folder = lab.folder(&bench.paths);
+        assert!(!bench.containers.is_absent(&folder));
+        pretended::install(Engine::Podman);
+        pretended::uninstall(Engine::Docker);
+        assert!(bench.containers.is_absent(&folder));
+    }
+
+    #[test]
+    fn an_image_is_looked_for_in_the_engine_that_is_used_now() {
+        let bench = Bench::new();
+        let base = bench.paths.images.join("base");
+        fs::write(&base, "image").unwrap();
+        pretended::install(Engine::Docker);
+        pretended::with(Engine::Docker, |docker| {
+            docker.images.insert("image".into())
+        });
+        assert!(bench.containers.has(&base).unwrap());
+        pretended::install(Engine::Podman);
+        bench.containers.check().unwrap();
+        assert!(!bench.containers.has(&base).unwrap());
+        // Nor is it taken as missing without an answer.
+        pretended::with(Engine::Podman, |podman| podman.is_closed = true);
+        assert!(bench.containers.has(&base).is_err());
+        bench.containers.forget(&base).unwrap();
+        pretended::with(Engine::Docker, |docker| assert!(docker.images.is_empty()));
+    }
 
     #[test]
     fn the_records_of_before_are_read() {

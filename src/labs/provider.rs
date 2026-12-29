@@ -595,6 +595,29 @@ pub struct Inventory {
     pub problem: Option<Error>,
 }
 
+impl Inventory {
+    /// Adds what one of those that make them has said of some labs.
+    pub fn add(&mut self, labs: Vec<String>, said: Result<Inventory>) {
+        let said = said.unwrap_or_else(|error| Inventory {
+            silent: labs,
+            problem: Some(error),
+            ..Inventory::default()
+        });
+        self.machines.extend(said.machines);
+        self.networks.extend(said.networks);
+        self.silent.extend(said.silent);
+        self.problem = self.problem.take().or(said.problem);
+    }
+
+    /// Fails if nothing is known of any of the labs, by how many they are.
+    pub fn answered(mut self, labs: usize) -> Result<Self> {
+        match self.problem.take_if(|_| self.silent.len() == labs) {
+            Some(error) => Err(error),
+            None => Ok(self),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Found {
     pub name: String,

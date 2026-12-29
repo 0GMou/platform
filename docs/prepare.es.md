@@ -70,6 +70,7 @@ Instala Podman o Docker. Un contenedor arranca en un momento y ocupa muy poco, p
 - **Al guardarlo** conserva sus archivos, pero no lo que estaba en marcha.
 - **Internet:** solo en Linux con Podman, `ip` y `nsenter`, porque con Docker vería tu red.
 - **Direcciones:** con Docker, dos laboratorios no pueden usar las mismas a la vez.
+- **Si tienes los dos:** los laboratorios nuevos se hacen con Podman, y los que ya tienes se quedan en el programa que los hizo.
 
 ## Ejercicios con Windows
 

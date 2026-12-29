@@ -138,15 +138,7 @@ impl Environments {
             if own.is_empty() {
                 continue;
             }
-            let found = provider.list(prefix).unwrap_or_else(|error| Inventory {
-                silent: own,
-                problem: Some(error),
-                ..Inventory::default()
-            });
-            all.machines.extend(found.machines);
-            all.networks.extend(found.networks);
-            all.silent.extend(found.silent);
-            all.problem = all.problem.or(found.problem);
+            all.add(own, provider.list(prefix));
         }
         all
     }
