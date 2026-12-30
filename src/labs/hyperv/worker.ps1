@@ -69,11 +69,12 @@ function Invoke-DiskService($method, $arguments) {
     # What takes long goes on by itself, also without the application, until it is told to end. First it is new,
     # starting or running, and then it ends well, maybe with warnings, or it does not.
     $done = 0
-    $is_wanted = $true
+    $is_ending = $false
     while (($job = Get-CimInstance -InputObject $answer.Job).JobState -in 2, 3, 4) {
-        if ($is_wanted -and $next.IsCompleted) {
-            $is_wanted = $false
-            Invoke-CimMethod -InputObject $job -MethodName RequestStateChange -Arguments @{ RequestedState = [uint16]4 } | Out-Null
+        if ($next.IsCompleted -and -not $is_ending) {
+            # While it changes by itself, it can say no.
+            $asked = Invoke-CimMethod -InputObject $job -MethodName RequestStateChange -Arguments @{ RequestedState = [uint16]4 }
+            $is_ending = $asked.ReturnValue -in 0, 4096
         }
         if ($job.PercentComplete -gt $done) {
             $done = $job.PercentComplete
@@ -107,12 +108,21 @@ function Assert-Disk {
         }
     }
 }
-# Hyper-V stops a machine when what it writes does not fit, and it does not go on until there is room.
-function Assert-Room($machine) {
+# Hyper-V stops a machine when what it writes does not fit, and it does not go on by itself when there is room.
+function Test-Stopped($machine) {
     $system = Get-System $machine
-    if ($system.EnabledState -ne $states.paused -or $system.HealthState -eq $healthy) { return }
+    $system.EnabledState -eq $states.paused -and $system.HealthState -ne $healthy
+}
+function Assert-Room($machine) {
+    if (-not (Test-Stopped $machine)) { return }
     Get-VMHardDiskDrive -VM $machine | Assert-Disk
-    throw 'NoRoom: ' + $machine.Name + ': ' + $system.StatusDescriptions
+    throw 'NoRoom: ' + $machine.Name + ': ' + (Get-System $machine).StatusDescriptions
+}
+# The room could have been made since then, and only going on says it.
+function Resume-Stopped($machine) {
+    if (-not (Test-Stopped $machine)) { return }
+    try { Resume-VM -VM $machine } catch { }
+    Assert-Room $machine
 }
 # The copy does not depend on any other disk, and nothing changes it.
 function Copy-Disk($path, $target) {
@@ -133,6 +143,25 @@ $card = 'internet'
 function Find-Internet { Read-Steadily { Get-VMSwitch | Where-Object Id -eq $internet } }
 function Find-Card($machine) { Read-Steadily { Get-VM -Id $machine.Id | Get-VMNetworkAdapter | Where-Object Name -ceq $card } }
 function Find-Point($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $name | Get-VMCheckpoint | Where-Object Name -ceq $order.point } }
+function Get-Free($path) { (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($path))).AvailableFreeSpace }
+# What stops going back has to be known while there is still nothing lost. Another program can have a disk that the
+# machines need. And what each one had in its memory is copied: if it does not fit, Hyper-V leaves the machine
+# without a place for its memory, and it never works again.
+$spare = 64MB
+function Find-Points {
+    $machines = @(Find-Machines)
+    $points = @(foreach ($machine in $machines) { Find-Point $machine.Name })
+    if ($points.Count -lt $machines.Count) { throw 'The point does not exist.' }
+    if (-not $points) { return }
+    $points | Get-VMHardDiskDrive | Assert-Disk
+    $copied = foreach ($point in $points) { Get-ChildItem -LiteralPath ($point.Path + '\Snapshots') -Filter ([string]$point.Id + '.*') }
+    # What they have now is deleted before.
+    $deleted = foreach ($machine in $machines) { Get-Item -LiteralPath (Get-MemoryFile $machine) -ErrorAction Ignore }
+    $needed = ($copied | Measure-Object Length -Sum).Sum - ($deleted | Measure-Object Length -Sum).Sum + $spare
+    $free = Get-Free $points[0].Path
+    if ($free -lt $needed) { throw 'NoRoom: ' + $needed + ' > ' + $free }
+    $points
+}
 
 # All the machines of the computer share that switch. With these rules, one only hears the switch
 # itself, so it does not see any other machine, and it cannot reach this computer nor its network.
@@ -211,11 +240,10 @@ $orders = @{
     }
     capacity = {
         $system = Get-CimInstance Win32_OperatingSystem -Property FreePhysicalMemory
-        $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($order.folder))
         @{
             memory_mib = [long][Math]::Floor($system.FreePhysicalMemory / 1024)
             processors = [Environment]::ProcessorCount
-            disk_mib = [long][Math]::Floor($drive.AvailableFreeSpace / 1MB)
+            disk_mib = [long][Math]::Floor((Get-Free $order.folder) / 1MB)
         }
     }
     import = {
@@ -348,11 +376,11 @@ $orders = @{
             }
         }
     }
-    'check-disk' = { foreach ($machine in @(Find-Machines)) { Assert-Room $machine } }
+    'check-disk' = { foreach ($machine in @(Find-Machine $order.name)) { Assert-Room $machine } }
     'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
     save = {
         $machines = @(Find-Machines | Where-Object { (Get-State $_) -in $states.on, $states.paused })
-        foreach ($machine in $machines) { Assert-Room $machine }
+        foreach ($machine in $machines) { Resume-Stopped $machine }
         # Frozen all at once, none notices that another one is no longer there.
         foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.on) { Suspend-VM -VM $machine } }
         foreach ($machine in $machines) { Save-VM -VM $machine }
@@ -370,21 +398,19 @@ $orders = @{
     'add-point' = {
         $machines = @(Find-Machines)
         $running = @($machines | Where-Object { (Get-State $_) -eq $states.on })
-        foreach ($machine in $machines) { Assert-Room $machine }
+        foreach ($machine in $machines) { Resume-Stopped $machine }
         try {
-            foreach ($machine in $running) { Suspend-VM -VM $machine }
+            # One that was not running stays frozen, so that its clock is put right when it goes on.
+            foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.on) { Suspend-VM -VM $machine } }
             foreach ($machine in $machines) { Checkpoint-VM -VM $machine -SnapshotName $order.point }
         } finally {
             foreach ($machine in $running) { if ((Get-State $machine) -eq $states.paused) { Resume-VM -VM $machine } }
         }
     }
+    'check-point' = { Find-Points | Out-Null }
     'restore-point' = {
-        $machines = @(Find-Machines)
-        $points = @(foreach ($machine in $machines) { Find-Point $machine.Name })
-        if ($points.Count -lt $machines.Count) { throw 'The point does not exist.' }
-        # If another program has a disk that they need, it has to be known while there is still nothing lost.
-        $points | Get-VMHardDiskDrive | Assert-Disk
-        foreach ($machine in $machines) { Stop-Machine $machine.Name }
+        $points = Find-Points
+        foreach ($machine in @(Find-Machines)) { Stop-Machine $machine.Name }
         $points | Restore-VMCheckpoint -Confirm:$false
     }
     'remove-point' = {
