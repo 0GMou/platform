@@ -222,6 +222,23 @@ fn a_program_that_starts_again_while_it_is_asked_is_asked_again() {
 }
 
 #[test]
+fn a_server_that_cannot_be_reached_for_a_moment_is_not_a_wrong_answer() {
+    let bench = bench("graded-cut");
+    for asked in ["procedure", "user", "file"] {
+        bench.open("create-user");
+        bench.create_user();
+        let cut = |times: usize| bench.fake.state().cut_at = Some((asked.into(), times));
+        cut(2);
+        bench.app.grade(&bench.lab()).unwrap();
+        let view = bench.exercise("create-user");
+        assert_eq!(view["problem"]["error"], "unreachable", "{asked}: {view}");
+        cut(1);
+        let graded = bench.grade("create-user");
+        assert_eq!(graded["points"], 4.0, "{asked}: {graded}");
+    }
+}
+
+#[test]
 fn a_machine_that_goes_off_while_it_is_graded_is_not_waited_for() {
     let bench = bench("ends-off");
     for asked in ["procedure", "user"] {

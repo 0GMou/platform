@@ -694,6 +694,15 @@ allowed-material = []
         fake.learner_in("-beacon", "groupadd by-hand");
         sitting.visit(panel);
         fake.learner_in("-control", "systemctl enable --now panel.service");
+        // If its server is not reached while applying, it is not something of the learner.
+        fake.state().cut_at = Some(("groupadd".into(), 1));
+        sitting.app().hand_in(sitting.id).unwrap();
+        wait_until(|| sitting.view()["problem"].is_object());
+        let view = sitting.view();
+        assert_eq!(
+            (&view["phase"], &view["problem"]["error"]),
+            (&json!("grading"), &json!("unreachable"))
+        );
         sitting.finish();
         let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
         let achieved = |position: usize, objective: usize| {

@@ -516,7 +516,11 @@ fn answer(path: &str, sent: Sent) -> Result<Value> {
     let body = response.body_mut().read_to_string().map_err(unreachable)?;
     let mut said: Value = serde_json::from_str(&body).unwrap_or_default();
     if status.is_success() {
-        return Ok(said.get_mut("data").map(Value::take).unwrap_or_default());
+        // It is always there, although it is nothing. Without it, someone else has answered.
+        let start = || body.chars().take(200).collect::<String>();
+        let data = said.get_mut("data").map(Value::take);
+        return data
+            .ok_or_else(|| Error::new(Code::Unreachable, format!("{path}: {status} {}", start())));
     }
     let message = said["message"].as_str().unwrap_or_default().trim();
     let problems = match &said["errors"] {
@@ -566,6 +570,18 @@ mod tests {
         let listed = serde_json::json!({ "volid": "labs:import/a.qcow2", "size": 20 });
         assert_eq!((owner(&listed), taken(&listed)), (None, 20));
         assert_eq!(file_name(&listed), Some("a.qcow2"));
+    }
+
+    #[test]
+    fn the_page_of_someone_else_is_not_an_answer_with_nothing() {
+        for (said, is_known) in [("<html>", false), ("{}", false), (r#"{"data":null}"#, true)] {
+            let url = client::serve(move |_| web_server::Response::new("text/plain", said));
+            let answered = answer("nodes", ureq::get(url).call());
+            match is_known {
+                true => assert_eq!(answered.unwrap(), Value::Null),
+                false => assert_eq!(answered.unwrap_err().code, Code::Unreachable, "{said}"),
+            }
+        }
     }
 
     #[test]

@@ -356,6 +356,8 @@ pub struct State {
     pub ended: Option<Instant>,
     /// Its machine goes off then, instead of starting it again.
     pub ends_off: bool,
+    /// The way to the server is cut when this is next asked for or run, as many times.
+    pub cut_at: Option<(String, usize)>,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// There is no room for the points of the machines.
@@ -1471,6 +1473,13 @@ impl Read for Line {
             let command = request["command"].as_str().unwrap_or_default();
             {
                 let mut state = self.fake.state();
+                if let Some((asked, times)) = &mut state.cut_at
+                    && *times > 0
+                    && (request["do"] == **asked || command.contains(asked.as_str()))
+                {
+                    *times -= 1;
+                    return Err(io::ErrorKind::HostUnreachable.into());
+                }
                 if state.ends_at.is_some_and(|asked| request["do"] == asked) {
                     state.ends_at = None;
                     match state.ends_off {

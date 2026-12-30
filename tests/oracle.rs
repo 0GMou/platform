@@ -288,6 +288,28 @@ fn disks(bench: &Bench) -> BTreeSet<(String, bool)> {
     all.collect()
 }
 
+/// Another program holds the file for a moment, and the power of a machine that does not answer is cut.
+#[test]
+#[ignore = "needs what behaves like the cloud"]
+fn a_machine_whose_address_cannot_be_read_keeps_its_power() {
+    let bench = Bench::new("oracle-address");
+    let name = bench.name("front");
+    bench.oracle.create_network(&name, "10.30.0.0/24").unwrap();
+    bench
+        .make("web", "front", "10.30.0.10/24", (1, 6000), &[])
+        .unwrap();
+    let name = bench.name("web");
+    let names = [name.as_str()];
+    bench.oracle.start(&names, true).unwrap();
+    let taken = common::take(&bench.folder.join(format!("{name}.address")));
+    let failed = bench.oracle.save(&names).unwrap_err();
+    assert_eq!(failed.code, Code::Files);
+    assert_eq!(bench.power("web"), Power::On);
+    drop(taken);
+    bench.remove(&bench.prefix);
+    bench.is_empty();
+}
+
 #[test]
 #[ignore = "needs what behaves like the cloud"]
 fn a_lab_is_made_and_deleted_without_leaving_anything() {
@@ -515,11 +537,11 @@ fn whatever_is_halfway_is_deleted_too() {
     let name = bench.name("server");
 
     // Until it is written down how to reach it, it is not on, and it is turned on again.
-    let address = bench.folder.join(format!("{name}.address"));
-    fs::create_dir(&address).unwrap();
+    let written = bench.folder.join(format!("{name}.partial"));
+    fs::create_dir(&written).unwrap();
     oracle.start(&[&name], true).unwrap_err();
     assert_eq!(bench.power("server"), Power::Moving);
-    fs::remove_dir(&address).unwrap();
+    fs::remove_dir(&written).unwrap();
     oracle.start(&[&name], true).unwrap();
     assert_eq!(bench.power("server"), Power::On);
 

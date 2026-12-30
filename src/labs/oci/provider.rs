@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,8 +13,8 @@ use super::network::RULES;
 use super::own::size_of;
 use super::{
     CARDS, COPY, ENDING, FIRST_COPY, FIRST_DISK_LINK, GROUP, KINDS, MACHINE, NAME, NETWORK, Oracle,
-    PART, PAUSE, RECORD, RESTART, SHAPE, SILENCE, SPEED, access, free, hold, id, is_off, later,
-    name_of, named, state, text, with,
+    PART, RECORD, RESTART, SHAPE, SILENCE, SPEED, access, free, hold, id, is_off, later, name_of,
+    named, state, text, with,
 };
 use crate::error::{Code, Error, Result};
 use crate::labs::cloud::{self, insist, until};
@@ -288,7 +287,8 @@ impl Provider for Oracle {
     }
 
     fn save(&self, machines: &[&str]) -> Result<()> {
-        self.stop_all(&*self.cloud()?, machines)
+        // What it has just written may not be in its disk.
+        self.stop_all(&*self.cloud()?, machines, RESTART)
     }
 
     /// If its own system did it, the cloud would go on counting it as if it was on.
@@ -307,14 +307,7 @@ impl Provider for Oracle {
         if !found.is_some_and(|found| self.power(found) == Power::On) {
             return Ok(false);
         }
-        let start = Instant::now();
-        while !self.answers(machine) {
-            if start.elapsed() > RESTART {
-                return Ok(true);
-            }
-            thread::sleep(PAUSE);
-        }
-        Ok(false)
+        Ok(!self.silent_among(&[machine], RESTART)?.is_empty())
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
@@ -389,7 +382,7 @@ impl Provider for Oracle {
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
         let cloud = self.cloud()?;
-        self.stop_all(&cloud, machines)?;
+        self.stop_all(&cloud, machines, Duration::ZERO)?;
         let _turn = hold(&self.room);
         // Nothing is deleted until everything that is needed can be used.
         let found = machines.iter().map(|name| {
@@ -499,7 +492,8 @@ impl Provider for Oracle {
         let cloud = self.cloud()?;
         for machine in cloud.all(MACHINE, prefix)? {
             let name = name_of(&machine);
-            let is_silent = self.power(&machine) == Power::On && !self.answers(name);
+            let is_silent =
+                self.power(&machine) == Power::On && self.answers(name).is_ok_and(|it| !it);
             let mut silent = hold(&self.silent);
             if !is_silent {
                 silent.remove(name);
