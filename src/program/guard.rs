@@ -11,6 +11,7 @@ use super::folder::{ADDRESS, HANDOVER, lock};
 use super::start_again;
 use crate::app::App;
 use crate::error::{Code, Result};
+use crate::paths::read;
 
 /// Option with which the application starts its own guard. It is not for people.
 pub const OPTION: &str = "--guard";
@@ -43,7 +44,11 @@ pub fn watch(
 ) -> Result<String> {
     let say = |what: &str| fs::write(root.join(RECORD), what);
     let address_file = root.join(ADDRESS);
-    let watched = fs::read_to_string(&address_file).unwrap_or_default();
+    let address = || match read(&address_file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => None,
+        address => Some(address.unwrap_or_default()),
+    };
+    let watched = address();
     let _ = say("waiting for the application to end");
     let mut heard = Vec::new();
     // It ends when the application ends, however that happens.
@@ -52,9 +57,10 @@ pub fn watch(
         return Ok("the application ended well".into());
     }
     let begin = Instant::now();
-    let is_reopened = || {
-        let address = fs::read_to_string(&address_file).unwrap_or_default();
-        !address.is_empty() && address != watched
+    // If it is not known, it is not said: a new run has the lock, and nothing can be done here without it.
+    let is_reopened = || match (&watched, address()) {
+        (Some(watched), Some(address)) => !address.is_empty() && address != *watched,
+        _ => false,
     };
     let mut pause = PAUSES.0;
     loop {
@@ -78,16 +84,18 @@ pub fn watch(
         let waited = start.elapsed().as_millis();
         let _ = say(&format!("stopping the labs, {waited} ms after the end"));
         let _ = fs::remove_file(&address_file);
-        let app = open(root)?;
-        let stopped = app.stop_labs();
-        if stopped.is_ok() && !app.is_anything_left() {
-            return Ok(format!("done, with the lock {waited} ms after the end"));
-        }
-        // Another computer that cannot be reached now can be reached later. Meanwhile, the learner can
-        // open the application.
-        drop((app, kept));
-        let problem = stopped.err().map(|error| error.to_string());
-        let problem = problem.unwrap_or_else(|| "something is halfway".into());
+        let stopped = open(root).and_then(|app| {
+            app.stop_labs()?;
+            Ok(app.is_anything_left())
+        });
+        let problem = match stopped {
+            Ok(false) => return Ok(format!("done, with the lock {waited} ms after the end")),
+            Ok(true) => "something is halfway".into(),
+            Err(error) => error.to_string(),
+        };
+        // Another computer that cannot be reached now can be reached later, and so can the data that another
+        // program has open. Meanwhile, the learner can open the application.
+        drop(kept);
         if begin.elapsed() > LIMIT {
             return Ok(problem);
         }

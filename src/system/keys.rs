@@ -38,6 +38,29 @@ pub trait KeyStore: Send + Sync {
 /// The one of the system.
 pub struct Own;
 
+/// One that keeps nothing, for the tests that do not need it.
+#[cfg(test)]
+pub struct Nowhere;
+
+#[cfg(test)]
+impl KeyStore for Nowhere {
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn read(&self, _: &str) -> Result<Option<Secret>> {
+        Ok(None)
+    }
+
+    fn write(&self, _: &str, _: &Secret) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
 fn application() -> &'static str {
     BRAND["identifier"].as_str().unwrap_or_default()
 }
@@ -45,44 +68,39 @@ fn application() -> &'static str {
 /// By the service of secrets of the desktop, which is of the session of the learner.
 #[cfg(target_os = "linux")]
 mod system {
-    use std::io::Write;
-    use std::process::{Command, Output, Stdio};
+    use std::process::Command;
+    use std::time::Duration;
 
     use super::{KeyStore, Own, Secret, application};
     use crate::error::{Code, Error, Result};
+    use crate::system::run::{self, Said};
 
     const PROGRAM: &str = "secret-tool";
+    /// The system can ask for the password of the store, and wait for it.
+    const LIMIT: Duration = Duration::from_secs(120);
 
     fn missing(detail: impl std::fmt::Display) -> Error {
         Error::new(Code::NoKeyStore, format!("{PROGRAM}: {detail}"))
     }
 
-    fn run(arguments: &[&str], name: &str, input: Option<&Secret>) -> Result<Output> {
-        let mut process = Command::new(PROGRAM)
-            .args(arguments)
-            .args(["application", application(), "name", name])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(missing)?;
-        // It ends when its input is closed.
-        if let (Some(mut entry), Some(secret)) = (process.stdin.take(), input) {
-            entry.write_all(secret.reveal().as_bytes())?;
-        }
-        Ok(process.wait_with_output()?)
+    fn run(arguments: &[&str], name: &str, input: Option<&Secret>) -> Result<Said> {
+        let mut command = Command::new(PROGRAM);
+        command.args(arguments);
+        command.args(["application", application(), "name", name]);
+        let input = input.map_or("", Secret::reveal).as_bytes();
+        run::run(command, input, LIMIT).map_err(missing)
     }
 
     /// Without anything to say, it means that there is no such key.
-    fn expect(output: Output) -> Result<Option<Secret>> {
-        let errors = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        match (output.status.success(), errors.is_empty()) {
-            (true, _) => {
-                let content = String::from_utf8_lossy(&output.stdout);
+    fn expect(said: Said) -> Result<Option<Secret>> {
+        match said.code {
+            Some(0) => {
+                let content = String::from_utf8_lossy(&said.output);
                 Ok(Some(Secret::new(content.trim_end_matches('\n'))))
             }
-            (false, true) => Ok(None),
-            (false, false) => Err(missing(errors)),
+            Some(_) if said.errors.is_empty() => Ok(None),
+            Some(_) => Err(missing(said.errors)),
+            None => Err(missing("the store is locked")),
         }
     }
 

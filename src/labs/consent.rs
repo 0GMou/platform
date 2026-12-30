@@ -136,28 +136,19 @@ pub(super) fn accept(
 }
 
 impl App {
-    /// Fails if making a paid lab again brings something that the learner has not seen, before anything
+    /// Fails if making a lab again brings something to pay that the learner has not seen, before anything
     /// of the old one is deleted. Returns the values that the new one will have.
     pub(super) fn accept_again(
         &self,
-        old: &Lab,
+        before: Option<Offer>,
         content: &Content,
         exercise: &str,
         values: Option<super::making::Groups>,
+        provider: &dyn Provider,
     ) -> Result<super::making::Groups> {
-        let declared = &content.resolved["exercises"][exercise];
-        let preferred = &self.settings()?["environment"];
-        let provider = self
-            .environments
-            .choose(&content.resolved, declared, preferred)?;
         let mut new = self.describe_lab(content, exercise, values, provider)?;
         if self.is_paid(&new) {
-            accept(
-                &mut new,
-                provider,
-                Some(old.offer.as_ref().unwrap_or(&Offer::default())),
-                false,
-            )?;
+            accept(&mut new, provider, before.as_ref(), false)?;
         }
         Ok(new.values)
     }

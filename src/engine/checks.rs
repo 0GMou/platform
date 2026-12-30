@@ -2,13 +2,14 @@
 //! it is in `question`, and what they mean is in `judge`.
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
+use super::questions;
+use super::texts;
 use super::variables::fill_with;
-use super::{procedure, questions};
 
 /// Something that is not as it should.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -21,17 +22,25 @@ pub struct Reason {
 
 /// Properties that are regular expressions.
 const EXPRESSIONS: [&str; 3] = ["matches", "output-matches", "arguments"];
+/// Tables in which the author chooses the names, which can be those of an expression.
+const NAMED_BY_AUTHOR: [&str; 2] = ["parameters", "properties"];
 
-/// Puts the values in an exercise. In a regular expression they only match themselves.
+/// Puts the values in an exercise. In its texts and in its regular expressions they are only themselves.
 pub fn fill(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
+    texts::fill(content, &texts::OF_EXERCISE, value);
+    fill_rest(content, value);
+}
+
+fn fill_rest(content: &mut Value, value: &impl Fn(Placeholder) -> Option<String>) {
     let escaped = |placeholder: Placeholder| Some(regex::escape(&value(placeholder)?));
     match content {
-        Value::Array(items) => items.iter_mut().for_each(|item| fill(item, value)),
+        Value::Array(items) => items.iter_mut().for_each(|item| fill_rest(item, value)),
         Value::Object(entries) => {
             for (name, item) in entries {
-                match EXPRESSIONS.contains(&name.as_str()) {
-                    true => fill_with(item, &escaped),
-                    false => fill(item, value),
+                match name.as_str() {
+                    name if EXPRESSIONS.contains(&name) => fill_with(item, &escaped),
+                    name if NAMED_BY_AUTHOR.contains(&name) => fill_with(item, value),
+                    _ => fill_rest(item, value),
                 }
             }
         }
@@ -53,15 +62,15 @@ pub fn question(check: &Value) -> Option<Value> {
         // Without a connection, no answer does not say whether it is open.
         "port" if !check["from"].is_null() && check["protocol"] == "udp" => return None,
         "port" => {
-            let port = check["port"].as_u64();
-            let port = port.or_else(|| check["port"].as_str()?.parse().ok());
+            let port = number(&check["port"]);
             match check["from"].is_null() {
                 true => json!({ "do": "port", "port": port, "protocol": check["protocol"] }),
                 // The address depends on the lab.
                 false => json!({ "do": "reach", "port": port }),
             }
         }
-        "procedure" => json!({ "do": "procedure", "programs": procedure::programs(check) }),
+        // It is asked once for the whole exercise, and what it means is somewhere else.
+        "procedure" => json!({ "do": "procedure" }),
         // It is asked to the cloud.
         "cloud-resource" => json!({ "do": "cloud" }),
         _ => return None,
@@ -70,6 +79,24 @@ pub fn question(check: &Value) -> Option<Value> {
 
 /// What is wrong in the answer of the machine. Nothing means that the check passes.
 pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
+    let kind = check["kind"].as_str().unwrap_or_default();
+    let written = |names: &[&str]| -> String {
+        let written = names.iter().map(|name| facts[*name].as_str());
+        written.map(Option::unwrap_or_default).collect()
+    };
+    if ["command", "script"].contains(&kind) && facts["code"].is_null() {
+        // It was stopped halfway, so what it wrote does not say whether the rest is right.
+        let said = match kind {
+            "script" => written(&["output", "errors"]),
+            _ => written(&["output"]),
+        };
+        let limit = "timeout-seconds";
+        return vec![Reason {
+            property: limit.to_string(),
+            expected: plain(&check[limit]),
+            found: shorten(said.trim()),
+        }];
+    }
     let mut reasons = Vec::new();
     let mut expect = |property: &str, is_right: bool, found: &Value| {
         if !is_right {
@@ -85,21 +112,20 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         }
     };
     let declared = |name: &str| check.get(name).filter(|value| !value.is_null());
-    match check["kind"].as_str().unwrap_or_default() {
+    match kind {
         "command" => {
-            let output = facts["output"].as_str().unwrap_or_default();
-            expect(
-                "exit-code",
-                facts["code"] == check["exit-code"],
-                &facts["code"],
-            );
+            let output = written(&["output"]);
+            // Windows gives with a sign what many write without it.
+            let code = |code: &Value| code.as_i64().map(|code| code as u32);
+            let is_right = code(&facts["code"]) == code(&check["exit-code"]);
+            expect("exit-code", is_right, &facts["code"]);
             for name in ["output-equals", "output-contains", "output-matches"] {
                 if let Some(expected) = declared(name) {
                     let expected = plain(expected);
                     let is_right = match name {
                         "output-equals" => output.trim() == expected.trim(),
                         "output-contains" => output.contains(&expected),
-                        _ => matches(&expected, output),
+                        _ => matches(&expected, &output),
                     };
                     expect(name, is_right, &json!(shorten(output.trim())));
                 }
@@ -107,10 +133,7 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         }
         "script" => {
             if facts["code"] != 0 {
-                let said =
-                    ["output", "errors"].map(|name| facts[name].as_str().unwrap_or_default());
-                let said = said.concat();
-                reasons.push(match said.trim() {
+                reasons.push(match written(&["output", "errors"]).trim() {
                     "" => Reason {
                         property: "silent".to_string(),
                         expected: "0".to_string(),
@@ -126,19 +149,12 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
         }
         "service" => {
             let running = ["active", "reloading"].contains(&plain(&facts["running"]).as_str());
-            let starts = ["enabled", "enabled-runtime", "alias", "generated"];
+            let starts = ["enabled", "alias", "generated"];
             let enabled = starts.contains(&plain(&facts["enabled"]).as_str());
             for (name, value) in [("running", running), ("enabled", enabled)] {
                 if let Some(expected) = declared(name) {
                     expect(name, *expected == value, &facts[name]);
                 }
-            }
-        }
-        "procedure" => {
-            // Without knowing what has been used, it is not known that something has not.
-            match Vec::deserialize(&facts["used"]) {
-                Ok(record) => reasons = procedure::judge(check, &record),
-                Err(_) => expect("answer", false, &Value::Null),
             }
         }
         "cloud-resource" => {
@@ -174,24 +190,32 @@ pub fn judge(check: &Value, facts: &Value) -> Vec<Reason> {
                 return reasons;
             }
             // With these names, the fact is called as the property.
-            let same = [
-                "type", "owner", "group", "target", "uid", "gid", "home", "shell",
-            ];
-            for name in same {
+            for name in ["type", "owner", "group", "target", "home", "shell"] {
                 if let Some(expected) = declared(name) {
                     expect(name, plain(expected) == plain(&facts[name]), &facts[name]);
                 }
             }
+            for name in ["uid", "gid"] {
+                if let Some(expected) = declared(name) {
+                    let is_same =
+                        number(expected).is_some_and(|id| number(&facts[name]) == Some(id));
+                    expect(name, is_same, &facts[name]);
+                }
+            }
             if let Some(expected) = declared("mode") {
                 let mode = |mode: &Value| plain(mode).trim_start_matches('0').to_string();
-                expect(
-                    "mode",
-                    mode(expected) == mode(&facts["mode"]),
-                    &facts["mode"],
-                );
+                // Both are told with the same digits.
+                let (found, digits) = (plain(&facts["mode"]), plain(expected).len());
+                let found = json!(format!("{found:0>digits$}"));
+                expect("mode", mode(expected) == mode(&facts["mode"]), &found);
             }
             if declared("password").is_some() {
-                expect("password", facts["password"] == true, &Value::Null);
+                // The machine can have nothing with which to know it.
+                let property = match facts["password"].is_null() {
+                    true => "password-unknown",
+                    false => "password",
+                };
+                expect(property, facts["password"] == true, &Value::Null);
             }
             if let Some(expected) = declared("groups") {
                 let has = |group: &str| strings(&facts["groups"]).any(|found| found == group);
@@ -250,12 +274,25 @@ fn shorten(text: &str) -> String {
     short
 }
 
-fn plain(value: &Value) -> String {
+/// One that can come from a variable, and be written with zeros in front.
+fn number(value: &Value) -> Option<u64> {
+    plain(value).parse().ok()
+}
+
+pub fn plain(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Array(_) => strings(value).collect::<Vec<_>>().join(", "),
         other => other.to_string(),
+    }
+}
+
+/// The machine that is asked in a check, which can be another one that has to reach it.
+pub fn asked(check: &Value) -> &Value {
+    match &check["from"] {
+        Value::Null => &check["machine"],
+        from => from,
     }
 }
 
@@ -350,6 +387,32 @@ mod tests {
     }
 
     #[test]
+    fn what_does_not_end_in_time_says_only_that() {
+        let facts = json!({ "code": null, "output": "half\n", "errors": "" });
+        let expected = [Reason {
+            property: "timeout-seconds".into(),
+            expected: "5".into(),
+            found: "half".into(),
+        }];
+        let command = json!({
+            "kind": "command", "exit-code": 0, "output-equals": "whole", "timeout-seconds": 5,
+        });
+        let script = json!({ "kind": "script", "timeout-seconds": 5 });
+        for check in [command, script] {
+            assert_eq!(judge(&check, &facts), expected);
+        }
+    }
+
+    #[test]
+    fn an_exit_code_is_the_same_with_and_without_sign() {
+        let check = |code: i64| json!({ "kind": "command", "exit-code": code });
+        let ends = |code: i64| json!({ "code": code, "output": "" });
+        assert!(wrong(check(4_294_967_295), ends(-1)).is_empty());
+        assert!(wrong(check(-1), ends(-1)).is_empty());
+        assert_eq!(wrong(check(4_294_967_295), ends(1)), ["exit-code"]);
+    }
+
+    #[test]
     fn an_expression_is_only_shown_if_it_can_be_read() {
         let look = |wanted: &str| {
             let check = json!({ "kind": "command", "exit-code": 0, "output-matches": wanted });
@@ -395,7 +458,7 @@ mod tests {
     fn commands_users_services_and_ports() {
         let command = json!({ "kind": "command", "exit-code": 0, "output-equals": "ext4" });
         assert!(wrong(command.clone(), json!({ "code": 0, "output": "ext4\n" })).is_empty());
-        let failed = wrong(command, json!({ "code": null, "output": "" }));
+        let failed = wrong(command, json!({ "code": 1, "output": "" }));
         assert_eq!(failed, ["exit-code", "output-equals"]);
 
         let user = json!({ "exists": true, "uid": 2001, "groups": ["nora", "harbour"] });
@@ -407,26 +470,26 @@ mod tests {
         let check = json!({ "kind": "user", "exists": true, "password": "a b" });
         let facts = |right: bool| json!({ "exists": true, "password": right });
         assert!(wrong(check.clone(), facts(true)).is_empty());
-        assert_eq!(wrong(check, facts(false)), ["password"]);
+        assert_eq!(wrong(check.clone(), facts(false)), ["password"]);
+        let unknown = json!({ "exists": true, "password": null });
+        assert_eq!(wrong(check, unknown), ["password-unknown"]);
 
         let service = json!({ "running": "active", "enabled": "disabled" });
         let check = json!({ "kind": "service", "running": true, "enabled": true });
-        assert_eq!(wrong(check, service.clone()), ["enabled"]);
+        assert_eq!(wrong(check.clone(), service.clone()), ["enabled"]);
+        for (said, starts) in [
+            ("alias", true),
+            ("generated", true),
+            ("enabled-runtime", false),
+        ] {
+            let service = json!({ "running": "active", "enabled": said });
+            assert_eq!(wrong(check.clone(), service).is_empty(), starts, "{said}");
+        }
         assert!(wrong(json!({ "kind": "service", "enabled": false }), service).is_empty());
 
         let port = json!({ "kind": "port", "port": "80", "protocol": "tcp", "open": false });
         assert_eq!(question(&port).unwrap()["port"], 80);
         assert_eq!(wrong(port, json!({ "open": true })), ["open"]);
-        let used = json!({ "kind": "procedure", "used": [{ "program": "useradd" }] });
-        assert_eq!(question(&used).unwrap()["programs"], json!(["useradd"]));
-        let facts = json!({ "used": [{ "program": "useradd", "arguments": "-m" }] });
-        assert!(wrong(used.clone(), facts).is_empty());
-        assert_eq!(wrong(used, json!({ "used": [] })), ["used"]);
-        let not_used = json!({ "kind": "procedure", "not-used": [{ "program": "useradd" }] });
-        assert!(wrong(not_used.clone(), json!({ "used": [] })).is_empty());
-        for unknown in [json!({}), json!({ "used": [{}] })] {
-            assert_eq!(wrong(not_used.clone(), unknown), ["answer"]);
-        }
         assert!(question(&json!({ "kind": "another" })).is_none());
     }
 
@@ -442,12 +505,41 @@ mod tests {
         };
         fill(&mut exercise, &value);
         let check = &exercise["objectives"][0]["checks"][0];
-        assert_eq!(exercise["statement"], "1.5 {{var.a}}");
+        let statement = exercise["statement"].as_str().unwrap();
+        assert_eq!(markdown::revealed(statement), "1.5 {{var.a}}");
         assert_eq!(check["path"], "/1.5 {{var.a}}");
         let expression = check["matches"].as_str().unwrap();
         assert!(matches(expression, "1.5 {{var.a}}") && !matches(expression, "1x5 {{var.a}}"));
         assert!(matches(expression, "1.5 {{var.a}}\n"));
         assert_eq!(check.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_the_author_names_is_not_an_expression_whatever_its_name() {
+        let mut exercise = json!({ "objectives": [{ "checks": [
+            { "kind": "script", "parameters": { "arguments": "{{var.a}}", "matches": 1 } },
+            { "kind": "cloud-resource", "properties": { "arguments": "{{var.a}}" } },
+            { "kind": "procedure", "used": [{ "program": "ls", "arguments": "{{var.a}}" }] },
+        ] }] });
+        fill(&mut exercise, &|_| Some("/srv/my-team".to_string()));
+        let checks = &exercise["objectives"][0]["checks"];
+        assert_eq!(checks[0]["parameters"]["arguments"], "/srv/my-team");
+        assert_eq!(checks[1]["properties"]["arguments"], "/srv/my-team");
+        assert_eq!(checks[2]["used"][0]["arguments"], r"/srv/my\-team");
+    }
+
+    #[test]
+    fn a_number_is_the_same_with_zeros_in_front() {
+        let facts = json!({ "exists": true, "uid": 123, "gid": "50" });
+        let check = |uid: &str, gid: &str| {
+            let check = json!({ "kind": "user", "exists": true, "uid": uid, "gid": gid });
+            wrong(check, facts.clone())
+        };
+        assert!(check("0123", "00050").is_empty());
+        assert_eq!(check("1230", "5"), ["uid", "gid"]);
+        let unknown = json!({ "exists": true });
+        let root = json!({ "kind": "user", "exists": true, "uid": "0" });
+        assert_eq!(wrong(root, unknown), ["uid"]);
     }
 
     #[test]

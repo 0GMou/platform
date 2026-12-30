@@ -22,9 +22,11 @@ Todo se hace en la página **Servidores y nube**, que explica cada paso y te da 
 
 Necesitas la versión 9 o posterior.
 
-1. En **Servidores y nube**, copia el script y pégalo en la consola del nodo, como root. Crea un usuario, un almacenamiento y dos redes solo para los laboratorios.
+1. En **Servidores y nube**, copia el script y pégalo en la consola del nodo, como root. Crea un usuario, un almacenamiento y dos redes solo para los laboratorios, `labs` y `labsout`. Si el servidor ya tiene otras con esos nombres, o cambios de su red sin aplicar, te lo dice y no hace nada.
 2. Al terminar muestra la dirección, el token, el secreto y la huella. Escríbelos en la aplicación.
 3. Compara la huella que te enseña la aplicación con la del script. Si no es la misma, no sigas.
+
+Para usar el mismo servidor desde otro equipo, haz lo mismo en él. Cada uno tiene su propio token y su propia copia de los sistemas.
 
 La clave solo gestiona lo que has preparado para los laboratorios, y no ve tus otras máquinas. Los ejercicios con solo una consola, o con Windows, necesitan Proxmox VE 9.1. El escritorio de Windows se abre en la web del servidor, en la que tienes que haber entrado antes.
 
@@ -38,7 +40,10 @@ Los ejercicios con equipos de Cisco se hacen aquí porque su licencia solo permi
 Al usarlo:
 
 - **Entrar:** por la consola de cada equipo, con una orden para tu terminal. Mientras se corrige, la aplicación usa esa consola, y después te la devuelve.
-- **Guardar o volver a un punto:** cada equipo arranca con la configuración que tenía, porque el simulador no guarda su memoria.
+- **Lo que dejes abierto se cierra.** Antes de corregir o guardar, la aplicación sale con `exit` de las sesiones que tengas abiertas en la consola, también con otros equipos por `telnet` o `ssh`, y entra de nuevo con las contraseñas del ejercicio. Si no, podría tomar el otro equipo por este. Si has puesto una contraseña que no es la del ejercicio, no puede entrar, y te lo dice.
+- **Solo su propia consola.** Desde un equipo solo se llega a la consola de otro por un servidor de consolas, y ahí `exit` te deja en el mismo sitio. Si usas uno, cierra tú esa conexión antes de corregir o guardar.
+- **Guardar o volver a un punto:** cada equipo arranca con la configuración que tenía, porque el simulador no guarda su memoria. Un equipo sin orden para guardar, como los ordenadores con Alpine, solo conserva eso: los archivos que dejes en él se pierden. Si cierras la aplicación y no puede entrar en un equipo, ese sigue desde lo último que se guardó en él. Los demás conservan lo que tenían, y la aplicación te lo dice cuando la abres de nuevo.
+- **En un simulacro que reinicia las máquinas:** solo cuenta lo que hayas guardado en cada equipo. Si dejas una tarea y vuelves a ella, lo que habías hecho ya está guardado.
 - **Límite de la edición gratuita:** 5 equipos encendidos a la vez, contando los tuyos.
 
 ## Oracle Cloud
@@ -47,7 +52,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 
 - Un laboratorio apagado sigue contando hasta que lo borras.
 - Las horas gratuitas son para 2 procesadores encendidos todo el tiempo. La aplicación no sabe lo que la cuenta gastó antes en el mes.
-- Los laboratorios que necesitan más, o una máquina en dos redes, no se pueden hacer aquí, y la aplicación dice por qué.
+- Los laboratorios que necesitan más, una máquina en dos redes, máquinas dentro de otras o IPv6 no se pueden hacer aquí, y la aplicación dice por qué.
 
 ## AWS
 
@@ -59,6 +64,7 @@ Solo usa lo que tu cuenta tiene gratis: 2 procesadores, 12 GB de memoria, 200 GB
 - **Tope al mes:** al principio son 5 dólares, y lo cambias en **Servidores y nube**. La aplicación cuenta lo que cuestan las máquinas encendidas y los discos, avisa al 80 % y, al llegar, apaga las máquinas y no enciende ni crea más. Los discos siguen costando hasta que borras el laboratorio.
 - **Lo que el tope no cuenta:** los puntos de recuperación, el tráfico, lo que creas tú en la cuenta y las máquinas cuyo precio no se supo. Para eso, crea además en la consola de Amazon un presupuesto con aviso por correo, que es gratis.
 - **Una sola región:** los permisos que copias solo dejan cambiar cosas en la región que eliges al conectar.
+- **Lo que no se puede hacer aquí:** laboratorios con máquinas dentro de otras, con IPv6 o con direcciones que Amazon no deja juntar. La aplicación dice por qué antes de empezar.
 
 ### Ejercicios en tu propia cuenta
 
@@ -67,6 +73,8 @@ En algunos ejercicios creas tú los recursos en tu cuenta:
 1. La aplicación te da una clave que dura una hora y solo puede gestionar los tipos de recursos del ejercicio.
 2. Mientras el laboratorio está abierto, apunta lo que aparece. Eso es lo que borra al final.
 3. Si algo apareció mientras no miraba, o no es tuyo, lo dices antes de que se borre nada.
+
+Si abres otro laboratorio que puede crear los mismos tipos de recursos en la cuenta, la clave del primero se cierra: con los dos abiertos, nadie sabría de cuál es cada cosa. Lo que habías creado en él se queda. Al entrar de nuevo en él, o al empezar uno de sus ejercicios, se abre y se cierra el otro. Si has usado la clave hace poco, cambiar de laboratorio o borrar uno puede tardar un minuto más, que es lo que Amazon puede tardar en mostrar algo nuevo.
 
 Si en la región ya hay algo que funciona, o puede funcionar, con un rol, y es de un tipo que la clave puede cambiar, el laboratorio no se abre: con ella se podrían usar los permisos de ese rol. Por lo mismo, no crees algo así por tu cuenta mientras está abierto.
 

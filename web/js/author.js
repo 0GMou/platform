@@ -16,21 +16,30 @@ export function stopped({ key, draft }) {
   return h("p", { class: "message bad" }, t("author.stopped"), " ", h("a", { href: `/certifications/${key}` }, t("author.see")));
 }
 
+// Problems that are shown at once. Its author solves these ones first.
+const SHOWN = 50;
+
+// What the standard says of some files, and in which line.
+export function problemsOf(problems) {
+  const one = ({ file, line: number, text, "is-error": isError = true }) =>
+    line({ title: text, text: `${file}:${number}`, side: tag(t(isError ? "author.error" : "author.warning"), isError ? "bad" : "notice") });
+  const rest = problems.length - SHOWN;
+  return problems.length > 0 && [lines(problems.slice(0, SHOWN).map(one)), rest > 0 && h("p", { class: "note small soft" }, t("author.more", { count: rest }))];
+}
+
 // Where its folder is, and what is wrong in it.
 export function folder({ draft }) {
   if (!draft) return null;
   const { problems } = draft;
-  const one = ({ file, line: number, text, "is-error": isError }) =>
-    line({ title: text, text: `${file}:${number}`, side: tag(t(isError ? "author.error" : "author.warning"), isError ? "bad" : "notice") });
   return card(
     { title: t("author.title"), image: "settings", flush: true, size: "wide" },
     h("p", { class: "note small soft" }, t(errors(draft).length ? "author.stopped" : "author.live"), " ", h("code", {}, draft.folder)),
-    problems.length > 0 && lines(problems.map(one)),
+    problemsOf(problems),
   );
 }
 
 // Tries what solves an exercise, and says what it gave the last time.
-export function trial({ draft, key }, { id, trial: last, problems, busy, attempt: current }) {
+export function trial({ draft, key }, { id, language, trial: last, problems, busy, attempt: current }) {
   if (!draft || problems.length) return null;
   const start = () => post(`certifications/${key}/exercises/${id}/test`);
   const ask = () => confirm(t("author.try"), t("author.try.question"), t("author.try"), start);
@@ -43,6 +52,6 @@ export function trial({ draft, key }, { id, trial: last, problems, busy, attempt
       state === "unsolved" && h("p", { class: "message" }, t("author.unsolved.help")),
       button(t("author.try"), current && !current.finished ? ask : () => attempt(start), "", { disabled: busy }),
     ),
-    last && objectives({ id: "trial", objectives: last.objectives }, { title: t("author.objectives") }),
+    last && objectives({ code: "trial", language, objectives: last.objectives }, { title: t("author.objectives") }),
   ];
 }

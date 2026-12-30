@@ -49,7 +49,7 @@ const SHUTDOWN: &str = "status/shutdown";
 const TO_DISK: server::Fields = &[("todisk", "1")];
 /// How long it waits for what the server was already doing with a machine.
 const SETTLE_LIMIT: Duration = Duration::from_secs(3 * 60);
-/// How long the server can fail to list its machines because one of them has just gone.
+/// How long the server can fail to list what it has because something of it has just gone.
 const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// How long a machine that the server has just saved can take to go off.
 const OFF_LIMIT: Duration = Duration::from_secs(30);
@@ -59,6 +59,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(60);
 pub struct Proxmox {
     root: PathBuf,
     labs: PathBuf,
+    /// Tells this installation apart from the others that use the same server.
+    id: String,
     /// The application itself, which also takes the terminal of the learner to a machine.
     program: PathBuf,
     connections: Arc<Connections>,
@@ -93,9 +95,11 @@ impl line::Carrier for Agent {
     }
 }
 
-/// The text to paste in the server, to prepare it or to leave it as it was.
-pub fn script(action: &str) -> String {
+/// The text to paste in the server, to prepare it or to leave it as it was. Preparing it again gives another
+/// key, which only takes the place of the one that the same installation of the application had.
+pub fn script(action: &str, paths: &Paths) -> String {
     let script = SCRIPT.replace("@action@", action);
+    let script = script.replace("@token@", &format!("labs-{}", paths.id));
     script.replace("@name@", name())
 }
 
@@ -147,6 +151,7 @@ impl Proxmox {
         Proxmox {
             root: paths.data.parent().unwrap_or(&paths.data).to_path_buf(),
             labs: paths.labs.clone(),
+            id: paths.id.clone(),
             program,
             connections,
             server: Entered::default(),
@@ -182,13 +187,53 @@ impl Proxmox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::unique;
 
     #[test]
     fn the_script_is_whole() {
+        let folder = std::env::temp_dir().join(format!("proxmox-{}", unique()));
+        let paths = ["one", "other"].map(|name| Paths::create(&folder.join(name)).unwrap());
         for action in ["prepare", "remove"] {
-            let script = script(action);
+            let script = script(action, &paths[0]);
             assert!(script.contains(&format!("action={action}\n")));
-            assert!(!script.contains("@action@") && !script.contains("@name@"));
+            assert!(
+                !["@action@", "@name@", "@token@"]
+                    .iter()
+                    .any(|left| script.contains(left))
+            );
         }
+        // Two computers with the same server do not take the key of each other away.
+        let token = |paths| {
+            let script = script("prepare", paths);
+            let line = script.lines().find(|line| line.starts_with("token="));
+            line.unwrap().to_string()
+        };
+        assert_eq!(token(&paths[0]), token(&paths[0]));
+        assert_ne!(token(&paths[0]), token(&paths[1]));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_address_that_is_given_is_not_that_of_the_labs() {
+        let part = |start: &str, end: &str| {
+            let from = SCRIPT.find(start).unwrap();
+            &SCRIPT[from..from + SCRIPT[from..].find(end).unwrap() + end.len()]
+        };
+        let (gate, address) = (part("gate=", "\n"), part("address() {", "\n}\n"));
+        let given = |way: &str| {
+            // The network of the labs can be the first one.
+            let server = format!(
+                "ip() {{ {way}; }}\nhostname() {{ echo '172.29.0.1 192.168.1.20 10.9.0.1 '; }}"
+            );
+            let script = format!("set -eu\n{gate}{address}{server}\naddress");
+            let said = std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .output();
+            String::from_utf8(said.unwrap().stdout).unwrap()
+        };
+        let way = "echo '1.1.1.1 via 10.9.0.254 dev vmbr1 src 10.9.0.1 uid 0'; echo '    cache'";
+        assert_eq!(given(way), "10.9.0.1\n");
+        assert_eq!(given("echo unreachable >&2; return 2"), "192.168.1.20\n");
     }
 }

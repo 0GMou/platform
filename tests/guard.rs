@@ -73,6 +73,22 @@ fn the_guard_waits_until_the_lock_is_released() {
 }
 
 #[test]
+fn an_address_that_could_not_be_read_is_not_that_of_a_new_run() {
+    let (folder, lock) = killed("guard-address");
+    let taken = common::take(&folder.join("address"));
+    let mut guard = run(&folder, "--guard");
+    wait_for(&folder, "waiting for the application");
+    drop(taken);
+    drop(guard.stdin.take());
+    wait_for(&folder, "waiting for the lock");
+    thread::sleep(A_WHILE);
+    assert!(guard.try_wait().unwrap().is_none(), "{}", record(&folder));
+    drop(lock);
+    guard.wait().unwrap();
+    assert!(record(&folder).starts_with("done"), "{}", record(&folder));
+}
+
+#[test]
 fn the_guard_leaves_it_to_a_new_run() {
     let (folder, _lock) = killed("guard-leaves");
     let mut guard = run(&folder, "--guard");
@@ -130,6 +146,25 @@ fn another_run_can_close_the_open_one() {
     let last = backup::read(&paths, backup::list(&paths).unwrap()[0]).unwrap();
     assert!(last["tables"]["settings"].to_string().contains("777"));
     assert!(!folder.join("close").exists() && !folder.join("address").exists());
+}
+
+#[test]
+fn erasing_does_not_forget_the_trials_that_it_cannot_look_at() {
+    let folder = workspace("erase-trials");
+    let trials = folder.join("trials");
+    Paths::create(&folder).unwrap();
+    Paths::create(&trials).unwrap();
+    let taken = common::take(&trials.join("folder"));
+    assert!(!is_done(&folder, "--erase"));
+    assert!(folder.join("data").exists());
+    drop(taken);
+    assert!(is_done(&folder, "--erase"));
+    assert!(!folder.exists());
+    // It can also be something of the learner.
+    Paths::create(&folder).unwrap();
+    fs::write(&trials, "").unwrap();
+    assert!(is_done(&folder, "--erase"));
+    assert!(trials.exists());
 }
 
 #[test]

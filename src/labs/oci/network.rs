@@ -6,9 +6,21 @@ use super::{
     ANYWHERE, CARD_LINK, Cloud, DOOR, GROUP, NETWORK, OUTSIDE, PART, SPACE, id, named, text, with,
 };
 use crate::error::{Code, Error, Result};
-use crate::labs::cloud::{self, entrance_range, insist, prefix};
+use crate::labs::cloud::{self, insist, prefix};
+use crate::labs::ranges::Rules;
 use crate::labs::{ACCESS_PORT, AGENT_PORT};
 use crate::oci::{CORE, is_occupied};
+
+/// <https://docs.oracle.com/en-us/iaas/Content/Network/Tasks/Overview_of_VCNs_and_Subnets.htm>
+pub(super) static RULES: Rules = Rules {
+    // Each network admits sixteen, and one is the entrance.
+    amount: 15,
+    bits: 16..=30,
+    // The router.
+    kept: 1,
+    apart: &[],
+    whole: &[],
+};
 
 /// What the machines of a lab share.
 pub(super) struct Space {
@@ -21,8 +33,8 @@ pub(super) struct Space {
 
 impl Cloud {
     /// The network of a lab, with the part by which its machines are reached. It is made the first time.
-    /// `range` is that of the first network that it will have.
-    pub(super) fn space(&self, name: &str, range: &str) -> Result<Space> {
+    /// `ranges` are those of the networks that it will have.
+    pub(super) fn space(&self, name: &str, ranges: &[&str]) -> Result<Space> {
         let own = format!("{}{SPACE}", prefix(name));
         let outside = format!("{own}{OUTSIDE}");
         let known = |kind, name: &str| self.known(kind, name)?.map(|one| id(&one)).transpose();
@@ -40,11 +52,11 @@ impl Cloud {
                 outside,
             });
         }
-        self.make_space(&own, range)
+        self.make_space(&own, ranges)
     }
 
-    fn make_space(&self, own: &str, range: &str) -> Result<Space> {
-        let entrance_range = entrance_range(range);
+    fn make_space(&self, own: &str, ranges: &[&str]) -> Result<Space> {
+        let entrance_range = RULES.of(ranges)?.entrance.to_string();
         // Without a name for it, it does not give names to the machines either.
         let body = with(named(self, own), json!({ "cidrBlocks": [entrance_range] }));
         let network = self.make(NETWORK, &body)?;

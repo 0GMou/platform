@@ -12,6 +12,12 @@ use crate::aws::{Aws, gone, is_missing};
 use crate::error::{Code, Error, Result};
 use crate::labs::cloud::until;
 
+/// Places of the disks that a machine can have besides the one of its system. The letters before these ones
+/// are for what it brings with it.
+pub(super) fn places() -> impl Iterator<Item = String> {
+    ('f'..='z').map(|letter| format!("/dev/sd{letter}"))
+}
+
 impl Amazon {
     /// Volumes of a machine, with the place of each one.
     pub(super) fn disks(machine: &Machine) -> BTreeMap<String, String> {

@@ -1,23 +1,29 @@
 //! What is different in the machines with Linux.
 
+mod audit;
 mod facts;
 mod links;
 mod netlink;
 mod record;
 mod renew;
 mod run;
+mod sessions;
+mod written;
 
+use std::ffi::CString;
 use std::fmt::Display;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
-use std::{env, mem, thread};
+use std::{env, mem, process, thread};
 
 use serde_json::{Value, json};
 
@@ -33,6 +39,13 @@ pub type Talk = UnixStream;
 pub const CHUNK: usize = 512 * 1024;
 /// Where the one that believes to talk with the agent of QEMU does it.
 const PORT: &str = "/dev/virtio-ports/org.qemu.guest_agent.0";
+
+/// Where the temporary files go. The second place is in the memory, which something that never ends to
+/// write would fill, so it is only for when the first one is full.
+const TEMPORARY: [&str; 2] = ["/tmp", "/dev/shm"];
+/// Bytes and files that a place has to admit to be used.
+const ROOM: u64 = 4 * 1024 * 1024;
+const FILES: u64 = 16;
 
 pub struct System {
     record: Arc<Record>,
@@ -51,9 +64,14 @@ pub fn start() -> Result<()> {
         }
         ["line", folder] => carry(Path::new(folder)),
         ["pipe", place] => join(Path::new(place)),
+        // For a system that cannot hear the computer by itself.
+        ["carry", port, place] => take(port.parse()?, Path::new(place)),
+        // It is only started for the record to hear it.
+        [record::PROBE, _] => Ok(()),
+        [sessions::REHEARSAL, user, way] => sessions::enter(user, way),
         // It is for the tests.
         ["ask", folder] => agent(Path::new(folder), None).ask(),
-        _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place>".into()),
+        _ => Err("agent <folder> <place> [seconds] | line <folder> | pipe <place> | carry <port> <place>".into()),
     }
 }
 
@@ -95,10 +113,7 @@ impl System {
 
     pub fn answer(&self, action: &str, request: &Value, content: &[u8]) -> Result<Value> {
         match action {
-            "hello" => {
-                let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-                Ok(json!({ "boot": boot.trim(), "records": true, "version": guest::VERSION }))
-            }
+            "hello" => Ok(json!({ "boot": boot()?, "records": true, "version": guest::VERSION })),
             "run" => run::command(request),
             "script" => run::script(request, content),
             "write" => facts::write(request, content),
@@ -109,17 +124,13 @@ impl System {
             "port" => facts::port(request),
             "reach" => facts::reach(request),
             "record" => {
-                match request["on"] == true {
-                    true => self.record.start()?,
-                    false => self.record.stop()?,
+                match &request["programs"] {
+                    Value::Null => self.record.stop()?,
+                    programs => self.record.start(programs, request["learner"].as_str())?,
                 }
                 Ok(json!({}))
             }
-            "procedure" => {
-                let programs = request["programs"].as_array();
-                let used = self.record.read(programs.map_or(&[], Vec::as_slice))?;
-                Ok(json!({ "used": used }))
-            }
+            "procedure" => self.record.read(&request["programs"]),
             "links" => {
                 links::wait()?;
                 Ok(json!({}))
@@ -138,12 +149,43 @@ fn agent(folder: &Path, limit: Option<u64>) -> Agent {
     Agent {
         secret: fs::read_to_string(folder.join("secret")).unwrap_or_default(),
         lease: Lease::new(limit.map(Duration::from_secs), turn_off),
-        system: System::new(folder),
+        system: Arc::new(System::new(folder)),
     }
+}
+
+/// What the system writes in to say that this program has to end.
+static ENDING: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn end(_: i32) {
+    // SAFETY: it is one of the few things that can be done here, and the place lives until the call ends.
+    unsafe { libc::write(ENDING.load(Ordering::Relaxed), [0_u8].as_ptr().cast(), 1) };
+}
+
+/// Leaves the record whole when the system asks this program to end, whether the machine is turning off or
+/// goes on without it.
+fn end_well(record: Arc<Record>) -> io::Result<()> {
+    let mut ends = [-1; 2];
+    // SAFETY: the place lives until the call ends, the descriptors are new and the last one is never closed.
+    let mut asked = unsafe {
+        checked(libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC))?;
+        ENDING.store(ends[1], Ordering::Relaxed);
+        let end: extern "C" fn(i32) = end;
+        libc::signal(libc::SIGTERM, end as libc::sighandler_t);
+        File::from_raw_fd(ends[0])
+    };
+    thread::spawn(move || {
+        let _ = asked.read_exact(&mut [0]);
+        let state = Command::new("systemctl").arg("is-system-running").output();
+        let is_stopping = state.is_ok_and(|state| state.stdout.starts_with(b"stopping"));
+        record.close(!is_stopping);
+        process::exit(0);
+    });
+    Ok(())
 }
 
 fn serve(folder: &Path, place: &str, limit: Option<u64>) -> Result<()> {
     let agent = Arc::new(agent(folder, limit));
+    end_well(agent.system.record.clone())?;
     let next: Box<dyn Fn() -> io::Result<Option<UnixStream>>> = match place.parse() {
         Ok(port) => {
             let listener = listen_to_the_computer(port)?;
@@ -234,6 +276,37 @@ fn accept_from_the_computer(listener: &OwnedFd) -> io::Result<Option<UnixStream>
     Ok((computer == libc::VMADDR_CID_HOST).then(|| UnixStream::from(connection)))
 }
 
+/// Joins each one that comes from the computer with a program of the machine that listens in a file.
+fn take(port: u32, place: &Path) -> Result<()> {
+    let listener = listen_to_the_computer(port)?;
+    loop {
+        if let Some(outside) = accept_from_the_computer(&listener)? {
+            let place = place.to_path_buf();
+            thread::spawn(move || {
+                if let Err(error) = join_both(&outside, &place) {
+                    complain(&error);
+                }
+            });
+        }
+    }
+}
+
+fn join_both(outside: &UnixStream, place: &Path) -> io::Result<()> {
+    let inside = &UnixStream::connect(place)?;
+    let carry = |mut from: &UnixStream, mut to: &UnixStream| {
+        let _ = io::copy(&mut from, &mut to);
+        // It has nothing more to say, but the other one can.
+        let _ = to.shutdown(Shutdown::Write);
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| carry(outside, inside));
+        carry(inside, outside);
+        // Nobody listens anymore to what comes from outside.
+        let _ = outside.shutdown(Shutdown::Both);
+    });
+    Ok(())
+}
+
 /// `folder` is where the programs of the application listen, each one in a file with the number of its port.
 fn carry(folder: &Path) -> Result<()> {
     let folder = folder.to_path_buf();
@@ -276,11 +349,72 @@ fn scratch() -> io::Result<File> {
 /// A name that nothing has, among the temporary files.
 fn temporary() -> io::Result<PathBuf> {
     let id = random()?;
-    Ok(Path::new("/tmp").join(format!("lab-{id}")))
+    let [first, second] = TEMPORARY.map(Path::new);
+    let place = match !has_room(first) && has_room(second) {
+        true => second,
+        false => first,
+    };
+    Ok(place.join(format!("lab-{id}")))
+}
+
+/// Whether anyone can write something more in a folder. The administrator can when others cannot.
+fn has_room(folder: &Path) -> bool {
+    let Ok(folder) = CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: it is only numbers, and all of them can be 0.
+    let mut about: libc::statvfs = unsafe { mem::zeroed() };
+    // SAFETY: the name and the place live until the call ends.
+    let asked = checked(unsafe { libc::statvfs(folder.as_ptr(), &raw mut about) });
+    // Some kinds of disks have no limit of files, and say that they have none.
+    let has_files = about.f_files == 0 || about.f_favail >= FILES;
+    asked.is_ok() && has_files && about.f_bavail.saturating_mul(about.f_frsize) >= ROOM
+}
+
+/// Changes with every start of the machine.
+fn boot() -> io::Result<String> {
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    Ok(boot.trim().into())
 }
 
 fn random() -> io::Result<String> {
     let mut bytes = [0; 8];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn whoever_comes_is_joined_with_a_program_until_it_ends() {
+        let place = PathBuf::from(format!("/tmp/joined-{}", std::process::id()));
+        let program = listen_in(&place).unwrap();
+        let (mut learner, outside) = UnixStream::pair().unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| join_both(&outside, &place).unwrap());
+            let mut inside = program.accept().unwrap().0;
+            learner.write_all(b"question").unwrap();
+            let mut said = [0; 8];
+            inside.read_exact(&mut said).unwrap();
+            assert_eq!(&said, b"question");
+            inside.write_all(b"answer").unwrap();
+            // It ends although the learner has not said that they have nothing more to say.
+            drop(inside);
+            let mut answer = String::new();
+            learner.read_to_string(&mut answer).unwrap();
+            assert_eq!(answer, "answer");
+        });
+        fs::remove_file(place).unwrap();
+    }
+
+    #[test]
+    fn a_place_without_room_is_known() {
+        assert!(has_room(Path::new("/tmp")));
+        // It is a disk without any size, and nowhere is none.
+        assert!(!has_room(Path::new("/proc")) && !has_room(Path::new("/nowhere")));
+    }
 }

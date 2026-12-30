@@ -2,46 +2,16 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use common::machines::{Bench, Desk, Fake, IMAGES, SERVER, START, WRITTEN, bench, reopen};
-use common::{Catalog, wait, workspace};
+use common::machines::{Bench, SERVER, START, WRITTEN, bench, draft, follow};
+use common::{bring, wait};
 use platform::error::Code;
+use platform::install;
 use platform::paths::key;
 use serde_json::{Value, json};
 
 const EXERCISES: &str = "certifications/single-server/exercises";
-
-/// A certification of a folder, and not of the web.
-fn draft(name: &str, id: &str) -> Bench {
-    let folder = workspace(name);
-    let catalog = Catalog::serve(&folder);
-    for image in IMAGES {
-        catalog.change(image, "https://cloud.debian.org", "https://127.0.0.1:1");
-    }
-    let (fake, desk) = (Fake::default(), Desk::default());
-    let app = reopen(&folder, &fake, &desk);
-    let address = catalog.folder.to_str().unwrap();
-    app.link(address).unwrap();
-    let key = key(&[address, id]);
-    app.install(&key).unwrap();
-    let bench = Bench {
-        fake,
-        desk,
-        app,
-        catalog,
-        folder,
-        key,
-    };
-    bench.place_image();
-    bench
-}
-
-fn follow(bench: &Bench) {
-    let catalogs = platform::catalog::list(&bench.app.store).unwrap();
-    let folder = PathBuf::from(&catalogs[0].address);
-    bench.app.follow(&catalogs[0], &folder).unwrap();
-}
 
 fn attempt(bench: &Bench, id: &str) -> Value {
     let started = bench.app.try_exercise(&bench.key, id, "es", None);
@@ -49,6 +19,32 @@ fn attempt(bench: &Bench, id: &str) -> Value {
     let view = bench.exercise(id);
     assert!(view["problem"].is_null(), "{}", view["problem"]);
     view["trial"].clone()
+}
+
+/// An antivirus looks at what has just been written, and it is installed again each time that it is saved.
+#[test]
+fn a_lab_is_not_made_again_because_a_file_cannot_be_read_now() {
+    let bench = draft("trial-held", "lighthouse");
+    bench.open("automate-beacon");
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Mine").unwrap();
+    wait(&bench.app);
+    let (paths, key) = (&bench.app.paths, &bench.key);
+    let installed = install::read(paths, key).unwrap().current;
+    let taken = common::take(&install::folder(paths, key, &installed).join("files/panel.service"));
+    bench.ask("publish-panel", None);
+    let view = bench.exercise("publish-panel");
+    assert_eq!(view["problem"]["error"], "files", "{view}");
+    drop(taken);
+    let has_point = || {
+        let points = bench.app.lab(&lab).unwrap().points;
+        points
+            .iter()
+            .any(|point| point.title.as_deref() == Some("Mine"))
+    };
+    assert!(has_point());
+    bench.open("publish-panel");
+    assert!(bench.lab() == lab && has_point());
 }
 
 #[test]
@@ -170,6 +166,49 @@ fn what_is_saved_is_seen_at_once() {
 }
 
 #[test]
+fn an_open_exam_only_makes_its_own_certification_wait() {
+    let bench = draft("follow-exam", "single-server");
+    let app = &bench.app;
+    let later = "small-network";
+    let other = key(&[bench.catalog.folder.to_str().unwrap(), later]);
+    bring(app, &other);
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    for name in ["single-server", later] {
+        let file = format!("certifications/{name}/certification.toml");
+        bench.catalog.change(&file, "title = \"", "title = \"New ");
+    }
+    let is_new = |key: &str| {
+        let installed = platform::install::read(&app.paths, key);
+        installed.unwrap().title.starts_with("New ")
+    };
+    let until = |key: &str| {
+        let start = Instant::now();
+        while !is_new(key) {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "{key} is not read"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let _page = app.events.listen();
+    app.watch_folders();
+    until(&other);
+    assert!(!is_new(&bench.key));
+    // What waits does not make everything be read again.
+    wait(app);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        assert!(!app.is_busy());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    app.discard_exam(id).unwrap();
+    until(&bench.key);
+}
+
+#[test]
 fn all_the_exercises_of_a_folder_are_tried() {
     let bench = draft("try-all", "single-server");
     let run = |wanted: &str| {
@@ -241,6 +280,24 @@ fn an_exercise_is_tried_after_each_one_that_can_go_before_it() {
         "failed    night-shift/forbid, after allow-by-group"
     );
     assert_eq!(said.last().unwrap(), "1 tried, 1 failed");
+}
+
+/// Its three scenarios have one machine each, of 8 GiB.
+#[test]
+fn all_of_a_certification_fit_where_only_one_lab_does() {
+    let bench = draft("try-in-little", "night-shift");
+    bench.place_image_of(&bench.key, "debian");
+    bench.fake.state().disk_mib = Some(12 * 1024);
+    let mut said = Vec::new();
+    let say = |line: &str| said.push(line.to_string());
+    let result = bench
+        .app
+        .try_all(&bench.catalog.folder, Some("night-shift"), say);
+    result.unwrap();
+    assert!(said.iter().any(|line| line.contains("night-shift/")));
+    let refused = said.iter().find(|line| line.contains("not-enough"));
+    assert_eq!(refused, None);
+    bench.assert_nothing_left();
 }
 
 #[test]

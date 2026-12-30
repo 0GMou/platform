@@ -80,8 +80,7 @@ impl Bench {
             .unwrap();
         app.link(&catalog.address).unwrap();
         let key = catalog.key("network-devices");
-        app.install(&key).unwrap();
-        common::wait(&app);
+        common::bring(&app, &key);
         Bench {
             address: catalog.address,
             cml: own(),
@@ -303,6 +302,41 @@ fn use_switch(bench: &Bench) {
     bench.delete();
 }
 
+/// The license only admits five devices and five computers that are on.
+#[test]
+#[ignore = "it needs the server of the tests"]
+fn what_the_license_does_not_admit_fits_when_another_lab_is_off() {
+    let bench = Bench::new("cml-full");
+    let app = &bench.app;
+    let _clean = Clean(app.clone());
+    let open = |id: &str| {
+        let opened = app.open_exercise(&bench.key, id, "es", None, false);
+        opened.unwrap();
+        bench.wait();
+        app.exercise(&bench.key, id, "es").unwrap()
+    };
+    let lab = |id: &str| {
+        let view = open(id);
+        assert!(view["problem"].is_null(), "{}", view["problem"]);
+        view["lab"]["id"].clone()
+    };
+    // It says which ones can be turned off.
+    let refused = |id: &str, on: [&Value; 2]| {
+        let problem = open(id)["problem"].clone();
+        assert_eq!(problem["error"], "full-simulator", "{problem}");
+        let labs = problem["labs"].as_array().unwrap().iter();
+        assert_eq!(labs.map(|lab| &lab["id"]).collect::<Vec<_>>(), on);
+    };
+    // Two devices and two computers each, and then one device and two computers.
+    let [first, second] = ["join-routers", "repair-interface"].map(lab);
+    refused("separate", [&first, &second]);
+    app.change_power(first.as_str().unwrap(), "off").unwrap();
+    bench.wait();
+    let third = lab("separate");
+    // Four devices.
+    refused("name-campus", [&second, &third]);
+}
+
 /// The devices keep what they have, although nobody has saved it, when where they are is turned off.
 fn use_after_rest(bench: &Bench) {
     bench.open("join-routers");
@@ -495,9 +529,10 @@ impl Drop for Clean {
     }
 }
 
-/// The files of `CML_FILES` are those of Cisco, or those that `../mocks/servers/cml/files.sh <folder>` makes. It
-/// needs Hyper-V or KVM, 8 GB of free memory and the internet. With a folder in `CML_DATA`, what is
-/// installed stays in it for the next time, turned off.
+/// The files of `CML_FILES` are those of Cisco, or those that `../mocks/servers/cml/files.sh <folder>` makes,
+/// and then `CML_IMITATED` says so: the devices would be those of the other tests, so only what is different in
+/// a machine is done. It needs Hyper-V or KVM, 8 GB of free memory and the internet. With a folder in
+/// `CML_DATA`, what is installed stays in it for the next time, turned off.
 #[test]
 #[ignore = "it needs the files of Cisco and a real machine"]
 fn a_real_machine_is_installed_and_used() {
@@ -558,10 +593,12 @@ fn a_real_machine_is_installed_and_used() {
     use_after_rest(&bench);
     bench.delete();
     say("what is kept");
-    use_switch(&bench);
-    say("the switch");
-    use_routers(&bench);
-    say("the routers");
+    if env::var_os("CML_IMITATED").is_none() {
+        use_switch(&bench);
+        say("the switch");
+        use_routers(&bench);
+        say("the routers");
+    }
     let home = bench.view(true)["id"].as_str().unwrap().to_string();
     app.change_power(&home, "off").unwrap();
     bench.wait();

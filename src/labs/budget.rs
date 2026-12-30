@@ -3,7 +3,7 @@
 //! What is made in the account by hand has no known price, and is not here.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use super::lab::{self, Lab};
 use super::provider::{Cost, Power};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::paths::{now, patiently, write_whole};
+use crate::paths::{now, read, write_whole};
 
 const RECORD: &str = "spent.json";
 /// The setting with the limit, in dollars a month. Zero is none.
@@ -84,10 +84,12 @@ impl App {
         self.paths.data.join(RECORD)
     }
 
-    fn spent(&self) -> Spent {
-        let content = patiently(|| fs::read(self.spent_file()));
-        let read = content.map(|content| serde_json::from_slice(&content).unwrap_or_default());
-        read.unwrap_or_default()
+    /// It fails if it cannot be read, which is not the same as having spent nothing: the limit would be of no use.
+    fn spent(&self) -> Result<Spent> {
+        match read(&self.spent_file()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Spent::default()),
+            content => Ok(serde_json::from_slice(&content?).unwrap_or_default()),
+        }
     }
 
     fn limit(&self) -> Result<Option<f64>> {
@@ -97,7 +99,7 @@ impl App {
 
     /// What is known of this month, for whoever looks at the account.
     pub(super) fn budget(&self) -> Result<Value> {
-        let spent = self.spent();
+        let spent = self.spent()?;
         let is_now = moment::stamp(now()).starts_with(&spent.month) && !spent.month.is_empty();
         let amount = if is_now { spent.amount } else { 0.0 };
         Ok(json!({ "amount": amount, "limit": self.limit()? }))
@@ -120,9 +122,9 @@ impl App {
 
     /// Counts what the paid labs have cost since the last time. Once it is the limit, it turns them off.
     pub fn count_spending(self: &Arc<Self>) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let (labs, unread) = lab::look(&self.paths)?;
         let paid: Vec<_> = labs.iter().filter(|lab| lab.cost.is_some()).collect();
-        let mut spent = self.spent();
+        let mut spent = self.spent()?;
         if paid.is_empty() && spent.month.is_empty() {
             return Ok(());
         }
@@ -135,11 +137,19 @@ impl App {
         let counted = known.iter().filter_map(|(lab, is_on)| {
             Some((lab.id.as_str(), lab.cost.as_ref()?, lab.created, *is_on))
         });
+        let before = spent.labs.clone();
         spent.count(counted, now());
+        if unread.is_some() {
+            // One that cannot be read now goes on from its last time, and not from when it was made.
+            for (id, last) in before {
+                spent.labs.entry(id).or_insert(last);
+            }
+        }
         write_whole(&self.spent_file(), json!(spent).to_string().as_bytes())?;
         self.tell_budget()?;
         for (lab, is_on) in known {
-            if is_on != Some(false) && self.check_budget(lab).is_err() {
+            let is_over = |error: Error| error.code == Code::SpendingLimit;
+            if is_on != Some(false) && self.check_budget(lab).is_err_and(is_over) {
                 // One that is busy is turned off the next time.
                 let _ = self.change_power(&lab.id, "saved");
             }

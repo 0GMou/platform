@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::files::{create_disk, create_disk_over, facts, protect, text, write_settings};
-use super::machine::{Card, Machine, SAVED, SCREEN, SERIAL};
-use super::programs::{failed, newest_model, reap, run, version, viewer};
+use super::files::{
+    create_disk, create_disk_over, facts, free_memory, has_moment, protect, text, write_settings,
+};
+use super::machine::{Card, MEMORY, Machine, SAVED, SCREEN, SERIAL};
+use super::programs::{failed, newest_model, reap, run, run_while, version, viewer};
 use super::{
     DISK_TOOL, EMULATOR, ENTER_OPTION, Kvm, OLDEST, PATIENCE_TO_CONNECT, VIEWER, firmware,
     new_number, open_socket, socket,
@@ -67,6 +69,10 @@ impl Provider for Kvm {
         computer::capacity(folder)
     }
 
+    fn shows_limit(&self) -> bool {
+        true
+    }
+
     fn promised_memory(&self) -> Result<u64> {
         let machines = self.machines("")?;
         let on = machines.iter().filter_map(|(folder, machine)| {
@@ -80,7 +86,7 @@ impl Provider for Kvm {
         &self,
         disk: &Path,
         target: &Path,
-        _: &mut dyn FnMut(u64, u64) -> Result<()>,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
     ) -> Result<PathBuf> {
         let target = target.with_extension("qcow2");
         let file = json!({ "driver": "file", "filename": disk });
@@ -95,7 +101,10 @@ impl Provider for Kvm {
         };
         let source = format!("json:{source}");
         let arguments = ["convert", "-O", "qcow2", &source, text(&target)?];
-        run(DISK_TOOL, &arguments).map_err(|error| Error::new(Code::InvalidImage, error.detail))?;
+        run_while(DISK_TOOL, &arguments, || say(0, 0)).map_err(|error| match error.code {
+            Code::Hypervisor => Error::new(Code::InvalidImage, error.detail),
+            _ => error,
+        })?;
         protect(&target)?;
         Ok(target)
     }
@@ -208,7 +217,7 @@ impl Provider for Kvm {
             windows: new.is_windows,
         };
         machine.save(new.folder)?;
-        let disk = new.folder.join(machine.file("disk.qcow2"));
+        let disk = new.folder.join(machine.file(&format!("{MEMORY}.qcow2")));
         create_disk(text(&disk)?, new.disk_gib)?;
         let settings = new.folder.join(machine.file("settings.qcow2"));
         write_settings(&firmware.settings, text(&settings)?)?;
@@ -219,7 +228,12 @@ impl Provider for Kvm {
         true
     }
 
-    fn keep(&self, machine: &str, target: &Path) -> Result<Vec<PathBuf>> {
+    fn keep(
+        &self,
+        machine: &str,
+        target: &Path,
+        say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
         let (folder, machine) = self.find(machine)?;
         let disks = machine.disks().into_iter();
         let disks = disks.filter(|(name, _)| name != "settings");
@@ -227,10 +241,8 @@ impl Provider for Kvm {
             let copy = target.with_extension(format!("{name}.qcow2"));
             let disk = folder.join(file);
             let arguments = ["convert", "-f", "qcow2", "-O", "qcow2"];
-            run(
-                DISK_TOOL,
-                &[&arguments[..], &[text(&disk)?, text(&copy)?]].concat(),
-            )?;
+            let arguments = [&arguments[..], &[text(&disk)?, text(&copy)?]].concat();
+            run_while(DISK_TOOL, &arguments, || say(0, 0))?;
             protect(&copy)?;
             Ok(copy)
         });
@@ -244,6 +256,8 @@ impl Provider for Kvm {
                 (Some(_), None) if !machine.frozen => Power::On,
                 (Some(_), _) => Power::Moving,
                 (None, Some(_)) => Power::Saved,
+                // Whoever waits for it to be off can need its memory.
+                (None, None) if machine.is_leaving(&folder) => Power::Moving,
                 (None, None) => Power::Off,
             },
             id: machine.number.to_string(),
@@ -253,8 +267,7 @@ impl Provider for Kvm {
         });
         Ok(Inventory {
             machines: machines.collect(),
-            networks: Vec::new(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 
@@ -320,11 +333,28 @@ impl Provider for Kvm {
     fn cut_power(&self, machine: &str) -> Result<()> {
         let (folder, mut machine) = self.find(machine)?;
         Self::cut(&folder, &machine)?;
+        if let Some(moment) = &machine.resume {
+            // It has nothing newer than that, but turning it on could have stopped with its disk bigger.
+            for (name, file) in machine.disks() {
+                let disk = folder.join(file);
+                if has_moment(&disk, moment)? {
+                    run(DISK_TOOL, &["snapshot", "-a", moment, text(&disk)?])?;
+                    if name == MEMORY {
+                        free_memory(&disk, machine.memory_limit_mib * 1024 * 1024)?;
+                    }
+                }
+            }
+        }
         self.change(&folder, &mut machine, |machine| {
             machine.resume = None;
             machine.frozen = false;
         })?;
         self.tidy(&folder, &mut machine)
+    }
+
+    /// QEMU does not promise that a processor goes on well where it was if it had machines inside.
+    fn keeps_nested(&self) -> bool {
+        false
     }
 
     fn has_network_start(&self) -> bool {

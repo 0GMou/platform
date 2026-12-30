@@ -2,8 +2,8 @@
 //! made, so whatever happens later there is a list of what to delete.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use codes::hexadecimal;
 use serde::{Deserialize, Serialize};
@@ -12,12 +12,15 @@ use standard::certification::{list, strings};
 use standard::text::Placeholder;
 
 use super::consent::Offer;
+use super::guest::is_unattended;
 use super::images;
 use super::provider::{Cost, Needs, Provider};
+use crate::attempts::Reference;
 use crate::embedded::BRAND;
+use crate::engine::checks;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, is_code, now, random_bytes, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, read, write_whole};
 
 const RECORD: &str = "lab.json";
 /// What the identifier of a lab has, which is written with two digits for each one.
@@ -116,18 +119,39 @@ pub struct Lab {
     /// Point to which its machines go back whenever its account is emptied.
     #[serde(default)]
     pub ground: Option<String>,
+    /// Cloud in whose account a lost one has something. The others have it in their content.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// Why some of its devices could not be kept when the application was closed. The learner is told until
+    /// they turn it on again.
+    #[serde(default)]
+    pub lost: Vec<Value>,
 }
 
 /// An attempt of a mock exam, with what the lab keeps for it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Sitting {
-    pub attempt: i64,
+    pub attempt: Reference,
     /// Identifier of the exam in the certification.
     pub exam: String,
     pub tasks: Vec<Task>,
     /// Its tasks happen in the same machines, and all of them have the same points.
     #[serde(default)]
     pub shared: bool,
+    /// The exam has ended or is gone, and what is left of the lab can only be deleted.
+    #[serde(default)]
+    pub is_over: bool,
+}
+
+impl Sitting {
+    /// One of its exercises, as the one that is being done.
+    pub fn current(&self, task: &Task) -> Current {
+        Current {
+            exercise: task.exercise.clone(),
+            attempt: self.attempt.clone(),
+            start: task.start.clone(),
+        }
+    }
 }
 
 /// An exercise of a mock exam. Unless they share the machines, each one goes on from its own starting
@@ -163,6 +187,9 @@ pub struct Machine {
     pub memory_mib: u64,
     pub processors: u64,
     pub cards: Vec<Card>,
+    /// The one by which its environment reaches it, which is in no network of the lab.
+    #[serde(default)]
+    pub entrance: Option<Card>,
     /// Hardware address of the card that goes to the internet, if any of its networks does.
     #[serde(default)]
     pub internet: Option<String>,
@@ -172,7 +199,7 @@ pub struct Machine {
     pub is_empty: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Card {
     pub network: String,
     pub hardware: String,
@@ -180,7 +207,20 @@ pub struct Card {
     pub address: String,
 }
 
+/// What a machine has when nobody has given it any card.
+const OWN_ADDRESS: &str = "127.0.0.1";
+const OWN_HARDWARE: &str = "000000000000";
+
 impl Card {
+    /// One that an environment says that it has given, with its hardware address as anyone writes it.
+    pub fn given(hardware: &str, address: &str) -> Self {
+        Card {
+            network: String::new(),
+            hardware: hardware.replace(':', "").to_uppercase(),
+            address: address.to_string(),
+        }
+    }
+
     /// The one of a link has no address that the application knows.
     pub fn host(&self) -> Option<&str> {
         Some(host(&self.address)).filter(|address| !address.is_empty())
@@ -226,6 +266,29 @@ impl Machine {
     pub fn address(&self) -> Option<&str> {
         self.cards.iter().find_map(Card::host)
     }
+
+    /// The one that the certification can name, which it has even if it is in no network of the lab.
+    fn shown_address(&self) -> &str {
+        let entrance = || self.entrance.as_ref()?.host();
+        self.address().or_else(entrance).unwrap_or(OWN_ADDRESS)
+    }
+
+    /// The same with the hardware address of its first card.
+    fn shown_hardware(&self) -> String {
+        let first = self.cards.first().or(self.entrance.as_ref());
+        written_hardware(first.map_or(OWN_HARDWARE, |card| &card.hardware))
+    }
+
+    /// Writes down the cards that its environment says that it has.
+    pub fn take_cards(&mut self, given: Vec<Card>) {
+        for card in given {
+            let mut own = self.cards.iter_mut();
+            match own.find(|own| own.host() == card.host()) {
+                Some(own) => own.hardware = card.hardware,
+                None => self.entrance = Some(card),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -238,7 +301,7 @@ pub struct Network {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Current {
     pub exercise: String,
-    pub attempt: i64,
+    pub attempt: Reference,
     /// Point just before its preparation.
     pub start: String,
 }
@@ -254,14 +317,25 @@ pub struct Point {
     pub created: i64,
     pub done: Vec<String>,
     pub current: Option<Current>,
+    /// What the learner had written then in the objectives of the current exercise.
+    #[serde(default)]
+    pub given: Value,
     /// Machines that nobody else could enter then, so they are kept as they were before.
     #[serde(default)]
     pub locked: Vec<String>,
+    /// Names of the machines that it has. Without any, they are all.
+    #[serde(default)]
+    pub machines: Vec<String>,
 }
 
 /// Start of the name of everything the application makes outside its folder.
 pub fn mark() -> String {
     format!("{}-", BRAND["identifier"].as_str().unwrap_or_default())
+}
+
+/// The same of what a lab makes, by its identifier.
+pub fn prefix_of(id: &str) -> String {
+    format!("{}{id}-", mark())
 }
 
 impl Lab {
@@ -284,7 +358,7 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Self::parse(&fs::read(folder.join(RECORD))?)
+        Self::parse(&read(&folder.join(RECORD))?)
     }
 
     fn parse(record: &[u8]) -> Result<Self> {
@@ -295,9 +369,32 @@ impl Lab {
         }
     }
 
+    /// Writes down that a lost lab has something in the account of an environment, if its key is there.
+    pub fn adopt(&mut self, provider: &dyn Provider) {
+        let key = provider
+            .account()
+            .map(|account| account.key(&self.prefix()));
+        let is_key = |machine: &Machine| Some(&machine.name) == key.as_ref();
+        if self.machines.iter().any(is_key) {
+            self.machines.retain(|machine| !is_key(machine));
+            self.account = Some(provider.name().to_string());
+        }
+    }
+
+    /// Joins what two environments have of a lost lab. Its machines are all in one of them, and its account
+    /// can be in the other one.
+    pub fn join(self, other: Self) -> Self {
+        let account = self.account.clone().or_else(|| other.account.clone());
+        let main = match self.machines.is_empty() && self.networks.is_empty() {
+            true => other,
+            false => self,
+        };
+        Lab { account, ..main }
+    }
+
     /// Name of the cloud in whose account part of it happens, or all of it.
     pub fn cloud(&self) -> Option<String> {
-        cloud(&self.content["lab"])
+        cloud(&self.content["lab"]).or_else(|| self.account.clone())
     }
 
     /// Whether the lab itself makes something in the account, so what it prepares is lost with it.
@@ -322,7 +419,7 @@ impl Lab {
 
     /// Start of the names of everything it has outside its folder.
     pub fn prefix(&self) -> String {
-        format!("{}{}-", mark(), self.id)
+        prefix_of(&self.id)
     }
 
     /// Names of its machines in the environment.
@@ -331,9 +428,18 @@ impl Lab {
         machines.map(|machine| machine.name.as_str()).collect()
     }
 
+    /// Those of a point, which are all of them if it does not say which ones.
+    pub fn names_of<'a>(&'a self, only: &'a [String]) -> Vec<&'a str> {
+        match only.is_empty() {
+            true => self.names(),
+            false => only.iter().map(String::as_str).collect(),
+        }
+    }
+
     /// Its machines in which the application can enter.
     pub fn systems(&self) -> impl Iterator<Item = &Machine> {
-        self.machines.iter().filter(|machine| !machine.is_empty)
+        let machines = self.machines.iter();
+        machines.filter(|machine| !is_unattended(self, machine))
     }
 
     /// One of its machines, by its identifier in the certification.
@@ -369,7 +475,7 @@ impl Lab {
             }
             match entry.file_type()?.is_dir() {
                 true => crate::paths::remove_folder(&entry.path())?,
-                false => crate::paths::patiently(|| fs::remove_file(entry.path()))?,
+                false => patiently(|| fs::remove_file(entry.path()))?,
             }
         }
         Ok(crate::paths::remove_folder(&folder)?)
@@ -377,6 +483,13 @@ impl Lab {
 
     pub fn exercise(&self, id: &str) -> &Value {
         &self.content["exercises"][id]
+    }
+
+    /// An exercise with its values.
+    pub fn filled(&self, id: &str) -> Value {
+        let mut exercise = self.exercise(id).clone();
+        checks::fill(&mut exercise, &self.lookup(&self.values_for(Some(id))));
+        exercise
     }
 
     /// Whether some exercise gives the learner the console of a machine.
@@ -401,9 +514,10 @@ impl Lab {
     }
 
     /// Name of the reservation of its scenario, or of its exam. There is only one lab for practising
-    /// each scenario.
+    /// each scenario. What is left of an exam has its own, so deleting it does not stop the next one.
     pub fn place(&self) -> String {
         match &self.exam {
+            Some(sitting) if sitting.is_over => place(&self.certification, &self.id),
             Some(sitting) => exam_place(&self.certification, &sitting.exam),
             None => place(&self.certification, &self.scenario),
         }
@@ -468,13 +582,11 @@ impl Lab {
 
     /// Finds the value of what is written between braces.
     pub fn lookup(&self, values: &Values) -> impl Fn(Placeholder) -> Option<String> {
+        let known = |id: &str| self.machines.iter().find(|known| known.id == id);
         move |placeholder| match placeholder {
             Placeholder::Variable(name) => values.get(name).cloned(),
-            Placeholder::MachineAddress(id) => self.address(id),
-            Placeholder::MachineHardware(id) => {
-                let machine = self.machines.iter().find(|known| known.id == id)?;
-                Some(written_hardware(&machine.cards.first()?.hardware))
-            }
+            Placeholder::MachineAddress(id) => Some(known(id)?.shown_address().to_string()),
+            Placeholder::MachineHardware(id) => Some(known(id)?.shown_hardware()),
             _ => None,
         }
     }
@@ -517,7 +629,7 @@ pub fn exam_place(certification: &str, exam: &str) -> String {
 pub fn folder_of(labs: &Path, name: &str) -> Result<PathBuf> {
     let is_own = |folder: &PathBuf| {
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
-        name.starts_with(&format!("{}{id}-", mark()))
+        name.starts_with(&prefix_of(&id))
     };
     let mut folders = fs::read_dir(labs)?.flatten().map(|lab| lab.path());
     let found = folders.find(is_own);
@@ -539,31 +651,84 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Every lab with a record that this version understands, from oldest to newest.
-pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let mut labs: Vec<Lab> = entries
-        .filter_map(|entry| Lab::read(&entry.path()).ok())
-        .collect();
-    labs.sort_by_key(|lab| lab.created);
-    Ok(labs)
+/// Whether what could not be read exists.
+fn is_there(error: &io::Error) -> bool {
+    error.kind() != io::ErrorKind::NotFound
 }
 
-/// Those with the record of another version of the application, which this one does not understand: their
-/// names, and their titles if they say them. They can only be deleted.
-pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let foreign = entries.filter_map(|entry| {
-        let id = entry.file_name().to_string_lossy().into_owned();
+/// Every lab with a record that this version understands, from oldest to newest, and why there is another
+/// one whose record cannot be read now, if there is any.
+pub fn look(paths: &Paths) -> Result<(Vec<Lab>, Option<Error>)> {
+    let mut labs = Vec::new();
+    let mut unread = None;
+    for entry in fs::read_dir(&paths.labs)?.flatten() {
+        match read(&entry.path().join(RECORD)) {
+            Ok(record) => labs.extend(Lab::parse(&record)),
+            Err(error) if is_there(&error) && is_id(&entry.file_name().to_string_lossy()) => {
+                let detail = format!("{}: {error}", entry.path().display());
+                unread = Some(Error::new(Code::Files, detail));
+            }
+            Err(_) => {}
+        }
+    }
+    labs.sort_by_key(|lab: &Lab| lab.created);
+    Ok((labs, unread))
+}
+
+/// Those that can be read. One that cannot does not stop what is done with the others.
+pub fn all(paths: &Paths) -> Result<Vec<Lab>> {
+    Ok(look(paths)?.0)
+}
+
+/// All of them, or a failure. It is for whoever is about to delete something because no lab has it.
+pub fn every(paths: &Paths) -> Result<Vec<Lab>> {
+    match look(paths)? {
+        (labs, None) => Ok(labs),
+        (_, Some(unread)) => Err(unread),
+    }
+}
+
+/// The oldest one that is as asked, if there is any. It fails if it could be one whose record cannot be read now:
+/// another one would be made in its place.
+pub fn find(paths: &Paths, is_it: impl Fn(&Lab) -> bool) -> Result<Option<Lab>> {
+    let (labs, unread) = look(paths)?;
+    match (labs.into_iter().find(is_it), unread) {
+        (None, Some(unread)) => Err(unread),
+        (found, _) => Ok(found),
+    }
+}
+
+/// What can be known of a lab whose record is of another version of the application, which this one does not
+/// understand. It can only be deleted.
+pub struct Foreign {
+    pub id: String,
+    pub title: Option<String>,
+    /// Environment of its machines.
+    pub environment: Option<String>,
+    /// Cloud in whose account it has something.
+    pub cloud: Option<String>,
+}
+
+impl Foreign {
+    /// Everything in which it has something.
+    pub fn places(&self) -> impl Iterator<Item = &String> {
+        self.environment.iter().chain(&self.cloud)
+    }
+}
+
+pub fn foreign(paths: &Paths) -> Result<Vec<Foreign>> {
+    let foreign = folders(paths)?.into_iter().filter_map(|id| {
         // It is read only once: any other lab can be deleted meanwhile, and it would look like one of these.
-        let record = fs::read(entry.path().join(RECORD)).ok()?;
+        let record = read(&paths.labs.join(&id).join(RECORD)).ok()?;
         let is_known = Lab::parse(&record).is_ok();
         let record: Value = serde_json::from_slice(&record).ok()?;
-        let is_foreign = is_id(&id) && record.is_object() && !is_known;
-        let title = record["content"]["scenario"]["title"]
-            .as_str()
-            .map(str::to_string);
-        is_foreign.then_some((id, title))
+        let text = |value: &Value| value.as_str().map(str::to_string);
+        (record.is_object() && !is_known).then(|| Foreign {
+            id,
+            title: text(&record["content"]["scenario"]["title"]),
+            environment: text(&record["environment"]),
+            cloud: cloud(&record["content"]["lab"]).or_else(|| text(&record["account"])),
+        })
     });
     Ok(foreign.collect())
 }
@@ -571,15 +736,18 @@ pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
 /// Names of the folders without a record, or with one that is not even a record, as after a failure of the
 /// disk.
 pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let damaged = entries.filter(|entry| {
-        let record = fs::read(entry.path().join(RECORD));
-        match record {
-            Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-        }
+    let mut damaged = folders(paths)?;
+    damaged.retain(|id| match read(&paths.labs.join(id).join(RECORD)) {
+        Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
+        Err(error) => !is_there(&error),
     });
-    let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    Ok(damaged)
+}
+
+/// Names of the folders of all the labs, whatever their records are like.
+pub fn folders(paths: &Paths) -> Result<Vec<String>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
     Ok(names.filter(|name| is_id(name)).collect())
 }
 
@@ -591,17 +759,6 @@ pub fn environments(labs: &[Lab]) -> BTreeSet<&str> {
 /// Whether it is the identifier of a lab. What is called in another way is not of the application.
 pub fn is_id(name: &str) -> bool {
     is_code(name, 2 * ID_BYTES)
-}
-
-/// Folders without a record. It is written first and deleted last, so they only have files.
-pub fn sweep(paths: &Paths) -> Result<()> {
-    for entry in fs::read_dir(&paths.labs)?.flatten() {
-        let is_own = is_id(&entry.file_name().to_string_lossy());
-        if is_own && !entry.path().join(RECORD).exists() {
-            let _ = crate::paths::remove_folder(&entry.path());
-        }
-    }
-    Ok(())
 }
 
 /// Memory, processors and disk that a machine cannot go without.
@@ -632,8 +789,25 @@ pub fn needs<'a>(lab: &'a Value, images: &'a Value, provider: &dyn Provider) -> 
     needs.collect()
 }
 
-pub fn minimum(lab: &Value) -> Minimum {
+/// The same for a whole lab. Without an environment, it is what it would take in this computer.
+pub fn minimum(
+    paths: &Paths,
+    lab: &Value,
+    images: &Value,
+    provider: Option<&dyn Provider>,
+) -> Minimum {
     let machines = list(&lab["machines"]).iter();
+    // It writes the memory of a machine that is saved.
+    let keeps_memory = provider.is_none_or(Provider::keeps_memory);
+    // The disk of a machine is never smaller than that of its image.
+    let disk_of_image = |machine: &Value| {
+        let image = &images[machine["image"].as_str()?];
+        images::disk_mib(
+            paths,
+            images::source_for(image, provider?)?,
+            provider?.name(),
+        )
+    };
     let zero = Minimum {
         memory_mib: 0,
         processors: 0,
@@ -644,12 +818,14 @@ pub fn minimum(lab: &Value) -> Minimum {
         let extra = list(&machine["extra-disks"]).iter();
         let extra: u64 = extra.map(|disk| number(&disk["size-gib"])).sum();
         let memory = number(&machine["memory-mib"]["minimum"]);
+        let written = if keeps_memory { memory } else { 0 };
+        let system = number(&machine["disk-gib"]) * 1024;
+        let system = system.max(disk_of_image(machine).unwrap_or(0));
         Minimum {
             memory_mib: total.memory_mib + memory,
             // Machines share the processors, so the one that needs the most decides.
             processors: total.processors.max(number(&machine["cpus"]["minimum"])),
-            // Saving a machine writes its memory.
-            disk_mib: total.disk_mib + (number(&machine["disk-gib"]) + extra) * 1024 + memory,
+            disk_mib: total.disk_mib + system + extra * 1024 + written,
         }
     })
 }

@@ -1,24 +1,28 @@
 //! The program that runs the containers. Podman and Docker understand almost the same orders.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
+use std::net::IpAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{io, thread};
 
+use serde_json::{Value, json};
 use standard::network::Network;
 
 use super::super::computer::own_addresses;
-use super::super::lab::host;
-use super::Container;
+use super::super::lab::written_hardware;
+use super::{Card, Container};
 use crate::error::{Code, Error, Result};
+use crate::system::run;
+pub use crate::system::run::Said;
 
 const PATIENCE: Duration = Duration::from_secs(120);
-const PAUSE: Duration = Duration::from_millis(10);
-/// The most that is read of what a program says. What runs in a container could never stop.
-const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
+/// The first Docker that can make a network with only addresses of IPv6, and with none of this computer.
+const RECENT_DOCKER: u32 = 28;
 /// Where a container with internet cannot go: this computer, its network and the other labs.
 const PRIVATE: [&str; 6] = [
     "10.0.0.0/8",
@@ -29,28 +33,34 @@ const PRIVATE: [&str; 6] = [
     "224.0.0.0/3",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Orders with which an engine says the names of all that it has.
+pub const CONTAINERS: &[&str] = &["ps", "--all", "--format", "{{.Names}}"];
+pub const NETWORKS: &[&str] = &["network", "ls", "--format", "{{.Name}}"];
+pub const IMAGES: &[&str] = &["images", "--format", "{{.Repository}}:{{.Tag}}"];
+/// Where the images that nobody has published seem to be. Docker does not say it.
+const OWN: &str = "localhost/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Engine {
     Podman,
     Docker,
 }
 
-/// What a program has said and its exit code, if it ended in time.
-pub struct Said {
-    pub code: Option<i32>,
-    pub output: Vec<u8>,
-    pub errors: String,
+/// All that an engine has to share out. It can run in a virtual machine, which has less than its computer.
+pub struct Size {
+    pub processors: u64,
+    pub memory_mib: u64,
 }
 
 impl Engine {
-    /// The first one that answers. Podman does not need any administrator.
+    /// From the one that is preferred. Podman does not need any administrator.
+    pub const ALL: [Engine; 2] = [Engine::Podman, Engine::Docker];
+
+    /// The first one that answers.
     pub fn find() -> Result<Self> {
         let mut problems = Vec::new();
-        for (engine, question) in [
-            (Engine::Podman, ["info", "--format", "{{.Host.OS}}"]),
-            (Engine::Docker, ["version", "--format", "{{.Server.Os}}"]),
-        ] {
-            match engine.ask(&question) {
+        for engine in Self::ALL {
+            match engine.ask(&engine.greeting()) {
                 Ok(system) if system.trim() == "linux" => return Ok(engine),
                 // Docker can also have containers of Windows.
                 Ok(system) => problems.push(format!("{}: {}", engine.program(), system.trim())),
@@ -60,12 +70,26 @@ impl Engine {
         Err(Error::new(Code::NoContainers, problems.join("\n")))
     }
 
-    /// Whether this computer has one of them, even if it does not answer.
-    pub fn is_any_installed() -> bool {
-        [Engine::Podman, Engine::Docker].iter().any(|engine| {
-            let said = run(engine.command(&["--version"]), &[], PATIENCE);
-            !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        })
+    /// What it only answers while it is open: the system of its containers.
+    fn greeting(self) -> [&'static str; 3] {
+        match self {
+            Engine::Podman => ["info", "--format", "{{.Host.OS}}"],
+            Engine::Docker => ["version", "--format", "{{.Server.Os}}"],
+        }
+    }
+
+    /// What an image starts, with its arguments.
+    pub fn start_of(self, image: &str) -> Result<Vec<String>> {
+        let format = "[{{json .Config.Entrypoint}},{{json .Config.Cmd}}]";
+        let said = self.ask(&["image", "inspect", "--format", format, image])?;
+        let parts: [Option<Vec<String>>; 2] = serde_json::from_str(&said)?;
+        Ok(parts.into_iter().flatten().flatten().collect())
+    }
+
+    /// Whether this computer has it, even if it does not answer.
+    pub fn is_installed(self) -> bool {
+        let said = run(self.command(&["--version"]), &[], PATIENCE);
+        !said.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     }
 
     pub fn program(self) -> &'static str {
@@ -73,6 +97,19 @@ impl Engine {
             Engine::Podman => "podman",
             Engine::Docker => "docker",
         }
+    }
+
+    /// As its authors write it.
+    fn title(self) -> &'static str {
+        match self {
+            Engine::Podman => "Podman",
+            Engine::Docker => "Docker",
+        }
+    }
+
+    /// The learner has to open it to go on with a lab that is in it.
+    fn closed(self, detail: String) -> Error {
+        Error::new(Code::ClosedEngine, detail).with(json!({ "engine": self.title() }))
     }
 
     fn command<T: AsRef<OsStr>>(self, arguments: &[T]) -> Command {
@@ -98,7 +135,7 @@ impl Engine {
         limit: Duration,
     ) -> Result<Said> {
         run(self.command(arguments), input, limit)
-            .map_err(|error| Error::new(Code::NoContainers, format!("{}: {error}", self.program())))
+            .map_err(|error| self.closed(format!("{}: {error}", self.program())))
     }
 
     /// Runs an order that has to end well, and returns what it says.
@@ -113,11 +150,62 @@ impl Engine {
             Some(_) => said.errors,
             None => "no answer".to_string(),
         };
-        let program = self.program();
-        Err(Error::new(
-            Code::Hypervisor,
-            format!("{program} {order}: {detail}"),
-        ))
+        let detail = format!("{} {order}: {detail}", self.program());
+        let is_closed = said.code.is_some() && {
+            let greeting = self.run(&self.greeting(), &[], PATIENCE);
+            greeting.is_ok_and(|said| said.code != Some(0))
+        };
+        Err(match is_closed {
+            true => self.closed(detail),
+            false => Error::new(Code::Hypervisor, detail),
+        })
+    }
+
+    pub fn size(self) -> Result<Size> {
+        let format = match self {
+            Engine::Podman => "{{.Host.CPUs}} {{.Host.MemTotal}}",
+            Engine::Docker => "{{.NCPU}} {{.MemTotal}}",
+        };
+        let said = self.ask(&["info", "--format", format])?;
+        let numbers = said.split_whitespace().map_while(|word| word.parse().ok());
+        // It could write zeros instead of failing.
+        match numbers.filter(|number| *number > 0).collect::<Vec<u64>>()[..] {
+            [processors, memory] => Ok(Size {
+                processors,
+                memory_mib: memory / (1024 * 1024),
+            }),
+            _ => Err(Error::new(Code::Hypervisor, said)),
+        }
+    }
+
+    /// The names that one of those orders says.
+    pub fn names(self, all: &[&str]) -> Result<Vec<String>> {
+        let said = self.ask(all)?;
+        let names = said
+            .lines()
+            .map(|name| name.strip_prefix(OWN).unwrap_or(name));
+        Ok(names.map(str::to_string).collect())
+    }
+
+    /// What it knows of some containers.
+    pub fn facts(self, names: &[&str]) -> Result<Vec<Value>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let said = self.ask(&[&["container", "inspect"], names].concat())?;
+        serde_json::from_str(&said).map_err(|error| Error::new(Code::Hypervisor, error))
+    }
+
+    /// Points of each container, by the name of the container.
+    pub fn points(self) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut points = BTreeMap::<String, Vec<String>>::new();
+        for image in self.names(IMAGES)? {
+            if let Some((name, point)) = image.split_once(':') {
+                let own = points.entry(name.to_string()).or_default();
+                own.push(point.to_string());
+            }
+        }
+        Ok(points)
     }
 
     /// Downloads an image, which is verified because its reference has its digest. `say` receives
@@ -196,36 +284,59 @@ impl Engine {
     }
 
     /// Arguments with which a container is made in its networks. Docker only admits the first one.
-    pub fn networks(self, cards: &[(String, String)], is_open: bool) -> Vec<String> {
-        let Some((first, address)) = cards.first() else {
+    pub fn networks(self, cards: &[Card], is_open: bool) -> Vec<String> {
+        let Some(first) = cards.first() else {
             return vec!["--network".into(), "none".into()];
+        };
+        // One that was made before the application gave them has none.
+        let hardware = |card: &Card| {
+            let own = Some(written_hardware(&card.hardware));
+            own.filter(|own| !own.is_empty())
         };
         match self {
             Engine::Podman => {
-                let each = cards.iter().enumerate();
-                let each = each.map(|(index, (network, address))| match is_open {
-                    true => format!("{network}:interface_name=eth{index}"),
-                    false => format!("{network}:ip={}", host(address)),
+                let each = cards.iter().enumerate().map(|(index, card)| {
+                    let mut options = vec![match is_open {
+                        true => format!("interface_name=eth{index}"),
+                        false => format!("{}={}", card.option(), card.host()),
+                    }];
+                    options.extend(hardware(card).map(|own| format!("mac={own}")));
+                    format!("{}:{}", card.network, options.join(","))
                 });
                 each.flat_map(|network| ["--network".to_string(), network])
                     .collect()
             }
-            Engine::Docker => ["--network", first, "--ip", host(address)]
-                .map(str::to_string)
-                .to_vec(),
+            Engine::Docker => {
+                let address = format!("--{}", first.option());
+                let network = ["--network", &first.network, &address, first.host()];
+                let own = hardware(first).into_iter();
+                let own = own.flat_map(|own| ["--mac-address".to_string(), own]);
+                network.map(str::to_string).into_iter().chain(own).collect()
+            }
         }
     }
 
     /// Those that are connected later.
-    pub fn later_networks(self, cards: &[(String, String)]) -> &[(String, String)] {
+    pub fn later_networks(self, cards: &[Card]) -> &[Card] {
         match self {
             Engine::Podman => &[],
             Engine::Docker => cards.get(1..).unwrap_or_default(),
         }
     }
 
-    /// Makes a network without internet. The engine keeps the last address for itself.
-    pub fn create_network(self, name: &str, range: &str) -> Result<()> {
+    /// Whether it can make a network whose addresses are of IPv6, or in which there is one for each
+    /// machine and no more. An older Docker keeps one of them for itself.
+    pub fn is_recent(self) -> bool {
+        match self {
+            Engine::Podman => true,
+            Engine::Docker => self
+                .ask(&["version", "--format", "{{.Server.Version}}"])
+                .is_ok_and(|version| is_recent(&version)),
+        }
+    }
+
+    /// Makes a network without internet. `used` are the addresses of its machines.
+    pub fn create_network(self, name: &str, range: &str, used: &BTreeSet<IpAddr>) -> Result<()> {
         if self.is_open() {
             let order = ["network", "create", "--internal", "--disable-dns"];
             let order = [&order[..], &["--ipam-driver", "none", name]].concat();
@@ -233,29 +344,42 @@ impl Engine {
         }
         let network = Network::parse(range);
         let network = network.ok_or_else(|| Error::new(Code::InvalidCertification, range))?;
-        let own = network.address(network.last_host()).to_string();
-        let mut arguments = vec![
-            "network",
-            "create",
-            "--internal",
-            "--subnet",
-            range,
-            "--gateway",
-            &own,
-        ];
-        arguments.extend(match self {
-            Engine::Podman => vec!["--disable-dns"],
-            // Without an address of this computer in it, it cannot be reached.
-            Engine::Docker => vec!["--opt", "com.docker.network.bridge.inhibit_ipv4=true"],
-        });
-        arguments.push(name);
-        self.ask(&arguments).map(drop).map_err(|error| {
+        let order = self.network_order(name, network, used);
+        self.ask(&order).map(drop).map_err(|error| {
             let used = ["overlap", "already used"];
             match used.iter().any(|sign| error.detail.contains(sign)) {
                 true => Error::new(Code::NetworkInUse, error.detail),
                 false => error,
             }
         })
+    }
+
+    /// The order that makes a network in which this computer has no address, so it cannot be reached.
+    fn network_order(self, name: &str, network: Network, used: &BTreeSet<IpAddr>) -> Vec<String> {
+        let mut order: Vec<String> = ["network", "create", "--internal", "--subnet"]
+            .map(str::to_string)
+            .to_vec();
+        order.push(network.to_string());
+        let is_ipv6 = network.address(0).is_ipv6();
+        match self {
+            Engine::Podman => order.push("--disable-dns".into()),
+            Engine::Docker if is_ipv6 => {
+                let option = "com.docker.network.bridge.gateway_mode_ipv6=isolated";
+                order.extend(["--ipv4=false", "--ipv6", "--opt", option].map(str::to_string));
+            }
+            Engine::Docker => {
+                let option = "com.docker.network.bridge.inhibit_ipv4=true";
+                order.extend(["--opt", option].map(str::to_string));
+                // It keeps one for itself even so, unless it is recent. It could be that of a machine.
+                let hosts = (1..=network.last_host()).rev();
+                let mut free = hosts.map(|position| network.address(position));
+                if let Some(own) = free.find(|address| !used.contains(address)) {
+                    order.extend(["--gateway".into(), own.to_string()]);
+                }
+            }
+        }
+        order.push(name.to_string());
+        order
     }
 
     /// Makes the network with which one container goes to the internet.
@@ -273,24 +397,13 @@ impl Engine {
         }
     }
 
-    /// Leaves the network of a container that has just started as it should be: with its addresses, and
-    /// without a way to anything that is not the internet if it is going to have it. The container
-    /// cannot undo it, because it is not the administrator of its network.
-    pub fn arrange(self, name: &str, container: &Container) -> Result<()> {
-        let orders = orders(container);
-        if orders.is_empty() {
-            return Ok(());
-        }
-        let process = self.ask(&["inspect", "--format", "{{.State.Pid}}", name])?;
+    /// Changes the network of a container that has just started, by its process in this computer. The
+    /// container cannot undo it, because it is not the administrator of its network.
+    pub fn arrange(self, process: u64, orders: &str) -> Result<()> {
+        let process = process.to_string();
         // They are read as orders of `ip`, and never by a shell of this computer.
         let enter = [
-            "nsenter",
-            "--target",
-            process.trim(),
-            "--net",
-            "ip",
-            "-batch",
-            "-",
+            "nsenter", "--target", &process, "--net", "ip", "-batch", "-",
         ];
         let said = match is_root() {
             true => {
@@ -310,8 +423,6 @@ impl Engine {
         }
     }
 
-    // What no longer exists is already deleted.
-
     pub fn remove(self, name: &str) -> Result<()> {
         let mut order = vec!["rm", "--force", "--volumes"];
         // Podman waits for its programs to end.
@@ -319,71 +430,49 @@ impl Engine {
             order.extend(["--time", "0"]);
         }
         order.push(name);
-        self.remove_with(&order, &["container", "inspect", name])
+        self.remove_with(&order, name, CONTAINERS)
     }
 
     pub fn remove_image(self, name: &str) -> Result<()> {
-        self.remove_with(&["rmi", name], &["image", "inspect", name])
+        self.remove_with(&["rmi", name], name, IMAGES)
     }
 
     pub fn remove_network(self, name: &str) -> Result<()> {
-        self.remove_with(&["network", "rm", name], &["network", "inspect", name])
+        self.remove_with(&["network", "rm", name], name, NETWORKS)
     }
 
-    fn remove_with(self, order: &[&str], question: &[&str]) -> Result<()> {
-        match self.ask(order) {
-            Err(error) if self.ask(question).is_ok() => Err(error),
-            _ => Ok(()),
+    /// What no longer exists is already deleted, but only the engine can say that it does not.
+    fn remove_with(self, order: &[&str], name: &str, all: &[&str]) -> Result<()> {
+        let Err(error) = self.ask(order) else {
+            return Ok(());
+        };
+        let name = name.strip_prefix(OWN).unwrap_or(name);
+        match self.names(all)?.iter().any(|left| left == name) {
+            true => Err(error),
+            false => Ok(()),
         }
     }
 }
 
 /// Runs a program with something to read, and does not wait more than the limit.
-fn run(mut command: Command, input: &[u8], limit: Duration) -> io::Result<Said> {
-    command.stdin(Stdio::piped());
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut process = command.spawn()?;
-    let mut stdin = process.stdin.take().expect("it is piped");
-    let input = input.to_vec();
-    // It can end without having read it.
-    thread::spawn(move || stdin.write_all(&input));
-    fn collect(source: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-        thread::spawn(move || {
-            let mut content = Vec::new();
-            let _ = source.take(OUTPUT_LIMIT).read_to_end(&mut content);
-            content
-        })
+fn run(command: Command, input: &[u8], limit: Duration) -> io::Result<Said> {
+    #[cfg(test)]
+    if let Some(said) = super::pretended::answer(&command) {
+        return said;
     }
-    let output = collect(process.stdout.take().expect("it is piped"));
-    let errors = collect(process.stderr.take().expect("it is piped"));
-    let start = Instant::now();
-    let mut pause = Duration::from_millis(1);
-    let code = loop {
-        if let Some(status) = process.try_wait()? {
-            break Some(status.code().unwrap_or(-1));
-        }
-        if start.elapsed() > limit {
-            let _ = process.kill();
-            let _ = process.wait();
-            break None;
-        }
-        thread::sleep(pause);
-        pause = (pause * 2).min(PAUSE);
-    };
-    let errors = errors.join().unwrap_or_default();
-    Ok(Said {
-        code,
-        output: output.join().unwrap_or_default(),
-        errors: String::from_utf8_lossy(&errors).trim().to_string(),
-    })
+    run::run(command, input, limit)
 }
 
-/// What `ip` has to do in the network of a container, one order in each line.
-fn orders(container: &Container) -> String {
+/// What `ip` has to do in the network of a container that has just started, one order in each line: give
+/// it its addresses, and leave it without a way to anything that is not the internet if it is going to
+/// have it.
+pub fn orders(container: &Container) -> String {
     let mut orders = String::new();
     if container.is_open {
-        for (index, (_, address)) in container.cards.iter().enumerate() {
-            orders += &format!("address add {address} dev eth{index}\n");
+        for (index, card) in container.cards.iter().enumerate() {
+            // Otherwise it cannot be used until it is known that nobody else has it.
+            let now = if card.is_ipv6() { " nodad" } else { "" };
+            orders += &format!("address add {} dev eth{index}{now}\n", card.address);
         }
     }
     if container.has_internet {
@@ -396,6 +485,12 @@ fn orders(container: &Container) -> String {
         }
     }
     orders
+}
+
+/// Whether a version of Docker, such as `28.1.1`, makes any network.
+fn is_recent(version: &str) -> bool {
+    let first = version.trim().split('.').next().unwrap_or_default();
+    first.parse().is_ok_and(|first: u32| first >= RECENT_DOCKER)
 }
 
 #[cfg(unix)]
@@ -415,25 +510,106 @@ mod tests {
 
     #[test]
     fn each_engine_connects_the_networks_in_its_own_way() {
-        let card = |network: &str, address: &str| (network.to_string(), address.to_string());
-        let cards = [card("front", "10.0.1.5/24"), card("back", "10.0.2.5/24")];
+        let card = |network: &str, address: &str, hardware: &str| Card {
+            network: network.to_string(),
+            address: address.to_string(),
+            hardware: hardware.to_string(),
+        };
+        // With the hardware address that the texts of the certification say.
+        let cards = [
+            card("front", "10.0.1.5/24", "021F3C005A9E"),
+            card("back", "fd00:2::5/64", "021F3C005A9F"),
+        ];
         let podman = [
             "--network",
-            "front:ip=10.0.1.5",
+            "front:ip=10.0.1.5,mac=02:1f:3c:00:5a:9e",
             "--network",
-            "back:ip=10.0.2.5",
+            "back:ip6=fd00:2::5,mac=02:1f:3c:00:5a:9f",
         ];
         assert_eq!(Engine::Podman.networks(&cards, false), podman);
         let open = Engine::Podman.networks(&cards, true);
-        assert_eq!(open[3], "back:interface_name=eth1");
+        assert_eq!(open[3], "back:interface_name=eth1,mac=02:1f:3c:00:5a:9f");
         assert_eq!(Engine::Podman.later_networks(&cards), []);
-        let docker = ["--network", "front", "--ip", "10.0.1.5"];
+        let docker = "--network front --ip 10.0.1.5 --mac-address 02:1f:3c:00:5a:9e";
+        let docker: Vec<_> = docker.split(' ').collect();
         assert_eq!(Engine::Docker.networks(&cards, false), docker);
+        let back = Engine::Docker.networks(&cards[1..], false);
+        assert_eq!(back[2..4], ["--ip6", "fd00:2::5"]);
         assert_eq!(Engine::Docker.later_networks(&cards), &cards[1..]);
+        // Those made before did not say it.
+        let old = [card("front", "10.0.1.5/24", "")];
+        assert_eq!(Engine::Podman.networks(&old, false)[1], "front:ip=10.0.1.5");
+        assert_eq!(Engine::Docker.networks(&old, false).len(), 4);
         assert_eq!(Engine::Docker.networks(&[], false), ["--network", "none"]);
         assert_eq!(Engine::Docker.later_networks(&[]), []);
         // Podman already makes its networks without names.
         assert_eq!(Engine::Podman.own_files(), ["hosts"]);
         assert_eq!(Engine::Docker.own_files(), ["hosts", "resolv.conf"]);
+    }
+
+    #[test]
+    fn no_engine_takes_the_address_of_a_machine() {
+        let order = |engine: Engine, range: &str, used: &[&str]| {
+            let used = used.iter().map(|address| address.parse().unwrap());
+            let network = Network::parse(range).unwrap();
+            let order = engine.network_order("net", network, &used.collect());
+            order.join(" ")
+        };
+        let start = "network create --internal --subnet";
+        // Podman gives none to this computer in a network without internet or names.
+        for range in ["10.0.1.0/24", "fd00:1::/64"] {
+            let podman = format!("{start} {range} --disable-dns net");
+            assert_eq!(order(Engine::Podman, range, &[]), podman);
+        }
+        let quiet = "--opt com.docker.network.bridge.inhibit_ipv4=true";
+        for (range, used, own) in [
+            ("10.0.1.0/24", &["10.0.1.10"][..], " --gateway 10.0.1.254"),
+            (
+                "10.0.1.0/24",
+                &["10.0.1.254", "10.0.1.253"],
+                " --gateway 10.0.1.252",
+            ),
+            ("10.0.1.0/30", &["10.0.1.2"], " --gateway 10.0.1.1"),
+            ("10.0.1.0/30", &["10.0.1.1", "10.0.1.2"], ""),
+        ] {
+            let docker = format!("{start} {range} {quiet}{own} net");
+            assert_eq!(order(Engine::Docker, range, used), docker);
+        }
+        let docker = format!(
+            "{start} fd00:1::/64 --ipv4=false --ipv6 \
+             --opt com.docker.network.bridge.gateway_mode_ipv6=isolated net"
+        );
+        assert_eq!(order(Engine::Docker, "fd00:1::/64", &[]), docker);
+    }
+
+    #[test]
+    fn only_a_recent_docker_makes_any_network() {
+        for (version, has) in [
+            ("28.0.0\n", true),
+            ("29.1.3", true),
+            ("27.5.1", false),
+            ("26.1.5+dfsg1", false),
+            ("", false),
+        ] {
+            assert_eq!(is_recent(version), has, "{version}");
+        }
+    }
+
+    #[test]
+    fn a_container_gives_itself_its_addresses() {
+        let card = |address: &str| Card {
+            network: "net".into(),
+            address: address.into(),
+            hardware: String::new(),
+        };
+        let container = Container {
+            cards: vec![card("10.0.1.5/24"), card("fd00:1::5/64")],
+            is_open: true,
+            ..Container::default()
+        };
+        let orders = orders(&container);
+        let expected = "address add 10.0.1.5/24 dev eth0\n\
+                        address add fd00:1::5/64 dev eth1 nodad\n";
+        assert_eq!(orders, expected);
     }
 }

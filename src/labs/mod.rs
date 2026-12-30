@@ -31,8 +31,10 @@ mod making;
 pub mod oci;
 pub mod own;
 pub mod pages;
+mod plain;
 pub mod provider;
 pub mod proxmox;
+pub mod ranges;
 mod remote;
 mod room;
 mod seed;
@@ -44,13 +46,14 @@ pub mod windows;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::{fs, io};
 
 use crate::activity::Task;
 use crate::app::App;
 use crate::connections::Connections;
 use crate::error::{Code, Error, Result};
-use crate::paths::Paths;
+use crate::paths::{Paths, patiently};
 
 use turns::Turn;
 pub use turns::Turns;
@@ -77,11 +80,10 @@ fn enter_command(
     port: u32,
 ) -> String {
     let path = |path: &Path| {
-        // SSH changes what goes after each "%", and then a shell reads it. The terminal of Git takes
-        // each "\" out.
-        let path = path.display().to_string().replace('%', "%%");
+        // A shell reads it after SSH.
+        let path = keys::written(path);
         match cfg!(windows) {
-            true => format!("\"{}\"", path.replace('\\', "/")),
+            true => format!("\"{path}\""),
             false => format!("'{}'", path.replace('\'', r"'\''")),
         }
     };
@@ -104,7 +106,8 @@ pub fn enter(root: &Path, environment: &str, machine: &str, port: u32) -> Result
 }
 
 /// Parts of the work with a lab, with the name they have in the texts of the interface.
-pub const STAGES: [&str; 24] = [
+pub const STAGES: [&str; 25] = [
+    "cancel",
     "wait",
     "verify",
     "download",
@@ -131,15 +134,26 @@ pub const STAGES: [&str; 24] = [
     "simulator",
 ];
 
+/// The parts in which something that was cancelled is undone. They go on until the end.
+pub const UNDOING: [&str; 3] = ["release", "restore", "delete"];
+
 /// An operation with a lab while it runs.
 pub struct Work<'a> {
     pub app: &'a App,
     pub task: &'a Task,
     /// What it keeps reserved.
     pub place: &'a str,
+    /// Why what a deleted lab had outside could not be given back. It does not stop anything, but the
+    /// learner has to know it at the end, whatever that is.
+    pub unreleased: &'a Mutex<Option<Error>>,
 }
 
 impl Work<'_> {
+    /// The same for what has to be done in any case, also when the learner has cancelled the rest.
+    pub fn undoing(&self) -> Work<'_> {
+        Work { place: "", ..*self }
+    }
+
     /// Fails when the learner has cancelled it.
     pub fn check(&self) -> Result<()> {
         self.app.check_cancelled(self.place)
@@ -158,16 +172,41 @@ impl Work<'_> {
         })
     }
 
+    /// Without a total, nobody knows how much there is left, and nothing is shown.
     pub fn progress(&self, done: u64, total: u64) {
-        let percent = done
-            .saturating_mul(100)
-            .checked_div(total)
-            .unwrap_or(0)
-            .min(100);
-        self.app.set_progress(self.place, percent);
+        if let Some(percent) = done.saturating_mul(100).checked_div(total) {
+            self.app.set_progress(self.place, percent.min(100));
+        }
     }
 
     pub fn log(&self, line: &str) {
         self.task.log(line);
+    }
+
+    /// Deletes a file that is not needed anymore. It can be left behind, because its folder is deleted later,
+    /// and what has already been done is worth more.
+    fn discard(&self, file: &Path) {
+        match patiently(|| fs::remove_file(file)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                self.log(&format!("{}: {error}", file.display()));
+            }
+            _ => {}
+        }
+    }
+
+    /// How it ends for the learner, with what could not be given back.
+    fn end(&self, result: Result<()>) -> Result<()> {
+        let unreleased = self.unreleased.lock().unwrap().take();
+        let Some(unreleased) = unreleased else {
+            return result;
+        };
+        match result {
+            Err(mut error) if error.code != Code::Cancelled => {
+                error.detail = format!("{}\n{}", error.detail, unreleased.detail);
+                error.facts[Code::NotReleased.name()] = true.into();
+                Err(error)
+            }
+            _ => Err(unreleased),
+        }
     }
 }

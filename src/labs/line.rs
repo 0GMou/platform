@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::error::Result;
+use crate::error::{Code, Error, Result};
 use crate::paths::random_bytes;
 
 /// The most that Proxmox admits at once, as text.
@@ -21,6 +21,16 @@ const FIRST_PAUSE: Duration = Duration::from_millis(10);
 const LAST_PAUSE: Duration = Duration::from_millis(500);
 /// How long a program of a machine has to end when whoever was talking with it leaves.
 const PATIENCE_TO_LEAVE: Duration = Duration::from_secs(5);
+
+/// The same failure for whoever reads or writes. If what is cut is the way to its server, it says nothing of the
+/// machine.
+fn failure(error: Error) -> io::Error {
+    let kind = match error.code {
+        Code::Unreachable => io::ErrorKind::HostUnreachable,
+        _ => io::ErrorKind::Other,
+    };
+    io::Error::new(kind, error.to_string())
+}
 
 /// Takes the orders to the agent of a machine.
 pub trait Carrier: Send + Sync {
@@ -111,9 +121,7 @@ impl Write for Line {
 
     fn flush(&mut self) -> io::Result<()> {
         let content = std::mem::take(&mut self.waiting);
-        self.end()
-            .write(&content)
-            .map_err(|error| io::Error::other(error.to_string()))
+        self.end().write(&content).map_err(failure)
     }
 }
 
@@ -126,8 +134,7 @@ impl Read for Line {
             if size > 0 || self.is_over || target.is_empty() {
                 return Ok(size);
             }
-            let content = self.ask();
-            let content = content.map_err(|error| io::Error::other(error.to_string()))?;
+            let content = self.ask().map_err(failure)?;
             if !content.is_empty() || self.is_over {
                 self.arrived = io::Cursor::new(content);
                 continue;
@@ -203,5 +210,34 @@ fn outlive_client() {
     for signal in [libc::SIGHUP, libc::SIGINT] {
         // SAFETY: it only says that the signal is ignored, and nothing else in this process uses it.
         unsafe { libc::signal(signal, libc::SIG_IGN) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Cut;
+
+    impl Carrier for Cut {
+        fn run(&self, order: &[&str], _content: Option<&str>) -> Result<()> {
+            match order[0] {
+                "open" => Ok(()),
+                _ => Err(Error::new(Code::Unreachable, "cut")),
+            }
+        }
+
+        fn state(&self, _number: &str) -> Result<(bool, String)> {
+            Err(Error::new(Code::Unreachable, "cut"))
+        }
+    }
+
+    #[test]
+    fn a_server_that_is_not_reached_is_told_from_a_machine_that_does_not_answer() {
+        let mut line = Line::open(Arc::new(Cut), 1, Duration::ZERO).unwrap();
+        line.write_all(b"order").unwrap();
+        let written = line.flush().unwrap_err().kind();
+        let read = line.read(&mut [0; 8]).unwrap_err().kind();
+        assert_eq!([written, read], [io::ErrorKind::HostUnreachable; 2]);
     }
 }

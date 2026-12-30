@@ -1,7 +1,7 @@
 import { post } from "../api.js";
 import { draw, go } from "../app.js";
-import { button, card, h, icon, line, lines, segments, tag } from "../dom.js";
-import { t } from "../i18n.js";
+import { button, card, h, icon, line, lines, said, segments, tag } from "../dom.js";
+import { lasting, t } from "../i18n.js";
 import { attempt, confirm } from "../ui.js";
 import { expectAnother } from "../views/exercise.js";
 import { blocks } from "./blocks.js";
@@ -42,13 +42,13 @@ export function show(certification) {
 export const isOpen = ({ open }) => open && open.done < open.total;
 
 // Those that are drawn each time from the exercises of a scenario.
-function practices({ key, practices: all }) {
+function practices({ key, language, practices: all }) {
   if (!all.length) return null;
   const one = (practice) => {
     const { id, title, amount, problems, busy, open } = practice;
     const again = isOpen(practice);
     return line({
-      title,
+      title: said(title, language),
       text: again ? t("progress.of", { done: open.done, total: open.total }) : t("practice.amount", { count: amount }),
       image: icon(name),
       side: problems.length
@@ -97,8 +97,8 @@ function one(certification, { id, title, minutes, state, problems }) {
   return line({
     href: `/certifications/${certification.key}/exercises/${id}`,
     image: icon(name),
-    title,
-    text: minutes && t("minutes", { count: minutes }),
+    title: said(title, certification.language),
+    text: minutes && lasting(minutes),
     side: missing ? tag(t("exercise.state.unsupported"), "notice") : tag(t(`exercise.state.${state}`), STATES[state]),
   });
 }

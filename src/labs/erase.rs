@@ -34,8 +34,11 @@ impl App {
     pub fn erase(self: &Arc<Self>) -> Result<()> {
         // What the last run left halfway is already being deleted.
         self.wait();
-        for (id, _) in lab::foreign(&self.paths)? {
-            self.understand(&id)?;
+        for foreign in lab::foreign(&self.paths)? {
+            self.understand(&foreign.id)?;
+        }
+        for id in lab::damaged(&self.paths)? {
+            self.find_again(&id)?;
         }
         let (homes, labs) = lab::all(&self.paths)?
             .into_iter()
@@ -43,11 +46,20 @@ impl App {
         self.delete_labs(labs)?;
         // The devices of the others were in it.
         self.delete_labs(homes)?;
-        if let Some(left) = lab::all(&self.paths)?.first() {
+        if let Some(left) = lab::every(&self.paths)?.first() {
             return Err(Error::new(Code::LabsExist, &left.id));
         }
+        if let Some(id) = lab::folders(&self.paths)?.first() {
+            // It has no record that says where its machines are, and somewhere nobody has answered.
+            return Err(Error::new(Code::Unreachable, id));
+        }
         for image in images::list_ready(&self.paths)? {
-            self.remove_image(image["id"].as_str().unwrap_or_default())?;
+            let id = image["id"].as_str().unwrap_or_default();
+            match self.remove_image(id) {
+                // It is not only of the application, and nobody opens an engine to uninstall another program.
+                Err(error) if error.code == Code::ClosedEngine => images::remove(&self.paths, id)?,
+                removed => removed?,
+            }
         }
         for name in self.connections.names()? {
             self.connections.remove(&name)?;
@@ -57,6 +69,10 @@ impl App {
 
     fn delete_labs(self: &Arc<Self>, labs: Vec<Lab>) -> Result<()> {
         for lab in labs {
+            // Those of an exam are in the same place, and only one thing is done in it at once.
+            if self.is_reserved(&lab.place()) {
+                self.wait();
+            }
             let title = lab.content["scenario"]["title"].as_str().unwrap_or(&lab.id);
             self.operate("lab-delete", lab.place(), title.into(), {
                 let lab = lab.clone();

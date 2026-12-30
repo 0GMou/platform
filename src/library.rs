@@ -1,7 +1,7 @@
 //! Installed certifications, ready to show.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
@@ -9,7 +9,8 @@ use standard::certification::Certification;
 use standard::resolution;
 
 use crate::error::{Code, Error, Result};
-use crate::install::{self, Installed};
+use crate::install::{self, Installed, Version};
+use crate::language::closest;
 use crate::paths::Paths;
 use crate::store::Store;
 
@@ -56,10 +57,10 @@ pub fn add(store: &Store, key: &str, installed: &Installed) -> Result<()> {
     Ok(())
 }
 
-/// Takes it out of the library. Its progress stays.
-pub fn take_out(store: &Store, key: &str) -> Result<()> {
-    let sql = "UPDATE certifications SET in_library = 0 WHERE key = ?";
-    store.lock().execute(sql, [key])?;
+/// Takes it out of the library. Its progress stays, with the title that it had for the learner.
+pub fn take_out(store: &Store, key: &str, title: &str) -> Result<()> {
+    let sql = "UPDATE certifications SET in_library = 0, title = ? WHERE key = ?";
+    store.lock().execute(sql, (title, key))?;
     Ok(())
 }
 
@@ -93,22 +94,25 @@ pub struct Content {
     pub languages: Vec<String>,
     /// Complete form, as the standard defines it.
     pub resolved: Value,
+    /// While it exists, so does the folder of its version, from which a lab takes what its machines need.
+    pub in_use: Arc<()>,
 }
 
 /// Reading a certification checks it whole, so what has been read is kept.
 #[derive(Default)]
 pub struct Library {
-    /// By name of the folder, which is different in each installation.
+    /// By name of the folder.
     opened: Mutex<HashMap<String, Arc<Certification>>>,
+    /// The folders that someone is reading, by the same name.
+    in_use: Mutex<HashMap<String, Weak<()>>>,
 }
 
 impl Library {
     /// `language` is that of the interface, and yields to the one chosen for the certification.
     pub fn open(&self, store: &Store, paths: &Paths, key: &str, language: &str) -> Result<Content> {
         let record = record(store, key)?;
-        let missing = || Error::new(Code::MissingContent, key);
-        let installed = install::read(paths, key).ok_or_else(missing)?;
-        let certification = self.certification(paths, key, &installed)?;
+        let (installed, version, in_use) = self.take(paths, key, None)?;
+        let certification = self.certification(paths, key, &version)?;
         let original = certification.manifest.value["language"].as_str();
         let languages: Vec<String> = original
             .into_iter()
@@ -116,22 +120,58 @@ impl Library {
             .map(str::to_string)
             .collect();
         let wanted = record.language.as_deref().unwrap_or(language);
-        let language = closest(wanted, &languages);
+        let language = closest(wanted, languages.iter().map(String::as_str)).to_string();
         Ok(Content {
             key: key.to_string(),
             resolved: resolution::resolve(&certification, Some(&language)),
             installed,
             language,
             languages,
+            in_use,
         })
     }
 
-    /// Whether some text of a certification, in any of its languages, gives a file to the learner. The
-    /// others are only for the machines, and can have the answers in them.
-    pub fn gives(&self, paths: &Paths, key: &str, path: &str, in_exam: bool) -> Result<bool> {
+    /// What is installed and one of its versions, whose folder stays while the last thing that it returns
+    /// exists. If it is not said which one, it is the one in use.
+    fn take(
+        &self,
+        paths: &Paths,
+        key: &str,
+        version: Option<&str>,
+    ) -> Result<(Installed, Version, Arc<()>)> {
+        let mut folders = self.in_use.lock().unwrap();
         let missing = || Error::new(Code::MissingContent, key);
         let installed = install::read(paths, key).ok_or_else(missing)?;
-        let certification = self.certification(paths, key, &installed)?;
+        let version = installed.kept(version).ok_or_else(missing)?.clone();
+        folders.retain(|_, one| one.strong_count() > 0);
+        let folder = folders.entry(name(key, &version)).or_default();
+        let in_use = folder.upgrade().unwrap_or_default();
+        *folder = Arc::downgrade(&in_use);
+        Ok((installed, version, in_use))
+    }
+
+    /// Deletes the versions of a certification that nobody needs. Those that someone is reading are
+    /// deleted in the next sweep.
+    pub fn sweep(&self, paths: &Paths, key: &str) {
+        let folders = self.in_use.lock().unwrap();
+        install::sweep_versions(paths, key, |folder| {
+            let user = folders.get(&format!("{key}/{folder}"));
+            user.is_some_and(|one| one.strong_count() > 0)
+        });
+    }
+
+    /// Whether some text of a version, in any of its languages, gives a file to the learner. The others are
+    /// only for the machines, and can have the answers in them.
+    pub fn gives(
+        &self,
+        paths: &Paths,
+        key: &str,
+        version: Option<&str>,
+        path: &str,
+        in_exam: bool,
+    ) -> Result<bool> {
+        let (_, version, _in_use) = self.take(paths, key, version)?;
+        let certification = self.certification(paths, key, &version)?;
         let languages = certification
             .translations
             .keys()
@@ -150,13 +190,13 @@ impl Library {
         &self,
         paths: &Paths,
         key: &str,
-        installed: &Installed,
+        version: &Version,
     ) -> Result<Arc<Certification>> {
-        let name = format!("{key}/{}", installed.current.folder);
+        let name = name(key, version);
         if let Some(opened) = self.opened.lock().unwrap().get(&name) {
             return Ok(opened.clone());
         }
-        let folder = install::folder(paths, key, &installed.current);
+        let folder = install::folder(paths, key, version);
         let certification = Arc::new(install::open(&folder)?);
         let mut opened = self.opened.lock().unwrap();
         opened.retain(|other, _| !other.starts_with(&format!("{key}/")));
@@ -165,37 +205,42 @@ impl Library {
     }
 }
 
+/// Name of the folder of a version, which is different in each installation.
+fn name(key: &str, version: &Version) -> String {
+    format!("{key}/{}", version.folder)
+}
+
 /// What the machines do, which nobody reads.
 const FOR_MACHINES: [&str; 2] = ["prepare", "solve"];
 /// What cannot be read during an exam.
-const CLOSED: [&str; 4] = ["lessons", "hints", "solution", "explanation"];
+const CLOSED: [&str; 5] = ["lessons", "hints", "solution", "advice", "explanation"];
 
-fn is_given(place: &Value, path: &str, in_exam: bool) -> bool {
+fn is_given(resolved: &Value, path: &str, in_exam: bool) -> bool {
+    let kinds = resolved.as_object().into_iter().flatten();
+    let mut kinds = kinds.filter(|(kind, _)| !(in_exam && CLOSED.contains(&kind.as_str())));
+    kinds.any(|(kind, content)| match kind.as_str() {
+        "certification" => has_link(content, path, in_exam),
+        // The author chooses their names, which can be those of what is closed.
+        _ => {
+            let mut items = content.as_object().into_iter().flat_map(Map::values);
+            items.any(|item| has_link(item, path, in_exam))
+        }
+    })
+}
+
+fn has_link(place: &Value, path: &str, in_exam: bool) -> bool {
     match place {
         Value::String(text) => {
             text.contains(path) && markdown::downloads(text).iter().any(|one| one == path)
         }
-        Value::Array(items) => items.iter().any(|item| is_given(item, path, in_exam)),
+        Value::Array(items) => items.iter().any(|item| has_link(item, path, in_exam)),
         Value::Object(fields) => fields.iter().any(|(name, value)| {
             let name = name.as_str();
             let is_read = !FOR_MACHINES.contains(&name) && !(in_exam && CLOSED.contains(&name));
-            is_read && is_given(value, path, in_exam)
+            is_read && has_link(value, path, in_exam)
         }),
         _ => false,
     }
-}
-
-/// The same language, another variant of it, or the original one, which is the first.
-fn closest(wanted: &str, languages: &[String]) -> String {
-    let base = |language: &str| language.split('-').next().unwrap_or_default().to_string();
-    let same = languages.iter().find(|language| *language == wanted);
-    let similar = || {
-        languages
-            .iter()
-            .find(|language| base(language) == base(wanted))
-    };
-    let found = same.or_else(similar).or(languages.first());
-    found.cloned().unwrap_or_default()
 }
 
 /// The items of one kind that belong to a block, in order: their id and their content.
@@ -241,10 +286,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_closest_language_is_chosen() {
-        let languages = ["en", "pt-BR", "es"].map(str::to_string);
-        for (wanted, chosen) in [("es", "es"), ("pt", "pt-BR"), ("es-MX", "es"), ("fr", "en")] {
-            assert_eq!(closest(wanted, &languages), chosen);
+    fn during_an_exam_nothing_closed_gives_a_file() {
+        let text = |name: &str| json!(format!("See [this](files/{name}.txt)."));
+        let resolved = json!({
+            "lessons": { "one": { "text": text("lesson") } },
+            "exercises": {
+                "one": {
+                    "statement": text("statement"),
+                    "hints": [text("hint")],
+                    "solution": text("solution"),
+                    "objectives": [{ "title": "Make it", "advice": text("advice") }],
+                    "solve": [{ "run": text("answer") }],
+                },
+                "prepare": { "statement": text("prepare") },
+                "solution": { "statement": text("named") },
+            },
+            "questions": {
+                "one": { "questions": [{ "text": text("question"), "explanation": text("explanation") }] },
+            },
+        });
+        let gives =
+            |name: &str, in_exam| is_given(&resolved, &format!("files/{name}.txt"), in_exam);
+        for name in ["lesson", "hint", "solution", "advice", "explanation"] {
+            assert!(gives(name, false) && !gives(name, true), "{name}");
         }
+        // The last two are only called like something that is closed.
+        for name in ["statement", "question", "prepare", "named"] {
+            assert!(gives(name, false) && gives(name, true), "{name}");
+        }
+        assert!(!gives("answer", false));
     }
 }

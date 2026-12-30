@@ -51,8 +51,10 @@ codes! {
     InvalidImage "invalid-image" 409
     InstallerImage "installer-image" 409
     PackedImage "packed-image" 409
+    ForeignInstaller "foreign-installer" 409
     IgnoredAnswers "ignored-answers" 409
     FailedInstallation "failed-installation" 409
+    NoPath "no-path" 409
     NotADisk "not-a-disk" 409
     NotAdmitted "not-admitted" 409
     ChangedImage "changed-image" 409
@@ -64,7 +66,10 @@ codes! {
     NoKvmPermission "no-kvm-permission" 409
     NoKvmInternet "no-kvm-internet" 409
     NoContainers "no-containers" 409
+    // The one of a lab that is already made.
+    ClosedEngine "closed-engine" 409
     NoContainerInternet "no-container-internet" 409
+    NoPages "no-pages" 409
     NetworkInUse "network-in-use" 409
     // Other computers.
     NoConnection "no-connection" 409
@@ -81,6 +86,7 @@ codes! {
     NoProxmoxAccess "no-proxmox-access" 409
     NoProxmoxPermission "no-proxmox-permission" 409
     ProxmoxLock "proxmox-lock" 409
+    ProxmoxBackup "proxmox-backup" 409
     Cloud "cloud" 502
     CloudLimit "cloud-limit" 409
     CloudBusy "cloud-busy" 409
@@ -90,9 +96,14 @@ codes! {
     CostNotAccepted "cost-not-accepted" 409
     SpendingLimit "spending-limit" 409
     UnclearResources "unclear-resources" 409
+    DamagedSpace "damaged-space" 409
+    NotKept "not-kept" 409
     MissingResource "missing-resource" 409
     RolesInAccount "roles-in-account" 409
+    // The certification asks for something that manages permissions, or that cannot be without them.
+    RefusedKind "refused-kind" 409
     NoCloudAccess "no-cloud-access" 409
+    WrongClock "wrong-clock" 409
     NoCloudPermission "no-cloud-permission" 409
     NoCloudPlace "no-cloud-place" 409
     NoEnvironment "no-environment" 409
@@ -104,9 +115,15 @@ codes! {
     // The learner has put a password that nobody else knows.
     Locked "locked" 409
     MissingMachine "missing-machine" 409
+    // The computer cannot go on with what the machines had in it when they were saved.
+    LostMemory "lost-memory" 409
+    // Another program has it open.
+    DiskInUse "disk-in-use" 409
     NotSupported "not-supported" 409
     NotEnoughMemory "not-enough-memory" 409
     NotEnoughProcessors "not-enough-processors" 409
+    // That of another computer, which is only known when it is asked.
+    OldProcessor "old-processor" 409
     NotEnoughDisk "not-enough-disk" 409
     StepFailed "step-failed" 409
     InvalidData "invalid-data" 400

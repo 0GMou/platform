@@ -36,7 +36,7 @@ First version with a download.
 - **Lessons:** videos and sounds with subtitles, notices, files to download and links to any other part.
 - **Official syllabus:** how far you are in each point, and how you did in it in a mock exam. When you fail an objective, what to review.
 - **Clock of the mock exams on Linux:** it is also in a window above the others, which you can move. It needs a desktop with X11 or with XWayland, such as GNOME.
-- **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it.
+- **Automation:** an exercise can be checked in machines that have just been prepared, to know that what you wrote does it. Then you get everything back as you left it. In a container or in a cloud, the other machines are not touched, so that what you have running in them goes on.
 - **Pages of the machines:** a button opens in your browser those that a lab offers, even if it has no internet.
 - **Authors:** what you save in the folder of your catalog is seen at once, with its mistakes. Each exercise can be tried with its solution, from its page or all of them with `--test`, which also does it after each one that can go before it.
 - **Installer of Windows:** it is now an MSI, made with what Windows already has. The application prepares Hyper-V, with a button, when a lab needs it.
@@ -69,7 +69,8 @@ Fixed after closing it, unplugging it and filling its disk in the worst moments:
 - **Proxmox:** making a lab failed, as if the key had no permission, if another one was being deleted in the same server at that moment.
 - **Entering after a forced close:** if the application was killed while a mock exam changed task, its machines did not let you in for up to a minute, or until they were restarted in the case of network devices. Now they open when it starts again.
 - **Clock of the computer:** changing it during a mock exam neither gives nor takes time.
-- **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again.
+- **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again. If it fills up while its machines are got ready, that wait takes no time. In Hyper-V, a lab that runs out of room says so and goes on where it was when there is some again, and going back to a point without room no longer breaks it.
+- **Disks in use:** if another program has a disk of a Hyper-V lab open, turning it on or off, or going back to a point, says so and changes nothing.
 - **Starts that do not end:** once in a while Hyper-V does not get to turn on a machine. In the exercises with only a console that counted as a start that you had not repaired. Now it is turned off and on again before saying so.
 - **Mock exams:** while one is open, the answers of what you practised in its certification cannot be looked up. Starting it twice at once no longer brings the internet back.
 - **Backups:** with the clock wrong for a while, the daily ones stopped being made.
@@ -91,7 +92,7 @@ Security review, installers and a complete author kit.
 - **Installer of Windows:** it closes the previous version saving its labs, prepares Hyper-V if you want, and warns before uninstalling if there are labs left.
 - **Installer of Linux:** for your user, without being administrator.
 - **Microsoft Store:** the same program in its package. None of the three has been published yet.
-- **Delete everything:** in Settings, before uninstalling. It deletes the labs wherever they are, the images, the keys and your progress.
+- **Delete everything:** in Settings, before uninstalling. It deletes the labs wherever they are, also those of an unfinished mock exam, the images, the keys and your progress.
 - **Author kit:** a complete example, the whole guide in a single text for an AI, and the way to try a certification before publishing it. It is in [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.md).
 
 Fixed in the security review:
@@ -167,7 +168,7 @@ Complete labs: several machines and networks, and several labs at the same time.
 
 - **Several machines:** they are created, frozen, saved and taken back together, so they stay connected to each other.
 - **Linked exercises:** when you pass one, you go on to the next one in the same lab.
-- **Shared memory:** the labs that are on give up the memory that they do not use, and none goes below the minimum of its certification. If another one does not fit, the application says how much is missing and you can choose which one to save.
+- **Shared memory:** the labs that are on give up the memory that they do not use, and none goes below the minimum of its certification. If another one does not fit, the application says how much is missing and you can choose which one to save. If what runs out is that of Docker or Podman, it only offers the ones with containers.
 - **Internet:** only in the labs that ask for it, without access to the others, to your computer or to your network. It lives with the NAT networks that you already have.
 - **Entering:** the command that the application gives also works in the terminal of Git for Windows.
 - **Grading:** it can check whether a machine reaches another one. The final line break of a file no longer makes a regular expression fail.

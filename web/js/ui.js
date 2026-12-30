@@ -2,13 +2,13 @@
 
 import { drawAfter } from "./app.js";
 import { button, h, icon, tool } from "./dom.js";
-import { t } from "./i18n.js";
+import { language, t } from "./i18n.js";
 
 export function dialog(title, content, actions) {
-  const element = h("dialog", { "aria-labelledby": "dialog-title" });
+  const element = h("dialog", { "aria-labelledby": "ui:dialog-title" });
   const close = () => element.close();
   element.append(
-    h("div", { class: "content stack" }, h("h2", { id: "dialog-title" }, title), content),
+    h("div", { class: "content stack" }, h("h2", { id: "ui:dialog-title" }, title), content),
     h("div", { class: "row actions" }, actions(close)),
   );
   element.addEventListener("close", () => element.remove());
@@ -25,6 +25,40 @@ export function confirm(title, text, action, work, tone = "main") {
     button(t("cancel"), close),
     button(action, accept(close), tone),
   ]);
+}
+
+// Asks for something in a dialog, and does it with `work`. What it says when it fails stays in the dialog, and
+// meanwhile nobody can ask for it twice. `content` receives how to do anything else that can fail there.
+export function askFor(title, action, content, work) {
+  const failure = h("p", { class: "message bad", role: "alert", hidden: true });
+  const form = h("form", { class: "stack", onsubmit: (event) => send(event) });
+  let doing = 0;
+  const tried = async (work) => {
+    failure.hidden = true;
+    doing += 1;
+    form.ariaBusy = "true";
+    try {
+      await work();
+    } catch (error) {
+      failure.textContent = error.message;
+      failure.hidden = false;
+    }
+    doing -= 1;
+    if (!doing) form.ariaBusy = null;
+  };
+  const send = async (event) => {
+    event.preventDefault();
+    if (accept.disabled) return;
+    accept.disabled = true;
+    await tried(async () => {
+      await work();
+      form.closest("dialog").close();
+    });
+    accept.disabled = false;
+  };
+  const accept = button(action, send, "main");
+  form.append(h("div", { class: "stack" }, content(tried)), failure);
+  dialog(title, form, (close) => [button(t("cancel"), close), accept]);
 }
 
 // Runs something that the learner has asked for, and says so if it fails. Until the screen shows it,
@@ -85,6 +119,7 @@ export function toast(content, seconds = 5) {
 export function warn(...content) {
   const close = tool("cross", t("notice.close"), () => element.remove());
   const element = toast(h("div", { class: "row" }, h("div", { class: "grow" }, content), close), 0);
+  return element;
 }
 
 // Whether it ended because the learner asked for it, which is not a failure.
@@ -120,8 +155,30 @@ export function origin(item, items) {
   return repeated && h("p", { class: "small soft address" }, item.catalog);
 }
 
+// Where a fact comes from, and when it was last read.
+export function source({ title, url, checked }) {
+  const day = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" });
+  const link = h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, title);
+  const when = new Date(checked);
+  // Some catalogs have dates that do not exist.
+  return h("div", {}, link, ` (${Number.isNaN(when.getTime()) ? checked : day.format(when)})`);
+}
+
 export function empty(image, text, ...actions) {
   return h("div", { class: "card empty long" }, icon(image), h("p", {}, text), actions);
+}
+
+// Copies a text. Some browsers do not let a page do it. Then it is shown, already selected, to copy it by
+// hand.
+export async function copy(text, done = t("labs.copied")) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    const shown = h("pre", { class: "log" }, text);
+    dialog(t("copy"), [h("p", {}, t("labs.not-copied")), shown], (close) => [button(t("understood"), close, "main")]);
+    getSelection().selectAllChildren(shown);
+  }
 }
 
 // Opens in another tab the address that a request gives.

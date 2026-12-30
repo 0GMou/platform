@@ -2,25 +2,28 @@
 
 import { get } from "../api.js";
 import { costs, nameOf } from "../costs.js";
-import { button, card, facts, h } from "../dom.js";
-import { bytes, date, t } from "../i18n.js";
+import { button, card, facts, h, said } from "../dom.js";
+import { apart, bytes, date, t } from "../i18n.js";
 import { address, askDelete, current, inAccount, lastProblem, leftovers, memoryOf, points, powers, signature, stateOf, titleOf, whole, working } from "../labs.js";
 import { empty } from "../ui.js";
 
 export async function show({ id }) {
   const find = async () => (await get("labs")).labs.filter((lab) => lab.id === id);
-  const [lab] = await find();
+  const { labs, unreturned } = await get("labs");
+  const lab = labs.find((lab) => lab.id === id);
   const place = { section: "/labs", trail: [[t("menu.labs"), "/labs"]], live: ["labs"] };
   if (!lab) {
     const back = h("a", { class: "button", href: "/labs" }, t("menu.labs"));
-    return { ...place, title: t("labs.gone"), content: empty("labs", t("labs.gone.help"), back) };
+    const own = unreturned.find(({ facts }) => facts.lab === id);
+    return { ...place, title: t("labs.gone"), notice: own && lastProblem({ problem: own }), content: empty("labs", t("labs.gone.help"), back) };
   }
   // One that is not complete is being made or deleted.
   const isWhole = lab.complete || !lab.busy;
   return {
     ...place,
     title: titleOf(lab),
-    text: lab.version && `${lab["certification-title"]} · ${t("version", { version: lab.version })}`,
+    language: lab.title && lab.language,
+    text: lab.version && `${apart(lab["certification-title"])} · ${t("version", { version: lab.version })}`,
     marks: isWhole && stateOf(lab),
     actions: lab.busy ? working(lab) : lab.complete ? powers(lab) : leftovers(lab),
     watch: { value: signature([lab]), read: async () => signature(await find()) },
@@ -45,8 +48,8 @@ function about(lab) {
       lab.machines.length > 0 && [t("lab.memory"), bytes(memoryOf(lab))],
       lab.size != null && [t("lab.disk"), bytes(lab.size)],
       [t("labs.created"), date(lab.created)],
-      lab.expires && [t("labs.expires"), lab.expires * 1000 > Date.now() ? date(lab.expires) : t("labs.expired")],
-      lab.current && [t("next.exercise"), lab.current.title],
+      lab.expires && [t("labs.expires"), lab.expires * 1000 > Date.now() ? date(lab.expires) : t(lab["turns-off"] ? "labs.expired.windows" : "labs.expired")],
+      lab.current && [t("next.exercise"), said(lab.current.title, lab.language)],
     ]),
     costs(lab),
     current(lab),

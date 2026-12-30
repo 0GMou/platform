@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use standard::certification::list;
 
-use super::hardware::{Hardware, borrowed, bus, installer_disc, outside};
+use super::hardware::{Hardware, borrowed, bus, installer_disc, outside, reaches};
 use super::machines::Machine;
 use super::points::point_name;
 use super::server::{file_name, name, owner, taken, volume};
@@ -57,6 +57,27 @@ impl Provider for Proxmox {
             processors: facts["cpuinfo"]["cpus"].as_u64().unwrap_or(1),
             disk_mib: disk["avail"].as_u64().unwrap_or(0) / MIB,
         })
+    }
+
+    fn check_level(&self, level: &str) -> Result<()> {
+        let facts = self.server()?.get("status")?;
+        let text = |name: &str| facts["cpuinfo"][name].as_str().unwrap_or_default();
+        match reaches(text("flags"), level) {
+            true => Ok(()),
+            false => Err(Error::new(
+                Code::OldProcessor,
+                format!("{} < {level}", text("model")),
+            )),
+        }
+    }
+
+    fn whole_memory(&self) -> Result<u64> {
+        let facts = self.server()?.get("status")?;
+        Ok(facts["memory"]["total"].as_u64().unwrap_or(0) / MIB)
+    }
+
+    fn shows_limit(&self) -> bool {
+        true
     }
 
     fn promised_memory(&self) -> Result<u64> {
@@ -113,6 +134,7 @@ impl Provider for Proxmox {
     ) -> Result<PathBuf> {
         let server = self.server()?;
         let image = target.file_name().unwrap_or_default().to_string_lossy();
+        let image = self.own_name(&image);
         // The disk of an installed system is already there.
         let file = match disk.extension().is_some_and(|kind| kind == NUMBER) {
             true => Self::keep_installed(&server, disk, &image)?,
@@ -133,7 +155,7 @@ impl Provider for Proxmox {
         let file = fs::read_to_string(base)?;
         let server = self.server()?;
         match file.starts_with(INSTALLED) {
-            true => Ok(Self::installed(&server, &file)?.is_some()),
+            true => Ok(!Self::named(&server, &file)?.is_empty()),
             false => Ok(server.files("import")?.contains(&file)),
         }
     }
@@ -142,8 +164,7 @@ impl Provider for Proxmox {
         let file = fs::read_to_string(base)?;
         let server = self.server()?;
         if file.starts_with(INSTALLED) {
-            let machine = Self::installed(&server, &file)?;
-            return machine.map_or(Ok(()), |machine| Self::destroy(&server, &machine));
+            return Self::destroy(&server, &file, None);
         }
         match server.files("import")?.contains(&file) {
             true => server.remove_file("import", &file),
@@ -250,8 +271,7 @@ impl Provider for Proxmox {
         });
         Ok(Inventory {
             machines: machines.collect(),
-            networks: Vec::new(),
-            silent: Vec::new(),
+            ..Inventory::default()
         })
     }
 
@@ -295,11 +315,16 @@ impl Provider for Proxmox {
     fn cut_power(&self, machine: &str) -> Result<()> {
         let server = self.server()?;
         let machines = Self::find_all(&server, &[machine])?;
+        // One that is saved is already off once what it had in its memory is forgotten.
         if machines[0].power == Power::Saved {
-            // What it had in its memory is only forgotten when it goes on.
-            Self::run_all(&server, &machines, START, &[])?;
+            return Self::configure(&server, &machines[0], &[("delete", "vmstate")]);
         }
         Self::run_all(&server, &machines, STOP, &[])
+    }
+
+    /// QEMU does not promise that a processor goes on well where it was if it had machines inside.
+    fn keeps_nested(&self) -> bool {
+        false
     }
 
     fn has_network_start(&self) -> bool {
@@ -380,23 +405,8 @@ impl Provider for Proxmox {
         // The application could have ended without knowing that the server was still making it. Until
         // that ends, the key does not even see it.
         let written = fs::read_to_string(folder.join(format!("{machine}.{NUMBER}")));
-        if let Some(number) = written.ok().and_then(|number| number.parse().ok()) {
-            Self::settle(&server, &[number])?;
-        }
-        for found in Self::machines(&server, machine)? {
-            if found.name != machine {
-                continue;
-            }
-            if Self::settle(&server, &[found.number])? {
-                return self.remove_machine(machine, folder);
-            }
-            if found.is_locked {
-                Self::ask_to_stop(&server, &found)?;
-            } else if matches!(found.power, Power::On | Power::Moving) {
-                let _ = server.run("POST", &found.path(STOP), &[]);
-            }
-            Self::destroy(&server, &found)?;
-        }
+        let making = written.ok().and_then(|number| number.parse().ok());
+        Self::destroy(&server, machine, making)?;
         let kept = server.files("iso")?;
         let discs = [disc, installer_disc(machine)].into_iter();
         discs

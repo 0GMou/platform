@@ -1,6 +1,5 @@
 //! What each address of the application answers, and who can ask.
 
-use std::fs;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -16,13 +15,15 @@ use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
+use crate::paths;
 use crate::system::permission;
-use crate::{activity, backup, exam, exercise, install, practice, progress};
+use crate::{activity, attempts, backup, exam, exercise, install, practice, progress};
 
 /// The secret, in the address that opens the application.
 const SESSION: &str = "session";
 /// And as a cookie. The browser shares them between all the programs of `127.0.0.1`, whatever their port
-/// is, so its name says whose it is, and the port tells apart two of this one.
+/// is, and keeps them after they end, so its name says whose it is and the folder of its data. With the
+/// port, which is another one in each run, they would pile up.
 const COOKIE: &str = "platform-session";
 const PAGE: &str = "index.html";
 /// The most that the page sends, apart from a copy of the data.
@@ -52,8 +53,9 @@ impl Server {
         format!("http://127.0.0.1:{}/?{SESSION}={}", self.port, self.session)
     }
 
-    fn cookie(&self) -> String {
-        format!("{COOKIE}-{}", self.port)
+    /// Name of the cookie. Each run of a folder replaces that of the one before.
+    pub fn cookie(&self) -> String {
+        format!("{COOKIE}-{}", self.app.paths.id)
     }
 
     pub fn respond(&self, request: &Request) -> Response {
@@ -85,7 +87,11 @@ impl Server {
             ["api" | "cards" | "content", ..] if !has_session => Err(Code::NoSession.into()),
             ["api", path @ ..] => self.api(request, path),
             ["cards", catalog, name] => self.card(catalog, name),
-            ["content", key, path @ ..] => self.content(key, &path.join("/"), request),
+            // An attempt shows the files of its own version.
+            ["content", key, "versions", version, path @ ..] => {
+                self.content(key, Some(version), &path.join("/"), request)
+            }
+            ["content", key, path @ ..] => self.content(key, None, &path.join("/"), request),
             // The page also has to speak without a session.
             ["locales"] => {
                 let known = json!(languages().collect::<Vec<_>>());
@@ -140,6 +146,7 @@ impl Server {
     fn api(&self, request: &Request, path: &[&str]) -> Result<Response> {
         let app = &self.app;
         let language = request.query("language").unwrap_or("en");
+        app.speak(language);
         let body = || -> Result<Value> {
             let content = request.content.read(CONTENT_LIMIT)?;
             Ok(serde_json::from_slice(&content)?)
@@ -322,25 +329,30 @@ impl Server {
         Ok(as_json(&result))
     }
 
+    /// What is asked of an attempt. Another page can have begun again what this one goes on showing, and
+    /// then the number is already of the new one.
+    fn asked_of(&self, id: i64, body: &dyn Fn() -> Result<Value>) -> Result<Value> {
+        let body = body()?;
+        attempts::refuse_other(&self.app.store, id, &body["code"])?;
+        Ok(body)
+    }
+
     /// What can be done with an attempt of practice, of questions or of an exercise.
     fn practice(&self, id: i64, action: &str, body: &dyn Fn() -> Result<Value>) -> Result<Value> {
         let store = &self.app.store;
         exam::refuse_practice(store, id)?;
+        let body = self.asked_of(id, body)?;
+        if exercise::is_one(store, id)? {
+            match action {
+                "hint" => exercise::hint(store, id)?,
+                "answers" => exercise::answer(store, id, &body["answer"])?,
+                "review" => exercise::review(store, id, &body["checked"])?,
+                _ => return Err(Error::new(Code::NotFound, action)),
+            }
+            return exercise::view(store, id);
+        }
         match action {
-            "hint" => {
-                exercise::hint(store, id)?;
-                return exercise::view(store, id);
-            }
-            "answers" if exercise::is_one(store, id)? => {
-                exercise::answer(store, id, &body()?["answer"])?;
-                return exercise::view(store, id);
-            }
-            "review" if exercise::is_one(store, id)? => {
-                exercise::review(store, id, &body()?["checked"])?;
-                return exercise::view(store, id);
-            }
             "answers" => {
-                let body = body()?;
                 let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
                 practice::answer(store, id, position as usize, &body["answer"])?;
             }
@@ -360,7 +372,11 @@ impl Server {
         body: &dyn Fn() -> Result<Value>,
     ) -> Result<Value> {
         let app = &self.app;
-        let position = |body: &Value| -> Result<usize> {
+        let body = match method {
+            "GET" => Value::Null,
+            _ => self.asked_of(id, body)?,
+        };
+        let position = || -> Result<usize> {
             let position = body["position"].as_u64().ok_or(Code::InvalidRequest)?;
             Ok(position as usize)
         };
@@ -375,22 +391,18 @@ impl Server {
                 return Ok(done(()));
             }
             ("POST", ["start"]) => {
-                let body = body()?;
                 let extra = body["extra"].as_i64().unwrap_or(0);
                 app.begin_exam(id, body["whole-computer"] == true, extra)?;
             }
             ("POST", ["cut"]) => app.cut_again(id)?,
             ("POST", ["visit"]) => {
-                let body = body()?;
-                app.visit_exam(id, position(&body)?, body["insists"] == true)?;
+                app.visit_exam(id, position()?, body["insists"] == true)?;
             }
             ("POST", ["answers"]) => {
-                let body = body()?;
-                app.answer_exam(id, position(&body)?, &body["answer"])?;
+                app.answer_exam(id, position()?, &body["answer"])?;
             }
             ("POST", ["marks"]) => {
-                let body = body()?;
-                app.mark_exam(id, position(&body)?, body["marked"] == true)?;
+                app.mark_exam(id, position()?, body["marked"] == true)?;
             }
             ("POST", ["go-on"]) => app.end_rest(id)?,
             ("POST", ["restore"]) => app.restart_task(id)?,
@@ -398,7 +410,7 @@ impl Server {
             ("POST", ["resume"]) => app.resume_exam(id)?,
             ("POST", ["finish"]) => app.hand_in(id)?,
             ("POST", ["give-up"]) => app.give_up_grading(id)?,
-            ("POST", ["review"]) => exam::review(&app.store, id, &body()?["checked"])?,
+            ("POST", ["review"]) => exam::review(&app.store, id, &body["checked"])?,
             _ => return Err(Error::new(Code::NotFound, action.join("/"))),
         }
         app.exam_attempt(id)
@@ -430,17 +442,25 @@ impl Server {
         file(&self.app.paths.cache.join(catalog).join(name))
     }
 
-    fn content(&self, key: &str, path: &str, request: &Request) -> Result<Response> {
+    fn content(
+        &self,
+        key: &str,
+        version: Option<&str>,
+        path: &str,
+        request: &Request,
+    ) -> Result<Response> {
         let missing = || Error::new(Code::NotFound, path);
         if !(markdown::is_open(path) && is_plain(key)) {
             return Err(missing());
         }
         let installed = install::read(&self.app.paths, key).ok_or_else(missing)?;
+        // The name of a folder is never made from an address.
+        let kept = installed.kept(version).ok_or_else(missing)?;
         let is_download = markdown::is_download(path);
-        if is_download && !self.app.gives_file(key, path)? {
+        if is_download && !self.app.gives_file(key, version, path)? {
             return Err(missing());
         }
-        let folder = install::folder(&self.app.paths, key, &installed.current);
+        let folder = install::folder(&self.app.paths, key, kept);
         let response = file(&folder.join(path))?;
         Ok(match is_download {
             true => response.with("Content-Disposition", "attachment"),
@@ -491,7 +511,7 @@ fn interface(path: &str) -> Response {
 
 /// A file of a certification, which cannot do anything in the page.
 fn file(path: &std::path::Path) -> Result<Response> {
-    let content = fs::read(path).map_err(|error| Error::new(Code::NotFound, error))?;
+    let content = paths::read(path).map_err(|error| Error::new(Code::NotFound, error))?;
     let kind = kind(&path.to_string_lossy());
     Ok(Response::new(kind, content)
         .with("Content-Security-Policy", CONTENT_POLICY)

@@ -6,19 +6,47 @@ set -eu
 umask 022
 action=@action@
 name=@name@
+# Of the computer from which this is pasted. The others that use this server have their own.
+token=@token@
 node=$(hostname)
 user="$name@pve"
 folder="/var/lib/$name"
 rules="/etc/$name.nft"
+gate=172.29.0.1
+# Of its network card. Without one of its own, a network takes that of one of its machines, and another one when
+# that machine goes off: the others would go on looking for the internet where it was.
+card=02:00:ac:1d:00:01
 unit="$name-network.service"
+comment="Labs of $name"
 
 quietly() { "$@" > /dev/null 2>&1 || true; }
+stop() { echo "$1" >&2; exit 1; }
+network() { pvesh get "/nodes/$node/network/$1" --output-format json 2> /dev/null; }
+exists() { [ -e "/sys/class/net/$1" ] || network "$1" > /dev/null; }
+# Whether a network is one of those that this makes.
+is_own() { network "$1" | grep -q "\"comments\" *: *\"$comment"; }
+
+# The address with which this server goes out. The first one that it has can be that of the labs, or of
+# another network that nobody outside knows. Without a way out, any other than that of the labs.
+address() {
+    way=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')
+    echo "${way:-$(hostname -I | tr ' ' '\n' | grep -Fvx "$gate" | head -n 1)}"
+}
+
+apply_network() {
+    pvesh set "/nodes/$node/network" > /dev/null
+    trap - EXIT
+}
+
+# They would be applied with those of the labs, and could leave the server without its network.
+[ ! -e /etc/network/interfaces.new ] ||
+    stop "The network of this server has changes that are not applied yet. Apply or revert them first."
+# Those that this leaves halfway if it fails would look the same the next time.
+trap 'quietly pvesh delete "/nodes/$node/network"' EXIT
 
 if [ "$action" = remove ]; then
-    if [ -n "$(qm list 2> /dev/null | awk -v start="$name-" 'index($2, start) == 1')" ]; then
-        echo "There are still labs. Delete them first in the application." >&2
-        exit 1
-    fi
+    [ -z "$(qm list 2> /dev/null | awk -v start="$name-" 'index($2, start) == 1')" ] ||
+        stop "There are still labs. Delete them first in the application."
     # The systems that were installed are kept in machines.
     for image in $(qm list 2> /dev/null | awk -v start="installed-$name-" 'index($2, start) == 1 { print $1 }'); do
         qm destroy "$image" --purge
@@ -30,12 +58,24 @@ if [ "$action" = remove ]; then
     quietly pvesh delete "/pools/$name"
     quietly pvesm remove "$name"
     rm -rf "$folder"
-    quietly pvesh delete "/nodes/$node/network/labs"
-    quietly pvesh delete "/nodes/$node/network/labsout"
-    pvesh set "/nodes/$node/network" > /dev/null
-    echo "Nothing is left."
+    left=
+    for network in labs labsout; do
+        if is_own "$network"; then
+            pvesh delete "/nodes/$node/network/$network" > /dev/null
+        elif exists "$network"; then
+            left="$left $network"
+        fi
+    done
+    apply_network
+    [ -z "$left" ] || echo "Not made for the labs, so it stays:$left"
+    echo "Nothing else is left."
     exit
 fi
+
+for network in labs labsout; do
+    ! exists "$network" || is_own "$network" ||
+        stop "This server already has a network called $network, which is not of the labs. Give it another name first."
+done
 
 # What the key can do, and only in the places of below.
 privileges="Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate Datastore.Audit Pool.Audit \
@@ -52,9 +92,13 @@ quietly pvesm add dir "$name" --path "$folder" --content images,import,iso --nod
 
 # One network for all the labs, without any cable: each one has its own number in it. The other one only
 # leads to the internet.
-quietly pvesh create "/nodes/$node/network" --iface labs --type bridge --autostart 1 --bridge_vlan_aware 1
-quietly pvesh create "/nodes/$node/network" --iface labsout --type bridge --autostart 1 --cidr 172.29.0.1/16
-pvesh set "/nodes/$node/network" > /dev/null
+make_network() {
+    exists "$1" || pvesh create "/nodes/$node/network" --iface "$@" --type bridge --autostart 1 \
+        --comments "$comment" > /dev/null
+}
+make_network labs --bridge_vlan_aware 1
+make_network labsout --cidr "$gate/16"
+apply_network
 cat > "$rules" <<END
 table inet labs
 delete table inet labs
@@ -87,11 +131,15 @@ END
 cat > "/etc/systemd/system/$unit" <<END
 [Unit]
 After=networking.service pve-firewall.service
+PartOf=networking.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/sysctl -q -w net.ipv4.ip_forward=1
+ExecStart=/usr/sbin/ip link set dev labsout address $card
 ExecStart=/usr/sbin/nft -f $rules
+ExecReload=/usr/sbin/ip link set dev labsout address $card
+ExecReload=/usr/sbin/nft -f $rules
 ExecStop=/usr/sbin/nft delete table inet labs
 ExecStop=/usr/sbin/nft delete table bridge labs
 [Install]
@@ -99,19 +147,20 @@ WantedBy=multi-user.target
 END
 systemctl daemon-reload
 systemctl enable --quiet "$unit"
-systemctl restart "$unit"
+# The labs that there are go on: if the rules were taken away first, what goes out meanwhile would be lost.
+systemctl reload-or-restart "$unit"
 
 quietly pveum user add "$user"
-quietly pveum user token remove "$user" labs
-secret=$(pveum user token add "$user" labs --privsep 0 --output-format json | sed 's/.*"value" *: *"\([^"]*\)".*/\1/')
+quietly pveum user token remove "$user" "$token"
+secret=$(pveum user token add "$user" "$token" --privsep 0 --output-format json | sed 's/.*"value" *: *"\([^"]*\)".*/\1/')
 for path in "/pool/$name" "/storage/$name" "/nodes/$node" /sdn/zones/localnetwork/labs /sdn/zones/localnetwork/labsout; do
     pveum acl modify "$path" --users "$user" --roles "$name"
 done
 certificate=/etc/pve/local/pveproxy-ssl.pem
 [ -f "$certificate" ] || certificate=/etc/pve/local/pve-ssl.pem
 echo
-echo "Address:     https://$(hostname -I | awk '{ print $1 }'):8006"
-echo "Token:       $user!labs"
+echo "Address:     https://$(address):8006"
+echo "Token:       $user!$token"
 echo "Secret:      $secret"
 echo "Fingerprint: $(openssl x509 -in "$certificate" -noout -fingerprint -sha256 | cut -d= -f2)"
 )

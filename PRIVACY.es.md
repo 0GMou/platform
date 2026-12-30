@@ -20,7 +20,7 @@ Solo se conecta con otros para lo que tú le pides y para saber si hay una versi
 | `checkip.amazonaws.com` | Si creas laboratorios en una nube | Tu dirección IP: solo desde ella se podrá entrar en tus máquinas |
 
 - **Claves:** solo están en el almacén de credenciales de tu sistema. Ninguna certificación las recibe.
-- **Programas que usas en un laboratorio:** si un ejercicio los comprueba, lo avisa antes. El registro no sale de tu equipo y se borra con el laboratorio.
+- **Programas que usas en un laboratorio:** si un ejercicio los comprueba, lo avisa antes. Solo se registran los que pide, aunque el sistema de la máquina puede apuntar otros en sus propios registros. Todo se queda en el laboratorio y se borra con él, menos lo que el resultado dice de ellos, que se guarda en tu equipo con tu progreso.
 - **Certificaciones:** sus laboratorios ejecutan lo que han escrito sus autores, dentro de las máquinas del laboratorio. Si una certificación pide internet, esas máquinas pueden conectarse con otros.
 - **Borrarlo:** en **Ajustes**, **Borrar todo**.
 

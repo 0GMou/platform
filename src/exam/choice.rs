@@ -179,6 +179,30 @@ pub fn most_tasks(section: &Value) -> usize {
     asked.map_or(all, |asked| all.min(asked as usize))
 }
 
+/// The fewest and the most questions and exercises that a section can have. They are not the same when it
+/// picks some of them, because a case counts as one and all its questions come out.
+pub fn amounts(resolved: &Value, section: &Value) -> (usize, usize) {
+    let mut singles = most_tasks(section);
+    let mut sizes = Vec::new();
+    for id in strings(&section["questions"]) {
+        let set = &resolved["questions"][id];
+        let all = list(&set["questions"]).len();
+        match set["together"] == true {
+            true => sizes.push(all),
+            false => {
+                let quota = section["quotas"][id].as_u64();
+                singles += quota.map_or(all, |quota| all.min(quota as usize));
+            }
+        }
+    }
+    sizes.resize(sizes.len() + singles, 1);
+    sizes.sort_unstable();
+    let count = section["count"].as_u64().map(|count| count as usize);
+    let count = count.unwrap_or(sizes.len()).min(sizes.len());
+    let most = sizes[sizes.len() - count..].iter().sum();
+    (sizes[..count].iter().sum(), most)
+}
+
 /// Every exercise that could be chosen, with its id.
 pub fn possible_exercises<'a>(resolved: &'a Value, exam: &'a Value) -> Vec<(&'a str, &'a Value)> {
     let ids: BTreeSet<&str> = list(&exam["sections"])

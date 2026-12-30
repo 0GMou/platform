@@ -10,6 +10,12 @@ use super::{checked, socket};
 const HEADER: usize = 16;
 /// It is a request that wants an answer.
 const REQUEST: u16 = 5;
+// The kinds that every message can have: how a request has ended, the end of a list, and that something
+// has not arrived.
+const ANSWER: u16 = 2;
+const DONE: u16 = 3;
+pub const LOST: u16 = 4;
+const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Kernel(OwnedFd);
 
@@ -66,16 +72,22 @@ impl Kernel {
         let mut content = vec![0; 64 * 1024];
         // SAFETY: both places live until the calls end, and the size is the one of the place.
         let size = unsafe {
-            if checked(libc::poll(&raw mut place, 1, wait))? == 0 {
-                return Ok(None);
-            }
+            match checked(libc::poll(&raw mut place, 1, wait)) {
+                Ok(0) => return Ok(None),
+                Err(error) if error.kind() == ErrorKind::Interrupted => return Ok(None),
+                ready => ready?,
+            };
             libc::recv(place.fd, content.as_mut_ptr().cast(), content.len(), 0)
         };
         if size < 0 {
             let error = io::Error::last_os_error();
             return match error.raw_os_error() {
                 // It has said more than there was room for.
-                Some(libc::ENOBUFS | libc::EINTR) => Ok(None),
+                Some(libc::ENOBUFS) => Ok(Some(Message {
+                    kind: LOST,
+                    content: Vec::new(),
+                })),
+                Some(libc::EINTR) => Ok(None),
                 _ => Err(error),
             };
         }
@@ -90,6 +102,48 @@ impl Kernel {
 
     /// Asks for something, and says whether it has been done.
     pub fn ask(&self, kind: u16, content: &[u8]) -> io::Result<()> {
+        self.send(kind, content)?;
+        while !self.answer()?.0 {}
+        Ok(())
+    }
+
+    /// Asks for something that comes in one message, of the same kind as the request.
+    pub fn look(&self, kind: u16) -> io::Result<Vec<u8>> {
+        self.send(kind, &[])?;
+        loop {
+            // That the request has ended can be said before.
+            let (_, message) = self.answer()?;
+            if message.kind == kind {
+                return Ok(message.content);
+            }
+        }
+    }
+
+    /// Asks for a list, whose parts are of the same kind as the request.
+    pub fn list(&self, kind: u16) -> io::Result<Vec<Vec<u8>>> {
+        self.send(kind, &[])?;
+        let mut parts = Vec::new();
+        loop {
+            let (_, message) = self.answer()?;
+            match message.kind {
+                DONE => return Ok(parts),
+                one if one == kind => parts.push(message.content),
+                _ => {}
+            }
+        }
+    }
+
+    /// The next part of an answer, and whether it says that what was asked for is done.
+    fn answer(&self) -> io::Result<(bool, Message)> {
+        let message = self.receive(Some(PATIENCE))?.ok_or(ErrorKind::TimedOut)?;
+        match (message.kind, number(&message.content, 0)) {
+            (LOST, _) => Err(io::Error::from_raw_os_error(libc::ENOBUFS)),
+            (ANSWER, code) if code != 0 => Err(io::Error::from_raw_os_error(-code)),
+            (kind, _) => Ok((kind == ANSWER, message)),
+        }
+    }
+
+    fn send(&self, kind: u16, content: &[u8]) -> io::Result<()> {
         let mut request = ((HEADER + content.len()) as u32).to_ne_bytes().to_vec();
         request.extend(kind.to_ne_bytes());
         request.extend(REQUEST.to_ne_bytes());
@@ -105,14 +159,9 @@ impl Kernel {
                 0,
             )
         };
-        if sent < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let answer = self.receive(Some(Duration::from_secs(10)))?;
-        let answer = answer.ok_or(ErrorKind::TimedOut)?;
-        match number(&answer.content, 0) {
-            0 => Ok(()),
-            code => Err(io::Error::from_raw_os_error(-code)),
+        match sent {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
         }
     }
 }

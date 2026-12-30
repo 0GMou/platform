@@ -9,21 +9,22 @@ use xz::XzReader;
 
 use crate::{Error, MIB, invalid};
 
-/// Opens a downloaded file and gives its only disk to `read`.
+/// Opens a downloaded file and gives its only disk to `read`. `check` is asked all the time while something
+/// is read, also what goes before the disk, and can end it with an error of its own.
 pub fn unpack<T, E: From<Error> + From<io::Error>>(
     file: &Path,
     packaging: &str,
+    check: impl FnMut() -> Result<(), E>,
     read: impl FnOnce(&mut dyn Read) -> Result<T, E>,
 ) -> Result<T, E> {
     let source = BufReader::with_capacity(MIB as usize, File::open(file)?);
-    match packaging {
-        "none" => read(&mut { source }),
-        "gzip" => read(&mut MultiGzDecoder::new(source)),
-        "xz" => read(&mut XzReader::new(source)),
-        "tar-gzip" => from_tar(MultiGzDecoder::new(source), read),
-        "tar-xz" => from_tar(XzReader::new(source), read),
+    let mut archive;
+    let inner: Box<dyn Read + '_> = match packaging {
+        "none" => Box::new(source),
+        "gzip" | "tar-gzip" => Box::new(MultiGzDecoder::new(source)),
+        "xz" | "tar-xz" => Box::new(XzReader::new(source)),
         "zip" => {
-            let mut archive = zip::ZipArchive::new(source).map_err(invalid)?;
+            archive = zip::ZipArchive::new(source).map_err(invalid)?;
             let is_file = |index: &usize| {
                 archive
                     .name_for_index(*index)
@@ -32,9 +33,48 @@ pub fn unpack<T, E: From<Error> + From<io::Error>>(
             };
             let index = (0..archive.len()).find(is_file);
             let index = index.ok_or_else(|| invalid("empty archive"))?;
-            read(&mut archive.by_index(index).map_err(invalid)?)
+            Box::new(archive.by_index(index).map_err(invalid)?)
         }
-        other => Err(invalid(other).into()),
+        other => return Err(invalid(other).into()),
+    };
+    let mut content = Checked {
+        inner,
+        check,
+        left: 0,
+        ended: None,
+    };
+    let result = match packaging.starts_with("tar-") {
+        true => from_tar(&mut content, read),
+        false => read(&mut content),
+    };
+    match content.ended {
+        Some(error) => Err(error),
+        None => result,
+    }
+}
+
+/// Asks before each MiB whether to go on.
+struct Checked<R, C, E> {
+    inner: R,
+    check: C,
+    left: usize,
+    /// Why it did not go on. A reader can only fail with errors of files.
+    ended: Option<E>,
+}
+
+impl<R: Read, C: FnMut() -> Result<(), E>, E> Read for Checked<R, C, E> {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            self.left = MIB as usize;
+            if let Err(error) = (self.check)() {
+                self.ended = Some(error);
+                return Err(io::Error::other("it was ended"));
+            }
+        }
+        let most = target.len().min(self.left);
+        let size = self.inner.read(&mut target[..most])?;
+        self.left -= size;
+        Ok(size)
     }
 }
 
@@ -91,8 +131,40 @@ impl<R: Read> Read for Whole<R> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use flate2::{Compression, write::GzEncoder};
+
     use super::*;
     use crate::SECTOR;
+    use crate::tests::Folder;
+
+    #[test]
+    fn unpacking_can_be_ended_before_there_is_a_disk() {
+        let mut archive = tar::Builder::new(Vec::new());
+        // It is only told in a header, which can have any size.
+        let name = "long".repeat(MIB as usize);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(4);
+        archive
+            .append_data(&mut header, name, &b"disk"[..])
+            .unwrap();
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(&archive.into_inner().unwrap()).unwrap();
+        let folder = Folder::new();
+        let path = folder.0.join("disk.tar.gz");
+        std::fs::write(&path, packed.finish().unwrap()).unwrap();
+
+        let unpack = |times: usize| {
+            let mut left = 0..times;
+            let check = || left.next().map(drop).ok_or(Error::NotADisk);
+            unpack(&path, "tar-gzip", check, |disk| {
+                Ok(io::read_to_string(disk)?)
+            })
+        };
+        assert_eq!(unpack(100).unwrap(), "disk");
+        assert!(matches!(unpack(2), Err(Error::NotADisk)));
+    }
 
     #[test]
     fn a_tar_whose_holes_would_be_lost_is_rejected() {

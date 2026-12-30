@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use super::seed::Keys;
 use crate::error::{Code, Error, Result};
-use crate::paths::write_synced;
+use crate::paths::{patiently, write_synced};
 
 /// Makes the keys of a lab in its folder: the learner's one, and that of its machines, which only
 /// leaves here its public part.
@@ -16,8 +16,9 @@ pub fn create(folder: &Path) -> Result<Keys> {
     let host = folder.join("host");
     let public = make(&host)?;
     let machine = fs::read_to_string(&host)?;
-    fs::remove_file(&host)?;
-    fs::remove_file(host.with_extension("pub"))?;
+    for file in [&host, &host.with_extension("pub")] {
+        patiently(|| fs::remove_file(file))?;
+    }
     write_synced(
         &folder.join("known_hosts"),
         format!("lab {public}\n").as_bytes(),
@@ -45,6 +46,16 @@ fn make(file: &Path) -> Result<String> {
     fs::File::options().write(true).open(file)?.sync_all()?;
     let public = fs::read_to_string(file.with_extension("pub"))?;
     Ok(public.trim().to_string())
+}
+
+/// A path as the settings of SSH have it, which change what goes after each "%". The terminal of Git takes
+/// each "\" out.
+pub fn written(path: &Path) -> String {
+    let path = path.display().to_string().replace('%', "%%");
+    match cfg!(windows) {
+        true => path.replace('\\', "/"),
+        false => path,
+    }
 }
 
 /// The client with which a machine is entered.

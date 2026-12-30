@@ -2,7 +2,7 @@
 //! its first start, and the orders that in the others are of Linux.
 
 use std::fs;
-use std::io::Read;
+use std::iter;
 use std::path::PathBuf;
 
 use codes::hexadecimal;
@@ -13,7 +13,7 @@ use standard::certification::{list, strings};
 use super::lab::{Lab, Machine};
 use super::provider::Provider;
 use super::seed::{Files, Keys, declared, name};
-use super::{ACCESS_PORT, AGENT_PORT, Work};
+use super::{ACCESS_PORT, AGENT_PORT, Work, agent};
 use crate::catalog::source;
 use crate::engine::random::Random;
 use crate::error::{Code, Error, Result};
@@ -170,6 +170,23 @@ pub fn files(lab: &Lab, machine: &Machine, keys: &Keys, provider: &dyn Provider)
     files
 }
 
+/// The programs that go in its disc. The server is only for those that the learner enters: the others do not
+/// have the keys that it needs.
+pub fn programs<'a>(
+    lab: &Lab,
+    machine: &Machine,
+    server: Option<&'a [u8]>,
+) -> Vec<(&'static str, &'a [u8])> {
+    if !is(lab, machine) {
+        return Vec::new();
+    }
+    let server = server.filter(|_| has_access(lab, machine));
+    let server = server.map(|server| ("ssh.zip", server));
+    iter::once(("agent.exe", agent::WINDOWS))
+        .chain(server)
+        .collect()
+}
+
 /// Whether its desktop is shown. That of the others only has text, and they are entered from a terminal.
 pub fn has_screen(lab: &Lab, machine: &Machine, provider: &dyn Provider) -> bool {
     is(lab, machine) && has_access(lab, machine) && provider.has_screens()
@@ -213,6 +230,7 @@ pub fn settings(lab: &Lab, machine: &Machine, provider: &dyn Provider) -> Value 
         card
     });
     json!({
+        "folder": name(),
         "learner": machine.learner,
         "admin": declared(lab, machine)["learner-admin"] != false,
         "cards": cards.chain(internet).collect::<Vec<_>>(),
@@ -249,11 +267,8 @@ pub fn server(paths: &Paths, work: &Work) -> Result<Vec<u8>> {
     }
     work.stage("download");
     work.log(SERVER);
-    let mut content = Vec::new();
-    source::stream(SERVER)?
-        .take(SERVER_LIMIT)
-        .read_to_end(&mut content)
-        .map_err(|error| Error::new(Code::Offline, error))?;
+    let content = source::download(SERVER, SERVER_LIMIT, &|| work.check())?;
+    let content = content.ok_or_else(|| Error::new(Code::Refused, SERVER))?;
     if hexadecimal(&Sha256::digest(&content)) != SERVER_CHECKSUM {
         return Err(Error::new(Code::ChangedContent, SERVER));
     }

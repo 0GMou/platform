@@ -176,8 +176,8 @@ fn end_exam(app: &Arc<App>, id: i64, moment: &Moment) {
         wait(app);
     }
     if phase == "paused" {
-        app.resume_exam(id).unwrap();
-        wait(app);
+        // If its machines were still on, they are being saved by themselves.
+        until(app, || app.resume_exam(id).is_ok());
     }
     if phase != "grading" {
         for position in (0..view["total"].as_u64().unwrap() as usize).rev() {

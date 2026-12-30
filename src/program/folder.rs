@@ -97,9 +97,14 @@ pub fn close(root: &Path) -> Result<Option<File>> {
 
 /// Deletes all that the application has made, and nothing else that the folder has.
 pub fn erase(root: &Path) -> Result<()> {
-    // The learner can have another one with that name.
-    if paths::admit(&root.join(TRIALS)).unwrap_or(false) {
-        erase(&root.join(TRIALS))?;
+    let trials = root.join(TRIALS);
+    if trials.is_dir() {
+        match paths::admit(&trials) {
+            Ok(true) => erase(&trials)?,
+            // The learner can have another one with that name.
+            Err(error) if error.code != Code::FolderTaken => return Err(error),
+            _ => {}
+        }
     }
     let Some(lock) = close(root)? else {
         return Ok(());

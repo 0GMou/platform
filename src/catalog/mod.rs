@@ -2,16 +2,16 @@
 
 use std::fs;
 
-use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use crate::activity::Task;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, digest, key, now, remove_folder, write_whole};
+use crate::paths::{self, Paths, digest, is_unique, key, now, remove_folder, write_whole};
 use crate::store::Store;
 use index::{Entry, Index};
-use source::Source;
+use source::{Check, Source};
 
+pub mod folder;
 pub mod index;
 pub mod source;
 
@@ -44,21 +44,25 @@ pub fn list(store: &Store) -> Result<Vec<Catalog>> {
     Ok(catalogs.collect::<rusqlite::Result<_>>()?)
 }
 
+fn is_linked(store: &Store, key: &str) -> Result<bool> {
+    let connection = store.lock();
+    let mut query = connection.prepare_cached("SELECT 1 FROM catalogs WHERE key = ?")?;
+    Ok(query.exists([key])?)
+}
+
 /// Links a catalog after checking that it can be read.
-pub fn link(store: &Store, paths: &Paths, written: &str) -> Result<()> {
+pub fn link(store: &Store, paths: &Paths, written: &str, check: Check) -> Result<()> {
     let (address, source) = source::parse(written)?;
     let key = key(&[&address]);
-    let known: Option<i64> = store
-        .lock()
-        .query_row("SELECT 1 FROM catalogs WHERE key = ?", [&key], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    if known.is_some() {
+    if is_linked(store, &key)? {
         return Err(Error::new(Code::AlreadyLinked, address));
     }
-    download(paths, &key, &address, &source)?;
-    remember(store, &address, Some(now()))
+    let read = download(paths, &key, &address, &source, check);
+    if read.is_ok() {
+        remember(store, &address, Some(now()))?;
+    }
+    forget(store, paths, &key)?;
+    read
 }
 
 /// Writes down a catalog without reading it yet.
@@ -78,39 +82,73 @@ pub fn unlink(store: &Store, paths: &Paths, key: &str) -> Result<()> {
     if removed == 0 {
         return Err(Error::new(Code::NotFound, key));
     }
-    Ok(remove_folder(&paths.cache.join(key))?)
+    forget(store, paths, key)
+}
+
+/// Deletes the copy of a catalog, unless it is linked. If something of it is in use, it goes in the next
+/// start.
+fn forget(store: &Store, paths: &Paths, key: &str) -> Result<()> {
+    if !is_linked(store, key)? {
+        let _ = remove_folder(&paths.cache.join(key));
+    }
+    Ok(())
+}
+
+/// Deletes the copies of the catalogs that are not linked.
+pub fn sweep(store: &Store, paths: &Paths) -> Result<()> {
+    for entry in fs::read_dir(&paths.cache)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // What is called in another way is not the copy of a catalog.
+        if is_unique(&name) {
+            forget(store, paths, &name)?;
+        }
+    }
+    Ok(())
 }
 
 /// Reads all the catalogs again. One that fails keeps its last copy.
-pub fn refresh(store: &Store, paths: &Paths, task: &Task) -> Result<()> {
+pub fn refresh(store: &Store, paths: &Paths, task: &Task, check: Check) -> Result<()> {
     let catalogs = list(store)?;
     let mut failure = None;
     for (done, catalog) in catalogs.iter().enumerate() {
+        check()?;
         task.progress(done, catalogs.len());
         task.log(&catalog.address);
-        if let Err(error) = read_again(store, paths, catalog) {
-            failure = Some(error);
+        match read_again(store, paths, catalog, check) {
+            // It is this one that is no longer wanted, or all of them.
+            Err(error) if error.code == Code::Cancelled => check()?,
+            Err(error) => failure = Some(error),
+            Ok(()) => {}
         }
     }
     failure.map_or(Ok(()), Err)
 }
 
-/// Reads a catalog again, and remembers how it went.
-pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog) -> Result<()> {
-    let result = source::parse(&catalog.address)
-        .and_then(|(_, source)| download(paths, &catalog.key, &catalog.address, &source));
-    let problem = result.as_ref().err().map(|error| error.code.name());
-    store.lock().execute(
-        "UPDATE catalogs SET problem = ?1,
-         refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
-        (problem, now(), &catalog.key),
-    )?;
+/// Reads a catalog again, and remembers how it went. It stops if it is unlinked meanwhile.
+pub fn read_again(store: &Store, paths: &Paths, catalog: &Catalog, check: Check) -> Result<()> {
+    let Catalog { key, address, .. } = catalog;
+    let check = || match is_linked(store, key)? {
+        true => check(),
+        false => Err(Code::Cancelled.into()),
+    };
+    let result = source::parse(address)
+        .and_then(|(_, source)| download(paths, key, address, &source, &check));
+    let problem = result.as_ref().err().map(|error| error.code);
+    // Stopping says nothing of the catalog.
+    if problem != Some(Code::Cancelled) {
+        store.lock().execute(
+            "UPDATE catalogs SET problem = ?1,
+             refreshed_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE refreshed_at END WHERE key = ?3",
+            (problem.map(Code::name), now(), key),
+        )?;
+    }
+    forget(store, paths, key)?;
     result
 }
 
 /// Saves the index and the images of the cards.
-fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<()> {
-    let content = source.index()?;
+fn download(paths: &Paths, key: &str, address: &str, source: &Source, check: Check) -> Result<()> {
+    let content = source.index(&paths.staging, check)?;
     let index = Index::parse(address, &content)?;
     let folder = paths.cache.join(key);
     fs::create_dir_all(&folder)?;
@@ -129,11 +167,11 @@ fn download(paths: &Paths, key: &str, address: &str, source: &Source) -> Result<
         if target.is_file() {
             continue;
         }
-        let content = source.read(&format!("{}/{}", entry.folder, image.path), image.size);
-        if let Ok(content) = content
-            && digest(&content) == image.digest
-        {
-            write_whole(&target, &content)?;
+        let place = format!("{}/{}", entry.folder, image.path);
+        match source.read(&place, image.size, check) {
+            Ok(content) if digest(&content) == image.digest => write_whole(&target, &content)?,
+            Err(error) if error.code == Code::Cancelled => return Err(error),
+            _ => {}
         }
     }
     write_whole(&folder.join(COPY), &content)?;
@@ -152,7 +190,7 @@ fn card_name(digest: &str, path: &str) -> String {
 
 /// The last copy of a catalog.
 pub fn saved(paths: &Paths, catalog: &Catalog) -> Option<Index> {
-    let content = fs::read(paths.cache.join(&catalog.key).join(COPY)).ok()?;
+    let content = paths::read(&paths.cache.join(&catalog.key).join(COPY)).ok()?;
     Index::parse(&catalog.address, &content).ok()
 }
 

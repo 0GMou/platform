@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::thread;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::error::{Code, Error, Result};
@@ -50,9 +50,22 @@ impl App {
         tolerates: bool,
         work: &Work,
     ) -> Result<String> {
+        self.add_point_of(lab, &[], title, tolerates, work)
+    }
+
+    /// A point that only has some machines, by their names. The others do not go back to it.
+    pub(in crate::labs) fn add_point_of(
+        &self,
+        lab: &mut Lab,
+        only: &[String],
+        title: Option<String>,
+        tolerates: bool,
+        work: &Work,
+    ) -> Result<String> {
         let provider = self.provider_of(lab)?;
         let folder = lab.folder(&self.paths);
         let mut on = self.machines_on(lab)?;
+        on.retain(|machine| only.is_empty() || only.contains(&machine.name));
         // What a device has can only be asked to it, so it cannot be off.
         let has_forgetful = lab
             .machines
@@ -81,13 +94,15 @@ impl App {
             }
         }
         if !locked.is_empty() && !tolerates {
-            if lab.exam.is_some() {
-                self.give_access(lab, &on)?;
-            }
             let machines = json!({ "machines": locked });
             return Err(Error::new(Code::Locked, locked.join(", ")).with(machines));
         }
         let id = unique();
+        // In an exam it is in its attempt, which does not go back.
+        let given = match lab.current.as_ref().filter(|_| lab.exam.is_none()) {
+            Some(current) => exercise::answers(&self.store, &current.attempt)?,
+            None => Value::Null,
+        };
         lab.points.push(Point {
             id: id.clone(),
             title,
@@ -95,15 +110,22 @@ impl App {
             created: now(),
             done: lab.done.clone(),
             current: lab.current.clone(),
+            given,
             locked,
+            machines: only.to_vec(),
         });
         lab.save(&self.paths)?;
+        let has_stopped = self.stop_nested(lab)?;
         // The point is also worth it with all the memory that they have.
         let tight = self.tighten(lab).unwrap_or_default();
-        let added = provider.add_point(&lab.names(), &id);
+        let added = provider.add_point(&lab.names_of(only), &id);
         if !was_off && let Err(error) = self.loosen(lab, &tight) {
             work.log(&error.to_string());
         }
+        let is_back = match has_stopped {
+            true => self.turn_on(lab, work),
+            false => Ok(()),
+        };
         if let Err(error) = added {
             self.tidy_points(lab)?;
             return Err(error);
@@ -121,7 +143,7 @@ impl App {
             point.pending = false;
         }
         lab.save(&self.paths)?;
-        Ok(id)
+        is_back.map(|()| id)
     }
 
     /// The point to which an exercise goes back.
@@ -137,25 +159,9 @@ impl App {
         let point = point.to_string();
         self.operate_lab("point-restore", id, move |app, lab, work| {
             work.stage("restore");
-            let left = lab.current.clone();
             app.go_back(lab, &point)?;
-            lab.unsettled = None;
-            if let Some(left) = left
-                && lab.current.as_ref().map(|current| current.attempt) != Some(left.attempt)
-            {
-                exercise::leave(&app.store, left.attempt)?;
-            }
-            // The attempt of then could have ended. It continues in another one.
-            if let Some(current) = lab.current.clone()
-                && !lab.done.contains(&current.exercise)
-                && !exercise::is_open(&app.store, current.attempt, lab)
-            {
-                let attempt = exercise::start(&app.store, lab, &current.exercise)?;
-                lab.current = Some(Current { attempt, ..current });
-            }
-            lab.save(&app.paths)?;
             app.tidy_points(lab)?;
-            app.turn_on(lab, work)
+            app.turn_on_anyway(lab, work)
         })
     }
 
@@ -177,22 +183,47 @@ impl App {
     pub(in crate::labs) fn go_back(&self, lab: &mut Lab, id: &str) -> Result<()> {
         let point = lab.points.iter().find(|point| point.id == id).cloned();
         let point = point.ok_or_else(|| Error::new(Code::NotFound, id))?;
+        // The next operation ends what stops halfway, and this has not begun yet.
+        self.provider_of(lab)?
+            .check_point(&lab.names_of(&point.machines), id)?;
         lab.unsettled = Some(point.id);
         lab.returning = true;
         lab.save(&self.paths)?;
-        self.provider_of(lab)?.restore_point(&lab.names(), id)?;
+        let names = lab.names_of(&point.machines);
+        self.provider_of(lab)?.restore_point(&names, id)?;
         self.empty_space(lab)?;
         lab.done = point.done;
-        lab.current = point.current;
+        let left = std::mem::replace(&mut lab.current, point.current);
         if lab.cloud().is_some() {
             // Nothing is left in the account of what was already done.
             lab.done.clear();
             lab.current = None;
             lab.bare = true;
         }
+        if lab.exam.is_none() {
+            self.change_attempt(lab, left, &point.given)?;
+        }
         lab.unsettled = None;
         lab.returning = false;
         lab.save(&self.paths)
+    }
+
+    /// Leaves the attempt that was open, and goes on with that of the exercise to which a lab has gone back.
+    fn change_attempt(&self, lab: &mut Lab, left: Option<Current>, given: &Value) -> Result<()> {
+        let current = lab.current.clone();
+        if let Some(left) = left
+            && current.as_ref().map(|current| &current.attempt) != Some(&left.attempt)
+        {
+            exercise::leave(&self.store, &left.attempt)?;
+        }
+        if let Some(current) = current
+            && !lab.done.contains(&current.exercise)
+        {
+            // It could have ended since then. It continues in another one.
+            let attempt = exercise::go_on(&self.store, lab, &current, given)?;
+            lab.current = Some(Current { attempt, ..current });
+        }
+        Ok(())
     }
 
     /// Ends what stopped halfway: going back, or making a point.
@@ -260,7 +291,7 @@ impl App {
                 // What stopped was going to end with them on, and going back can leave them frozen. One
                 // that is rented is off, and only the learner decides when it costs.
                 match was_on || !is_rented {
-                    true => app.turn_on(lab, work),
+                    true => app.turn_on_anyway(lab, work),
                     false => Ok(()),
                 }
             });

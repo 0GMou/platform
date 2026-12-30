@@ -1,8 +1,10 @@
 //! Folders of the application, and the few operations with files that several parts share.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
 use std::sync::LazyLock;
+use std::sync::Mutex;
 #[cfg(not(unix))]
 use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -218,14 +220,27 @@ pub fn write_synced(path: &Path, content: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Extension of a file until it is whole.
+pub const PARTIAL: &str = "partial";
+
 /// Writes a file so that a power cut leaves either the old content or the new one.
 pub fn write_whole(path: &Path, content: &[u8]) -> io::Result<()> {
-    let partial = path.with_extension("partial");
-    write_synced(&partial, content)?;
-    patiently(|| fs::rename(&partial, path))?;
-    // What comes next, as making a machine in another computer, counts on finding this again.
+    let partial = path.with_extension(PARTIAL);
+    let written = write_synced(&partial, content);
+    let placed = written.and_then(|()| place_synced(&partial, path));
+    if placed.is_err() {
+        // With the disk full, it would keep the last room there is.
+        let _ = fs::remove_file(&partial);
+    }
+    placed
+}
+
+/// Puts in its place a file that is in the disk. What comes next, as making a machine in another computer,
+/// counts on finding it there after a power cut.
+pub fn place_synced(file: &Path, place: &Path) -> io::Result<()> {
+    patiently(|| fs::rename(file, place))?;
     #[cfg(unix)]
-    if let Some(folder) = path.parent() {
+    if let Some(folder) = place.parent() {
         fs::File::open(folder)?.sync_all()?;
     }
     Ok(())
@@ -245,8 +260,25 @@ pub fn patiently<T>(operation: impl Fn() -> io::Result<T>) -> io::Result<T> {
     }
 }
 
+/// Files for which it was waited in vain. Until they can be read, nobody waits for them again.
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Reads a file that another program can have open for a moment. One that cannot be read is not one that does
+/// not exist: whoever is about to delete or replace something because of it has to tell them apart.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let read = || fs::read(path);
+    let is_known = HELD.lock().unwrap().contains(path);
+    let content = if is_known { read() } else { patiently(read) };
+    let mut held = HELD.lock().unwrap();
+    match content.as_ref().is_err_and(is_held) {
+        true => held.insert(path.to_path_buf()),
+        false => held.remove(path),
+    };
+    content
+}
+
 /// Whether another program has it. Depending on how it does, Windows says it in two ways.
-fn is_held(error: &io::Error) -> bool {
+pub fn is_held(error: &io::Error) -> bool {
     const IN_USE: i32 = 32;
     let is_in_use = cfg!(windows) && error.raw_os_error() == Some(IN_USE);
     is_in_use || error.kind() == io::ErrorKind::PermissionDenied
@@ -340,4 +372,19 @@ fn steady() -> Duration {
 fn steady() -> Duration {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_written_leaves_nothing() {
+        let folder = std::env::temp_dir().join(format!("paths-{}", unique()));
+        // Nothing can take the place of a folder that has something.
+        fs::create_dir_all(folder.join("data.json/inside")).unwrap();
+        assert!(write_whole(&folder.join("data.json"), b"{}").is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 use std::{io, thread};
 
-use super::machine::{LINE, Machine, SERIAL};
+use super::machine::{LINE, MEMORY, Machine, NUMBER, SERIAL};
 use super::programs::{failed, kill, reap};
 use super::qmp::Control;
 use super::{EMULATOR, Kvm, PATIENCE, PAUSE, network, once_free, open_socket};
@@ -34,6 +34,14 @@ impl Kvm {
             .process_group(0)
             .spawn()
             .map_err(|error| failed(EMULATOR, error))?;
+        // QEMU can write it too, but it deletes it before its memory is free.
+        let number = folder.join(machine.file(NUMBER));
+        if let Err(error) = fs::write(number, process.id().to_string()) {
+            // Without it, nobody would know that this machine is on.
+            process.kill()?;
+            process.wait()?;
+            return Err(error.into());
+        }
         let start = Instant::now();
         let control = loop {
             match Self::control(folder, machine) {
@@ -60,9 +68,18 @@ impl Kvm {
     /// The same, in the moment in which it has to go on.
     pub(super) fn launch_saved(&self, folder: &Path, machine: &Machine) -> Result<Control> {
         let mut control = once_free(|| Self::launch(folder, machine))?;
-        if let Some(moment) = &machine.resume
-            && let Err(error) = control.work("snapshot-load", machine.moment(moment))
-        {
+        let Some(moment) = &machine.resume else {
+            return Ok(control);
+        };
+        let loaded = control.work("snapshot-load", machine.moment(moment));
+        // With a memory that is of no use to it, QEMU says so or ends.
+        let loaded = loaded.map_err(|error| match error.code {
+            Code::Hypervisor => Error::new(Code::LostMemory, error.detail),
+            _ => error,
+        });
+        // If this is cut, the machine still has to go on from the same moment, with which its disk has its size.
+        let ready = loaded.and_then(|()| control.free_memory(MEMORY));
+        if let Err(error) = ready {
             control.quit();
             Self::end(folder, machine)?;
             return Err(error);
@@ -80,6 +97,10 @@ impl Kvm {
             if start.elapsed() > PATIENCE / 4 {
                 kill(process);
             }
+            thread::sleep(PAUSE);
+        }
+        // Whatever comes next could need the memory that it had.
+        while machine.is_leaving(folder) && start.elapsed() < PATIENCE {
             thread::sleep(PAUSE);
         }
         Ok(())

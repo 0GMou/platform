@@ -8,8 +8,8 @@ use std::{slice, thread};
 use serde_json::{Value, json};
 
 use super::cloud::{SETTLING, insist_for};
-use super::guest::Guest;
-use super::lab::{self, Lab, Machine, mark, minimum};
+use super::guest::{Guest, is_nested};
+use super::lab::{self, Lab, Machine, minimum};
 use super::provider::{Found, Power, Provider};
 use super::{Work, seed, windows};
 use crate::app::App;
@@ -20,6 +20,12 @@ const MARGIN_MIB: u64 = 64;
 /// With less than this free, going back to a point later could need more than what there is: other
 /// programs also take memory.
 const TIGHT_MIB: i64 = 2048;
+/// Part of the memory of this computer that is left free of what the machines could go without. The
+/// other programs of the learner cannot take it back from them.
+const COMFORT: u64 = 4;
+/// How many times its least memory a machine can have, where its system sees it all from the start. It
+/// uses one part in 64 to keep account of it, which here is a quarter of the least.
+const ACCOUNTABLE: u64 = 16;
 /// How long the memory that a machine gives up takes to be free, at most.
 const RELEASE_LIMIT: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(200);
@@ -32,6 +38,9 @@ pub fn check(code: Code, needed: u64, free: u64) -> Result<()> {
     let error = Error::new(code, format!("{needed} > {free}"));
     Err(error.with(json!({ "needed": needed, "free": free })))
 }
+
+/// The environment whose own memory is what lacks, among the facts of an error.
+pub const OWN: &str = "own";
 
 /// The same with what an environment gives. If it is not this computer, it says which one it is.
 pub fn check_in(provider: &dyn Provider, code: Code, needed: u64, free: u64) -> Result<()> {
@@ -52,8 +61,7 @@ fn sum(amount: i64, more: u64) -> u64 {
 /// Whether the memory of a machine cannot change while it is on: one that has machines inside, or whose
 /// system does not give it back.
 fn is_fixed(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
-    seed::declared(lab, machine)["nested-virtualization"] == true
-        || (windows::is(lab, machine) && !provider.resizes_windows())
+    is_nested(lab, machine) || (windows::is(lab, machine) && !provider.resizes_windows())
 }
 
 /// Shares an amount in proportion to the most that each one takes, without passing it.
@@ -97,7 +105,29 @@ pub(super) fn limits(declared: &Value) -> (u64, u64) {
     }
 }
 
+/// The same, with no more than what the machine can have where it is.
+pub(super) fn limits_in(provider: &dyn Provider, declared: &Value) -> Result<(u64, u64)> {
+    let (least, most) = limits(declared);
+    if !provider.shows_limit() {
+        return Ok((least, most));
+    }
+    let whole = provider.whole_memory()? & !1;
+    let most = most.min(whole).min(least * ACCOUNTABLE);
+    Ok((least, most.max(least)))
+}
+
 impl App {
+    /// What has to be left in this computer, apart from what the learner has said, before a machine has
+    /// more than what it needs.
+    fn comfort(&self, provider: &dyn Provider) -> Result<u64> {
+        if provider.is_remote() {
+            return Ok(0);
+        }
+        let reserve = self.settings()?["memory-reserve-mib"].as_u64();
+        let comfort = provider.whole_memory()? / COMFORT;
+        Ok(comfort.saturating_sub(reserve.unwrap_or(0)))
+    }
+
     /// Memory for the labs. It is negative when the computer already has less than what has to be
     /// left for it. What a machine gives up covers that first.
     fn free_memory(&self, provider: &dyn Provider) -> Result<i64> {
@@ -114,7 +144,10 @@ impl App {
             promised += own.unwrap_or(0);
         }
         let reserve = self.settings()?["memory-reserve-mib"].as_i64();
-        Ok(free as i64 - promised as i64 - reserve.unwrap_or(0))
+        let free = free as i64 - promised as i64 - reserve.unwrap_or(0);
+        // What is left for the other programs and environments does not come out of this one.
+        let own = provider.own_memory()?;
+        Ok(own.map_or(free, |own| free.min(own as i64)))
     }
 
     /// Space that the labs that exist can still take, because it was promised to them.
@@ -127,7 +160,10 @@ impl App {
                 None => lab.size(&self.paths),
             };
             let used = used / (1024 * 1024);
-            minimum(&lab.content["lab"]).disk_mib.saturating_sub(used)
+            let (declared, images) = (&lab.content["lab"], &lab.content["images"]);
+            let provider = self.provider_of(lab).ok();
+            let promised = minimum(&self.paths, declared, images, provider);
+            promised.disk_mib.saturating_sub(used)
         });
         Ok(left.sum())
     }
@@ -145,12 +181,27 @@ impl App {
     /// What is free, and who can give up the rest. It fails if both together are not enough.
     fn find_memory(&self, provider: &dyn Provider, needed: u64) -> Result<(i64, Vec<Holder<'_>>)> {
         let free = self.free_memory(provider)?;
+        let mut is_own_full = false;
         let holders = match needed as i64 > free {
-            true => self.holders(&self.labs_beside(provider.name())?)?,
+            true => {
+                let mut labs = self.labs_beside(provider.name())?;
+                // What another environment gives up does not reach one whose own memory is full.
+                is_own_full = provider.own_memory()?.is_some_and(|own| own < needed);
+                if is_own_full {
+                    labs.retain(|lab| lab.environment == provider.name());
+                }
+                self.holders(&labs)?
+            }
             false => Vec::new(),
         };
         let spare: u64 = holders.iter().map(|holder| holder.spare).sum();
-        check_in(provider, Code::NotEnoughMemory, needed, sum(free, spare))?;
+        let checked = check_in(provider, Code::NotEnoughMemory, needed, sum(free, spare));
+        checked.map_err(|mut error| {
+            if is_own_full {
+                error.facts[OWN] = json!(provider.name());
+            }
+            error
+        })?;
         Ok((free, holders))
     }
 
@@ -161,10 +212,8 @@ impl App {
 
     /// The machines of some labs that could give up memory now.
     fn holders(&self, labs: &[Lab]) -> Result<Vec<Holder<'_>>> {
-        let found = self
-            .environments
-            .list(&lab::environments(labs), &mark())?
-            .machines;
+        // Without knowing what any of them has, it would seem that there is no room.
+        let found = self.inventory(labs).answered(labs.len())?.machines;
         let mut holders = Vec::new();
         for lab in labs {
             let provider = self.provider_of(lab)?;
@@ -324,7 +373,7 @@ impl App {
             let declared = seed::declared(lab, machine);
             let (least, most) = match is_fixed(provider, lab, machine) && !found.points.is_empty() {
                 true => (found.memory_mib, found.memory_mib),
-                false => limits(declared),
+                false => limits_in(provider, declared)?,
             };
             let needed = match found.power {
                 Power::On => continue,
@@ -340,6 +389,7 @@ impl App {
         }
         let needed = starting.iter().map(|(_, _, needed, _)| needed).sum();
         let spare = self.make_room(provider, needed, work)?;
+        let spare = spare.saturating_sub(self.comfort(provider)?);
         let wanted = starting
             .iter()
             .map(|(found, _, needed, most)| match found.power {

@@ -11,8 +11,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::account::Name;
+use super::computer;
+use super::lab::Card;
+use super::ranges::Rules;
 use crate::error::{Code, Error, Result};
 use disk::Format;
+
+/// How long an environment of this computer has to write or read the memory of the machines.
+pub const PATIENCE_WITH_MEMORY: Duration = Duration::from_secs(900);
 
 pub trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
@@ -68,6 +74,14 @@ pub struct Entry {
 /// The account of the learner in a cloud, for the labs that happen in it. `prefix` begins the name of
 /// everything that the application makes for a lab.
 pub trait Account {
+    /// Whether a key never manages a kind of things, whatever there is in the account.
+    fn refuses(&self, _kind: &str) -> bool {
+        false
+    }
+    /// Fails if a key could not manage some kinds of things, before making it.
+    fn check_kinds(&self, _kinds: &[String]) -> Result<()> {
+        Ok(())
+    }
     /// Makes a key that can only manage some kinds of things. It fails if they could not be deleted, or
     /// if one of `others`, which are not of the lab, would lend its permissions to whoever has the key.
     fn open(&self, prefix: &str, kinds: &[String], others: &[&Name]) -> Result<()>;
@@ -146,9 +160,28 @@ pub trait Provider: Send + Sync {
 
     /// What is free now. `folder` tells which disk matters.
     fn capacity(&self, folder: &Path) -> Result<Capacity>;
+    /// Fails if its machines have a processor below a level of those of the standard. The one of this
+    /// computer is known without asking anyone.
+    fn check_level(&self, _level: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Memory in MiB of the computer in which its machines are, used or not.
+    fn whole_memory(&self) -> Result<u64> {
+        computer::whole_memory()
+    }
+    /// Whether the system of a machine sees from its start all the memory that it could have later, and
+    /// what it still does not have is only kept from it.
+    fn shows_limit(&self) -> bool {
+        false
+    }
     /// Memory that its machines have been given and still have not taken, so it only seems free.
     fn promised_memory(&self) -> Result<u64> {
         Ok(0)
+    }
+    /// What is left for its machines of the memory that it has for all of them, if it can be less than that
+    /// of its computer.
+    fn own_memory(&self) -> Result<Option<u64>> {
+        Ok(None)
     }
 
     /// What the disks of its machines take in bytes, by name, if it is not known by the files of this
@@ -198,8 +231,30 @@ pub trait Provider: Send + Sync {
     /// Fails if it cannot give internet to a machine.
     fn check_internet(&self) -> Result<()>;
 
+    /// What it asks of the ranges of the networks of a lab, if it does not admit any of them.
+    fn network_rules(&self) -> Option<&Rules> {
+        None
+    }
+    /// Receives the ranges of all the networks of a lab, before making the first one. `prefix` begins their
+    /// names.
+    fn prepare_networks(&self, _prefix: &str, _ranges: &[&str]) -> Result<()> {
+        Ok(())
+    }
+    /// Whether the addresses of its networks can be of IPv6.
+    fn has_ipv6(&self) -> bool {
+        true
+    }
+    /// Whether the machines of a network can use all its addresses.
+    fn has_full_networks(&self) -> bool {
+        true
+    }
     /// `range` is that of its addresses, as `10.20.30.0/24`. It is empty in one that is only a link.
     fn create_network(&self, name: &str, range: &str) -> Result<()>;
+    /// The cards that a machine has, if they are not as they were asked for: one by which it is reached, or
+    /// other hardware addresses.
+    fn cards(&self, _machine: &str) -> Result<Vec<Card>> {
+        Ok(Vec::new())
+    }
     /// Creates a machine that is off, and returns its identifier.
     fn create_machine(&self, machine: &NewMachine) -> Result<String>;
     /// Creates a machine that is off, with an empty disk and the installer of a system. Returns the disk,
@@ -243,13 +298,23 @@ pub trait Provider: Send + Sync {
     fn show_screen(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
+    /// Whether the processor of its machines lets them have others inside.
+    fn can_nest(&self) -> bool {
+        true
+    }
     /// Whether it can keep the disks of a machine for others.
     fn can_keep(&self) -> bool {
         false
     }
     /// Copies the disks of a machine that is off, without points, so that they do not depend on any
-    /// other. Returns them, and the one of its system goes first. `target` begins their names.
-    fn keep(&self, machine: &str, _target: &Path) -> Result<Vec<PathBuf>> {
+    /// other. Returns them, and the one of its system goes first. `target` begins their names. `say` receives
+    /// how much is done of each one, and of how much, and stops it if it fails.
+    fn keep(
+        &self,
+        machine: &str,
+        _target: &Path,
+        _say: &mut dyn FnMut(u64, u64) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
         Err(Error::new(Code::NotSupported, machine))
     }
     /// Everything whose name starts like this.
@@ -258,6 +323,11 @@ pub trait Provider: Send + Sync {
     /// Turns on several machines at once. Those that are saved or frozen go on where they were. Without
     /// `internet`, what was cut stays cut.
     fn start(&self, machines: &[&str], internet: bool) -> Result<()>;
+    /// Fails if a machine has been stopped because there is no room for what it writes. It does not go on
+    /// until there is.
+    fn check_disk(&self, _machine: &str) -> Result<()> {
+        Ok(())
+    }
     /// Takes the internet away from some machines that are on.
     fn cut_internet(&self, machines: &[&str]) -> Result<()>;
     /// Keeps the memory of the machines on the disk and turns them off, all in the same moment.
@@ -294,6 +364,10 @@ pub trait Provider: Send + Sync {
 
     /// Freezes the machines while it keeps how they are, so that all of them stay in the same moment.
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()>;
+    /// Fails if it is already known that some machines cannot go back to a point now. It changes nothing.
+    fn check_point(&self, _machines: &[&str], _point: &str) -> Result<()> {
+        Ok(())
+    }
     /// Stops all the machines before any of them goes back: one that stayed on would notice it and
     /// break its connections. It leaves them as they were, and off or saved.
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()>;
@@ -312,8 +386,9 @@ pub trait Provider: Send + Sync {
         let machines = found.machines.into_iter().map(|machine| machine.name);
         Ok(machines.chain(found.networks).collect())
     }
-    /// Whether what makes its machines is not even installed, so there cannot be any.
-    fn is_absent(&self) -> bool {
+    /// Whether what makes the machines of a lab, whose folder it receives, is not even installed. Then
+    /// nobody can say that there are none, nor use or delete them.
+    fn is_absent(&self, _folder: &Path) -> bool {
         false
     }
     /// Gives back what is paid for although the machines of a lab are off.
@@ -332,6 +407,14 @@ pub trait Provider: Send + Sync {
     /// Command that joins what it receives and says with a port of the machine, if the way in does not do it.
     fn reach_port(&self, _machine: &str, _port: u64) -> Option<Command> {
         None
+    }
+    /// Fails if that command could not work in this machine, because of what its image has.
+    fn refuse_without_ports(&self, _machine: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Whether each of its links is a cable, which only has two ends.
+    fn has_cables(&self) -> bool {
+        false
     }
     /// Whether its machines have a serial port, where what happens before their system starts is seen.
     fn has_console(&self) -> bool {
@@ -361,19 +444,38 @@ pub trait Provider: Send + Sync {
     fn keeps_memory(&self) -> bool {
         true
     }
+    /// Whether that is also so for a machine that has others inside. Otherwise it is turned off first.
+    fn keeps_nested(&self) -> bool {
+        true
+    }
     /// Whether an exam can leave a machine and come back to it. Without its memory, it has to be enough
     /// with what it has kept.
     fn keeps_work(&self) -> bool {
         self.keeps_memory()
     }
-    /// Receives the configuration that a device has now. Without its memory, it is all that a point has
-    /// of it.
-    fn keep_configuration(&self, machine: &str, _configuration: &str) -> Result<()> {
+    /// Receives the configuration that a device has now, and the one with which it was going to start, if
+    /// it is known. Without its memory, it is all that a point has of it.
+    fn keep_configuration(
+        &self,
+        machine: &str,
+        _configuration: &str,
+        _saved: Option<&str>,
+    ) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
+    }
+    /// The device is about to be turned off, and has to be given the last configuration that was received from it.
+    /// If that cannot be done afterwards, it is done before the next time that it starts.
+    fn expect_configuration(&self, _machine: &str) -> Result<()> {
+        Ok(())
     }
     /// Gives a device that is off the last configuration that was received from it, as if it was new.
     fn give_configuration(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
+    }
+    /// Gives a device that has gone back to a point only what the learner had saved in it by then, if it is
+    /// known.
+    fn give_saved(&self, _machine: &str, _point: &str) -> Result<()> {
+        Ok(())
     }
     /// The account in which there can be labs without machines.
     fn account(&self) -> Option<&dyn Account> {
@@ -473,7 +575,7 @@ pub struct NewMachine<'a> {
     pub seed: Option<&'a Path>,
     pub files: &'a [(&'static str, String)],
     pub memory_mib: u64,
-    /// The most that it can have later.
+    /// The most that it can have later, which its computer has to have.
     pub memory_limit_mib: u64,
     pub processors: u64,
     pub disk_gib: u64,
@@ -519,9 +621,35 @@ pub struct NewCard<'a> {
 pub struct Inventory {
     pub machines: Vec<Found>,
     pub networks: Vec<String>,
-    /// Environments that have not answered, so nothing is known of what they have.
+    /// Labs of which nothing is known, by their identifiers, because what makes them has not answered.
     #[serde(skip)]
-    pub silent: Vec<&'static str>,
+    pub silent: Vec<String>,
+    /// Why the first one of those has not.
+    #[serde(skip)]
+    pub problem: Option<Error>,
+}
+
+impl Inventory {
+    /// Adds what one of those that make them has said of some labs.
+    pub fn add(&mut self, labs: Vec<String>, said: Result<Inventory>) {
+        let said = said.unwrap_or_else(|error| Inventory {
+            silent: labs,
+            problem: Some(error),
+            ..Inventory::default()
+        });
+        self.machines.extend(said.machines);
+        self.networks.extend(said.networks);
+        self.silent.extend(said.silent);
+        self.problem = self.problem.take().or(said.problem);
+    }
+
+    /// Fails if nothing is known of any of the labs, by how many they are.
+    pub fn answered(mut self, labs: usize) -> Result<Self> {
+        match self.problem.take_if(|_| self.silent.len() == labs) {
+            Some(error) => Err(error),
+            None => Ok(self),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

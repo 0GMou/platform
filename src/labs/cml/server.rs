@@ -104,6 +104,7 @@ impl Server {
     /// Fails if it is not one of these servers, or it is still starting.
     pub fn check(&self) -> Result<()> {
         let facts = self.send("GET", "system_information", None, None)?.1;
+        let facts = facts.unwrap_or_default();
         match (facts["version"].as_str(), facts["ready"].as_bool()) {
             (Some(_), Some(true)) => Ok(()),
             (Some(_), _) => Err(unreachable("it is still starting")),
@@ -120,6 +121,7 @@ impl Server {
     fn renew(&self) -> Result<String> {
         let who = json!({ "username": self.address.user, "password": self.secret.reveal() });
         let (status, said) = self.send("POST", "authenticate", Some(&who), None)?;
+        let said = said.unwrap_or_default();
         match said.as_str() {
             Some(pass) if status == 200 => {
                 *self.pass() = Some(pass.to_string());
@@ -133,13 +135,14 @@ impl Server {
         }
     }
 
+    /// Status and content of an answer. If it is something else, such as a page, it has none.
     fn send(
         &self,
         method: &str,
         path: &str,
         body: Option<&Value>,
         pass: Option<&str>,
-    ) -> Result<(u16, Value)> {
+    ) -> Result<(u16, Option<Value>)> {
         let wrong = |error| Error::new(Code::InvalidRequest, error);
         let mut request = Request::builder()
             .method(method)
@@ -160,7 +163,10 @@ impl Server {
         };
         let mut response = sent.map_err(unreachable)?;
         let text = response.body_mut().read_to_string().map_err(unreachable)?;
-        let said = serde_json::from_str(&text).unwrap_or_default();
+        let said = match text.is_empty() {
+            true => Some(Value::Null),
+            false => serde_json::from_str(&text).ok(),
+        };
         Ok((response.status().as_u16(), said))
     }
 
@@ -173,8 +179,13 @@ impl Server {
             (status, said) = self.send(method, path, body, Some(&pass))?;
         }
         match status {
-            200..=299 => Ok(said),
-            _ => Err(problem(path, status, &said)),
+            // What has been asked for is missing: someone in the way has answered, and that is not a list with
+            // nothing.
+            200..=299 if method == "GET" => said.ok_or_else(|| {
+                unreachable(format!("{path}: {status}: it is not an answer of its own"))
+            }),
+            200..=299 => Ok(said.unwrap_or_default()),
+            _ => Err(problem(path, status, &said.unwrap_or_default())),
         }
     }
 
@@ -223,13 +234,19 @@ fn detail(path: &str, status: u16, said: &Value) -> String {
     format!("{path}: {status} {reason}")
 }
 
+fn is_full(said: &str) -> bool {
+    ["slots are in use", "licenses are in use"]
+        .iter()
+        .any(|known| said.contains(known))
+}
+
 fn problem(path: &str, status: u16, said: &Value) -> Error {
     let code = match status {
         404 => Code::MissingMachine,
         // Its door answers, but not the service behind it.
         502..=504 => Code::Unreachable,
         // Its license only admits some devices that are on.
-        400 if said.to_string().contains("slots are in use") => Code::FullSimulator,
+        400 if is_full(&said.to_string()) => Code::FullSimulator,
         _ => Code::Hypervisor,
     };
     Error::new(code, detail(path, status, said))
@@ -237,7 +254,27 @@ fn problem(path: &str, status: u16, said: &Value) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use web_server::Response;
+
     use super::*;
+
+    #[test]
+    fn the_page_of_someone_else_is_not_a_list_with_nothing() {
+        let url = client::serve(|request| {
+            let said = match request.path.last().map(String::as_str) {
+                Some("authenticate") => "\"pass\"",
+                Some("system_information") => r#"{"version": "2.9", "ready": true}"#,
+                Some("labs") => "[]",
+                _ => "<html>",
+            };
+            Response::new("text/plain", said)
+        });
+        let way = Way::Network(url, Trust::System);
+        let user = "one".to_string();
+        let server = Server::enter(Address { way, user }, Secret::new("a secret")).unwrap();
+        assert_eq!(server.get("labs").unwrap(), json!([]));
+        assert_eq!(server.get("nodes").unwrap_err().code, Code::Unreachable);
+    }
 
     #[test]
     fn an_address_is_understood_as_it_is_copied() {

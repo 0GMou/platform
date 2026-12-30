@@ -1,10 +1,11 @@
 //! What is asked of the programs of QEMU and of the system.
 
+use std::fs;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 
-use super::{EMULATOR, VIEWER, once_free};
+use super::{EMULATOR, PAUSE, VIEWER, once_free};
 use crate::error::{Code, Error, Result};
 
 pub(super) fn failed(what: &str, detail: impl std::fmt::Display) -> Error {
@@ -19,7 +20,13 @@ pub(super) fn run(program: &str, arguments: &[&str]) -> Result<String> {
 fn run_now(program: &str, arguments: &[&str]) -> Result<String> {
     let mut command = Command::new(program);
     let command = command.args(arguments).stdin(Stdio::null());
-    let output = command.output().map_err(|error| failed(program, error))?;
+    said(
+        program,
+        command.output().map_err(|error| failed(program, error))?,
+    )
+}
+
+fn said(program: &str, output: Output) -> Result<String> {
     match output.status.success() {
         true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
         false => Err(failed(
@@ -27,6 +34,29 @@ fn run_now(program: &str, arguments: &[&str]) -> Result<String> {
             String::from_utf8_lossy(&output.stderr).trim(),
         )),
     }
+}
+
+/// The same with one that takes long. `check` ends it if it fails.
+pub(super) fn run_while(
+    program: &str,
+    arguments: &[&str],
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    once_free(|| {
+        let mut command = Command::new(program);
+        let command = command.args(arguments).stdin(Stdio::null());
+        let command = command.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut process = command.spawn().map_err(|error| failed(program, error))?;
+        while process.try_wait()?.is_none() {
+            if let Err(error) = check() {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(error);
+            }
+            thread::sleep(PAUSE);
+        }
+        said(program, process.wait_with_output()?).map(drop)
+    })
 }
 
 /// Version of QEMU, from what it says of itself.
@@ -60,6 +90,23 @@ pub(super) fn reap(mut process: Child) {
     thread::spawn(move || process.wait());
 }
 
+/// Whether a process has ended and is still giving back its memory, which takes longer the more it had. It has
+/// no order any more, and the last of its threads has not gone.
+pub(super) fn is_leaving(process: i32) -> bool {
+    let read = |what: &str| fs::read_to_string(format!("/proc/{process}/{what}"));
+    let facts = read("status").unwrap_or_default();
+    let fact = |name: &str| {
+        let mut lines = facts.lines();
+        lines.find_map(|line| Some(line.strip_prefix(name)?.trim()))
+    };
+    // The number could now belong to any other program.
+    let is_ours = fact("Name:").is_some_and(|name| !name.is_empty() && EMULATOR.starts_with(name));
+    let has_order = read("cmdline").is_ok_and(|order| order.bytes().any(|byte| byte != 0));
+    let is_gone =
+        fact("State:").is_some_and(|state| state.starts_with('Z')) && fact("Threads:") == Some("1");
+    is_ours && !has_order && !is_gone
+}
+
 pub(super) fn kill(process: i32) {
     // SAFETY: it only sends a signal.
     unsafe { libc::kill(process, libc::SIGKILL) };
@@ -67,6 +114,8 @@ pub(super) fn kill(process: i32) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     #[test]
@@ -80,5 +129,16 @@ mod tests {
                     pc-q35-8.2           Standard PC (Q35 + ICH9, 2009)\n";
         assert_eq!(model(said), Some("pc-q35-8.2"));
         assert_eq!(model("none"), None);
+    }
+
+    #[test]
+    fn what_takes_long_ends_when_it_is_not_wanted() {
+        let start = Instant::now();
+        let stopped = run_while("sleep", &["30"], || Err(Code::Cancelled.into()));
+        assert_eq!(stopped.unwrap_err().code, Code::Cancelled);
+        assert!(start.elapsed().as_secs() < 5);
+        run_while("sleep", &["0.1"], || Ok(())).unwrap();
+        let failed = run_while("ls", &["/there/is/nothing"], || Ok(())).unwrap_err();
+        assert!(failed.detail.contains("/there/is/nothing"));
     }
 }

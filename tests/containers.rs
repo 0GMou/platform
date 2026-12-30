@@ -143,6 +143,19 @@ impl Bench {
             .collect()
     }
 
+    /// What the program has of labs that are not in this test nor in those that run at once.
+    fn lost(&self) -> Vec<String> {
+        let mut left = self.left(common::identifier());
+        for test in fs::read_dir(self.folder.parent().unwrap()).unwrap() {
+            let labs = fs::read_dir(test.unwrap().path().join("app/labs"));
+            for lab in labs.into_iter().flatten().flatten() {
+                let lab = lab.file_name().to_string_lossy().into_owned();
+                left.retain(|name| !name.contains(&lab));
+            }
+        }
+        left
+    }
+
     fn delete(&self, lab: &str) {
         self.app.delete_lab(lab).unwrap();
         finish(&self.app);
@@ -237,7 +250,13 @@ fn a_container_from_beginning_to_end() {
         // It could have ended before.
         match bench.app.labs().unwrap()["labs"][0]["id"].as_str() {
             Some(lab) => bench.delete(lab),
-            None => assert_eq!(bench.left(common::identifier()), Vec::<String>::new()),
+            None => {
+                // Another test can be deleting its own now.
+                if !bench.lost().is_empty() {
+                    thread::sleep(Duration::from_secs(10));
+                }
+                assert_eq!(bench.lost(), Vec::<String>::new());
+            }
         }
     }
     bench.app.remove_image(image.as_str().unwrap()).unwrap();
@@ -248,12 +267,12 @@ title = "Two containers"
 
 [[networks]]
 id = "front"
-cidr = "10.41.0.0/24"
+cidr = "FRONT.0.0/24"
 INTERNET
 
 [[networks]]
 id = "back"
-cidr = "10.42.0.0/24"
+cidr = "BACK.0.0/24"
 
 [[machines]]
 id = "client"
@@ -261,7 +280,7 @@ image = "debian-container"
 cpus = { minimum = 1, ideal = 1 }
 memory-mib = { minimum = 64, ideal = 128 }
 disk-gib = 1
-interfaces = [{ network = "front", address = "10.41.0.1" }]
+interfaces = [{ network = "front", address = "FRONT.0.1" }]
 
 [[machines]]
 id = "server"
@@ -270,8 +289,8 @@ cpus = { minimum = 1, ideal = 1 }
 memory-mib = { minimum = 64, ideal = 128 }
 disk-gib = 1
 interfaces = [
-  { network = "front", address = "10.41.0.20" },
-  { network = "back", address = "10.42.0.20" },
+  { network = "front", address = "FRONT.0.20" },
+  { network = "back", address = "BACK.0.20" },
 ]
 "#;
 
@@ -287,7 +306,14 @@ mode = "755"
 
 [[prepare]]
 machine = "server"
-run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && nohup listen > /dev/null 2>&1 &"
+run = "groupadd -g 3000 crew && useradd -m -u 3001 -G crew ana && echo 'ana:one $1 two' | chpasswd && { nohup listen > /dev/null 2>&1 & }"
+
+[[prepare]]
+machine = "server"
+file = "files/listen.pl"
+to = "/srv/special"
+owner = "ana"
+mode = "6750"
 "#;
 
 /// There are few programs in the image, and this is one of them.
@@ -308,9 +334,10 @@ solution = "Run `sudo install -d -o ana -g crew -m 750 /srv/shared`."
 id = "ready"
 title = "What was prepared is there"
 checks = [
-  { kind = "user", machine = "server", name = "ana", uid = 3001, groups = ["crew"] },
+  { kind = "user", machine = "server", name = "ana", uid = 3001, groups = ["crew"], password = "one $1 two" },
   { kind = "group", machine = "server", name = "crew", gid = 3000 },
   { kind = "group", machine = "server", name = "other", exists = false },
+  { kind = "file", machine = "server", path = "/srv/special", owner = "ana", mode = "6750" },
   { kind = "port", machine = "server", port = 7000, open = true },
   { kind = "port", machine = "server", port = 7001, open = false },
   { kind = "port", machine = "server", port = 7000, open = true, from = "client" },
@@ -325,12 +352,35 @@ title = "The folder is right"
 checks = [{ kind = "file", machine = "server", path = "/srv/shared", type = "directory", owner = "ana", group = "crew", mode = "750" }]
 "#;
 
-fn pair(name: &str, internet: &str) -> Bench {
+const APPLYING: &str = r#"
+block = "container"
+title = "Apply it in a new one"
+scenario = "pair"
+statement = "It is checked in a `server` as you found it."
+solution = "There is nothing to do."
+clean = ["server"]
+
+[[apply]]
+machine = "server"
+run = "test ! -e /srv/word && echo applied > /srv/word"
+
+[[objectives]]
+id = "word"
+title = "The word is written"
+checks = [{ kind = "file", machine = "server", path = "/srv/word", contains = "applied" }]
+"#;
+
+/// Each test has its own networks: with Docker, two labs cannot have the same addresses at once.
+fn pair(name: &str, networks: [&str; 2], internet: &str) -> Bench {
     let lab = LAB.replace("INTERNET", internet);
+    let lab = lab
+        .replace("FRONT", networks[0])
+        .replace("BACK", networks[1]);
     let files = [
         ("labs/pair.toml", lab.as_str()),
         ("scenarios/pair.toml", SCENARIO),
         ("exercises/look.toml", EXERCISE),
+        ("exercises/apply.toml", APPLYING),
         ("files/listen.pl", PROGRAM),
     ];
     bench(name, &files)
@@ -344,7 +394,7 @@ fn tries(address: &str, port: u16) -> String {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn containers_see_each_other_and_nothing_else() {
-    let bench = pair("container-pair", "");
+    let bench = pair("container-pair", ["10.41", "10.42"], "");
     let view = bench.open("look");
     let lab = view["lab"]["id"].as_str().unwrap().to_string();
     let graded = bench.grade("look");
@@ -366,16 +416,106 @@ fn containers_see_each_other_and_nothing_else() {
     let reach = |address: &str, port| bench.learner(&view, 0, &tries(address, port));
     assert_eq!(reach("10.41.0.20", 7000), "yes");
     assert_eq!(reach("1.1.1.1", 443), "no");
+    // The server listens in its other network too, but the client is not in it.
+    let behind = tries("10.42.0.20", 7000);
+    assert_eq!(bench.learner(&view, 1, &behind), "yes");
+    assert_eq!(bench.learner(&view, 0, &behind), "no");
     for address in own_addresses().iter().map(String::as_str).chain([
         "10.41.0.254",
         "10.42.0.254",
         "10.41.0.1",
-        "10.42.0.20",
         "169.254.1.1",
         "169.254.1.2",
     ]) {
         assert_eq!(reach(address, port), "no", "{address}");
     }
+    bench.delete(&lab);
+}
+
+#[test]
+#[ignore = "needs Podman or Docker"]
+fn what_is_running_goes_on_when_it_is_checked_in_a_clean_container() {
+    let bench = pair("container-clean", ["10.43", "10.44"], "");
+    let view = bench.open("apply");
+    let lab = view["lab"]["id"].as_str().unwrap().to_string();
+    bench.learner(&view, 0, "nohup sleep 987 > /dev/null 2>&1 &");
+    bench.learner(&view, 1, "echo mine > ~/note");
+    for _ in 0..2 {
+        let graded = bench.grade("apply");
+        assert_eq!(graded["points"], graded["maximum"], "{graded}");
+    }
+    let sleeping = "cat /proc/[0-9]*/comm | grep -c '^sleep$'";
+    assert_eq!(bench.learner(&view, 0, sleeping), "1");
+    let kept = "cat ~/note; ls /srv/word 2> /dev/null";
+    assert_eq!(bench.learner(&view, 1, kept), "mine");
+    bench.delete(&lab);
+}
+
+/// The smallest image, whose shell does not collect what others leave.
+const SMALL: &str = r#"
+title = "Alpine"
+os = "linux"
+architecture = "x86-64"
+
+[[sources]]
+kind = "container"
+reference = "docker.io/library/alpine:3.25.1@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1"
+size-mib = 4
+"#;
+
+const SMALL_LAB: &str = r#"
+title = "A small one"
+
+[[machines]]
+id = "small"
+image = "small-container"
+cpus = { minimum = 1, ideal = 1 }
+memory-mib = { minimum = 64, ideal = 128 }
+disk-gib = 1
+"#;
+
+const SMALL_SCENARIO: &str = r#"
+title = "A small one"
+lab = "small"
+"#;
+
+const ENDLESS: &str = r#"
+block = "container"
+title = "What never ends"
+scenario = "small"
+statement = "Create `/srv/end`."
+solution = "Run `touch /srv/end`."
+
+[[objectives]]
+id = "own"
+title = "With a session of its own"
+checks = [{ kind = "command", run = "[ -e /srv/end ] || setsid sleep 1000", timeout-seconds = 1 }]
+
+[[objectives]]
+id = "other"
+title = "As someone else"
+checks = [{ kind = "command", run = "[ -e /srv/end ] || su - student -c 'sleep 1000'", timeout-seconds = 1 }]
+"#;
+
+#[test]
+#[ignore = "needs Podman or Docker"]
+fn nothing_is_left_of_what_is_checked() {
+    let files = [
+        ("images/small-container.toml", SMALL),
+        ("labs/small.toml", SMALL_LAB),
+        ("scenarios/small.toml", SMALL_SCENARIO),
+        ("exercises/endless.toml", ENDLESS),
+    ];
+    let bench = bench("container-small", &files);
+    let view = bench.open("endless");
+    let lab = view["lab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(bench.grade("endless")["points"], 0.0);
+    bench.learner(&view, 0, "touch /srv/end");
+    let graded = bench.grade("endless");
+    assert_eq!(graded["points"], graded["maximum"], "{graded}");
+    // What `timeout` leaves there takes a second to end.
+    let dead = "sleep 3; cat /proc/[0-9]*/stat | grep -c ') Z '; pgrep sleep";
+    assert_eq!(bench.learner(&view, 0, dead), "0");
     bench.delete(&lab);
 }
 
@@ -394,7 +534,7 @@ fn own_addresses() -> Vec<String> {
 #[test]
 #[ignore = "needs Podman or Docker"]
 fn a_container_only_gets_the_internet() {
-    let bench = pair("container-internet", "internet = true");
+    let bench = pair("container-internet", ["10.45", "10.46"], "internet = true");
     let user = Command::new("id").arg("-u").output();
     let is_administrator = user.is_ok_and(|user| user.stdout == b"0\n");
     if bench.engine == "docker" || is_administrator {

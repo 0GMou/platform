@@ -2,8 +2,9 @@
 //! because they want another system. It can also be the installer of a system that the certification says
 //! how to install. The application never changes the file, only reads it.
 
+use std::fmt::Display;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,9 +14,10 @@ use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
 use super::provider::Inventory;
-use super::{Work, images};
+use super::{Work, images, plain};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
+use crate::paths::read;
 use crate::store::Store;
 use crate::{exam, library};
 
@@ -97,7 +99,11 @@ pub fn put_in(
                 None => installation.clone(),
                 Some(file) => {
                     // One that is damaged already says so when it is opened.
-                    let Ok(answers) = fs::read_to_string(folder.join(file)) else {
+                    let answers = match read(&folder.join(file)) {
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                        answers => answers?,
+                    };
+                    let Ok(answers) = String::from_utf8(answers) else {
                         continue;
                     };
                     json!({ "answers": answers, "disk-gib": disk })
@@ -128,6 +134,33 @@ fn from_learner<'a>(image: &'a Value, format: &str) -> impl Iterator<Item = &'a 
 /// How the system of an image is installed, if the certification says it.
 fn installation(image: &Value) -> Option<&Value> {
     from_learner(image, INSTALLER).find_map(|source| source.get("installation"))
+}
+
+/// Fails if an installer would never read the answers of a certification, which is only known after
+/// waiting for a long time: it is of another family of systems, or for another processor.
+fn check_family(path: &Path, image: &Value, installation: &Value) -> Result<()> {
+    let mut disc = File::open(path)?;
+    let start = match image["architecture"] == "arm64" {
+        true => "EFI/BOOT/BOOTAA64.EFI",
+        false => "EFI/BOOT/BOOTX64.EFI",
+    };
+    let mut has = |path| iso::has(&mut disc, path);
+    let is_right = match installation["kickstart"].is_string() {
+        // The smallest ones have the installer and not the system, which is asked of the internet.
+        true => {
+            let mut with_system = false;
+            for folder in ["BASEOS", "MINIMAL", "PACKAGES"] {
+                with_system |= has(folder)?;
+            }
+            with_system && has("IMAGES/PXEBOOT")? && has(start)?
+        }
+        // Those of Windows leave a single file out of UDF, unless someone has made them again.
+        false => has("SOURCES")? || iso::has_udf(&mut disc)?,
+    };
+    match is_right {
+        true => Ok(()),
+        false => Err(Error::new(Code::ForeignInstaller, path.display())),
+    }
 }
 
 /// The only files that the certification admits in place of one of a format, if it says so. One that only
@@ -171,28 +204,33 @@ impl App {
                 if !images::can_prepare(image) {
                     continue;
                 }
-                let given = list(&image["sources"])
-                    .iter()
-                    .filter(|source| source["kind"] == "learner");
-                let installs = installation(image).is_some();
+                let sources = list(&image["sources"]).iter();
                 // Without answers, an installer is of no use.
-                let source = given
-                    .clone()
-                    .find(|source| source["format"] != INSTALLER || installs);
-                let has_disk = list(&image["sources"])
-                    .iter()
-                    .any(|source| source["kind"] == "disk");
-                if source.is_none() && !has_disk {
+                let given = sources.clone().filter(|source| {
+                    source["kind"] == "learner"
+                        && (source["format"] != INSTALLER || source["installation"].is_object())
+                });
+                let options = given.map(|source| {
+                    let instructions = source["instructions"].as_str().unwrap_or_default();
+                    let admitted = list(&source["admitted"]).iter();
+                    json!({
+                        "format": source["format"],
+                        "providers": source["providers"],
+                        "url": source["url"],
+                        "instructions": markdown::render(instructions, &record.key),
+                        "admitted": admitted.map(|file| file["name"].clone()).collect::<Vec<_>>(),
+                    })
+                });
+                let options: Vec<_> = options.collect();
+                let has_disk = sources.clone().any(|source| source["kind"] == "disk");
+                if options.is_empty() && !has_disk {
                     continue;
                 }
                 let own = choices.iter().find(|choice| choice.image == *id);
-                let instructions = source.and_then(|source| source["instructions"].as_str());
-                let names = given
-                    .flat_map(|source| list(&source["admitted"]))
-                    .map(|file| file["name"].clone());
                 let mut view = self.operation(&place(&record.key, id), &Inventory::default());
                 for (name, value) in [
                     ("certification", json!(record.key)),
+                    ("language", json!(content.language)),
                     (
                         "certification-title",
                         content.resolved["certification"]["title"].clone(),
@@ -200,16 +238,13 @@ impl App {
                     ("id", json!(id)),
                     ("title", image["title"].clone()),
                     ("os", image["os"].clone()),
+                    ("plain", json!(plain::is_system(image))),
                     ("ready", json!(self.is_ready(image))),
                     // Without it, there is no lab.
                     ("needed", json!(!has_disk)),
-                    ("url", json!(source.map(|source| &source["url"]))),
-                    (
-                        "instructions",
-                        json!(instructions.map(|text| markdown::render(text, &record.key))),
-                    ),
-                    ("admitted", names.collect()),
-                    ("installs", json!(installs)),
+                    // Any of them is enough.
+                    ("options", json!(options)),
+                    ("installs", json!(installation(image).is_some())),
                     (
                         "own",
                         json!(own.map(|own| json!({
@@ -239,7 +274,7 @@ impl App {
     /// its checksum after that.
     pub fn choose_image(self: &Arc<Self>, key: &str, id: &str, path: &str) -> Result<()> {
         exam::refuse_open(&self.store, Some(key))?;
-        let content = self.declared_content(key, "en")?;
+        let content = self.declared_content(key, &self.language())?;
         let image = content.resolved["images"][id].clone();
         if !images::can_prepare(&image) {
             return Err(Error::new(Code::NotFound, id));
@@ -250,6 +285,7 @@ impl App {
             let installation = installation(&image);
             let installation =
                 installation.ok_or_else(|| Error::new(Code::InstallerImage, path.display()))?;
+            check_family(&path, &image, installation)?;
             found.size = installation["disk-gib"]
                 .as_u64()
                 .unwrap_or_default()
@@ -310,12 +346,16 @@ pub(super) fn checksum(path: &Path, work: &Work) -> Result<(String, u64)> {
     Ok((format!("sha256:{}", hexadecimal(&sum.finalize())), done))
 }
 
-/// A path as the learner writes it. Windows copies them between quotes.
+/// A path as the learner writes it, of something that is there. Windows copies them between quotes.
 fn own_path(text: &str) -> Result<PathBuf> {
     let path = PathBuf::from(text.trim().trim_matches('"'));
-    match path.is_absolute() {
-        true => Ok(path),
-        false => Err(Error::new(Code::NotFound, text)),
+    let unreachable = |why: &dyn Display| Error::new(Code::NoPath, format!("{text}: {why}"));
+    if !path.is_absolute() {
+        return Err(unreachable(&"it is not a whole path"));
+    }
+    match fs::metadata(&path) {
+        Ok(_) => Ok(path),
+        Err(error) => Err(unreachable(&error)),
     }
 }
 

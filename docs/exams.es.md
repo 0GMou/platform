@@ -27,6 +27,8 @@ Si la certificación tiene más tareas de las que caben, se sortean cada vez: ta
 
 > **Importante.** Si no se puede pausar, el reloj sigue aunque cierres la aplicación. Solo se detiene mientras se preparan las máquinas de una tarea, y entonces no puedes ver ni la tarea ni las máquinas.
 
+Si se puede pausar, cerrar la aplicación o apagar el equipo también lo pausa. El descanso entre dos partes también se puede pausar.
+
 Mientras hay un simulacro abierto no se pueden hacer los tests ni los ejercicios de esa certificación, que podrían dar las respuestas.
 
 ## El resultado

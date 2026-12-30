@@ -14,6 +14,7 @@ use standard::certification::list;
 use ureq::Agent;
 use ureq::http::Request;
 
+use super::LIST_LIMIT;
 use crate::client::{self, Fingerprint, Trust};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
@@ -63,9 +64,17 @@ fn is_busy(error: &Error) -> bool {
     is_waiting("start worker failed") || is_waiting("can't lock file") && is_waiting("got timeout")
 }
 
-/// Whether the server has failed because a machine went away while it looked at all of them.
+/// Whether something has begun, although the server says that it could not: it was so busy that it did not
+/// manage to add it to the list of what it is doing, which is the last thing that it does before answering.
+fn is_not_listed(error: &Error) -> bool {
+    error.detail.contains("tasks/.active.lock")
+}
+
+/// Whether the server has failed because a machine or its disk went away while it looked at all of them.
 pub fn is_gone(error: &Error) -> bool {
-    error.detail.contains("Configuration file") && error.detail.contains("does not exist")
+    let says = |text: &str| error.detail.contains(text);
+    says("Configuration file") && says("does not exist")
+        || says("qemu-img: Could not open") && says("No such file or directory")
 }
 
 pub type Connection = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
@@ -164,6 +173,20 @@ impl Server {
         self.ask("GET", path, &[])
     }
 
+    /// Everything of one kind. It fails if any of them is being deleted while the server looks at it, so then
+    /// it is asked again.
+    pub fn all(&self, path: &str, fields: Fields) -> Result<Vec<Value>> {
+        let start = Instant::now();
+        loop {
+            match self.ask("GET", path, fields) {
+                Err(error) if is_gone(&error) && start.elapsed() < LIST_LIMIT => {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                found => return Ok(list(&found?).to_vec()),
+            }
+        }
+    }
+
     pub fn ask(&self, method: &str, path: &str, fields: Fields) -> Result<Value> {
         let has_body = matches!(method, "POST" | "PUT");
         let mut url = self.path(path);
@@ -217,8 +240,36 @@ impl Server {
 
     /// Asks for something that takes a while, and returns the task that does it.
     pub fn launch(&self, method: &str, path: &str, fields: Fields) -> Result<String> {
-        let task = self.ask(method, path, fields)?;
-        Ok(task.as_str().unwrap_or_default().to_string())
+        let start = Instant::now();
+        let asked = self.ask(method, path, fields);
+        if asked.as_ref().is_err_and(is_not_listed) {
+            let new = fields.iter().find(|(name, _)| *name == "vmid");
+            let number = new.map(|(_, number)| *number);
+            let number = number.or_else(|| path.strip_prefix("qemu/")?.split('/').next());
+            // Asked for again, it would be done twice: there would be two machines with the same name.
+            if let Some(number) = number
+                && let Some(task) = self.last_task(number, start)?
+            {
+                return Ok(task);
+            }
+        }
+        Ok(asked?.as_str().unwrap_or_default().to_string())
+    }
+
+    /// The last task of a machine that has begun since then, as the log of the server says.
+    fn last_task(&self, number: &str, since: Instant) -> Result<Option<String>> {
+        // Its clock can be another one, and it only counts whole seconds.
+        let now = self.get("time")?["time"].as_u64().unwrap_or(0);
+        let since = now.saturating_sub(since.elapsed().as_secs() + 1);
+        let log = self.get("/cluster/log?max=200")?;
+        let messages = list(&log).iter().filter_map(|entry| entry["msg"].as_str());
+        let begun = messages.filter_map(|message| {
+            let task = message.strip_prefix("starting task ")?;
+            let parts: Vec<_> = task.split(':').collect();
+            let start = u64::from_str_radix(parts.get(4)?, 16).ok()?;
+            (*parts.get(6)? == number && start >= since).then(|| (start, task.to_string()))
+        });
+        Ok(begun.max().map(|(_, task)| task))
     }
 
     /// The same, until it ends.
@@ -390,8 +441,7 @@ impl Server {
     /// What there is in the storage of the labs, of one kind.
     pub fn contents(&self, kind: &str) -> Result<Vec<Value>> {
         let path = format!("storage/{}/content", name());
-        let found = self.ask("GET", &path, &[("content", kind)])?;
-        Ok(list(&found).to_vec())
+        self.all(&path, &[("content", kind)])
     }
 
     /// Names of its files, of one kind.
@@ -466,7 +516,11 @@ fn answer(path: &str, sent: Sent) -> Result<Value> {
     let body = response.body_mut().read_to_string().map_err(unreachable)?;
     let mut said: Value = serde_json::from_str(&body).unwrap_or_default();
     if status.is_success() {
-        return Ok(said.get_mut("data").map(Value::take).unwrap_or_default());
+        // It is always there, although it is nothing. Without it, someone else has answered.
+        let start = || body.chars().take(200).collect::<String>();
+        let data = said.get_mut("data").map(Value::take);
+        return data
+            .ok_or_else(|| Error::new(Code::Unreachable, format!("{path}: {status} {}", start())));
     }
     let message = said["message"].as_str().unwrap_or_default().trim();
     let problems = match &said["errors"] {
@@ -516,6 +570,18 @@ mod tests {
         let listed = serde_json::json!({ "volid": "labs:import/a.qcow2", "size": 20 });
         assert_eq!((owner(&listed), taken(&listed)), (None, 20));
         assert_eq!(file_name(&listed), Some("a.qcow2"));
+    }
+
+    #[test]
+    fn the_page_of_someone_else_is_not_an_answer_with_nothing() {
+        for (said, is_known) in [("<html>", false), ("{}", false), (r#"{"data":null}"#, true)] {
+            let url = client::serve(move |_| web_server::Response::new("text/plain", said));
+            let answered = answer("nodes", ureq::get(url).call());
+            match is_known {
+                true => assert_eq!(answered.unwrap(), Value::Null),
+                false => assert_eq!(answered.unwrap_err().code, Code::Unreachable, "{said}"),
+            }
+        }
     }
 
     #[test]

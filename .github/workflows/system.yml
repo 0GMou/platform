@@ -1,0 +1,312 @@
+# What ci.yml runs in the computers with one system.
+name: System
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        description: What plan.sh says of this system
+        required: true
+        type: string
+      mocks:
+        description: Commit of mocks
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # Nobody follows these programs step by step, and without what that needs they are made and sent sooner.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+# The programs have inside the folder in which they were compiled, so the two repositories are in the same
+# place in all the jobs, one next to the other.
+defaults:
+  run:
+    shell: bash
+    working-directory: platform
+
+jobs:
+  lint:
+    if: fromJSON(inputs.plan).lint
+    runs-on: ${{ fromJSON(inputs.plan).lint.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: platform
+      - uses: ./platform/.github/cargo
+        with:
+          name: lint-${{ fromJSON(inputs.plan).lint.os }}
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # What the machines with Windows have inside, which can be tried in any computer with it. It needs the
+      # program that goes in them, which has just been made.
+      - if: runner.os == 'Windows'
+        # The other shell would find its own programs before those of the system.
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/windows.ps1 -Disposable
+      - uses: ./platform/.github/passed
+        with:
+          mark: ${{ fromJSON(inputs.plan).lint.mark }}
+      # Only the dependencies are kept for the next time.
+      - run: rm -rf target/tests && cargo clean --workspace
+
+  # Compiles the tests once for all the computers that run them.
+  programs:
+    if: fromJSON(inputs.plan).programs
+    runs-on: ${{ fromJSON(inputs.plan).programs }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: platform
+      - uses: ./platform/.github/cargo
+        with:
+          name: programs-${{ fromJSON(inputs.plan).programs }}
+      - run: .github/programs.sh
+      # With a file of everything, because without it they would lose their permissions, and most of them have
+      # the same inside.
+      - run: tar --create target/tests target/debug/platform* | zstd -T0 --long=27 -o "$RUNNER_TEMP/programs.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-${{ runner.os }}
+          path: ${{ runner.temp }}/programs.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          # As long as a part can be repeated without compiling them again.
+          retention-days: 14
+          overwrite: true
+      # The examples of the documentation of the code are not in any program.
+      - run: cargo test --workspace --locked --doc
+      # Only the dependencies are kept for the next time.
+      - run: rm -rf target/tests && cargo clean --workspace
+
+  # All the tests without real machines.
+  quick:
+    needs: programs
+    if: fromJSON(inputs.plan).quick[0]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.plan).quick }}
+    name: quick (${{ matrix.os }}, ${{ matrix.part }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: platform
+      # The fictional certifications live in their own repository, as those of any third party.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0GMou/mocks
+          ref: ${{ inputs.mocks }}
+          path: mocks
+      - uses: ./platform/.github/programs
+      - run: .github/quick.sh ${{ matrix.part }}
+      # These two change the computer, so nothing else runs meanwhile. They need an administrator, as the one of
+      # these computers is, and in Linux nobody can answer the question of the system.
+      - if: runner.os == 'Windows' && startsWith(matrix.part, '1of')
+        run: |
+          target/tests/test-cut --ignored
+          target/tests/lib-platform the_system_keeps_a_key --ignored
+      - if: runner.os == 'Linux' && startsWith(matrix.part, '1of')
+        run: |
+          mkdir "$RUNNER_TEMP/ask"
+          printf '#!/bin/sh\nexec sudo --non-interactive "$@"\n' > "$RUNNER_TEMP/ask/pkexec"
+          chmod +x "$RUNNER_TEMP/ask/pkexec"
+          PATH="$RUNNER_TEMP/ask:$PATH" target/tests/test-cut --ignored
+      - uses: ./platform/.github/passed
+        with:
+          mark: ${{ matrix.mark }}
+
+  # The image of the server of Proxmox VE, which takes minutes to make, once for all the parts that use it.
+  server:
+    if: >-
+      fromJSON(inputs.plan).server &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: mocks
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0GMou/mocks
+          ref: ${{ inputs.mocks }}
+          path: mocks
+      # Its packages change, so each month it is another.
+      - id: key
+        run: echo "key=proxmox-$(date +%Y-%m)-$(cat servers/proxmox/{Dockerfile,image.sh} | sha256sum | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/server.tar.zst
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          image=$(servers/proxmox/image.sh)
+          docker save "$image" | zstd -T0 -o "$RUNNER_TEMP/server.tar.zst"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/server.tar.zst
+          key: ${{ steps.key.outputs.key }}
+
+  # The tests with real machines, the same ones in Hyper-V and in KVM, and those with containers. Only for what
+  # the repository itself has: nobody else decides what these machines run.
+  labs:
+    needs: [lint, programs, server]
+    # Without the image of the server, those of Proxmox VE make it, and the others do not need it.
+    if: >-
+      !cancelled() && needs.lint.result != 'failure' && needs.programs.result == 'success' &&
+      fromJSON(inputs.plan).labs[0] &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      # GitHub gives 20 computers at once. Those of Windows are ready later and need theirs too.
+      max-parallel: 14
+      matrix:
+        include: ${{ fromJSON(inputs.plan).labs }}
+    name: labs (${{ matrix.test }}, ${{ matrix.os }}, ${{ matrix.part }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.test == 'kvm-windows' && 100 || 60 }}
+    env:
+      RUST_TEST_THREADS: ${{ matrix.threads }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: platform
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0GMou/mocks
+          ref: ${{ inputs.mocks }}
+          path: mocks
+      - uses: ./platform/.github/programs
+      - if: contains(fromJSON('["kvm", "kvm-windows", "solutions", "cml-machine"]'), matrix.test)
+        run: |
+          .github/packages.sh qemu-system-x86 qemu-utils ovmf
+          sudo modprobe vhost_vsock
+          # The system gives it its own permissions a moment later, and would undo the next ones.
+          sudo udevadm settle
+          sudo chmod 666 /dev/kvm /dev/vhost-vsock
+      - if: matrix.test == 'kvm'
+        run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
+      # The installers of Windows are the evaluations that Microsoft gives to anyone. Whoever has this repository
+      # accepts their license, and they are never kept: neither they nor what is installed leave this computer.
+      - if: matrix.test == 'kvm-windows'
+        env:
+          TEST_WINDOWS: ${{ runner.temp }}/installers
+          TEST_FOLDER: /mnt/labs/test
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          mkdir "$TEST_WINDOWS"
+          # https://www.microsoft.com/en-us/evalcenter
+          for one in SERVER:2345730 CLIENT:2382600; do
+              curl --silent --show-error --fail --location --retry 5 --output "$TEST_WINDOWS/${one%:*}.ISO" \
+                "https://go.microsoft.com/fwlink/?linkid=${one#*:}&clcid=0x409&culture=en-us&country=us"
+          done
+          # The disks of these machines say to be larger than what is free, and only take what they use.
+          sudo truncate --size 400G /labs.img
+          sudo mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 /labs.img
+          sudo mkdir --parents /mnt/labs
+          sudo mount --options loop,discard /labs.img /mnt/labs
+          sudo chown "$USER" /mnt/labs
+          target/tests/test-real --ignored --nocapture ${{ matrix.functions || 'windows_' }}
+          df --human-readable /
+      # The same as below, inside a machine in which the application installs it.
+      - if: matrix.test == 'cml-machine'
+        env:
+          CML_FILES: ${{ runner.temp }}/files
+          CML_IMITATED: 1
+        run: |
+          .github/packages.sh xorriso
+          ../mocks/servers/cml/files.sh "$CML_FILES"
+          target/tests/test-cml --ignored --nocapture a_real_machine
+      # The switch that gives internet is not in a Windows Server, so the machines do without it. That they only
+      # see the internet is tried in a computer with Windows.
+      - if: matrix.test == 'hyper-v'
+        env:
+          WITHOUT_INTERNET: 1
+        run: target/tests/test-real --ignored --nocapture ${{ matrix.functions }} --skip windows_
+      # The first one that answers is used.
+      - if: matrix.test == 'docker' || matrix.test == 'solutions-docker'
+        run: sudo mv /usr/bin/podman /usr/bin/podman-away
+      - if: matrix.test == 'podman' || matrix.test == 'docker'
+        run: target/tests/test-containers --ignored --nocapture ${{ matrix.functions }}
+      # What the authors say that solves each exercise solves it, with the virtual machines and the containers of
+      # this computer. What needs something else, such as an account or an installer, is skipped, and it says so.
+      - if: startsWith(matrix.test, 'solutions')
+        env:
+          CONTAINERS: ${{ matrix.test != 'solutions' }}
+        run: .github/solutions.sh ${{ matrix.functions }}
+      # Something that behaves like Cisco Modeling Labs, with real routers.
+      - if: matrix.test == 'cml'
+        env:
+          CML: https://127.0.0.1:9443
+        run: |
+          .github/packages.sh frr iproute2 iputils-ping
+          sudo systemctl disable --now frr
+          sudo python3 ../mocks/servers/cml/server.py "$RUNNER_TEMP/cml" 9443 > "$RUNNER_TEMP/cml.log" 2>&1 &
+          timeout 30 sh -c 'until curl --insecure --silent "$CML" > /dev/null; do sleep 1; done'
+          target/tests/test-cml --ignored --nocapture ${{ matrix.functions }} --skip a_real_machine
+      - if: matrix.test == 'proxmox' && needs.server.outputs.key
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/server.tar.zst
+          key: ${{ needs.server.outputs.key }}
+      # The key goes to a store as the one of any desktop.
+      - if: matrix.test == 'proxmox'
+        run: |
+          .github/packages.sh dbus-daemon gnome-keyring libsecret-tools qemu-utils
+          # The machines of the tests need more room than what is left. Nothing has to wait for it.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL &
+          sudo modprobe --all bridge 8021q vhost_net nf_tables nft_masq
+          # Without it, it is made here.
+          if [[ -e $RUNNER_TEMP/server.tar.zst ]]; then
+              zstd --decompress --stdout "$RUNNER_TEMP/server.tar.zst" | docker load
+              rm "$RUNNER_TEMP/server.tar.zst"
+          fi
+          ../mocks/servers/proxmox/start.sh . > server
+          set -a; . ./server; set +a
+          echo "::add-mask::$PROXMOX_KEY"
+          dbus-run-session -- sh -c '
+            printf test | gnome-keyring-daemon --unlock --components=secrets
+            target/tests/lib-platform --ignored the_system_keeps_a_key &&
+            target/tests/test-proxmox --ignored --nocapture ${{ matrix.functions }} --skip windows_'
+      # Moto answers instead of Amazon, and the machines are real. Those that only have answers have their own
+      # servers, so they do not wait for the others.
+      - if: matrix.test == 'cloud'
+        run: |
+          .github/packages.sh dbus-daemon gnome-keyring libsecret-tools \
+            qemu-system-x86 qemu-utils dnsmasq-base socat python3-venv
+          sudo chmod 666 /dev/kvm
+          sudo ../mocks/servers/cloud/start.sh "$RUNNER_TEMP/cloud"
+          MOTO=http://127.0.0.1:5002 RUST_TEST_THREADS=4 target/tests/test-cloud --ignored ${{ matrix.functions }} > cloud 2>&1 &
+          cloud=$!
+          ORACLE=http://127.0.0.1:5003 RUST_TEST_THREADS=4 target/tests/test-oracle --ignored ${{ matrix.functions }} > oracle 2>&1 &
+          oracle=$!
+          failed=0
+          MOTO=http://127.0.0.1:5001 dbus-run-session -- sh -c '
+            printf test | gnome-keyring-daemon --unlock --components=secrets
+            target/tests/test-aws --ignored --nocapture ${{ matrix.functions }}' || failed=1
+          wait $cloud || failed=1
+          wait $oracle || failed=1
+          cat cloud oracle
+          exit $failed
+      - if: failure() && matrix.test == 'cloud'
+        run: sudo sh -c 'tail -n 60 "$1"/*.log; tail -n 1000 "$1"/work/logs/*' - "$RUNNER_TEMP/cloud"
+      - if: failure() && matrix.test == 'proxmox'
+        run: docker exec proxmox-server sh -c 'journalctl --no-pager | grep -v "QemuServer.pm line" | tail -n 3000'
+      - uses: ./platform/.github/passed
+        with:
+          mark: ${{ matrix.mark }}

@@ -104,9 +104,10 @@ impl Oci {
                 fields.push(("page", next));
             }
             let answer = self.ask(service, "GET", path, &fields, None)?;
-            if let Value::Array(items) = answer.content {
-                found.extend(items);
-            }
+            let Value::Array(items) = answer.content else {
+                return Err(foreign(&format!("GET {path}"), &answer.content.to_string()));
+            };
+            found.extend(items);
             next = answer.next;
             if next.is_none() {
                 return Ok(found);
@@ -202,15 +203,27 @@ impl Oci {
         };
         let unreachable = |error| Error::new(Code::Unreachable, format!("{action}: {error}"));
         let mut answer = answer.map_err(unreachable)?;
+        let is_clock_wrong = client::is_clock_wrong(answer.headers());
         let next = answer.headers().get("opc-next-page");
         let next = next.and_then(|next| next.to_str().ok());
         let next = next.filter(|next| !next.is_empty()).map(str::to_string);
         let text = answer.body_mut().with_config().limit(64 * 1024 * 1024);
         let text = text.read_to_string().map_err(unreachable)?;
-        let content: Value = serde_json::from_str(&text).unwrap_or_default();
+        let content = serde_json::from_str::<Value>(&text);
         match answer.status().as_u16() {
-            200..300 => Ok(Answer { content, next }),
-            status => Err(wrong(&action, status, &content)),
+            // What is only done has no answer.
+            200..300 if text.is_empty() => Ok(Answer {
+                content: nothing(),
+                next,
+            }),
+            200..300 => match content {
+                Ok(content) => Ok(Answer { content, next }),
+                Err(_) => Err(foreign(&action, &text)),
+            },
+            status => {
+                let content = content.unwrap_or_default();
+                Err(wrong(&action, status, is_clock_wrong, &content))
+            }
         }
     }
 }
@@ -222,11 +235,18 @@ fn is_passing(error: &Error) -> bool {
     ["429", "500", "502", "503", "504"].contains(&status) && error.code != Code::CloudBusy
 }
 
+/// What is in the way can answer with a page of its own, and that is not a list with nothing.
+fn foreign(action: &str, text: &str) -> Error {
+    let start: String = text.chars().take(200).collect();
+    Error::new(Code::Cloud, format!("{action}: 200: answer: {start}"))
+}
+
 /// What the cloud refuses, with its own words.
-fn wrong(action: &str, status: u16, answer: &Value) -> Error {
+fn wrong(action: &str, status: u16, is_clock_wrong: bool, answer: &Value) -> Error {
     let text = |name: &str| answer[name].as_str().unwrap_or_default();
     let (code, message) = (text("code"), text("message"));
     let kind = match (status, code) {
+        (401, _) if is_clock_wrong => Code::WrongClock,
         (401, _) => Code::NoCloudAccess,
         (403 | 404, _) => Code::NoCloudPermission,
         (_, "LimitExceeded" | "QuotaExceeded") => Code::CloudLimit,
@@ -256,13 +276,47 @@ pub fn nothing() -> Value {
 
 #[cfg(test)]
 mod tests {
+    use web_server::Response;
+
     use super::*;
+
+    #[test]
+    fn a_wrong_clock_is_not_a_wrong_key() {
+        let (secret, _) = oracle::make_key().unwrap();
+        for (late, code) in [(0, Code::NoCloudAccess), (-3600, Code::WrongClock)] {
+            let address = client::serve(move |_| Response {
+                status: 401,
+                ..Response::new("application/json", "{}").with("Date", moment::date(now() + late))
+            });
+            let signer = Signer::new("account/user/key".into(), &secret).unwrap();
+            let oci = Oci::new(signer, "eu-madrid-1", Some(&address));
+            assert_eq!(oci.get(CORE, "/vcns", &[]).unwrap_err().code, code);
+        }
+    }
+
+    #[test]
+    fn the_page_of_someone_else_is_not_a_list_with_nothing() {
+        let (secret, _) = oracle::make_key().unwrap();
+        for (said, is_known, is_list) in [
+            ("<html>", false, false),
+            ("{}", true, false),
+            ("", true, false),
+            ("[]", true, true),
+        ] {
+            let address = client::serve(move |_| Response::new("text/plain", said));
+            let signer = Signer::new("account/user/key".into(), &secret).unwrap();
+            let oci = Oci::new(signer, "eu-madrid-1", Some(&address));
+            assert_eq!(oci.get(CORE, "/vcns", &[]).is_ok(), is_known, "{said}");
+            assert_eq!(oci.delete("/vcns/one", &[]).is_ok(), is_known, "{said}");
+            assert_eq!(oci.all(CORE, "/vcns", &[]).is_ok(), is_list, "{said}");
+        }
+    }
 
     #[test]
     fn what_the_cloud_refuses_is_understood() {
         let refused = |status, code: &str, message: &str| {
             let answer = json!({ "code": code, "message": message });
-            wrong("POST /20160918/instances", status, &answer)
+            wrong("POST /20160918/instances", status, false, &answer)
         };
         let busy = refused(500, "InternalError", "Out of host capacity.");
         assert_eq!(busy.code, Code::CloudBusy);

@@ -1,20 +1,34 @@
 //! Where a catalog is: a public repository, any folder of the web, or a folder of this computer.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::Duration;
-use std::{fs, net::IpAddr};
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::time::{Duration, Instant};
+use std::{fs, net::IpAddr, thread};
 
 use standard::catalog::{CATALOG, INDEX};
-use standard::diagnostic::Language;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::transport::DefaultConnector;
 
+use super::folder;
 use crate::client::{InTurns, PATIENCE_TO_TRUST};
 use crate::error::{Code, Error, Result};
 
 const INDEX_LIMIT: u64 = 20 * 1024 * 1024;
+/// The most that a server can be without sending anything. A file takes as long as the line needs.
+const SILENCE: Duration = Duration::from_secs(30);
+
+/// A connection that fails at once can work a moment later, and a certification needs one for each file: this is
+/// what is waited before each other try.
+const PAUSES: [Duration; 2] = [Duration::from_millis(200), Duration::from_secs(1)];
+/// What takes longer to fail since the last that was heard is someone who does not answer, and asking again
+/// would only be waiting again. A name that nobody resolves takes 10 seconds.
+const AT_ONCE: Duration = Duration::from_secs(5);
+
+/// Fails when whoever has asked for something no longer wants it.
+pub type Check<'a> = &'a (dyn Fn() -> Result<()> + Sync);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -84,32 +98,25 @@ fn is_this_computer(host: &str) -> bool {
 }
 
 impl Source {
-    /// Reads the index. That of a folder is always made again, so its author needs no other tool.
-    pub fn index(&self) -> Result<Vec<u8>> {
+    /// Reads the index. That of a folder can need another one, inside `staging`.
+    pub fn index(&self, staging: &Path, check: Check) -> Result<Vec<u8>> {
         match self {
             Source::Web(base) => {
-                let index = download(&format!("{base}/{INDEX}"), INDEX_LIMIT)?;
+                let index = download(&format!("{base}/{INDEX}"), INDEX_LIMIT, check)?;
                 index.ok_or_else(|| Error::new(Code::NoCatalog, base))
             }
-            Source::Folder(folder) => {
-                let report = standard::catalog::read(folder);
-                let problems = report.diagnostics.iter().filter(|found| found.is_error());
-                let problems: Vec<_> = problems
-                    .map(|found| found.display(Language::default()).to_string())
-                    .collect();
-                let index = report.index.map(String::into_bytes);
-                index.ok_or_else(|| Error::new(Code::InvalidIndex, problems.join("\n")))
-            }
+            Source::Folder(root) => folder::index(root, staging),
         }
     }
 
     /// Reads a file of the catalog, up to a size.
-    pub fn read(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+    pub fn read(&self, path: &str, limit: u64, check: Check) -> Result<Vec<u8>> {
         match self {
             // The index announces it, so the catalog has changed since then.
-            Source::Web(base) => download(&format!("{base}/{path}"), limit)?
+            Source::Web(base) => download(&format!("{base}/{path}"), limit, check)?
                 .ok_or_else(|| Error::new(Code::ChangedContent, path)),
             Source::Folder(folder) => {
+                check()?;
                 let file = folder.join(path);
                 if fs::metadata(&file)?.len() > limit {
                     return Err(Error::new(Code::TooLarge, path));
@@ -120,15 +127,60 @@ impl Source {
     }
 }
 
-/// Opens a large file. Whoever reads it decides how long to wait.
-pub fn stream(url: &str) -> Result<impl std::io::Read + use<>> {
-    let agent = agent_for(url);
-    let request = agent.get(url).config().timeout_global(None).build();
+/// Opens a file, which has to exist.
+pub fn stream(url: &str) -> Result<impl Read + use<>> {
+    open(url)?.ok_or_else(|| Error::new(Code::Refused, format!("{url}: 404")))
+}
+
+/// Opens a file, or nothing if it does not exist.
+fn open(url: &str) -> Result<Option<impl Read + use<>>> {
     let describe = |code, error: ureq::Error| Error::new(code, format!("{url}: {error}"));
-    match request.call() {
-        Ok(response) => Ok(response.into_body().into_reader()),
+    match agent_for(url).get(url).call() {
+        Ok(response) => Ok(Some(response.into_body().into_reader())),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
         Err(error @ ureq::Error::StatusCode(_)) => Err(describe(Code::Refused, error)),
         Err(error) => Err(describe(Code::Offline, error)),
+    }
+}
+
+/// Reads what is in a place, and gives it in pieces. The reading goes in its own thread, so that a server
+/// that says nothing cannot prevent stopping.
+pub fn pieces<T: Read>(
+    place: &str,
+    open: impl FnOnce(&str) -> Result<T> + Send + 'static,
+    check: impl Fn() -> Result<()>,
+    mut keep: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let (sender, receiver) = sync_channel::<Result<Vec<u8>>>(16);
+    let place = place.to_string();
+    thread::spawn(move || {
+        let mut body = match open(&place) {
+            Ok(body) => body,
+            Err(error) => return drop(sender.send(Err(error))),
+        };
+        loop {
+            let mut piece = vec![0; 256 * 1024];
+            let message = match body.read(&mut piece) {
+                Ok(0) => return,
+                Ok(read) => {
+                    piece.truncate(read);
+                    Ok(piece)
+                }
+                Err(error) => Err(Error::new(Code::Offline, format!("{place}: {error}"))),
+            };
+            let failed = message.is_err();
+            if sender.send(message).is_err() || failed {
+                return;
+            }
+        }
+    });
+    loop {
+        check()?;
+        match receiver.recv_timeout(Duration::from_millis(500)) {
+            Ok(piece) => keep(&piece?)?,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
     }
 }
 
@@ -139,20 +191,47 @@ fn agent_for(url: &str) -> &'static Agent {
     }
 }
 
-/// Downloads a file, or nothing if it does not exist.
-pub fn download(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
-    let describe = |code, error: ureq::Error| Error::new(code, format!("{url}: {error}"));
-    let mut response = match agent_for(url).get(url).call() {
-        Ok(response) => response,
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(error @ ureq::Error::StatusCode(_)) => return Err(describe(Code::Refused, error)),
-        Err(error) => return Err(describe(Code::Offline, error)),
-    };
-    let body = response.body_mut().with_config().limit(limit).read_to_vec();
-    body.map(Some).map_err(|error| match error {
-        ureq::Error::BodyExceedsLimit(_) => describe(Code::TooLarge, error),
-        _ => describe(Code::Offline, error),
-    })
+/// Downloads a file, or nothing if it does not exist. It is tried again if the connection fails, unless
+/// nobody answers.
+pub fn download(url: &str, limit: u64, check: Check) -> Result<Option<Vec<u8>>> {
+    for pause in PAUSES {
+        let mut heard = Instant::now();
+        match download_once(url, limit, check, &mut heard) {
+            Err(error) if error.code == Code::Offline && heard.elapsed() < AT_ONCE => {
+                check()?;
+                thread::sleep(pause);
+            }
+            result => return result,
+        }
+    }
+    download_once(url, limit, check, &mut Instant::now())
+}
+
+/// `heard` is when something of it has arrived for the last time.
+fn download_once(
+    url: &str,
+    limit: u64,
+    check: Check,
+    heard: &mut Instant,
+) -> Result<Option<Vec<u8>>> {
+    let mut content = Vec::new();
+    let known = |url: &str| open(url)?.ok_or_else(|| Error::new(Code::NotFound, url));
+    let read = pieces(url, known, check, |piece| {
+        *heard = Instant::now();
+        content.extend_from_slice(piece);
+        match content.len() as u64 > limit {
+            true => Err(Error::new(
+                Code::TooLarge,
+                format!("{url}: more than {limit} B"),
+            )),
+            false => Ok(()),
+        }
+    });
+    match read {
+        Ok(()) => Ok(Some(content)),
+        Err(error) if error.code == Code::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// A redirection can never leave HTTPS.
@@ -171,7 +250,7 @@ fn agent(https_only: bool) -> Agent {
         .https_only(https_only)
         .tls_config(tls)
         .timeout_connect(Some(PATIENCE_TO_TRUST))
-        .timeout_global(Some(Duration::from_secs(120)));
+        .timeout_per_read(Some(SILENCE));
     if !https_only {
         config = config.proxy(None).max_redirects(0);
     }
@@ -184,9 +263,8 @@ fn agent(https_only: bool) -> Agent {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::net::TcpListener;
-    use std::thread;
 
     use super::*;
 
@@ -227,6 +305,54 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_line_is_not_a_silent_one() {
+        for agent in [&WEB, &THIS_COMPUTER] {
+            assert_eq!(agent.config().timeouts().global, None);
+            assert_eq!(agent.config().timeout_per_read(), Some(SILENCE));
+        }
+    }
+
+    #[test]
+    fn a_connection_that_fails_is_tried_again() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        // Nothing the first time, half of it the second one, and then all.
+        let answers = ["", "ab", "abcd"];
+        let sender = thread::spawn(move || {
+            for answer in answers {
+                let mut stream = server.accept().unwrap().0;
+                let _ = stream.read(&mut [0; 4096]);
+                if !answer.is_empty() {
+                    let head = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(format!("{head}{answer}").as_bytes());
+                }
+            }
+        });
+        let read = || download(&address, 4, &|| Ok(()));
+        assert_eq!(read().unwrap().unwrap(), b"abcd");
+        sender.join().unwrap();
+        // Nobody listens there any more.
+        assert_eq!(read().unwrap_err().code, Code::Offline);
+    }
+
+    #[test]
+    fn whoever_does_not_answer_is_not_asked_again() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let silent = thread::spawn(move || {
+            let stream = server.accept().unwrap().0;
+            thread::sleep(AT_ONCE + PAUSES[0]);
+            drop(stream);
+            server
+        });
+        let error = download(&address, 4, &|| Ok(())).unwrap_err();
+        assert_eq!(error.code, Code::Offline);
+        let server = silent.join().unwrap();
+        server.set_nonblocking(true).unwrap();
+        assert!(server.accept().is_err());
+    }
+
+    #[test]
     fn an_index_that_never_ends_is_refused() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", server.local_addr().unwrap());
@@ -240,7 +366,9 @@ mod tests {
                 .take_while(|_| stream.write_all(&piece).is_ok())
                 .count()
         });
-        let error = Source::Web(address).index().unwrap_err();
+        let error = Source::Web(address)
+            .index(Path::new(""), &|| Ok(()))
+            .unwrap_err();
         assert_eq!(error.code, Code::TooLarge);
         assert!(sender.join().unwrap() as u64 <= 2 * INDEX_LIMIT / (1024 * 1024));
     }

@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use markdown::render;
+use markdown::{Origin, render};
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::{Attempt, KIND, Phase, exercises, read};
+use super::{Attempt, KIND, Phase, exercises, read, score};
+use crate::attempts;
 use crate::engine::checks;
 use crate::error::Result;
 use crate::exercise::{objectives_view, work as work_view};
@@ -16,9 +17,10 @@ use crate::store::Store;
 /// What is said of a task whose machines are not ready yet.
 const HEADING: [&str; 4] = ["kind", "id", "title", "section"];
 
-/// What the learner knows of an exam before and during it.
-pub fn rules(exam: &Value, certification: &str) -> Value {
-    let html = |text: &Value| json!(text.as_str().map(|text| render(text, certification)));
+/// What the learner knows of an exam before and during it. Without machines, nothing is said of them.
+pub fn rules<'a>(exam: &Value, origin: impl Into<Origin<'a>>, has_machines: bool) -> Value {
+    let origin = origin.into();
+    let html = |text: &Value| json!(text.as_str().map(|text| render(text, origin)));
     let mut rules = json!({ "instructions": html(&exam["instructions"]) });
     for name in [
         "title",
@@ -33,10 +35,10 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
         "max-restores",
         "shared-machines",
         "penalty",
-        "tool-limits",
     ] {
         rules[name] = exam[name].clone();
     }
+    rules["tool-limits"] = json!(limits_of("exam", list(&exam["tool-limits"])));
     let material = list(&exam["allowed-material"]).iter().map(|material| {
         json!({
             "id": material["id"],
@@ -47,7 +49,39 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
         })
     });
     rules["allowed-material"] = material.collect();
+    rules["sources"] = json!(list(&exam["sources"]));
+    rules["machines"] = json!(has_machines);
+    if rules["internet"] == "lab-offline" {
+        rules["internet"] = json!(offline(has_machines));
+    }
     rules
+}
+
+/// Limits of programs with what they take away: the points of a `task`, or those of the whole `exam`.
+fn limits_of(what: &str, limits: &[Value]) -> Vec<Value> {
+    let mut limits = limits.to_vec();
+    for limit in &mut limits {
+        limit["of"] = json!(what);
+    }
+    limits
+}
+
+/// Whether nobody can break a limit without having broken another one that takes as much away.
+fn covers(limit: &Value, other: &Value) -> bool {
+    let most = |limit: &Value| limit["max-machines"].as_u64().unwrap_or(0);
+    let fails = |limit: &Value| limit["on-breach"] == "fail";
+    limit["program"] == other["program"]
+        && most(limit) <= most(other)
+        && (fails(limit) || !fails(other))
+}
+
+/// What is left without internet when the whole computer is not.
+fn offline(has_machines: bool) -> &'static str {
+    if has_machines {
+        "lab-offline"
+    } else {
+        "not-cut"
+    }
 }
 
 /// What the page shows. During the exam it has nothing that gives an answer away, or that says that
@@ -55,18 +89,25 @@ pub fn rules(exam: &Value, certification: &str) -> Value {
 pub fn view(store: &Store, id: i64) -> Result<Value> {
     let attempt = read(store, id)?;
     let state = &attempt.state;
-    let mut rules = rules(&attempt.content, &attempt.certification);
-    let has_begun = ![Phase::Preparing, Phase::Ready].contains(&state.phase);
+    let has_machines = exercises(&attempt.content).next().is_some();
+    let mut rules = rules(&attempt.content, attempt.origin(), has_machines);
+    let has_begun = state.phase.has_begun();
+    if has_begun && state.phase != Phase::Done {
+        // Only the allowed material can be consulted while it lasts.
+        rules["sources"] = json!([]);
+    }
     if has_begun && !state.whole_computer && rules["internet"] == "computer-offline" {
-        // The learner has not accepted it, so only the machines are without it.
-        rules["internet"] = json!("lab-offline");
+        // The learner has not accepted it.
+        rules["internet"] = json!(offline(has_machines));
     }
     let mut view = json!({
         "id": id,
+        "code": attempt.content["code"],
         "kind": KIND,
         "certification": attempt.certification,
         "exam": attempt.exam,
         "version": attempt.version,
+        "language": attempts::language(store, id)?,
         "title": attempt.content["title"],
         "started": attempt.started,
         "finished": attempt.finished,
@@ -100,6 +141,7 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
             // Nothing can be consulted meanwhile.
             view["rules"]["allowed-material"] = json!([]);
         }
+        Phase::Paused => view["rest"] = json!(state.rest.map(|rest| rest.max(0))),
         Phase::Done => view["result"] = attempt.result(),
         _ => {}
     }
@@ -107,6 +149,10 @@ pub fn view(store: &Store, id: i64) -> Result<Value> {
 }
 
 impl Attempt {
+    fn origin(&self) -> Origin<'_> {
+        Origin::of(&self.certification, &self.version)
+    }
+
     /// The section of the current item, if the learner has to know when it ends.
     fn section(&self) -> Value {
         let section = self.section_of(self.state.place).as_u64().unwrap_or(0) as usize;
@@ -154,11 +200,10 @@ impl Attempt {
 
     fn item(&self, position: usize) -> Value {
         let item = &self.items()[position];
-        let html =
-            |text: &Value| json!(text.as_str().map(|text| render(text, &self.certification)));
+        let html = |text: &Value| json!(text.as_str().map(|text| render(text, self.origin())));
         let mut view = match item["kind"] == "question" {
             true => {
-                let mut view = question_view(&item["question"], &self.certification, None);
+                let mut view = question_view(&item["question"], self.origin(), None);
                 view["given"] = json!(self.state.answers.get(&position));
                 view["introduction"] = html(&item["introduction"]);
                 view
@@ -175,9 +220,9 @@ impl Attempt {
                     "clean": exercise["clean"],
                     "applies": crate::labs::clean::is_needed(exercise),
                     "grading": exercise["grading"],
-                    "tool-limits": exercise["tool-limits"],
+                    "tool-limits": self.limits(exercise),
                     "given": self.state.answers.get(&position),
-                    "objectives": objectives_view(exercise, &Value::Null, &self.certification),
+                    "objectives": objectives_view(exercise, &Value::Null, self.origin()),
                 })
             }
         };
@@ -186,12 +231,27 @@ impl Attempt {
         view
     }
 
+    /// The limits of a task in this exam, which can be stricter than its own.
+    fn limits(&self, exercise: &Value) -> Vec<Value> {
+        let whole = limits_of("exam", list(&self.content["tool-limits"]));
+        let mut limits = Vec::new();
+        for own in limits_of("task", list(&exercise["tool-limits"])) {
+            let same = whole
+                .iter()
+                .find(|limit| limit["program"] == own["program"]);
+            let is_own = same.is_none_or(|same| !covers(same, &own));
+            limits.extend(is_own.then(|| own.clone()));
+            limits.extend(same.filter(|same| !covers(&own, same) || !is_own).cloned());
+        }
+        limits
+    }
+
     /// The result, with as much detail as the exam wants.
     fn result(&self) -> Value {
         let feedback = self.content["feedback"].as_str().unwrap_or_default();
         let score = &self.state.score;
         let mut view = json!({
-            "breaches": self.breaches(),
+            "breaches": limits_of("exam", &self.breaches()),
             "works": self.works(),
             "locked": self.locked(),
         });
@@ -202,6 +262,8 @@ impl Attempt {
         if !self.is_partial() {
             view["score"] = score["score"].clone();
             view["passed"] = score["passed"].clone();
+            // Without it, a score above the mark would not say why it is not enough.
+            view["below"] = self.below();
         }
         if ["blocks", "full"].contains(&feedback) {
             let blocks = list(&self.content["blocks"]);
@@ -218,8 +280,7 @@ impl Attempt {
             });
             view["syllabus"] = named.collect();
             let sections = list(&score["sections"]).iter().map(|own| {
-                let position = own["section"].as_u64().unwrap_or(0) as usize;
-                let title = &self.sections()[position]["title"];
+                let title = self.title_of(own);
                 json!({ "title": title, "share": own["share"], "minimum": own["minimum"] })
             });
             view["sections"] = sections.collect();
@@ -229,6 +290,22 @@ impl Attempt {
             view["items"] = items.collect();
         }
         view
+    }
+
+    /// The parts that have not reached their minimum, without saying how they went.
+    fn below(&self) -> Value {
+        let number = |value: &Value| value.as_f64().unwrap_or(0.0);
+        let below = list(&self.state.score["sections"])
+            .iter()
+            .filter(|own| !score::reaches(number(&own["share"]), number(&own["minimum"])));
+        below
+            .map(|own| json!({ "title": self.title_of(own), "minimum": own["minimum"] }))
+            .collect()
+    }
+
+    /// Name of the part that a result is of.
+    fn title_of(&self, own: &Value) -> &Value {
+        &self.sections()[own["section"].as_u64().unwrap_or(0) as usize]["title"]
     }
 
     /// Exercises in which a password of the learner did not let anyone look at a machine. They are told
@@ -259,13 +336,13 @@ impl Attempt {
                 answer: self.state.answers.get(&position),
                 fraction: self.fraction(position),
             };
-            let question = question_view(&item["question"], &self.certification, Some(closed));
+            let question = question_view(&item["question"], self.origin(), Some(closed));
             view["result"] = question["result"].clone();
             return view;
         }
         let exercise = &item["exercise"];
         if let Some(graded) = self.state.results.get(&position) {
-            view["objectives"] = objectives_view(exercise, &graded.result, &self.certification);
+            view["objectives"] = objectives_view(exercise, &graded.result, self.origin());
             // There is nothing left to look for.
             let objectives = view["objectives"].as_array_mut().into_iter().flatten();
             for (own, objective) in objectives.zip(list(&exercise["objectives"])) {
@@ -279,7 +356,7 @@ impl Attempt {
         view["points"] = json!(points);
         view["maximum"] = json!(maximum);
         let solution = exercise["solution"].as_str();
-        view["solution"] = json!(solution.map(|text| render(text, &self.certification)));
+        view["solution"] = json!(solution.map(|text| render(text, self.origin())));
         view
     }
 
@@ -294,7 +371,7 @@ impl Attempt {
         let works = works.filter(|work| !work.is_null()).enumerate();
         let works = works.map(|(position, work)| {
             let checked = &self.state.review[position];
-            work_view(work, self.finished, checked, &self.certification)
+            work_view(work, self.finished, checked, self.origin())
         });
         works.collect()
     }

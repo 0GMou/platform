@@ -36,7 +36,7 @@ Primera versión con descarga.
 - **Lecciones:** vídeos y sonidos con subtítulos, avisos, archivos para descargar y enlaces a cualquier otra parte.
 - **Temario oficial:** cómo llevas cada punto, y cómo te ha ido en él en un simulacro. Al fallar un objetivo, qué repasar.
 - **Reloj de los simulacros en Linux:** también va en una ventana por encima de las demás, que puedes mover. Hace falta un escritorio con X11 o con XWayland, como GNOME.
-- **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste.
+- **Automatización:** un ejercicio puede comprobarse en máquinas recién preparadas, para saber que lo hace lo que has escrito. Después lo recuperas todo como lo dejaste. En un contenedor o en una nube, las demás máquinas no se tocan, para que siga lo que tengas en marcha en ellas.
 - **Páginas de las máquinas:** un botón abre en tu navegador las que ofrece un laboratorio, aunque no tenga internet.
 - **Autores:** lo que guardas en la carpeta de tu catálogo se ve al momento, con sus errores. Cada ejercicio puede probarse con su solución, desde su página o todos con `--test`, que además lo hace detrás de cada uno que puede ir antes.
 - **Instalador de Windows:** ahora es un MSI, hecho con lo que ya trae Windows. Hyper-V lo prepara la aplicación, con un botón, cuando un laboratorio lo necesita.
@@ -69,7 +69,8 @@ Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
 - **Proxmox:** crear un laboratorio fallaba, como si la clave no tuviera permiso, si en ese momento se estaba borrando otro en el mismo servidor.
 - **Entrar tras un cierre forzado:** si la aplicación moría mientras un simulacro cambiaba de tarea, sus máquinas no te dejaban entrar durante un minuto como mucho, o hasta reiniciarlas en el caso de los equipos de red. Ahora se abren al volver a iniciarla.
 - **Reloj del equipo:** cambiarlo durante un simulacro no da ni quita tiempo.
-- **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo.
+- **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo. Si se llena mientras se preparan sus máquinas, esa espera no gasta tiempo. En Hyper-V, un laboratorio que se queda sin sitio lo dice y sigue donde estaba cuando vuelve a haberlo, y volver a un punto sin sitio ya no lo estropea.
+- **Discos en uso:** si otro programa tiene abierto un disco de un laboratorio de Hyper-V, encenderlo, apagarlo o volver a un punto lo dice y no cambia nada.
 - **Arranques que no terminan:** de vez en cuando Hyper-V no llega a encender una máquina. En los ejercicios con solo una consola contaba como un arranque que no habías reparado. Ahora se apaga y se enciende otra vez antes de darlo por fallado.
 - **Simulacros:** mientras hay uno abierto no se pueden consultar las respuestas de lo que practicaste de su certificación. Empezarlo dos veces a la vez ya no devuelve internet.
 - **Copias de seguridad:** con el reloj mal durante un tiempo, dejaban de hacerse las diarias.
@@ -91,7 +92,7 @@ Revisión de seguridad, instaladores y kit de autor completo.
 - **Instalador de Windows:** cierra la versión anterior guardando sus laboratorios, prepara Hyper-V si quieres y avisa antes de desinstalar si quedan laboratorios.
 - **Instalador de Linux:** para tu usuario, sin ser administrador.
 - **Microsoft Store:** el mismo programa en su paquete. Ninguno de los tres se ha publicado todavía.
-- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, las imágenes, las claves y tu progreso.
+- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, también los de un simulacro a medias, las imágenes, las claves y tu progreso.
 - **Kit de autor:** un ejemplo completo, toda la guía en un solo texto para una IA, y cómo probar una certificación antes de publicarla. Está en [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md).
 
 Corregido en la revisión de seguridad:
@@ -167,7 +168,7 @@ Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez
 
 - **Varias máquinas:** se crean, se congelan, se guardan y vuelven atrás juntas, así que siguen conectadas entre sí.
 - **Ejercicios encadenados:** al superar uno, pasas al siguiente en el mismo laboratorio.
-- **Memoria compartida:** los laboratorios encendidos ceden la memoria que no usan, y ninguno baja del mínimo de su certificación. Si no cabe otro, la aplicación dice cuánta falta y puedes elegir cuál guardar.
+- **Memoria compartida:** los laboratorios encendidos ceden la memoria que no usan, y ninguno baja del mínimo de su certificación. Si no cabe otro, la aplicación dice cuánta falta y puedes elegir cuál guardar. Si la que se acaba es la de Docker o Podman, solo ofrece los de contenedores.
 - **Internet:** solo en los laboratorios que lo piden, sin acceso a los demás, a tu equipo ni a tu red. Convive con las redes NAT que ya tengas.
 - **Entrar:** la orden que da la aplicación funciona también en el terminal de Git para Windows.
 - **Corrección:** se puede comprobar si una máquina llega a otra. El salto de línea final de un archivo ya no hace fallar una expresión regular.

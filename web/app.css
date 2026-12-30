@@ -47,6 +47,8 @@ img { max-width: 100%; }
 a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 4px; }
 a:hover { text-decoration-thickness: 2px; }
 code, pre { font-family: var(--mono); font-size: 0.9em; }
+/* What is written in it can have several spaces together, and they are a part of it. */
+:not(pre) > code { white-space: pre-wrap; }
 button, select, input { font: inherit; color: inherit; }
 
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -148,8 +150,21 @@ p.bad { color: var(--bad); }
   border-bottom: 1px solid var(--line);
 }
 .top > button:first-child { display: none; }
-#place { font-size: 20px; font-weight: 600; line-height: 1.25; }
-#place > a { text-decoration: none; }
+/* A screen, or a dialog, that takes its time. */
+.work:has(> [aria-busy="true"]) > .top::after,
+dialog:has([aria-busy="true"]) > .actions::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) 50% 0 / 40% 100% no-repeat;
+  animation: pass 1.2s linear infinite;
+}
+dialog:has([aria-busy="true"]) > .actions::after { inset: -1px 0 auto; }
+@keyframes pass { from { background-position: -70% 0; } to { background-position: 170% 0; } }
+.heading > :last-child { font-size: 20px; font-weight: 600; line-height: 1.25; }
+.heading a { text-decoration: none; }
+.heading a:hover { color: var(--ink); text-decoration: underline; }
 
 main { container-type: inline-size; display: grid; gap: var(--gap); align-content: start; width: 100%; max-width: var(--screen); margin-inline: auto; padding: 24px; }
 /* With something above the columns, they end before too, so that nothing is moved without need. */
@@ -164,8 +179,6 @@ main header.spread > .grow { flex-basis: min(100%, 320px); }
 main > header > .row:has(.working) { flex: 0 1 440px; }
 
 .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--soft); font-size: 13px; line-height: 1.4; }
-.trail a { text-decoration: none; }
-.trail a:hover, #place > a:hover { color: var(--ink); text-decoration: underline; }
 .trail .icon { width: 13px; height: 13px; }
 
 /* Three columns. `board.js` puts each piece, with its own height, under others. */
@@ -176,7 +189,10 @@ main { --columns: 3; }
 
 /* Two columns for what is being done, and the third one for what goes with it. */
 .thirds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
-.thirds > :first-child { --columns: 2; grid-column: span 2; }
+.thirds > :not(.side) { --columns: 2; grid-column: span 2; }
+/* What goes under the content begins where it ends, however high the side is. */
+.thirds:has(> .side + *) { grid-template-rows: auto 1fr; }
+.thirds > .side:not(:last-child) { grid-row: 1 / 3; grid-column: 3; }
 .side { --columns: 1; position: sticky; top: calc(var(--top) + 24px); max-height: calc(var(--sight) + 24px); margin-bottom: -24px; border-radius: var(--corner); }
 
 /* Cards */
@@ -313,6 +329,7 @@ select {
   text-overflow: ellipsis;
   cursor: pointer;
 }
+select:dir(rtl) { background-position: left 13px center, left 18px center; }
 option { background: var(--plate); }
 
 /* On or off. */
@@ -382,6 +399,7 @@ option { background: var(--plate); }
 .lamp.moving > .icon { width: 18px; height: 18px; stroke-width: 2; }
 
 .message { padding: 12px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+span.message { display: block; }
 .message.good { border-color: var(--soft); }
 .message.notice { border: 1px dashed var(--ink); }
 .message.bad { background: var(--accent-soft); border-color: var(--bad); }
@@ -494,6 +512,8 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .text li::marker { color: var(--soft); }
 .text table { display: block; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: var(--small-corner); }
 .text th { background: var(--raised); }
+/* What is typed goes from left to right in any language. */
+.text :is(pre, code) { direction: ltr; unicode-bidi: isolate; }
 .text pre { padding: 12px 16px; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); }
 /* Without its bar, nothing would say that a wide one goes on. */
 .text :is(pre, table) { overflow: auto hidden; scrollbar-width: thin; }
@@ -505,6 +525,7 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .text img[src$=".svg"] { width: min(100%, 560px); }
 .text video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 12px; }
 .text audio { display: block; width: 100%; }
+.text audio + .spoken { display: block; min-height: 1lh; margin-top: 8px; text-align: center; white-space: pre-line; }
 .text blockquote.message { display: grid; gap: 4px; }
 .text blockquote:is(.warning, .caution) { background: var(--accent-soft); border-color: var(--bad); }
 .copyable { position: relative; }
@@ -531,6 +552,7 @@ details:not(.card)[open] > summary { margin-bottom: 8px; }
 .statement { font-size: 17px; font-weight: 500; }
 
 .choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.choices.seen { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
 .choice { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--ground); transition: background-color 0.15s, border-color 0.15s; }
 label.choice:not(:has(:disabled)) { cursor: pointer; }
 label.choice:not(:has(:disabled)):hover { background: var(--raised); }
@@ -565,7 +587,7 @@ label.choice:not(:has(:disabled)):hover { background: var(--raised); }
 span.gap { min-width: 0; }
 .gap.good { border-color: var(--ink); }
 .gap.bad { border-color: var(--bad); }
-.hotspot { position: relative; width: min(100%, 900px); }
+.hotspot { position: relative; isolation: isolate; width: min(100%, 900px); }
 .hotspot img { display: block; width: 100%; }
 .area { position: absolute; box-shadow: 0 0 0 1px var(--plate); display: grid; place-items: center; border: 2px dashed var(--ink); border-radius: 8px; background: color-mix(in srgb, var(--plate) 25%, transparent); cursor: pointer; }
 .area:hover, .area:has(:focus-visible) { background: color-mix(in srgb, var(--accent) 25%, transparent); }
@@ -611,11 +633,12 @@ span.gap { min-width: 0; }
 
 .command { display: flex; align-items: center; min-height: 40px; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--small-corner); overflow: clip; }
 .command.closed { padding-inline: 12px; border-style: dashed; background: none; }
-.command > code { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: nowrap; font-size: 12px; }
+.command > code { flex: 1; padding: 8px 12px; overflow-x: auto; white-space: pre; font-size: 12px; }
 .command > .button { align-self: stretch; height: auto; border-radius: 0; }
 
 /* Choosing a file */
 
+.way + .way { border-top: 1px solid var(--line); padding-top: 12px; }
 .files { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; }
 button.line { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 
@@ -634,10 +657,13 @@ dialog {
 dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); backdrop-filter: blur(6px); }
 dialog > .content { padding: 24px; }
-dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: var(--raised); border-top: 1px solid var(--line); }
+dialog > .actions { position: relative; justify-content: flex-end; padding: 14px 24px; background: var(--raised); border-top: 1px solid var(--line); }
 
 .toasts { position: fixed; inset: auto 16px 16px auto; z-index: 5; display: grid; gap: 8px; width: min(380px, calc(100vw - 32px)); }
 .toast { display: grid; gap: 6px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--corner); font-size: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+/* What goes away by itself does not keep anyone from pressing what is under it. */
+.toasts { pointer-events: none; }
+.toast:has(button) { pointer-events: auto; }
 
 .alone { place-content: center; justify-items: center; min-height: 100vh; text-align: center; }
 .alone img { width: 56px; border-radius: 14px; }
@@ -649,14 +675,13 @@ dialog > .actions { justify-content: flex-end; padding: 14px 24px; background: v
 
 @media (max-width: 1100px) {
   main { --columns: 2; }
-  .thirds { grid-template-columns: minmax(0, 1fr); }
-  .thirds > :first-child { grid-column: 1; }
+  .thirds { display: flex; flex-direction: column; align-items: stretch; }
   .side { --columns: 2; position: static; top: auto; max-height: none; margin-bottom: 0; overflow: visible; }
 }
 
 @media (max-width: 720px) {
   main { --columns: 1; }
-  .thirds > :first-child, .side { --columns: 1; }
+  .thirds > :not(.side), .side { --columns: 1; }
 }
 
 @media (max-width: 900px) {

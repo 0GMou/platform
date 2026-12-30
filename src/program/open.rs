@@ -75,14 +75,15 @@ fn serve(root: &Path, options: &Options) -> Result<()> {
         heartbeat: HEARTBEAT,
     };
     let address = server.entry();
-    // The address gives access to the application.
-    paths::write_private(&address_file, address.as_bytes())?;
+    // The address gives access to the application. Without room for it there is still a page.
+    let _ = paths::write_private(&address_file, address.as_bytes());
     thread::spawn(move || web_server::serve(listener, move |request| server.respond(request)));
     show(&address);
     app.watch_remote();
     app.watch_folders();
     app.finish_labs()?;
-    app.go_on_with_exam()?;
+    // Whatever happens to an exam, it is in the application where the learner can see it and end it.
+    let _ = app.go_on_with_exam();
     // Without internet it only leaves a line in the record.
     let _ = app.refresh();
     if let Some(address) = news::address() {

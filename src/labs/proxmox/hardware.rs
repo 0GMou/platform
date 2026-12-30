@@ -92,6 +92,18 @@ pub(super) fn outside(hardware: &str) -> [u8; 4] {
     [172, 29, high.clamp(1, 254), low]
 }
 
+/// Whether a processor with these instructions has a level, by one of those that each one adds.
+pub(super) fn reaches(flags: &str, level: &str) -> bool {
+    let wanted = match level {
+        "x86-64-v2" => "sse4_2",
+        "x86-64-v3" => "avx2",
+        "x86-64-v4" => "avx512vl",
+        _ => return true,
+    };
+    // A server that does not say it is not refused.
+    flags.is_empty() || flags.split_whitespace().any(|flag| flag == wanted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,5 +153,14 @@ mod tests {
         ] {
             assert_eq!(system_disk(&settings), wanted);
         }
+    }
+
+    #[test]
+    fn a_processor_has_the_levels_of_its_instructions() {
+        let modern = "fpu sse4_1 sse4_2 avx avx2";
+        assert!(reaches(modern, "x86-64-v2") && reaches(modern, "x86-64-v3"));
+        assert!(!reaches(modern, "x86-64-v4"));
+        assert!(!reaches("fpu sse4_1 avx", "x86-64-v2"));
+        assert!(reaches("", "x86-64-v3"));
     }
 }

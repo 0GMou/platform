@@ -55,8 +55,15 @@ if ($LASTEXITCODE) { throw 'The files have not been compressed.' }
 $icon = Resolve-Path (Join-Path $PSScriptRoot '..\..\brand\logo.ico')
 
 # Kinds of actions: https://learn.microsoft.com/windows/win32/msi/custom-action-types
+$set = 51
+$stop = 19
 $run = 50
-$runAndForget = $run + 64 + 128
+$anyway = 64
+$andForget = 128
+
+# In the registry: https://learn.microsoft.com/windows/win32/msi/reglocator-table
+$ofTheUser = 1
+$itsValue = 2
 
 $tables = [ordered]@{
     Property = 'Property CHAR(72) NOT NULL, Value LONGCHAR NOT NULL LOCALIZABLE', @(
@@ -70,7 +77,11 @@ $tables = [ordered]@{
         , @('ARPNOMODIFY', '1')
         , @('ARPPRODUCTICON', 'logo.ico')
         , @('DISABLEADVTSHORTCUTS', '1')
-        , @('SecureCustomProperties', 'PREVIOUS')
+        # It has no windows of its own. Without this, with a double click Windows takes the search of the previous
+        # version and that of the refusal for done, and does neither:
+        # https://learn.microsoft.com/windows/win32/msi/limitui
+        , @('LIMITUI', '1')
+        , @('SecureCustomProperties', 'PREVIOUS;REBOOTPROMPT')
         # The version that is installed takes the place of the one that there was, whichever it was.
         , @('REINSTALLMODE', 'amus')
         # The program closes itself, and saves the labs before. The previous one can still be turning off
@@ -106,39 +117,42 @@ $tables = [ordered]@{
     Upgrade = 'UpgradeCode CHAR(38) NOT NULL, VersionMin CHAR(20), VersionMax CHAR(20), Language CHAR(255), Attributes LONG NOT NULL, Remove CHAR(255), ActionProperty CHAR(72) NOT NULL', @(
         , @((Get-Code 'program'), '0.0.0', $null, $null, 256, $null, 'PREVIOUS')
     )
-    # Where the program is, if it is already installed.
-    AppSearch = 'Property CHAR(72) NOT NULL, Signature_ CHAR(72) NOT NULL', @(
-        , @('PROGRAM', 'program')
-    )
-    Signature = 'Signature CHAR(72) NOT NULL, FileName CHAR(255) NOT NULL, MinVersion CHAR(20), MaxVersion CHAR(20), MinSize LONG, MaxSize LONG, MinDate LONG, MaxDate LONG, Languages CHAR(255)', @(
-        , @('program', $program.Name, $null, $null, $null, $null, $null, $null, $null)
-    )
-    DrLocator = 'Signature_ CHAR(72) NOT NULL, Parent CHAR(72), Path CHAR(255), Depth SHORT', @(
-        , @('program', $null, "[ProgramFiles64Folder]$name", 0)
-    )
-    # The program does all of them, as the person who installs it, and not as administrator.
+    # The program that is installed is asked before changing it, as the person who installs it and not as
+    # administrator. Windows can be unable to start it, as when it is damaged or something blocks it, and
+    # installing it again is what fixes that. So how it ends does not matter: it only stops if the program
+    # has written why.
     CustomAction = 'Action CHAR(72) NOT NULL, Type SHORT NOT NULL, Source CHAR(72), Target CHAR(255)', @(
-        , @('AskBeforeUninstalling', $run, 'PROGRAM', '--before-uninstalling [UILevel]')
-        , @('CloseProgram', $run, 'PROGRAM', '--close')
-        , @('SayProgram', 51, 'PROGRAM', '[#program]')
-        , @('OpenProgram', $runAndForget, 'PROGRAM', $null)
+        , @('SayProgram', $set, 'PROGRAM', "[ProgramFiles64Folder]$name\$($program.Name)")
+        , @('SayMoment', $set, 'MOMENT', '[Date] [Time]')
+        , @('AskBeforeUninstalling', ($run + $anyway), 'PROGRAM', '--before-uninstalling "[MOMENT]" [UILevel]')
+        , @('AskBeforeChanging', ($run + $anyway), 'PROGRAM', '--before-changing "[MOMENT]"')
+        , @('StopIfRefused', $stop, $null, '[REFUSAL]')
+        , @('PutFilesBack', $set, 'REINSTALL', 'ALL')
+        , @('OpenProgram', ($run + $anyway + $andForget), 'PROGRAM', $null)
     )
-    # What Windows says when one of them ends badly. The program has already said why.
-    Error = 'Error SHORT NOT NULL, Message LONGCHAR LOCALIZABLE', @(
-        , @(1722, "Nothing has changed. $name could not be closed, or you have cancelled.`r`n`r`nNo ha cambiado nada. $name no se ha podido cerrar, o has cancelado.")
+    # Where it writes it. What it wrote at another moment does not count.
+    AppSearch = 'Property CHAR(72) NOT NULL, Signature_ CHAR(72) NOT NULL', @(
+        , @('REFUSAL', 'refusal')
     )
-    InstallUISequence = 'Action CHAR(72) NOT NULL, Condition CHAR(255), Sequence SHORT', @(
-        , @('ExecuteAction', $null, 1300)
+    RegLocator = 'Signature_ CHAR(72) NOT NULL, Root SHORT NOT NULL, Key CHAR(255) NOT NULL, Name CHAR(255), Type SHORT', @(
+        , @('refusal', $ofTheUser, "Software\$identifier", '[MOMENT]', $itsValue)
     )
+    # The search looks at it, although there is no file to find.
+    Signature = 'Signature CHAR(72) NOT NULL, FileName CHAR(255) NOT NULL, MinVersion CHAR(20), MaxVersion CHAR(20), MinSize LONG, MaxSize LONG, MinDate LONG, MaxDate LONG, Languages CHAR(255)', @()
     InstallExecuteSequence = 'Action CHAR(72) NOT NULL, Condition CHAR(255), Sequence SHORT', @(
         , @('FindRelatedProducts', $null, 25)
+        , @('SayProgram', $null, 30)
+        , @('SayMoment', $null, 31)
+        , @('AskBeforeUninstalling', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 40)
+        , @('AskBeforeChanging', '(Installed OR PREVIOUS) AND NOT REMOVE="ALL"', 41)
         , @('AppSearch', $null, 50)
+        , @('StopIfRefused', 'REFUSAL', 51)
+        # Opening the installer of the version that there is: Windows alone would do nothing.
+        , @('PutFilesBack', 'Installed AND NOT REMOVE AND NOT REINSTALL', 60)
         , @('ValidateProductID', $null, 700)
         , @('CostInitialize', $null, 800)
         , @('FileCost', $null, 900)
         , @('CostFinalize', $null, 1000)
-        , @('AskBeforeUninstalling', 'PROGRAM AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 1100)
-        , @('CloseProgram', 'PROGRAM AND NOT REMOVE="ALL"', 1101)
         , @('InstallValidate', $null, 1400)
         , @('InstallInitialize', $null, 1500)
         , @('RemoveExistingProducts', $null, 1501)
@@ -153,12 +167,12 @@ $tables = [ordered]@{
         , @('PublishFeatures', $null, 6300)
         , @('PublishProduct', $null, 6400)
         , @('InstallFinalize', $null, 6600)
-        # Only if someone is looking.
-        , @('SayProgram', 'NOT REMOVE="ALL" AND NOT PROGRAM', 6700)
-        , @('OpenProgram', 'NOT REMOVE="ALL" AND UILevel=5', 6701)
+        # Only if someone is looking, which is not so with /passive:
+        # https://learn.microsoft.com/windows/win32/msi/standard-installer-command-line-options
+        , @('OpenProgram', 'NOT REMOVE="ALL" AND UILevel>2 AND NOT REBOOTPROMPT', 6700)
     )
 }
-$keys = @{ FeatureComponents = 2; Upgrade = 5; AppSearch = 2; DrLocator = 3 }
+$keys = @{ FeatureComponents = 2; Upgrade = 5; AppSearch = 2 }
 
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $createNew = 3

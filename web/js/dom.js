@@ -1,6 +1,6 @@
 // Creates the elements of the page. Texts are always inserted as text, never as HTML.
 
-import { language, t } from "./i18n.js";
+import { language, t, written } from "./i18n.js";
 
 export function h(tag, properties, ...children) {
   const element = document.createElement(tag);
@@ -20,27 +20,35 @@ function append(element, children) {
   }
 }
 
+// A short text of a certification, such as a title, among those of the interface.
+export function said(text, tongue) {
+  return text && h("bdi", written(tongue), text);
+}
+
 // The only place that inserts HTML. It always comes from the application, which has already made the
-// Markdown of the certification safe.
-export function rich(html, tag = "div") {
-  const element = h(tag, { class: "text" });
+// Markdown of the certification safe. `tongue` is the language of its text.
+export function rich(html, tongue) {
+  const element = h("div", { class: "text", ...written(tongue) });
   element.innerHTML = html ?? "";
   for (const block of element.querySelectorAll("pre")) copyable(block);
   for (const player of element.querySelectorAll("video, audio")) playable(player);
+  for (const image of element.querySelectorAll("img")) whenGone(image, (notice) => image.replaceWith(`${image.alt} `, notice));
   for (const quote of element.querySelectorAll("blockquote[class]")) {
     const kind = quote.className.replace("markdown-alert-", "");
     quote.className = `message ${kind}`;
-    quote.prepend(h("strong", {}, t(`notice.${kind}`)));
+    quote.prepend(h("strong", written(language), t(`notice.${kind}`)));
   }
   return element;
 }
 
+// How a gap without an answer is seen.
+export const EMPTY = "…";
+
 // Some browsers do not let a page write there. Then it stays selected to copy it by hand.
 function copyable(block) {
-  const text = block.textContent;
   const button = tool("copy", t("copy"), async () => {
     try {
-      await navigator.clipboard.writeText(text.trimEnd());
+      await navigator.clipboard.writeText(contents(block));
       button.replaceChildren(icon("check"));
       setTimeout(() => button.replaceChildren(icon("copy")), 2000);
     } catch {
@@ -52,32 +60,107 @@ function copyable(block) {
   frame.append(block, button);
 }
 
+// As it is seen, also with what is written in its gaps. Of a corrected one, what was right.
+function contents(block) {
+  const copy = block.cloneNode(true);
+  const fields = "input, select";
+  const written = [...block.querySelectorAll(fields)].map((field) => field.value || EMPTY);
+  copy.querySelectorAll(fields).forEach((field, index) => field.replaceWith(written[index]));
+  for (const wrong of copy.querySelectorAll("del")) wrong.remove();
+  return copy.textContent.trimEnd();
+}
+
+// An attempt shows the files of its own version, which are no longer there after two more. What cannot be shown
+// for another reason stays as the browser leaves it.
+export function whenGone(shown, work, otherwise) {
+  shown.addEventListener("error", async () => {
+    const found = await fetch(shown.src, { headers: { range: "bytes=0-0" } }).catch(() => null);
+    if (found?.status === 404) work(h("span", { class: "message notice", ...written(language) }, t("file.gone")));
+    else otherwise?.();
+  });
+}
+
 // When the browser does not know its format, the file can still be opened with another program.
 function playable(player) {
   for (const track of player.querySelectorAll("track")) {
     track.label = t("player.subtitles");
-    track.srclang = language;
+    track.srclang = player.closest("[lang]")?.lang || language;
+    if (player.matches("audio")) player.after(spoken(track.track));
   }
-  player.addEventListener("error", () => {
-    const name = player.getAttribute("aria-label");
-    player.replaceWith(h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name })));
-  });
+  const name = player.getAttribute("aria-label");
+  const download = () => h("a", { class: "button", href: player.src, download: "" }, t("player.download", { name }));
+  whenGone(player, (notice) => player.replaceWith(`${name} `, notice), () => player.replaceWith(download()));
 }
 
-export function plain(html) {
-  return rich(html).textContent.trim();
+// A sound has no picture where the browser writes its subtitles.
+function spoken(track) {
+  const line = h("span", { class: "spoken" });
+  track.mode = "hidden";
+  track.addEventListener("cuechange", () => {
+    line.textContent = [...track.activeCues].map((cue) => cue.getCueAsHTML().textContent).join("\n");
+  });
+  return line;
 }
+
+export const PICTURES = "img, video, audio";
+
+// Its words, and the description of its images, for where there is only room for text.
+export function plain(html) {
+  const element = rich(html);
+  for (const one of element.querySelectorAll(PICTURES)) one.replaceWith(one.getAttribute("alt") ?? one.getAttribute("aria-label") ?? "");
+  return element.textContent.trim();
+}
+
+export const isPicture = (html) => rich(html).querySelector(PICTURES) !== null;
 
 // What is chosen before doing something, which nobody else knows.
 const KEPT = "[data-kept][id]";
 const WRITTEN = ":is(input:not([type=checkbox], [type=radio], [type=file]), textarea)[id]";
+// Fields in which the learner has written. What is in one of them can be again what it had when it was drawn.
+const touched = new WeakSet();
+document.addEventListener("input", (event) => touched.add(event.target), true);
+// Some programs that fill in forms do not say that they have written.
+const isWritten = (field) => touched.has(field) || field.value !== field.defaultValue;
 
-// Draws again the inside of an element, without losing the place of the keyboard nor what is written in
-// its fields.
+// What an element is called each time that it is drawn. The `name` of some fields is another one each time.
+const nameOf = (one) => one.id || one.getAttribute("href") || one.getAttribute("src") || [one.getAttribute("value"), one.getAttribute("aria-label"), one.textContent].join("\n");
+
+// How to find something of an element once it is drawn again. Of those that are called the same, it is the
+// one in the same place. With one more or one less nobody knows which one it was, and pressing another one
+// could do something else.
+function finder(element, one) {
+  const name = nameOf(one);
+  const alike = () => [...element.querySelectorAll(one.localName)].filter((other) => nameOf(other) === name);
+  const before = alike();
+  return () => {
+    const after = alike();
+    return after.length === before.length ? after[before.indexOf(one)] : undefined;
+  };
+}
+
+// What has begun to play goes on if it is moved as it is to the place of the new one.
+function playing(element) {
+  const begun = [...element.querySelectorAll("video, audio")].filter((player) => !player.paused || player.currentTime > 0).map((player) => [player, finder(element, player)]);
+  return () => {
+    for (const [player, find] of begun) {
+      const same = find();
+      if (!same) continue;
+      // The line of its subtitles listens to it.
+      const line = player.nextElementSibling;
+      if (line?.matches(".spoken")) same.nextElementSibling.replaceWith(line);
+      same.replaceWith(player);
+    }
+  };
+}
+
+// Draws again the inside of an element, without losing the place of the keyboard, also inside a text, what
+// is written in its fields nor what is playing.
 export function redraw(element, ...children) {
-  const name = (one) => one.id || one.getAttribute("href") || one.textContent;
-  const active = element.contains(document.activeElement) && document.activeElement;
-  const written = [...element.querySelectorAll(WRITTEN)].filter((one) => one.value !== one.defaultValue);
+  const active = document.activeElement;
+  const find = active !== element && element.contains(active) && finder(element, active);
+  const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = active;
+  const goOn = playing(element);
+  const written = [...element.querySelectorAll(WRITTEN)].filter(isWritten);
   const kept = [...element.querySelectorAll(KEPT)].map(({ id, value, checked }) => ({ id, value, checked }));
   element.replaceChildren(...children.flat(Infinity).filter(Boolean));
   for (const { id, value, checked } of kept) {
@@ -88,12 +171,14 @@ export function redraw(element, ...children) {
     const same = document.getElementById(id);
     if (same?.matches(WRITTEN)) same.value = value;
   }
-  if (!active || active === element) return;
-  const others = [...element.querySelectorAll(active.tagName)];
-  const same = others.find((other) => name(other) === name(active));
-  // What is gone leaves the keyboard at the beginning of the screen, and not at that of the page.
-  if (same) same.focus({ preventScroll: true });
-  else if (element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
+  goOn();
+  if (!find) return;
+  const same = find();
+  same?.focus({ preventScroll: true });
+  if (same && start != null) same.setSelectionRange(start, end, direction);
+  // What is gone, or cannot be pressed now, leaves the keyboard at the beginning of the screen, and not at
+  // that of the page.
+  if (!element.contains(document.activeElement) && element.hasAttribute("tabindex")) element.focus({ preventScroll: true });
 }
 
 const CIRCLE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18";
@@ -192,13 +277,16 @@ export function lines(list, kind = "") {
   return h("ul", { class: `lines ${kind}` }, list.map((item) => h("li", {}, item)));
 }
 
+// What a title says, whether it is a text or an element that has it.
+const wordsOf = (title) => (typeof title === "string" ? title : title?.textContent);
+
 // One thing of a list. With an address, all of it is a link.
 export function line({ href, image, title, text, side }) {
   return h(
     href ? "a" : "div",
     { class: "line", href },
     image,
-    h("span", { class: "grow" }, h("span", { class: "name", title: typeof title === "string" ? title : null }, title), text && h("span", { class: "small soft" }, text)),
+    h("span", { class: "grow" }, h("span", { class: "name", title: wordsOf(title) }, title), text && h("span", { class: "small soft" }, text)),
     side,
     href && icon("go"),
   );
@@ -222,6 +310,9 @@ export function facts(list, kind = "") {
   return h("dl", { class: `facts ${kind}` }, list.filter(Boolean).map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]));
 }
 
+// Each one apart, because what it says can have commas.
+export const each = (values) => values.map((value) => h("div", {}, h("bdi", {}, value)));
+
 const share = (done, total) => (total ? (100 * done) / total : 0);
 
 export function bar(done, total, label) {
@@ -236,7 +327,7 @@ export function bar(done, total, label) {
 }
 
 export function meter(name, value, done, total) {
-  return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, name), h("span", { class: "small soft" }, value));
+  return h("div", { class: "meter" }, h("span", {}, name), bar(done, total, wordsOf(name)), h("span", { class: "small soft" }, value));
 }
 
 // `failed` is only for what is not enough. What is not finished yet is not wrong.

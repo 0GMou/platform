@@ -1,13 +1,13 @@
 // An exercise: what it asks at one side, and its grading and its machines always in sight at the other.
 
-import { get, post } from "../api.js";
+import { ask, get, post } from "../api.js";
 import { draw, go } from "../app.js";
 import { stopped, trial } from "../author.js";
 import { deleted, nameOf, needsPrice, price } from "../costs.js";
-import { button, card, facts, h, line, lines, tag } from "../dom.js";
-import { bytes, t } from "../i18n.js";
-import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, works } from "../exercise.js";
-import { lastProblem, signature, toUse, working } from "../labs.js";
+import { button, card, facts, h, line, lines, said, tag } from "../dom.js";
+import { lasting, t } from "../i18n.js";
+import { breaches, helps, objectives, paper, recorded, score, statement, treated, ungraded, unrecorded, works } from "../exercise.js";
+import { lastProblem, room, signature, toUse, working } from "../labs.js";
 import { overview } from "../modules/blocks.js";
 import * as practice from "../modules/practice.js";
 import { attempt as run, confirm, missing } from "../ui.js";
@@ -25,10 +25,11 @@ export async function show({ key, exercise: id }) {
   return {
     certification: key,
     section,
-    trail: [[item.certification, `/certifications/${key}`], [t("module.practice"), section]],
+    trail: [[said(item.certification, item.language), `/certifications/${key}`], [t("module.practice"), section]],
     title: item.title,
-    text: item.scenario,
-    marks: item.minutes && tag(t("minutes", { count: item.minutes })),
+    language: item.language,
+    text: said(item.scenario, item.language),
+    marks: item.minutes && tag(lasting(item.minutes)),
     actions: item.busy && working(item),
     notice: (cost ? attempt && cost : !item.busy && lastProblem(item)) || stopped(certification),
     live: certification.draft ? ["labs", "library"] : ["labs"],
@@ -57,21 +58,22 @@ function asSeen(item, address) {
   return isAgain ? { ...item, attempt, lab: item.lab ?? lab, next, practice: item.practice ?? drawn } : item;
 }
 
-// Without a lab there are no values yet, so the statement cannot be shown.
+// What it asks can be read before there is a lab, and also when it cannot be made. During an exam it is
+// not said.
 async function before(item, key, start, certification, cost) {
+  const { asks, language, needs, plan, lab } = item;
+  const more = asks && !asks.whole && h("p", { class: "small soft" }, t("exercise.unknown"));
+  const place = (side, rest) => (asks ? { content: statement({ ...asks, language }, { more }), side, rest } : { content: [side, rest] });
   if (item.problems.length) {
-    return { content: h("div", { class: "card message notice stack tight long" }, h("strong", {}, t("unsupported")), missing(item.problems)) };
+    return place(h("div", { class: `card message notice stack tight ${asks ? "" : "long"}` }, h("strong", {}, t("unsupported")), missing(item.problems)));
   }
-  const { needs, plan, lab } = item;
-  const amount = (name) => bytes(needs[name] * 1024 * 1024);
   const costs = [
     item.environment && [t("connections.where"), h("a", { href: "/connections" }, nameOf(item.environment))],
     item.account && item.account !== item.environment && [t("account"), h("a", { href: "/connections" }, nameOf(item.account))],
-    needs["memory-mib"] > 0 && [t("lab.memory"), t("exercise.at-least", { amount: amount("memory-mib") })],
-    needs["disk-mib"] > 0 && [t("lab.disk"), t("exercise.up-to", { amount: amount("disk-mib") })],
-    needs["download-mib"] > 0 && [t("install.download"), t("exercise.once", { amount: amount("download-mib") })],
+    ...room(needs),
   ];
   const warnings = [
+    item.elsewhere && t("exercise.elsewhere", { name: nameOf(item.elsewhere) }),
     plan?.apply.length > 0 && t("exercise.applies", { names: plan.apply.join(", ") }),
     plan?.abandons && t("exercise.abandons", { name: plan.abandons }),
     plan?.again && t("exercise.starts-over"),
@@ -81,29 +83,32 @@ async function before(item, key, start, certification, cost) {
   const ask = () => confirm(t("exercise.start"), lab?.space ? deleted(lab, warnings.join(" ")) : warnings.join(" "), t("exercise.start"), start);
   const attempts = (await attemptsOf(certification.key)).filter(({ exercise }) => exercise === item.id);
   const block = certification.blocks.find(({ exercises }) => exercises.some((other) => other.id === item.id));
-  return {
-    content: [
+  return place(
+    [
       cost || card(
         { title: t("lab.title"), image: "labs" },
         !plan?.again && h("p", {}, t(lab?.complete ? "exercise.uses-lab" : "exercise.makes-lab")),
         !lab?.complete && facts(costs),
+        unrecorded(item),
         warnings.map((text) => h("p", { class: "message" }, text)),
         button(t("exercise.start"), loses ? ask : () => run(start), "main", { disabled: item.busy }),
       ),
       trial(certification, item),
       course(item, key),
-      card({ title: block.title, image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
+    ],
+    [
+      card({ title: said(block.title, language), image: "practice", flush: true, size: "grows" }, practice.exercisesOf(certification, block.exercises, item.id)),
       overview(certification, practice, []),
       lastAttempts(attempts, "grows"),
     ],
-  };
+  );
 }
 
 function doing(item, key, start, certification) {
   const { attempt, lab } = item;
-  const write = (answer) => keep(`attempts/${attempt.id}/answers`, () => ({ answer: answer() }));
+  const write = (answer) => keep(attempt, "answers", () => ({ answer: answer() }));
   return {
-    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt), write: !attempt.finished && write }), works(attempt)),
+    content: paper(statement(attempt, { more: helps(attempt, hint(attempt, item.busy)) }), objectives(attempt, { more: notes(attempt, lab), write: !attempt.finished && write }), works(attempt)),
     side: [own(item, key, start), course(item, key), toUse(lab), trial(certification, item)],
   };
 }
@@ -111,13 +116,13 @@ function doing(item, key, start, certification) {
 const COURSE = { passed: ["exercise.state.passed", "good"], solved: ["practice.state.solved", ""], current: ["activity.state.running", "notice"], new: ["exercise.state.new", ""] };
 
 // The practice of which it is part, with another one and this one again.
-function course({ id, practice: drawn, attempt, busy }, key) {
+function course({ id, language, practice: drawn, attempt, busy }, key) {
   if (!drawn) return null;
   const { scenario, exercises } = drawn;
   const isOver = exercises.every(({ state }) => state === "passed" || state === "solved");
   const one = (exercise, index) => {
     const [text, tone] = COURSE[exercise.state];
-    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: exercise.title, side: tag(t(text), tone) });
+    const element = line({ href: `/certifications/${key}/exercises/${exercise.id}`, image: h("span", { class: "lamp" }, `${index + 1}`), title: said(exercise.title, language), side: tag(t(text), tone) });
     if (exercise.id === id) element.setAttribute("aria-current", "page");
     return element;
   };
@@ -167,8 +172,8 @@ function helpOf({ space, machines }) {
   return space ? "exercise.help.account" : "exercise.help";
 }
 
-function notes(attempt) {
-  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt))].filter(Boolean);
+function notes(attempt, lab) {
+  const parts = [attempt.records && recorded(), ...(attempt.finished ? [] : treated(attempt, lab ?? {}))].filter(Boolean);
   return parts.length > 0 && h("div", { class: "note stack last" }, parts);
 }
 
@@ -179,7 +184,7 @@ function hint(attempt, disabled) {
   if (!left) return null;
   const more = () =>
     run(async () => {
-      await post(`attempts/${attempt.id}/hint`);
+      await ask(attempt, "hint");
       await draw();
     });
   return h("div", {}, button(t(left), more, "", { disabled }));

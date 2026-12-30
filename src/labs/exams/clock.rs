@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase};
-use crate::labs::lab::exam_place;
+use crate::labs::Work;
+use crate::labs::lab::{Lab, exam_place};
 use crate::paths::now;
 
 /// How often it is looked at whether the time has ended.
@@ -21,13 +22,17 @@ const KEEPING: Duration = Duration::from_secs(30);
 pub(super) const HELD_LIMIT: Duration = Duration::from_secs(60);
 
 impl App {
-    /// Keeps the clock stopped while something is still using the labs of the exam.
+    /// Keeps the clock stopped while something is still using the labs of the exam. If it is this run that
+    /// stopped it, it has been stopped until now, although that could not be written, as with the disk full.
     fn hold_clock(&self, id: i64, place: &str) -> Result<()> {
         let is_working = self.is_reserved(place);
+        let is_own = self.held_exam.load(Ordering::Relaxed) == id;
         exam::change(&self.store, id, |attempt| {
-            match is_working {
-                true => attempt.keep_holding(),
-                false => attempt.let_go(),
+            if is_working || is_own {
+                attempt.keep_holding();
+            }
+            if !is_working {
+                attempt.let_go();
             }
             Ok(())
         })
@@ -36,18 +41,20 @@ impl App {
     /// Stops the clock, and the machines with it.
     pub fn pause_exam(self: &Arc<Self>, id: i64) -> Result<()> {
         let attempt = exam::read(&self.store, id)?;
-        let labs = self.exam_labs(id)?;
-        let is_idle = labs.iter().all(|lab| lab.current.is_none());
-        let pause = move |app: &App| {
+        // While a task is being got ready nobody is in any lab, and its machines are about to be turned on.
+        let turn = self.reserve_exam(&attempt)?;
+        let is_idle = self.exam_labs(id)?.iter().all(|lab| lab.current.is_none());
+        if is_idle {
+            exam::change(&self.store, id, Attempt::pause)?;
+            // Any other page that asks then has to find it free.
+            drop(turn);
+            self.events.changed("exam");
+            return Ok(());
+        }
+        drop(turn);
+        self.operate_exam("exam-pause", &attempt, move |app, work| {
             exam::change(&app.store, id, Attempt::pause)?;
             app.events.changed("exam");
-            Ok(())
-        };
-        if is_idle {
-            return pause(self);
-        }
-        self.operate_exam("exam-pause", &attempt, move |app, work| {
-            pause(app)?;
             work.stage("stop");
             app.save_exam(id)
         })
@@ -58,8 +65,12 @@ impl App {
         if attempt.state.phase != Phase::Paused {
             return Err(Error::new(Code::InvalidRequest, id));
         }
-        let labs = self.exam_labs(id)?;
-        let current = labs.into_iter().find(|lab| lab.current.is_some());
+        let mut labs = self.exam_labs(id)?.into_iter();
+        let current = match attempt.state.rest {
+            // Nobody works in the machines during a rest.
+            Some(_) => None,
+            None => labs.find(|lab| lab.current.is_some()),
+        };
         let app = self.clone();
         let resume = move || {
             exam::change(&app.store, id, Attempt::resume)?;
@@ -70,16 +81,46 @@ impl App {
             None => resume(),
             Some(mut lab) => self.operate_exam("exam-resume", &attempt, move |app, work| {
                 app.settle_lab(&mut lab)?;
-                app.turn_on(&mut lab, work)?;
-                resume()
+                let resumed = match app.turn_on_anyway(&mut lab, work) {
+                    Err(error) if !app.goes_on_without(&lab, &error) => Err(error),
+                    turned => resume().and(turned),
+                };
+                app.save_after(id, resumed, work)
             }),
         }
     }
 
-    fn save_exam(&self, id: i64) -> Result<()> {
+    /// Whether the clock of an exam goes on, or is about to, although the machines of a lab could not be
+    /// got ready. The learner can have broken one so that it does not answer, and there may be other tasks
+    /// or a way back.
+    pub(in crate::labs) fn goes_on_without(&self, lab: &Lab, error: &Error) -> bool {
+        let clock = self.exam_of(lab).ok().flatten();
+        match clock.map(|(_, clock)| clock.phase) {
+            Some(Phase::Running) => true,
+            Some(Phase::Paused) => error.code == Code::NoAnswer,
+            _ => false,
+        }
+    }
+
+    /// If what had to be done before the clock goes on has failed, nobody can work in the machines that it
+    /// has left on, so they are saved.
+    pub(super) fn save_after(&self, id: i64, done: Result<()>, work: &Work) -> Result<()> {
+        let is_stopped = |attempt: Attempt| {
+            [Phase::Ready, Phase::Paused, Phase::Resting].contains(&attempt.state.phase)
+        };
+        if done.is_err()
+            && exam::read(&self.store, id).is_ok_and(is_stopped)
+            && let Err(error) = self.save_exam(id)
+        {
+            work.log(&error.to_string());
+        }
+        done
+    }
+
+    pub(super) fn save_exam(&self, id: i64) -> Result<()> {
         for lab in self.exam_labs(id)? {
-            self.hold_access(&lab, &self.machines_on(&lab)?)?;
-            self.save_machines(&lab)?;
+            let on = self.machines_on(&lab)?;
+            self.while_held(&lab, &on, || self.save_machines(&lab))?;
         }
         Ok(())
     }
@@ -131,18 +172,9 @@ impl App {
                         }
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Running => {
-                        // The time of the section, or that of the whole exam.
-                        let has_more = exam::read(&app.store, id).is_ok_and(|attempt| {
-                            attempt.state.beyond > 0 && attempt.next_section().is_some()
-                        });
-                        if !has_more {
-                            // If it cannot be written now, as with the disk full, it is tried again.
-                            let _ = app.hand_in(id);
-                            thread::sleep(TICK);
-                            continue;
-                        }
-                        // If its lab is busy, it is tried again.
-                        let _ = app.leave_section(id);
+                        // If its lab is busy, or it cannot be written now, as with the disk full, it is
+                        // tried again.
+                        let _ = app.run_out(id);
                     }
                     Ok(Some(clock)) if clock.phase == Phase::Resting => {
                         if clock.seconds() == 0 {

@@ -2,6 +2,7 @@
 //! without being used all the time. The smallest one is not here: an account in the free plan of Amazon
 //! only admits some sizes, and that one is not among them.
 
+use super::disks::places;
 use crate::error::{Code, Error, Result};
 use crate::labs::provider::Needs;
 
@@ -12,6 +13,10 @@ pub struct Size {
     /// Cards that it can have.
     cards: u64,
 }
+
+/// What all the disks of a lab can add up to. A single one could have more, but an account has this for all of
+/// them in most regions until it asks for more.
+const DISKS_GIB: u64 = 50 * 1024;
 
 const fn size(name: &'static str, memory_mib: u64, processors: u64, cards: u64) -> Size {
     Size {
@@ -52,6 +57,17 @@ impl Size {
     }
 }
 
+/// Whether there is a size for each one of some machines, and a place for all their disks.
+pub fn admits(machines: &[Needs]) -> bool {
+    let disks = machines
+        .iter()
+        .map(|needs| needs.disk_gib + needs.extra_disks_gib.iter().sum::<u64>());
+    let has_place = |needs: &Needs| {
+        needs.extra_disks_gib.len() <= places().count() && Size::for_needs(needs).is_ok()
+    };
+    disks.sum::<u64>() <= DISKS_GIB && machines.iter().all(has_place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +84,32 @@ mod tests {
         assert!(name(65536, 1, 2).is_err());
         assert!(name(512, 1, 5).is_err());
         assert!(ALL.is_sorted_by_key(|size| size.memory_mib));
+    }
+
+    #[test]
+    fn what_nobody_rents_is_not_admitted() {
+        let plain = Needs {
+            image: "",
+            memory_mib: 512,
+            processors: 1,
+            cards: 1,
+            disk_gib: 8,
+            extra_disks_gib: Vec::new(),
+        };
+        let is_admitted = |change: fn(&mut Needs)| {
+            let mut needs = plain.clone();
+            change(&mut needs);
+            admits(&[plain.clone(), needs])
+        };
+        assert!(is_admitted(|_| {}));
+        assert!(is_admitted(|needs| needs.cards = 3));
+        assert!(!is_admitted(|needs| needs.cards = 4));
+        assert!(!is_admitted(|needs| needs.memory_mib = 64 * 1024));
+        assert!(!is_admitted(|needs| needs.disk_gib = 65536));
+        assert!(is_admitted(|needs| needs.extra_disks_gib = vec![1; 21]));
+        assert!(!is_admitted(|needs| needs.extra_disks_gib = vec![1; 22]));
+        assert!(!is_admitted(
+            |needs| needs.extra_disks_gib = vec![30 * 1024; 2]
+        ));
     }
 }

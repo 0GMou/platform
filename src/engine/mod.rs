@@ -6,4 +6,5 @@ pub mod order;
 pub mod procedure;
 pub mod questions;
 pub mod random;
+pub mod texts;
 pub mod variables;

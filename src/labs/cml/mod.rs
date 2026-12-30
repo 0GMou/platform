@@ -19,7 +19,7 @@ use codes::encode;
 use serde_json::{Value, json};
 use standard::certification::list;
 
-use super::lab::{self, Lab, mark};
+use super::lab::{self, Lab, Machine, mark};
 use super::provider::{Capacity, Found, Inventory, NewMachine, Power, Provider, Stream};
 use crate::connections::{Connections, Entered, kept_trust, trust, written_trust};
 use crate::error::{Code, Error, Result};
@@ -41,13 +41,19 @@ const RECORD: &str = "cml";
 const CABLE: &str = "cable";
 /// Extension of the files with the configuration of a machine.
 const CONFIGURATION: &str = "configuration";
+/// And of those with what the learner had saved in it.
+const SAVED: &str = "saved";
+/// And of the one that says that a machine has not been given back what it had yet.
+const PENDING: &str = "pending";
 /// Name of the one that has not been put in a point yet.
 const LATEST: &str = "latest";
+/// Labs of the server that are read at once.
+const AT_ONCE: usize = 6;
 /// Space between the machines in the page of the server.
 const STEP: usize = 200;
 
 pub struct Cml {
-    labs: PathBuf,
+    paths: Paths,
     connections: Arc<Connections>,
     /// The environments of this computer, in one of which it can be.
     computers: Vec<Arc<dyn Provider>>,
@@ -75,6 +81,8 @@ struct Place {
     path: String,
     /// The start of the name of everything that it has.
     prefix: String,
+    /// The learner has given it another title.
+    is_renamed: bool,
     nodes: Vec<Node>,
 }
 
@@ -152,7 +160,7 @@ impl Cml {
     ) -> Self {
         Cml {
             computers,
-            labs: paths.labs.clone(),
+            paths: paths.clone(),
             connections,
             server: Entered::default(),
         }
@@ -161,7 +169,7 @@ impl Cml {
     fn server(&self) -> Result<Arc<Server>> {
         self.connections.enter(NAME, &self.server, |settings, key| {
             let address = match settings["lab"].is_string() {
-                true => home::address(&self.labs, &self.computers, settings)?,
+                true => home::address(&self.paths.labs, &self.computers, settings)?,
                 false => address(settings)?,
             };
             Server::enter(address, key)
@@ -175,25 +183,39 @@ impl Cml {
         settings.is_some_and(|settings| settings["lab"].is_string())
     }
 
-    /// Whether an error only says that the one of this computer is off, or still starting. Then what is in
+    /// Whether an error can only say that the one of this computer is off or still starting. Then what is in
     /// front of it answers instead.
     fn is_asleep(&self, error: &Error) -> bool {
         [Code::Unreachable, Code::NoCml].contains(&error.code) && self.is_home()
     }
 
-    /// What there is in the one of this computer while it is off.
-    fn asleep(&self, prefix: &str) -> Result<Inventory> {
+    /// How the machine is in which the one of this computer is.
+    fn home_power(&self) -> Result<Power> {
+        let settings = self.connections.known(NAME)?.unwrap_or_default();
+        let lab = self.paths.labs.join(text(&settings["lab"]));
+        let lab = Lab::read(&lab)?;
+        let mut computers = self.computers.iter();
+        let computer = computers.find(|one| one.name() == lab.environment);
+        let computer = computer.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
+        let found = computer.list(&lab.prefix())?.machines;
+        Ok(found.first().map_or(Power::Off, |found| found.power))
+    }
+
+    /// What there is in the one of this computer while it is off or saved. One that is on and does not answer
+    /// can have devices that are on, with what nobody has kept, and that is the failure.
+    fn asleep(&self, prefix: &str, error: Error) -> Result<Inventory> {
+        let power = match self.home_power() {
+            Ok(power @ (Power::Off | Power::Saved)) => power,
+            _ => return Err(error),
+        };
         let mut all = Inventory::default();
-        for folder in fs::read_dir(&self.labs)?.flatten() {
-            let Ok(lab) = Lab::read(&folder.path()) else {
-                continue;
-            };
+        for lab in self.records()? {
             let own = lab.machines.into_iter();
-            let own = own.filter(|one| lab.environment == NAME && one.name.starts_with(prefix));
+            let own = own.filter(|one| one.name.starts_with(prefix));
             all.machines.extend(own.map(|machine| Found {
                 name: machine.name,
                 id: machine.key.unwrap_or_default(),
-                power: Power::Off,
+                power,
                 memory_mib: 0,
                 points: Vec::new(),
             }));
@@ -202,28 +224,58 @@ impl Cml {
     }
 
     /// The labs of the server that have something whose name begins like this, or could have it.
-    fn places(server: &Server, prefix: &str) -> Result<Vec<Place>> {
-        let mut places = Vec::new();
-        for id in list(&server.get("labs")?).iter().filter_map(Value::as_str) {
+    fn places(&self, server: &Server, prefix: &str) -> Result<Vec<Place>> {
+        let ids = server.get("labs")?;
+        let ids: Vec<_> = list(&ids).iter().filter_map(Value::as_str).collect();
+        let found = of_each(&ids, |id| {
             let path = format!("labs/{}", encode(id));
-            let facts = match server.get(&path) {
-                // Another one was being deleted at the same time.
-                Err(error) if error.code == Code::MissingMachine => continue,
-                facts => facts?,
+            let title = text(&server.get(&path)?["lab_title"]);
+            Ok((path, title))
+        })?;
+        let is_own = |title: &str| title.strip_prefix(&mark()).is_some_and(lab::is_id);
+        let (own, others): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|(_, title)| is_own(title));
+        let is_asked = |own: &str| own.starts_with(prefix) || prefix.starts_with(own);
+        let asked = own.iter().map(|(path, title)| (path, format!("{title}-")));
+        let asked: Vec<_> = asked.filter(|(_, own)| is_asked(own)).collect();
+        let mut places = of_each(&asked, |(path, own)| Self::read(server, path, own))?;
+        if others.is_empty() {
+            return Ok(places);
+        }
+        let is_missing = |lab: &Lab| {
+            let own = lab.prefix();
+            is_asked(&own) && !asked.iter().any(|(_, known)| *known == own)
+        };
+        let missing = self.records()?.into_iter().filter(is_missing);
+        let missing: Vec<_> = missing.collect();
+        if missing.is_empty() {
+            return Ok(places);
+        }
+        // The learner can have given it another title in the page of the server. The names of what it has
+        // do not say that it is this one, because a copy has the same.
+        for mut place in of_each(&others, |(path, title)| Self::read(server, path, title))? {
+            let is_in = |machine: &Machine| {
+                let mut nodes = place.nodes.iter();
+                nodes.any(|node| machine.key.as_deref() == Some(node.id.as_str()))
             };
-            let own = format!("{}-", facts["lab_title"].as_str().unwrap_or_default());
-            let is_own = own.starts_with(&mark());
-            if is_own && (own.starts_with(prefix) || prefix.starts_with(&own)) {
-                match Self::read(server, path, own) {
-                    Err(error) if error.code == Code::MissingMachine => {}
-                    place => places.push(place?),
-                }
+            if let Some(lab) = missing.iter().find(|lab| lab.machines.iter().any(is_in)) {
+                place.prefix = lab.prefix();
+                place.is_renamed = true;
+                places.push(place);
             }
         }
         Ok(places)
     }
 
-    fn read(server: &Server, path: String, prefix: String) -> Result<Place> {
+    /// The labs of this computer that are in the server. It fails if there could be another one: what it has
+    /// would not be known.
+    fn records(&self) -> Result<Vec<Lab>> {
+        let mut labs = lab::every(&self.paths)?;
+        labs.retain(|lab| lab.environment == NAME);
+        Ok(labs)
+    }
+
+    fn read(server: &Server, path: &str, prefix: &str) -> Result<Place> {
         let content = server.get(&format!("{path}/topology?exclude_configurations=true"))?;
         let states = server.get(&format!("{path}/lab_element_state"))?;
         let nodes = list(&content["nodes"]).iter().map(|facts| {
@@ -240,14 +292,15 @@ impl Cml {
         });
         Ok(Place {
             nodes: nodes.collect(),
-            path,
-            prefix,
+            path: path.to_string(),
+            prefix: prefix.to_string(),
+            is_renamed: false,
         })
     }
 
     /// The lab of the server in which something is, by its name.
-    fn place(server: &Server, name: &str) -> Result<Place> {
-        let mut places = Self::places(server, name)?;
+    fn place(&self, server: &Server, name: &str) -> Result<Place> {
+        let mut places = self.places(server, name)?;
         places.retain(|place| name.starts_with(&place.prefix));
         places
             .pop()
@@ -256,15 +309,15 @@ impl Cml {
 
     /// The same, making it if it is the first thing of the lab.
     fn ensure(&self, server: &Server, name: &str) -> Result<Place> {
-        match Self::place(server, name) {
+        match self.place(server, name) {
             Err(error) if error.code == Code::MissingMachine => {}
             place => return place,
         }
-        let folder = lab::folder_of(&self.labs, name)?;
+        let folder = lab::folder_of(&self.paths.labs, name)?;
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
         let title = format!("{}{id}", mark());
         server.ask("POST", "labs", Some(&json!({ "title": title })))?;
-        Self::place(server, name)
+        self.place(server, name)
     }
 
     /// Makes something in a lab, and returns its identifier.
@@ -334,14 +387,14 @@ impl Cml {
     }
 
     /// Pulls the plug of some machines, and waits until all of them are off.
-    fn stop_all(server: &Server, names: &[&str]) -> Result<()> {
+    fn stop_all(&self, server: &Server, names: &[&str]) -> Result<()> {
         let Some(first) = names.first() else {
             return Ok(());
         };
         let start = Instant::now();
         let mut is_asked = false;
         loop {
-            let place = Self::place(server, first)?;
+            let place = self.place(server, first)?;
             let mut on = 0;
             for name in names {
                 let node = place.node(name)?;
@@ -386,8 +439,18 @@ impl Cml {
 
     /// Where the configuration of a machine is kept.
     fn file(&self, machine: &str, point: &str) -> Result<PathBuf> {
-        let folder = lab::folder_of(&self.labs, machine)?;
+        let folder = lab::folder_of(&self.paths.labs, machine)?;
         Ok(folder.join(format!("{machine}.{point}.{CONFIGURATION}")))
+    }
+
+    /// Makes a device that is off start as new with a configuration.
+    fn renew(&self, server: &Server, machine: &str, configuration: &str) -> Result<()> {
+        let place = self.place(server, machine)?;
+        let node = place.node(machine)?;
+        server.put(&place.path(node, "/wipe_disks"))?;
+        let configuration = json!({ "configuration": configuration });
+        server.ask("PATCH", &place.path(node, ""), Some(&configuration))?;
+        Ok(())
     }
 
     /// Whether the server has what is needed to start a kind of device.
@@ -401,9 +464,37 @@ impl Cml {
     }
 }
 
+/// Asks something of several labs of the server, without those that are deleted meanwhile. It answers
+/// slowly, and to several at once in the same time.
+fn of_each<T: Sync, R: Send>(labs: &[T], ask: impl Fn(&T) -> Result<R> + Sync) -> Result<Vec<R>> {
+    let mut found = Vec::new();
+    for labs in labs.chunks(AT_ONCE) {
+        let answers: Vec<_> = thread::scope(|scope| {
+            let asked = labs.iter().map(|lab| scope.spawn(|| ask(lab)));
+            let asked: Vec<_> = asked.collect();
+            let answers = asked.into_iter().map(|one| one.join());
+            answers.map(|one| one.expect("it does not panic")).collect()
+        });
+        for answer in answers {
+            match answer {
+                Err(error) if error.code == Code::MissingMachine => {}
+                answer => found.push(answer?),
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Name of what takes a machine to the internet.
 fn outside(machine: &str) -> String {
     format!("{machine}-internet")
+}
+
+fn remove(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 impl Provider for Cml {
@@ -475,7 +566,7 @@ impl Provider for Cml {
         let server = self.server()?;
         let place = self.ensure(&server, name)?;
         if range.is_empty() {
-            let folder = lab::folder_of(&self.labs, name)?;
+            let folder = lab::folder_of(&self.paths.labs, name)?;
             return Ok(write_synced(&folder.join(format!("{name}.{CABLE}")), b"")?);
         }
         Self::make(&server, &place, name, SWITCH, 1).map(drop)
@@ -525,9 +616,9 @@ impl Provider for Cml {
     fn list(&self, prefix: &str) -> Result<Inventory> {
         let mut all = Inventory::default();
         let places = self.server();
-        let places = places.and_then(|server| Self::places(&server, prefix));
+        let places = places.and_then(|server| self.places(&server, prefix));
         let places = match places {
-            Err(error) if self.is_asleep(&error) => return self.asleep(prefix),
+            Err(error) if self.is_asleep(&error) => return self.asleep(prefix, error),
             places => places?,
         };
         for place in places {
@@ -556,10 +647,22 @@ impl Provider for Cml {
             return Ok(());
         };
         let server = self.server()?;
-        let place = Self::place(&server, first)?;
+        let place = self.place(&server, first)?;
         let switches = place.nodes.iter().filter(|node| node.definition == SWITCH);
         let own = machines.iter().map(|name| place.node(name));
         let own: Vec<_> = own.collect::<Result<_>>()?;
+        for (name, node) in machines.iter().zip(&own) {
+            let latest = self.file(name, LATEST)?;
+            let pending = latest.with_extension(PENDING);
+            if !pending.is_file() {
+                continue;
+            }
+            // One that is on has never gone off since then.
+            if node.power == Power::Off {
+                self.renew(&server, name, &fs::read_to_string(latest)?)?;
+            }
+            remove(&pending)?;
+        }
         for node in switches.chain(own) {
             if node.power == Power::Off {
                 server.put(&place.path(node, "/state/start"))?;
@@ -573,17 +676,17 @@ impl Provider for Cml {
             return Ok(());
         };
         let server = self.server()?;
-        let place = Self::place(&server, first)?;
+        let place = self.place(&server, first)?;
         Self::connect_outside(&server, &place, machines, false)
     }
 
     /// Their configuration has already been kept.
     fn save(&self, machines: &[&str]) -> Result<()> {
-        Self::stop_all(&*self.server()?, machines)
+        self.stop_all(&*self.server()?, machines)
     }
 
     fn cut_power(&self, machine: &str) -> Result<()> {
-        Self::stop_all(&*self.server()?, &[machine])
+        self.stop_all(&*self.server()?, &[machine])
     }
 
     fn eject(&self, _: &str) -> Result<()> {
@@ -595,9 +698,23 @@ impl Provider for Cml {
         Ok(())
     }
 
-    fn keep_configuration(&self, machine: &str, configuration: &str) -> Result<()> {
+    fn keep_configuration(
+        &self,
+        machine: &str,
+        configuration: &str,
+        saved: Option<&str>,
+    ) -> Result<()> {
         let file = self.file(machine, LATEST)?;
+        match saved {
+            Some(saved) => write_whole(&file.with_extension(SAVED), saved.as_bytes())?,
+            None => remove(&file.with_extension(SAVED))?,
+        }
         Ok(write_whole(&file, configuration.as_bytes())?)
+    }
+
+    fn expect_configuration(&self, machine: &str) -> Result<()> {
+        let pending = self.file(machine, LATEST)?.with_extension(PENDING);
+        Ok(write_synced(&pending, b"")?)
     }
 
     fn give_configuration(&self, machine: &str) -> Result<()> {
@@ -610,7 +727,12 @@ impl Provider for Cml {
             if !latest.is_file() {
                 return Err(Error::new(Code::NoAnswer, machine));
             }
-            fs::copy(latest, self.file(machine, point)?)?;
+            let own = self.file(machine, point)?;
+            fs::copy(&latest, &own)?;
+            let saved = latest.with_extension(SAVED);
+            if saved.is_file() {
+                fs::copy(saved, own.with_extension(SAVED))?;
+            }
         }
         Ok(())
     }
@@ -621,37 +743,45 @@ impl Provider for Cml {
             kept.push(fs::read_to_string(self.file(machine, point)?)?);
         }
         let server = self.server()?;
-        Self::stop_all(&server, machines)?;
+        self.stop_all(&server, machines)?;
         for (machine, configuration) in machines.iter().zip(kept) {
-            let place = Self::place(&server, machine)?;
-            let node = place.node(machine)?;
-            server.put(&place.path(node, "/wipe_disks"))?;
-            let configuration = json!({ "configuration": configuration });
-            server.ask("PATCH", &place.path(node, ""), Some(&configuration))?;
+            self.renew(&server, machine, &configuration)?;
+            remove(&self.file(machine, LATEST)?.with_extension(PENDING))?;
         }
         Ok(())
     }
 
-    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
-        match fs::remove_file(self.file(machine, point)?) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+    fn give_saved(&self, machine: &str, point: &str) -> Result<()> {
+        match fs::read_to_string(self.file(machine, point)?.with_extension(SAVED)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            saved => self.renew(&*self.server()?, machine, &saved?),
         }
+    }
+
+    fn remove_point(&self, machine: &str, point: &str) -> Result<()> {
+        let own = self.file(machine, point)?;
+        remove(&own.with_extension(SAVED))?;
+        remove(&own)
     }
 
     fn remove_machine(&self, machine: &str, _: &Path) -> Result<()> {
         let server = self.server()?;
-        let place = match Self::place(&server, machine) {
+        let place = match self.place(&server, machine) {
             Err(error) if error.code == Code::MissingMachine => return Ok(()),
             place => place?,
         };
+        if place.is_renamed {
+            // Once it is empty, only its title says whose it is.
+            let title = json!({ "title": place.prefix.trim_end_matches('-') });
+            server.ask("PATCH", &place.path, Some(&title))?;
+        }
         // It is always for all of them, and together they take the same as one.
         server.put(&format!("{}/stop", place.path))?;
         for name in [machine, &outside(machine)] {
             let Some(node) = place.find(name) else {
                 continue;
             };
-            Self::stop_all(&server, &[name])?;
+            self.stop_all(&server, &[name])?;
             if !node.is_wiped {
                 server.put(&place.path(node, "/wipe_disks"))?;
             }
@@ -666,13 +796,13 @@ impl Provider for Cml {
 
     fn remove_rest(&self, prefix: &str) -> Result<()> {
         let server = self.server()?;
-        for place in Self::places(&server, prefix)? {
+        for place in self.places(&server, prefix)? {
             // One whose prefix is longer than its own is not of this lab.
             if !place.prefix.starts_with(prefix) {
                 continue;
             }
             let names: Vec<_> = place.nodes.iter().map(|node| node.name.as_str()).collect();
-            Self::stop_all(&server, &names)?;
+            self.stop_all(&server, &names)?;
             server.put(&format!("{}/wipe", place.path))?;
             server.ask("DELETE", &place.path, None)?;
         }
@@ -682,7 +812,7 @@ impl Provider for Cml {
     /// What joins the machines is of no use without them.
     fn rest(&self, prefix: &str) -> Result<()> {
         let server = self.server()?;
-        for place in Self::places(&server, prefix)? {
+        for place in self.places(&server, prefix)? {
             let is_idle = |node: &Node| !node.is_machine() || node.power == Power::Off;
             let is_on = |node: &Node| node.power == Power::On;
             if place.nodes.iter().all(is_idle) && place.nodes.iter().any(is_on) {
@@ -700,13 +830,17 @@ impl Provider for Cml {
         machine.to_string()
     }
 
+    fn has_cables(&self) -> bool {
+        true
+    }
+
     fn has_console(&self) -> bool {
         true
     }
 
     fn console(&self, machine: &str, wait: Duration) -> Result<Box<dyn Stream>> {
         let server = self.server()?;
-        let place = Self::place(&server, machine)?;
+        let place = self.place(&server, machine)?;
         let node = place.node(machine)?;
         if node.power != Power::On {
             return Err(Error::new(Code::NoAnswer, machine));
@@ -730,27 +864,68 @@ impl Provider for Cml {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use web_server::Response;
+
+    use super::super::environments::Environments;
+    use super::super::proxmox::{self, Proxmox};
+    use super::super::support;
     use super::*;
-    use crate::system::keys::KeyStore;
+    use crate::client;
+    use crate::system::keys::Nowhere;
 
-    struct Nowhere;
-
-    impl KeyStore for Nowhere {
-        fn check(&self) -> Result<()> {
-            Ok(())
+    #[test]
+    fn a_cable_that_joins_more_than_two_devices_is_known_before() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let connections = Arc::new(Connections::new(&paths, Box::new(Nowhere)));
+        for name in [NAME, proxmox::NAME] {
+            let settings = json!({ "address": "https://127.0.0.1:1" });
+            connections
+                .save(name, settings, &Secret::new("a password"))
+                .unwrap();
         }
-
-        fn read(&self, _: &str) -> Result<Option<Secret>> {
-            Ok(None)
-        }
-
-        fn write(&self, _: &str, _: &Secret) -> Result<()> {
-            Ok(())
-        }
-
-        fn remove(&self, _: &str) -> Result<()> {
-            Ok(())
-        }
+        // The first one lacks the images, and that is not what the learner has to know.
+        let environments = Environments::new(vec![
+            Arc::new(Proxmox::new(&paths, connections.clone())),
+            Arc::new(Cml::new(&paths, connections, Vec::new())),
+        ]);
+        let machine = |networks: &[&str]| {
+            let cards = networks.iter().map(|network| json!({ "network": network }));
+            json!({ "image": "computer", "interfaces": cards.collect::<Vec<_>>() })
+        };
+        let problems = |kind: &str, machines: Value| {
+            let resolved = json!({
+                "scenarios": { "table": { "lab": "table" } },
+                "labs": { "table": {
+                    "networks": [{ "id": "table", "kind": kind }, { "id": "loose", "kind": kind }],
+                    "machines": machines,
+                } },
+                "images": { "computer": {
+                    "os": "other",
+                    "architecture": "x86-64",
+                    "shell": { "prompt": "[$] $" },
+                    "sources": [{ "kind": "simulator", "service": "cml", "node": "alpine" }],
+                } },
+            });
+            let objective = json!({ "checks": [{ "kind": "command" }] });
+            let exercise = json!({ "scenario": "table", "objectives": [objective] });
+            support::problems(&resolved, &exercise, &environments)
+        };
+        let two = json!([machine(&["table"]), machine(&["table", "loose"])]);
+        let three = json!([
+            machine(&["table"]),
+            machine(&["table"]),
+            machine(&["table"])
+        ]);
+        assert_eq!(problems("link", two), Vec::<&str>::new());
+        assert_eq!(problems("link", three.clone()), ["cable"]);
+        // The networks with addresses have a switch.
+        assert_eq!(problems("ip", three), Vec::<&str>::new());
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -767,6 +942,161 @@ mod tests {
         };
         assert_eq!(look(json!({ "lab": "one" })), [true, true, false]);
         assert_eq!(look(json!({ "address": "https://one" })), [false; 3]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A server with some labs: the identifier and the title of each one, and the identifier of its only
+    /// device. It also gives what it has been asked to change, and what makes it fail from then on.
+    fn server(
+        labs: &[[&str; 3]],
+        device: &str,
+    ) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicBool>) {
+        let ready = json!({ "version": "2.8", "ready": true });
+        let mut known = BTreeMap::from([
+            ("system_information".to_string(), ready),
+            ("authenticate".to_string(), json!("a pass")),
+            (
+                "labs".to_string(),
+                labs.iter().map(|[id, ..]| *id).collect(),
+            ),
+        ]);
+        for [id, title, node] in labs {
+            let nodes = json!({ "nodes": [{ "id": node, "label": device }] });
+            let states = json!({ "nodes": { *node: "DEFINED_ON_CORE" } });
+            known.insert(format!("labs/{id}"), json!({ "lab_title": title }));
+            known.insert(format!("labs/{id}/topology"), nodes);
+            known.insert(format!("labs/{id}/lab_element_state"), states);
+        }
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let asked = changes.clone();
+        let fails = Arc::new(AtomicBool::new(false));
+        let is_cut = fails.clone();
+        let url = client::serve(move |request| {
+            let path = request.path[2..].join("/");
+            if is_cut.load(Ordering::Relaxed) && path.ends_with("wipe_disks") {
+                return Response {
+                    status: 502,
+                    ..Response::new("text/plain", "")
+                };
+            }
+            if ["PUT", "PATCH", "DELETE"].contains(&request.method.as_str()) {
+                let sent = String::from_utf8(request.content.read(1024).unwrap()).unwrap();
+                asked
+                    .lock()
+                    .unwrap()
+                    .push(format!("{} {path} {sent}", request.method));
+            }
+            let said = known.get(&path).unwrap_or(&Value::Null).to_string();
+            Response::new("application/json", said)
+        });
+        (url, changes, fails)
+    }
+
+    /// A lab with a router that has the identifier `n1`, and its name.
+    fn lab_with_a_router(paths: &Paths) -> (Lab, String) {
+        let mut lab = Lab::lost("0a1b2c3d", NAME, &[]);
+        let router = format!("{}router", lab.prefix());
+        lab.machines = vec![Machine {
+            name: router.clone(),
+            key: Some("n1".into()),
+            ..Machine::default()
+        }];
+        lab.save(paths).unwrap();
+        (lab, router)
+    }
+
+    fn enter(paths: &Paths, url: &str) -> Cml {
+        let connections = Arc::new(Connections::new(paths, Box::new(Nowhere)));
+        let settings = json!({ "address": url, "user": "one" });
+        connections
+            .save(NAME, settings, &Secret::new("a password"))
+            .unwrap();
+        Cml::new(paths, connections, Vec::new())
+    }
+
+    /// The connection can be cut between turning it off and giving it back what it had.
+    #[test]
+    fn what_a_device_had_is_given_back_before_it_starts() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let (_, router) = lab_with_a_router(&paths);
+        let title = format!("{}0a1b2c3d", mark());
+        let (url, changes, fails) = server(&[["own", &title, "n1"]], &router);
+        let cml = enter(&paths, &url);
+        let start = || {
+            changes.lock().unwrap().clear();
+            cml.start(&[&router], false).unwrap();
+            changes.lock().unwrap().join("; ")
+        };
+        let starting = "PUT labs/own/nodes/n1/state/start ";
+        assert_eq!(start(), starting);
+
+        let keep = |text: &str| cml.keep_configuration(&router, text, None).unwrap();
+        keep("one");
+        cml.add_point(&[&router], "before").unwrap();
+        keep("two");
+        cml.expect_configuration(&router).unwrap();
+        fails.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            let refused = cml.give_configuration(&router).unwrap_err();
+            assert_eq!(refused.code, Code::Unreachable);
+        }
+        // Nor does it start without it.
+        assert!(cml.start(&[&router], false).is_err());
+        fails.store(false, Ordering::Relaxed);
+        let given = "PUT labs/own/nodes/n1/wipe_disks ; \
+                     PATCH labs/own/nodes/n1 {\"configuration\":\"two\"}; ";
+        assert_eq!(start(), format!("{given}{starting}"));
+        assert_eq!(start(), starting);
+
+        // In a point it has what it had then.
+        cml.expect_configuration(&router).unwrap();
+        cml.restore_point(&[&router], "before").unwrap();
+        assert_eq!(start(), starting);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_lab_with_another_title_is_still_known() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let (lab, router) = lab_with_a_router(&paths);
+        // The learner has also made a copy of it.
+        let labs = [["copy", "Mine", "n2"], ["own", "My routers", "n1"]];
+        let (url, changes, _) = server(&labs, &router);
+        let cml = enter(&paths, &url);
+        for prefix in [mark(), lab.prefix()] {
+            let found = cml.list(&prefix).unwrap().machines;
+            let found: Vec<_> = found
+                .iter()
+                .map(|found| (&*found.id, &*found.name))
+                .collect();
+            assert_eq!(found, [("n1", router.as_str())]);
+        }
+        // It is not gone because its record cannot be read now.
+        let record = lab.folder(&paths).join("lab.json");
+        let away = record.with_extension("away");
+        fs::rename(&record, &away).unwrap();
+        fs::create_dir(&record).unwrap();
+        let refused = [
+            cml.remove_machine(&router, Path::new("")),
+            cml.remove_rest(&lab.prefix()),
+            cml.list(&lab.prefix()).map(drop),
+        ];
+        assert!(
+            refused
+                .iter()
+                .all(|one| one.as_ref().is_err_and(|error| error.code == Code::Files))
+        );
+        assert!(changes.lock().unwrap().is_empty());
+        fs::remove_dir(&record).unwrap();
+        fs::rename(&away, &record).unwrap();
+        // Once it is empty, only its title says whose it is.
+        cml.remove_machine(&router, Path::new("")).unwrap();
+        let title = format!("PATCH labs/own {{\"title\":\"{}0a1b2c3d\"}}", mark());
+        let deleted = "DELETE labs/own/nodes/n1 ".to_string();
+        let stopped = "PUT labs/own/stop ".to_string();
+        assert_eq!(*changes.lock().unwrap(), [title, stopped, deleted]);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::Work;
+use super::actions::lab_title;
 use super::guest::{Guest, STEP_LIMIT};
 use super::lab::{self, Lab};
 use crate::app::App;
@@ -79,6 +80,7 @@ impl App {
                 let instructions = datum["instructions"].as_str().unwrap_or_default();
                 views.push(json!({
                     "certification": record.key,
+                    "language": content.language,
                     "certification-title": about["title"],
                     "id": datum["id"],
                     "title": datum["title"],
@@ -121,7 +123,7 @@ impl App {
 
     /// The labs that exist can still need it.
     pub fn forget_data(&self, key: &str, id: &str) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let labs = lab::every(&self.paths)?;
         let mut labs = labs.iter().filter(|lab| lab.certification == key);
         if labs.any(|lab| {
             list(&lab.content["learner-data"])
@@ -166,18 +168,30 @@ impl App {
     }
 
     /// Runs what the certification asks for before deleting the machines, if they have been prepared. It
-    /// is only tried once. The internet that an exam took away comes back.
-    pub(super) fn release(&self, lab: &Lab, work: &Work) -> Result<()> {
-        if !lab.holds {
-            return Ok(());
+    /// is only tried once, and the lab is deleted in any case.
+    pub(super) fn release(&self, lab: &Lab, work: &Work) {
+        if lab.holds
+            && let Err(error) = self.give_back(lab, work)
+        {
+            work.log(&error.to_string());
+            let mut error = Error::new(Code::NotReleased, error);
+            error.facts = json!({ "lab": lab.id, "title": lab_title(lab) });
+            *work.unreleased.lock().unwrap() = Some(error);
         }
+    }
+
+    /// The internet that an exam took away comes back.
+    fn give_back(&self, lab: &Lab, work: &Work) -> Result<()> {
         let mut lab = lab.clone();
         lab.holds = false;
-        lab.save(&self.paths)?;
+        // Without room for it, it could only be tried once more.
+        if let Err(error) = lab.save(&self.paths) {
+            work.log(&error.to_string());
+        }
         work.stage("release");
-        // The learner can have cancelled the creation, and this has to be done in any case.
-        let apart = Work { place: "", ..*work };
-        let work = &apart;
+        // What a machine was doing when the learner cancelled it goes on in it, and gets in the way.
+        let is_halfway = !lab.complete && work.check().is_err();
+        let work = &work.undoing();
         let start = Instant::now();
         let left = || {
             let left = RELEASE_LIMIT.saturating_sub(start.elapsed());
@@ -190,7 +204,10 @@ impl App {
             self.turn_off(&mut lab, work)?;
             lab.offline = false;
         }
-        self.start_machines(&lab, work)?;
+        self.start_anyway(&lab, work)?;
+        if is_halfway {
+            self.restart_machines(&lab, work)?;
+        }
         let provider = self.provider_of(&lab)?;
         let folder = lab.folder(&self.paths);
         let steps = &lab.content["lab"]["release"];

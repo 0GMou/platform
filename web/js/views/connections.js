@@ -2,10 +2,10 @@
 
 import { get, patch, put, remove } from "../api.js";
 import { state } from "../app.js";
-import { button, card, facts, h, icon, line, lines, rich, tag } from "../dom.js";
+import { button, card, facts, h, icon, line, lines, rich, said, tag } from "../dom.js";
 import { later, nameOf } from "../costs.js";
 import { date, money, t } from "../i18n.js";
-import { confirm, dialog, fold, quietly, toast } from "../ui.js";
+import { askFor, confirm, copy, fold, quietly } from "../ui.js";
 
 export async function show() {
   const [all, data] = await Promise.all([get("connections"), get("learner-data")]);
@@ -18,7 +18,7 @@ export async function show() {
   };
 }
 
-const addressOf = ({ name }) => `/connections/${name}`;
+export const addressOf = ({ name }) => `/connections/${name}`;
 
 function missing(one) {
   return card(
@@ -71,8 +71,8 @@ function limit() {
   const amounts = [...new Set([2, 5, 10, 20, 50, current])].filter(Boolean).sort((one, other) => one - other);
   const option = (amount) => h("option", { value: `${amount}`, selected: amount === current }, amount ? money(amount) : t("connection.limit.none"));
   const onchange = (event) => quietly(() => patch("settings", { "cloud-limit": Number(event.target.value) }));
-  const select = h("select", { id: "cloud-limit", onchange }, [...amounts, 0].map(option));
-  return lines([line({ title: h("label", { for: "cloud-limit" }, t("connection.limit")), text: t("connection.limit.help"), side: select })]);
+  const select = h("select", { id: "ui:cloud-limit", onchange }, [...amounts, 0].map(option));
+  return lines([line({ title: h("label", { for: "ui:cloud-limit" }, t("connection.limit")), text: t("connection.limit.help"), side: select })]);
 }
 
 // What Amazon gives for free. An account from before it does not say anything.
@@ -96,58 +96,44 @@ function lost(name, found) {
 
 // What is copied can depend on what is written when it is copied.
 export function copying(text, content, look = "") {
-  const copy = () =>
-    quietly(async () => {
-      await navigator.clipboard.writeText(typeof content === "function" ? content() : content);
-      toast(t("labs.copied"));
-    });
-  return button(text, copy, look);
+  return button(text, () => copy(typeof content === "function" ? content() : content), look);
 }
 
 // What a certification asks for, because only the learner has it.
 function datum(one) {
-  const { title, instructions, url, given, certification } = one;
+  const { title, given, certification, language } = one;
   const address = `learner-data/${certification}/${one.id}`;
   const forget = () => confirm(t("data.forget"), t("data.forget.question", { name: title }), t("data.forget"), () => remove(address), "danger");
   return card(
-    { title, image: "connections", side: given ? tag(t("data.given"), "good") : tag(t("data.none"), "notice") },
-    facts([[t("own.for"), one["certification-title"]]]),
-    rich(instructions),
-    url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+    { title: said(title, language), image: "connections", side: given ? tag(t("data.given"), "good") : tag(t("data.none"), "notice") },
+    facts([[t("own.for"), said(one["certification-title"], language)]]),
+    help(one),
     h("div", { class: "buttons last" }, button(t(given ? "data.change" : "data.write"), () => write(one, address), given ? "" : "main"), given && button(t("data.forget"), forget, "danger")),
   );
 }
 
+// How the datum is, and where the learner gets it.
+const help = ({ instructions, url, language }) => [
+  rich(instructions, language),
+  url && h("p", {}, h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t("own.official"))),
+];
+
 // What it says when it fails stays in the dialog.
-function write({ title, secret }, address) {
-  const input = h("input", { class: "input", id: "datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
-  const failure = h("p", { class: "message bad", role: "alert", hidden: true });
-  const send = async (close) => {
-    failure.hidden = true;
-    try {
-      await put(address, { value: input.value });
-      close();
-    } catch (error) {
-      failure.textContent = error.message;
-      failure.hidden = false;
-    }
-  };
-  const onsubmit = (event) => {
-    event.preventDefault();
-    send(() => input.closest("dialog").close());
-  };
-  const field = h("div", { class: "field" }, h("label", { for: input.id }, title), input);
-  const content = h("form", { class: "stack", onsubmit }, field, failure, h("p", { class: "small soft" }, t("data.kept")));
-  dialog(t("data.write"), content, (close) => [button(t("cancel"), close), button(t("data.write"), () => send(close), "main")]);
+function write(one, address) {
+  const { title, secret } = one;
+  const input = h("input", { class: "input", id: "ui:datum", type: secret ? "password" : "text", autocomplete: "off", spellcheck: "false" });
+  const field = h("div", { class: "field" }, h("label", { for: input.id }, said(title, one.language)), input);
+  const content = () => [help(one), field, h("p", { class: "small soft" }, t("data.kept"))];
+  askFor(t("data.write"), t("data.write"), content, () => put(address, { value: input.value }));
 }
 
 function preferred(connected) {
   const current = state.settings.environment;
   const options = [["", t("connections.automatic")], ...connected.map(({ name }) => [name, nameOf(name)])];
   const onchange = (event) => quietly(() => patch("settings", { environment: event.target.value || null }));
-  const select = h("select", { id: "environment", onchange }, options.map(([value, text]) => h("option", { value, selected: value === (current ?? "") }, text)));
+  const select = h("select", { id: "ui:environment", onchange }, options.map(([value, text]) => h("option", { value, selected: value === (current ?? "") }, text)));
   return card(
     { title: t("connections.preferred"), image: "settings", flush: true },
-    lines([line({ title: h("label", { for: "environment" }, t("connections.where")), text: t("connections.preferred.help"), side: select })]),
+    lines([line({ title: h("label", { for: "ui:environment" }, t("connections.where")), text: t("connections.preferred.help"), side: select })]),
   );
 }

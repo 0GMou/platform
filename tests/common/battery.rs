@@ -4,7 +4,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
@@ -15,12 +15,14 @@ use platform::error::Code;
 use platform::exam;
 use platform::labs::console::{self, Console};
 use platform::labs::environments::Environments;
+use platform::labs::images;
 use platform::labs::lab::Lab;
 use platform::paths::{Paths, key};
 use platform::system::keys;
 use serde_json::{Value, json};
 use standard::catalog::INDEX;
 
+use crate::common::accounts::{self, settles};
 use crate::{common, computer};
 
 /// One of the tests measures the memory of the computer, so it does not run with the others.
@@ -37,6 +39,8 @@ fn alone() -> impl Drop {
 pub struct Bench {
     folder: PathBuf,
     pub app: Arc<App>,
+    /// Where its catalog is.
+    address: String,
     pub certification: String,
     start: Instant,
 }
@@ -49,6 +53,11 @@ fn folder() -> PathBuf {
             .join(computer::ENVIRONMENT)
     };
     env::var_os("TEST_FOLDER").map_or_else(own, PathBuf::from)
+}
+
+/// A Windows Server does not have the switch that gives it to the machines.
+fn can_have_internet() -> bool {
+    env::var_os("WITHOUT_INTERNET").is_none()
 }
 
 pub fn mocks() -> PathBuf {
@@ -110,12 +119,17 @@ const LARGE: [(&str, &str, &str); 5] = [
     ),
 ];
 /// How the system of that installer is installed.
-const INSTALLED: [(&str, &str, &str); 4] = [
+const INSTALLED: [(&str, &str, &str); 7] = [
     ("single-server/images/debian.toml", "", SOURCE),
     ("single-server/files/system.ks", "", ANSWERS),
     ("small-network/images/debian.toml", "", SOURCE),
     ("small-network/files/system.ks", "", ANSWERS),
+    ("single-server/labs/server.toml", "disk-gib = 8", ROOM),
+    ("small-network/labs/cable.toml", "disk-gib = 4", ROOM),
+    ("small-network/labs/network.toml", "disk-gib = 4", ROOM),
 ];
+/// The disk that an installer needs if its file does not say another.
+const ROOM: &str = "disk-gib = 20";
 const SOURCE: &str = r#"
 [[sources]]
 kind = "learner"
@@ -145,10 +159,11 @@ impl Bench {
             _ => catalog,
         };
         let address = catalog.to_str().unwrap().to_string();
-        let bench = Bench {
+        let mut bench = Bench {
             folder: folder.to_path_buf(),
             app: computer::open(folder),
-            certification: key(&[&address, certification]),
+            address,
+            certification: String::new(),
             start: Instant::now(),
         };
         // A run that failed can have left one, and nothing can be done meanwhile.
@@ -156,18 +171,24 @@ impl Bench {
             exam::forget(&bench.app.store, open.id).unwrap();
             bench.delete_labs();
         }
-        let _ = bench.app.link(&address);
+        let _ = bench.app.link(&bench.address);
         bench.app.refresh().unwrap();
         bench.wait();
-        bench.app.install(&bench.certification).unwrap();
-        bench.wait();
+        bench.install(certification);
+        bench
+    }
+
+    /// The exercises that are opened after this are those of this certification.
+    pub fn install(&mut self, certification: &str) {
+        self.certification = key(&[&self.address, certification]);
+        self.app.install(&self.certification).unwrap();
+        self.wait();
         if let Some(disk) = own_disk() {
             let disk = disk.to_str().unwrap();
-            let chosen = bench.app.choose_image(&bench.certification, "debian", disk);
+            let chosen = self.app.choose_image(&self.certification, "debian", disk);
             chosen.unwrap();
-            bench.wait();
+            self.wait();
         }
-        bench
     }
 
     pub fn delete_labs(&self) {
@@ -228,13 +249,7 @@ impl Bench {
     }
 
     pub fn learner_in(&self, exercise: &Value, machine: usize, command: &str) -> String {
-        let machine = &exercise["lab"]["machines"][machine];
-        let access = machine["access"].as_str().unwrap();
-        let settings = access.split('"').nth(1).unwrap();
-        let output = Command::new(computer::SSH)
-            .args(["-F", settings, machine["id"].as_str().unwrap(), command])
-            .output()
-            .unwrap();
+        let output = enter(exercise, machine, command);
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let errors = String::from_utf8_lossy(&output.stderr).trim().to_string();
         self.say(&format!("$ {command}\n{text}{errors}"));
@@ -275,6 +290,17 @@ impl Bench {
     }
 }
 
+/// Runs something in a machine of the lab of an exercise, with the program of SSH of the learner.
+fn enter(exercise: &Value, machine: usize, command: &str) -> Output {
+    let machine = &exercise["lab"]["machines"][machine];
+    let access = machine["access"].as_str().unwrap();
+    let settings = access.split('"').nth(1).unwrap();
+    Command::new(computer::SSH)
+        .args(["-F", settings, machine["id"].as_str().unwrap(), command])
+        .output()
+        .unwrap()
+}
+
 /// A test that fails does not leave its machines on, because the others need the memory, and says all
 /// that was done. If the start of one only ended the second time, what it said the first one stays in the
 /// output and in the summary of GitHub. One that the learner had to repair may never end.
@@ -297,9 +323,9 @@ impl Drop for Bench {
 
 /// What a folder has in this computer, and its files. The other tests can be running.
 pub fn assert_nothing_left(folder: &Path) {
-    assert_eq!(computer::states(folder), "");
+    settles(|| computer::states(folder), String::new());
     assert_eq!(files_left(folder), 0);
-    assert_eq!(without_record(), Vec::<String>::new());
+    settles(without_record, Vec::<String>::new());
 }
 
 /// Machines and networks of the application that no lab of any test knows.
@@ -506,10 +532,20 @@ fn the_life_of_a_lab() {
     assert_eq!(bench.learner(&view, "cat note 2>/dev/null; echo ."), ".");
     assert_eq!(view["attempt"]["statement"], statement);
 
-    // The image is in use.
-    let images = bench.app.labs().unwrap()["images"].clone();
-    let mut images = images.as_array().unwrap().iter();
-    let image = images.find(|image| image["used"] == true).unwrap();
+    // The image is in use. That of an account is not shown, as there is nothing of the learner to delete.
+    let lab = bench.app.lab(&id).unwrap();
+    let sources = lab.content["images"]["debian"]["sources"].clone();
+    let own = |image: &&Value| {
+        let mut sources = sources.as_array().unwrap().iter();
+        sources.any(|source| image["id"] == images::id(source, &lab.environment))
+    };
+    let ready = images::list_ready(&bench.app.paths).unwrap();
+    let image = ready.iter().find(own).unwrap();
+    let shown = bench.app.labs().unwrap()["images"].clone();
+    match shown.as_array().unwrap().iter().find(own) {
+        Some(shown) => assert_eq!(shown["used"], true),
+        None => assert_eq!(image["is-theirs"], true),
+    }
     let image = image["id"].as_str().unwrap();
     assert_eq!(
         bench.app.remove_image(image).unwrap_err().code,
@@ -598,7 +634,7 @@ fn other_folder(name: &str) -> PathBuf {
 struct Program {
     process: Child,
     port: String,
-    session: String,
+    cookie: String,
     /// Address of the exercise in which it works.
     exercise: String,
 }
@@ -622,6 +658,12 @@ const ONE_PROCESSOR: (&str, &str, &str) = (
     "ideal = 2 }",
     "ideal = 1 }",
 );
+/// Nobody does what is asked in it, so there is nothing to wait for when it is graded.
+const IMPATIENT: (&str, &str, &str) = (
+    "small-network/checks/published.toml",
+    "retry-seconds = 30",
+    "retry-seconds = 1",
+);
 
 /// A certification and one of its exercises.
 /// The learner has seen what it costs.
@@ -635,7 +677,7 @@ fn target(folder: &Path, several: bool) -> (Bench, String) {
                 Some(_) => &[ONE_PROCESSOR][..],
                 None => &SEVERAL,
             };
-            let catalog = changed_catalog(folder, changes);
+            let catalog = changed_catalog(folder, &[changes, &[IMPATIENT]].concat());
             (
                 Bench::open_with(folder, &catalog, "small-network"),
                 "publish-notice",
@@ -664,11 +706,11 @@ impl Program {
             .read_line(&mut address)
             .unwrap();
         assert!(process.try_wait().unwrap().is_none(), "it is already open");
-        let (host, session) = address.trim().split_once("/?session=").unwrap();
+        let (host, _) = address.split_once("/?").unwrap();
         Program {
             process,
             port: host.rsplit_once(':').unwrap().1.to_string(),
-            session: session.to_string(),
+            cookie: common::cookie(&address),
             exercise: exercise.to_string(),
         }
     }
@@ -683,9 +725,8 @@ impl Program {
         write!(
             stream,
             "{method} /api/{path}?language=es HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             Cookie: platform-session-{}={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            self.port,
-            self.session,
+             Cookie: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.cookie,
             body.len()
         )
         .unwrap();
@@ -693,6 +734,22 @@ impl Program {
         stream.read_to_string(&mut answer).unwrap();
         let body = answer.split_once("\r\n\r\n").unwrap().1;
         serde_json::from_str(body).unwrap_or_else(|_| panic!("{answer}"))
+    }
+
+    /// The same, until it does it. One that has just been opened can still find that it has to turn on what
+    /// another one left halfway, and meanwhile it refuses everything else.
+    fn insist(&self, method: &str, path: &str, body: &str) {
+        let start = Instant::now();
+        loop {
+            self.wait();
+            let answer = self.send(method, path, body);
+            if answer["error"].is_null() {
+                return;
+            }
+            let is_late = start.elapsed() > Duration::from_secs(300);
+            assert!(answer["error"] == "busy" && !is_late, "{answer}");
+            thread::sleep(Duration::from_millis(200));
+        }
     }
 
     fn open_exercise(&self) {
@@ -748,20 +805,30 @@ fn a_forced_close_leaves_nothing() {
     } else {
         4
     };
-    thread::scope(|scope| {
-        for line in 0..lines {
-            scope.spawn(move || {
-                let folder = other_folder(&format!("close-{line}"));
-                let (bench, exercise) = target(&folder, line % 4 < 2);
-                drop(bench);
-                for round in 0..32 / lines {
-                    let wait = 300 + 450 * (lines * round + line);
-                    close_by_force(&folder, &exercise, wait, line % 2 == 0);
-                }
-                assert_nothing_left(&folder);
-            });
-        }
-    });
+    // A real account has few addresses for all of its machines, and makes a lab more slowly.
+    let (turns, step) = match (accounts::are_real(), computer::ENVIRONMENT) {
+        // Only those with one machine fit in what is free, and one at a time.
+        (true, "oci") => (vec![vec![2], vec![3]], 1800),
+        (true, _) => (vec![vec![0, 2], vec![1, 3]], 1800),
+        (false, _) => (vec![(0..lines).collect()], 450),
+    };
+    let lines = turns.concat().len() as u64;
+    for turn in turns {
+        thread::scope(|scope| {
+            for line in turn {
+                scope.spawn(move || {
+                    let folder = other_folder(&format!("close-{line}"));
+                    let (bench, exercise) = target(&folder, line % 4 < 2);
+                    drop(bench);
+                    for round in 0..32 / lines {
+                        let wait = 300 + step * (lines * round + line);
+                        close_by_force(&folder, &exercise, wait, line % 2 == 0);
+                    }
+                    assert_nothing_left(&folder);
+                });
+            }
+        });
+    }
 }
 
 fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
@@ -804,7 +871,7 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
         while !is_done() {
             let guard = fs::read_to_string(folder.join("guard"));
             assert!(
-                start.elapsed() < Duration::from_secs(90),
+                start.elapsed() < Duration::from_secs(90) + accounts::patience(),
                 "{wait} {stage}, guard: {guard:?}"
             );
             thread::sleep(Duration::from_millis(500));
@@ -831,32 +898,119 @@ fn close_by_force(folder: &Path, exercise: &str, wait: u64, guarded: bool) {
     // Either there is nothing, or the lab was already complete.
     match labs.first() {
         None => {
-            assert_eq!(states, "");
+            settles(|| computer::states(folder), String::new());
             assert_eq!(files_left(folder), 0);
         }
         Some(lab) => {
-            assert_eq!(lab["complete"], true);
+            let done = || program.ask("GET", "activity");
+            assert_eq!(lab["complete"], true, "{lab}\n{}", done());
             let machines = lab["machines"].as_array().unwrap();
             assert_eq!(states.lines().count(), machines.len());
-            program.ask("DELETE", &format!("labs/{}", lab["id"].as_str().unwrap()));
+            let lab = lab["id"].as_str().unwrap();
+            program.insist("DELETE", &format!("labs/{lab}"), "{}");
             program.wait();
-            assert_eq!(computer::states(folder), "");
+            settles(|| computer::states(folder), String::new());
             assert_eq!(files_left(folder), 0);
         }
     }
     program.close();
 }
 
-/// Closed by force while something happens to a lab that is complete, it can be used afterwards.
+/// The computer of the learner is turned off without time for anything, and nobody comes back. A machine
+/// that costs turns itself off, and it is as it was left.
 #[test]
 #[ignore = "needs real machines"]
-fn a_complete_lab_survives_a_forced_close() {
+fn a_machine_that_nobody_uses_turns_itself_off() {
+    if accounts::is_only_real("it takes half an hour, and only there it costs") {
+        return;
+    }
     let _turn = with_others();
-    let operations = ["again", "point", "stop", "delete", "restore"];
+    let folder = other_folder("alone");
+    let (bench, exercise) = target(&folder, false);
+    drop(bench);
+    let mut program = Program::start(&folder, &exercise);
+    program.open_exercise();
+    program.wait();
+    let view = program.view();
+    assert!(view["problem"].is_null(), "{}", view["problem"]);
+    let written = enter(&view, 0, "echo one > note");
+    assert!(written.status.success(), "{written:?}");
+    program.kill(false);
+    let start = Instant::now();
+    match computer::ENVIRONMENT {
+        // It does not say it until the application, once it is open again, tells it.
+        "oci" => {
+            thread::sleep(Duration::from_secs(35 * 60));
+            assert!(!enter(&view, 0, "true").status.success());
+        }
+        _ => {
+            while computer::states(&folder) != computer::SAVED {
+                assert!(start.elapsed() < Duration::from_secs(45 * 60));
+                thread::sleep(Duration::from_secs(10));
+            }
+            println!("off after {} s", start.elapsed().as_secs());
+            // Whoever only goes away for a while does not lose what was open.
+            assert!(start.elapsed() > Duration::from_secs(20 * 60));
+        }
+    }
+
+    let bench = Bench::open(&folder);
+    bench.app.watch_remote();
+    let again = Instant::now();
+    let view = loop {
+        let view = bench.exercise("create-user");
+        if view["lab"]["machines"][0]["power"] == "off" {
+            break view;
+        }
+        assert!(again.elapsed() < Duration::from_secs(10 * 60));
+        thread::sleep(Duration::from_secs(10));
+    };
+    bench.say("seen off");
+    let id = view["lab"]["id"].as_str().unwrap();
+    bench.app.change_power(id, "on").unwrap();
+    bench.wait();
+    let view = bench.exercise("create-user");
+    // It says when it turned itself off.
+    bench.learner(&view, "sudo journalctl --list-boots --no-pager; date");
+    assert_eq!(bench.learner(&view, "cat note"), "one");
+    assert_eq!(bench.grade("create-user")["points"], 0.0);
+    bench.delete_labs();
+    assert_nothing_left(&folder);
+}
+
+/// Closed by force while something happens to a lab that is complete, it can be used afterwards. They are
+/// several tests because each one takes long.
+#[test]
+#[ignore = "needs real machines"]
+fn a_forced_close_while_it_is_opened_again_or_kept_leaves_it_whole() {
+    close_a_complete_lab(&["again", "point"]);
+}
+
+#[test]
+#[ignore = "needs real machines"]
+fn a_forced_close_while_it_stops_or_is_deleted_leaves_it_whole_or_gone() {
+    close_a_complete_lab(&["stop", "delete"]);
+}
+
+#[test]
+#[ignore = "needs real machines"]
+fn a_forced_close_while_it_goes_back_leaves_it_whole() {
+    close_a_complete_lab(&["restore"]);
+}
+
+fn close_a_complete_lab(operations: &[&str]) {
+    let _turn = with_others();
     // Each one has several machines, and all of them start at the same time.
     let together = match own_disk() {
-        Some(_) => 1,
-        None => thread::available_parallelism().map_or(1, |all| all.get() / 2),
+        None if !accounts::are_real() => {
+            thread::available_parallelism().map_or(1, |all| all.get() / 2)
+        }
+        _ => 1,
+    };
+    // Each of them takes longer in a real cloud.
+    let waits = match accounts::are_real() {
+        true => [700, 7000, 30000],
+        false => [100, 700, 1500],
     };
     for group in operations.chunks(together.max(1)) {
         thread::scope(|scope| {
@@ -866,11 +1020,11 @@ fn a_complete_lab_survives_a_forced_close() {
                     let (bench, exercise) = target(&folder, true);
                     drop(bench);
                     let exercise = &exercise;
-                    for wait in [100, 700, 1500] {
+                    for wait in waits {
                         let mut program = Program::start(&folder, exercise);
                         program.wait();
                         if program.view()["attempt"].is_null() {
-                            program.open_exercise();
+                            program.insist("POST", exercise, OPEN);
                             program.wait();
                         }
                         let view = program.view();
@@ -879,7 +1033,7 @@ fn a_complete_lab_survives_a_forced_close() {
                         let lab = format!("labs/{lab}");
                         let mut point = String::new();
                         if name == "restore" {
-                            program.send("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
+                            program.insist("POST", &format!("{lab}/points"), r#"{"title":"Two"}"#);
                             program.wait();
                             let points = program.view()["lab"]["points"].clone();
                             point = points[0]["id"].as_str().unwrap().to_string();
@@ -891,7 +1045,7 @@ fn a_complete_lab_survives_a_forced_close() {
                             "stop" => ("POST", format!("{lab}/power"), r#"{"power":"off"}"#),
                             _ => ("DELETE", lab, "{}"),
                         };
-                        program.send(method, &path, body);
+                        program.insist(method, &path, body);
                         thread::sleep(Duration::from_millis(wait));
                         let stage = program.view()["stage"]["name"].clone();
                         program.kill(false);
@@ -913,13 +1067,13 @@ fn a_complete_lab_survives_a_forced_close() {
                             // It can be graded as it is, unless it was between two attempts.
                             let id = view["lab"]["id"].as_str().unwrap();
                             if !view["attempt"].is_null() {
-                                program.ask("POST", &format!("labs/{id}/grade"));
+                                program.insist("POST", &format!("labs/{id}/grade"), "{}");
                                 program.wait();
                                 let view = program.view();
                                 assert!(view["problem"].is_null(), "{}", view["problem"]);
                                 assert_eq!(view["attempt"]["points"], 0.0);
                             }
-                            program.open_exercise();
+                            program.insist("POST", exercise, OPEN);
                             program.wait();
                             let view = program.view();
                             assert!(view["problem"].is_null(), "{}", view["problem"]);
@@ -1093,10 +1247,9 @@ fn what_takes_long_to_prepare_is_done_once() {
     let _turn = with_others();
     let folder = other_folder("kept");
     let lab = "small-network/labs/network.toml";
-    // A Windows Server does not have the switch that gives it, and what behaves like a cloud does not
-    // take the machines out of its networks.
-    let is_without = std::env::var_os("WITHOUT_INTERNET").is_some();
-    let has_internet = !is_without && computer::ENVIRONMENT != "aws";
+    // What behaves like a cloud does not take the machines out of its networks.
+    let goes_out = computer::ENVIRONMENT != "aws" || accounts::are_real();
+    let has_internet = can_have_internet() && goes_out;
     let front = format!("cidr = \"{{{{var.front}}}}\"\ninternet = {has_internet}");
     let changes = [
         (
@@ -1277,17 +1430,15 @@ fn two_labs_live_together() {
     const LAB: &str = "single-server/labs/server.toml";
     const MINIMUM: u64 = 1024;
     let folder = other_folder("together");
+    let has_internet = can_have_internet();
+    let network = format!("cidr = \"10.30.0.0/24\"\ninternet = {has_internet}");
     let changes = [
         (
             LAB,
             "minimum = 512, ideal = 1024",
             "minimum = 1024, ideal = 4096",
         ),
-        (
-            LAB,
-            "cidr = \"10.30.0.0/24\"",
-            "cidr = \"10.30.0.0/24\"\ninternet = true",
-        ),
+        (LAB, "cidr = \"10.30.0.0/24\"", &network),
     ];
     let catalog = changed_catalog(&folder, &changes);
     let bench = Bench::open_with(&folder, &catalog, "single-server");
@@ -1325,21 +1476,25 @@ fn two_labs_live_together() {
     // Internet, and nothing else.
     let card = "ip -4 -o address show | awk '$4 !~ /^(127|10[.]30)[.]/ { print $4 }' | cut -d/ -f1";
     let addresses = [&first, &second].map(|view| bench.learner(view, card));
-    assert!(addresses.iter().all(|address| !address.is_empty()));
-    assert_eq!(addresses[0] != addresses[1], computer::SHARES_INTERNET);
+    let are_near = has_internet && computer::SHARES_INTERNET;
+    assert!(addresses.iter().all(|one| one.is_empty() != has_internet));
+    assert_eq!(addresses[0] != addresses[1], are_near);
     let tries = |address: &str, port: u16| {
         format!("timeout 3 bash -c '</dev/tcp/{address}/{port}' 2>/dev/null && echo yes || echo no")
     };
+    let goes_out = if has_internet { "yes" } else { "no" };
     let hidden = computer::hidden();
     for (view, other) in [(&first, &addresses[1]), (&second, &addresses[0])] {
-        assert_eq!(bench.learner(view, &tries("deb.debian.org", 443)), "yes");
-        if computer::SHARES_INTERNET {
+        assert_eq!(bench.learner(view, &tries("deb.debian.org", 443)), goes_out);
+        if are_near {
             assert_eq!(bench.learner(view, &tries(other, 22)), "no");
             let ping = format!("ping -c 2 -W 2 {other} > /dev/null && echo yes || echo no");
             assert_eq!(bench.learner(view, &ping), "no");
         }
-        let gateway = bench.learner(view, "ip route show default | awk '{ print $3 }'");
-        assert_eq!(bench.learner(view, &tries(&gateway, 445)), "no");
+        if has_internet {
+            let gateway = bench.learner(view, "ip route show default | awk '{ print $3 }'");
+            assert_eq!(bench.learner(view, &tries(&gateway, 445)), "no");
+        }
         for (address, port) in &hidden {
             assert_eq!(bench.learner(view, &tries(address, *port)), "no");
         }
@@ -1348,20 +1503,27 @@ fn two_labs_live_together() {
         assert_eq!(host, "0");
     }
 
-    // Saved and turned on again, it still has internet, and the other one is still hidden.
+    // Saved and turned on again, it still has internet, and the other one is still hidden. The other one does
+    // not lose it either, even if the network had the address of the card that goes away.
     let id = first["lab"]["id"].as_str().unwrap();
     for power in ["saved", "on"] {
         bench.app.change_power(id, power).unwrap();
         bench.wait();
+        assert_eq!(
+            bench.learner(&second, &tries("deb.debian.org", 443)),
+            goes_out
+        );
     }
     let first = bench.exercise("create-user");
     assert!(memory(&first) >= MINIMUM);
-    let wait = format!(
-        "for i in $(seq 20); do {}; sleep 1; done | grep -m1 yes",
-        tries("deb.debian.org", 443)
-    );
-    assert_eq!(bench.learner(&first, &wait), "yes");
-    if computer::SHARES_INTERNET {
+    if has_internet {
+        let wait = format!(
+            "for i in $(seq 20); do {}; sleep 1; done | grep -m1 yes",
+            tries("deb.debian.org", 443)
+        );
+        assert_eq!(bench.learner(&first, &wait), "yes");
+    }
+    if are_near {
         assert_eq!(bench.learner(&first, &tries(&addresses[1], 22)), "no");
     }
     assert_eq!(bench.grade("create-user")["points"], 0.0);
@@ -1373,6 +1535,10 @@ fn two_labs_live_together() {
         .delete_lab(second["lab"]["id"].as_str().unwrap())
         .unwrap();
     bench.wait();
+    assert_eq!(
+        bench.learner(&first, &tries("deb.debian.org", 443)),
+        goes_out
+    );
     let had = memory(&bench.exercise("create-user"));
     let reserve = json!({ "memory-reserve-mib": free });
     bench.app.change_settings(&reserve).unwrap();
@@ -1492,9 +1658,13 @@ fn an_empty_machine_is_installed_by_the_network() {
         seen += &screen.seen;
     }
     bench.say(&format!("{seen}\n{}", said()));
-    let passed = bench.grade("install");
-    assert_eq!(passed["points"], passed["maximum"], "{passed}");
-    let told = said();
+    let check = || {
+        let passed = bench.grade("install");
+        let told = said();
+        assert_eq!(passed["points"], passed["maximum"], "{passed}\n{told}");
+        told
+    };
+    let told = check();
     assert!(told.contains("PXEClient") && told.contains("disk"));
 
     // From now on it only needs its disk, also after going back.
@@ -1505,16 +1675,14 @@ fn an_empty_machine_is_installed_by_the_network() {
         bench.app.change_power(&id, wanted).unwrap();
         bench.wait();
     }
-    let passed = bench.grade("install");
-    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    bench.say(&check());
     let point = bench.labs()[0]["points"][0]["id"]
         .as_str()
         .unwrap()
         .to_string();
     bench.app.restore_point(&id, &point).unwrap();
     bench.wait();
-    let passed = bench.grade("install");
-    assert_eq!(passed["points"], passed["maximum"], "{passed}");
+    check();
     bench.delete_labs();
     assert_nothing_left(&bench.folder);
 }
@@ -1653,16 +1821,18 @@ fn a_start_is_repaired_from_its_console() {
 #[ignore = "needs real machines"]
 fn what_an_author_writes_is_tried_and_seen() {
     let _turn = with_others();
+    if computer::ENVIRONMENT == "oci" {
+        // It has no system for the processor of what Oracle gives for free.
+        return;
+    }
     let bench = Bench::open_with(&other_folder("author"), &mocks(), "lighthouse");
     bench.delete_labs();
     // Whoever has a paid environment has already accepted what the lab costs.
     bench.open_exercise("automate-beacon");
-    for certification in ["lighthouse", "broken-start"] {
-        let is_right = bench.app.try_all(&mocks(), Some(certification), |line| {
-            bench.say(line);
-        });
-        assert!(is_right.unwrap(), "{certification}");
-    }
+    let is_right = bench.app.try_all(&mocks(), Some("lighthouse"), |line| {
+        bench.say(line);
+    });
+    assert!(is_right.unwrap());
 
     let view = bench.open_exercise("automate-beacon");
     let lab = bench.app.lab(view["lab"]["id"].as_str().unwrap()).unwrap();
@@ -1709,6 +1879,22 @@ fn what_an_author_writes_is_tried_and_seen() {
         assert!(said.contains(&value("signature")));
     }
     bench.delete_labs();
+    assert_nothing_left(&bench.folder);
+}
+
+/// Those whose machine does not end its start until it is repaired are tried too, with the others of their
+/// certification. Waiting for that start is most of what this takes.
+#[test]
+#[ignore = "needs real machines"]
+fn those_about_the_start_are_tried_too() {
+    let _turn = with_others();
+    let bench = Bench::open_with(&other_folder("trial"), &mocks(), "broken-start");
+    bench.delete_labs();
+    // Whoever has a paid environment has already accepted what the lab costs.
+    bench.open_exercise("leave-notice");
+    let wanted = Some("broken-start");
+    let is_right = bench.app.try_all(&mocks(), wanted, |line| bench.say(line));
+    assert!(is_right.unwrap());
     assert_nothing_left(&bench.folder);
 }
 
@@ -1795,10 +1981,12 @@ fn an_exam_from_beginning_to_end() {
         return;
     }
     let _turn = with_others();
+    let has_internet = can_have_internet();
+    let network = format!("cidr = \"10.30.0.0/24\"\ninternet = {has_internet}");
     let internet = (
         "single-server/labs/server.toml",
         "cidr = \"10.30.0.0/24\"",
-        "cidr = \"10.30.0.0/24\"\ninternet = true",
+        network.as_str(),
     );
     let exam = Exam::prepare("exam", "single-server", "accounts", &[internet]);
     let bench = &exam.bench;

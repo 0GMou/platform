@@ -41,7 +41,7 @@ function lay(board, position) {
     for (const [piece] of fitting) piece.style.width = widthOf(across);
     for (const [piece, index] of fitting) options[index].push(...heights(piece, lists[index]).map((one) => ({ ...one, across })));
   }
-  const names = pieces.map((piece) => piece.querySelector("h2, h3")?.textContent).join("\n");
+  const names = JSON.stringify(pieces.map((piece) => piece.querySelector("h2, h3")?.textContent));
   const last = kept.get(`${position} ${columns}`);
   const { places } = best(last?.names === names ? asBefore(options, last.places) : options, columns, gap);
   places.forEach(({ left, top, across, height, natural, hidden }, index) => {
@@ -57,12 +57,14 @@ function lay(board, position) {
   board.style.height = `${Math.max(0, ...places.map(({ top, height }) => top + height))}px`;
 }
 
-// Only with the column and the width that each piece already had.
+// Only with the column and the width that each piece already had. One can have changed even if its title is
+// the same, and then all of them are placed again.
 function asBefore(options, places) {
-  return options.map((sizes, index) => {
+  const before = options.map((sizes, index) => {
     const { left, across } = places[index];
     return sizes.filter((size) => size.across === across).map((size) => ({ ...size, left }));
   });
+  return before.every((sizes) => sizes.length) ? before : options;
 }
 
 function canTake({ classList }, across, columns) {

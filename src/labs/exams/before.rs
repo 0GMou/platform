@@ -2,17 +2,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread;
 
 use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
-use crate::app::App;
+use super::clock::TICK;
+use crate::app::{App, Reservation};
+use crate::attempts;
 use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
 use crate::exam::{self, Attempt, Phase, choice};
 use crate::labs::lab::{self, Current, Lab, Sitting, Task, exam_place, minimum};
 use crate::labs::making::Groups;
-use crate::labs::provider::{Inventory, Provider};
+use crate::labs::provider::{Inventory, Kind, Provider};
 use crate::labs::{Work, support};
 use crate::library::Content;
 
@@ -29,53 +33,66 @@ impl App {
         let sections = sections.map(|(position, section)| {
             // There is no rest after the last one.
             let is_last = position + 1 == declared_sections.len();
-            let sets = strings(&section["questions"]);
-            let questions: usize = sets
-                .map(|set| {
-                    let all = list(&resolved["questions"][set]["questions"]).len();
-                    let quota = section["quotas"][set].as_u64();
-                    quota.map_or(all, |quota| quota as usize)
-                })
-                .sum();
-            let tasks = choice::most_tasks(section);
-            let items = section["count"]
-                .as_u64()
-                .unwrap_or((questions + tasks) as u64);
+            let (fewest, most) = choice::amounts(resolved, section);
             json!({
                 "title": section["title"],
-                "items": items,
+                "items": fewest,
+                "most": most,
                 "minutes": section["duration-minutes"],
                 "minimum": section["minimum"],
                 "break-minutes": if is_last { &Value::Null } else { &section["break-minutes"] },
             })
         });
-        let open = exam::open(&self.store)?;
-        let is_own = |open: &exam::Open| open.certification == key && open.exam == id;
+        let open = exam::read_open(&self.store, |open| {
+            let is_own = open.certification == key && open.exam == id;
+            let own = is_own.then(|| exam::read(&self.store, open.id));
+            let reference = attempts::refer(&self.store, open.id)?;
+            Ok((open.id, reference, own.transpose()?))
+        })?;
+        let labs = match &open {
+            Some((open, ..)) => self.known_exam_labs(*open)?,
+            None => Vec::new(),
+        };
+        let (reference, own) = open.map(|(_, reference, own)| (reference, own)).unzip();
+        let own = own.flatten();
+        // Once it is prepared, it is known whether a task has come out.
+        let has_machines = match &own {
+            Some(own) => exam::exercises(&own.content).next().is_some(),
+            None => !exercises.is_empty(),
+        };
+        let has_begun = own.as_ref().is_some_and(|own| own.state.phase.has_begun());
         let mut attempts = exam::history(&self.store, key)?;
         attempts.retain(|attempt| attempt["exam"] == id);
-        let records = !list(&declared["tool-limits"]).is_empty()
-            || exercises
-                .iter()
-                .any(|(_, exercise)| procedure::is_needed(exercise));
+        let is_limited = !list(&declared["tool-limits"]).is_empty();
+        let records: Vec<_> = exercises
+            .iter()
+            .map(|(_, exercise)| {
+                let scenario = exercise["scenario"].as_str().unwrap_or_default();
+                let lab = &resolved["scenarios"][scenario]["lab"];
+                let lab = &resolved["labs"][lab.as_str().unwrap_or_default()];
+                support::record(exercise, lab, &resolved["images"], is_limited)
+            })
+            .collect();
+        let unrecorded: BTreeSet<_> = records.iter().flat_map(|one| &one.without).collect();
         let mut view = self.operation(&exam_place(key, id), &self.all_machines()?);
         for (name, value) in [
             ("id", json!(id)),
+            ("language", json!(content.language)),
             ("certification", resolved["certification"]["title"].clone()),
-            ("rules", exam::rules(declared, key)),
+            ("rules", exam::rules(declared, key, has_machines)),
             ("sections", sections.collect()),
-            ("records", json!(records)),
-            (
-                "can-cut",
-                json!(self.can_cut(open.as_ref().map(|open| open.id))?),
-            ),
+            ("records", json!(records.iter().any(|one| one.is_on))),
+            ("unrecorded", json!(unrecorded)),
+            ("can-cut", json!(self.can_cut(&labs))),
             (
                 "floats",
                 json!(declared["timer"] == "floating" && self.desktop.has_timer()),
             ),
             ("problems", json!(self.exam_problems(&content, declared))),
             ("needs", self.exam_needs(&content, declared)?),
-            ("open", json!(open.as_ref().map(|open| open.id))),
-            ("own", json!(open.as_ref().is_some_and(is_own))),
+            ("open", json!(reference)),
+            ("own", json!(own.is_some())),
+            ("begun", json!(has_begun)),
             ("attempts", json!(attempts)),
         ] {
             view[name] = value;
@@ -84,10 +101,12 @@ impl App {
     }
 
     fn all_machines(&self) -> Result<Inventory> {
-        match self.lab_problems.lock().unwrap().is_empty() {
-            true => Ok(Inventory::default()),
-            false => self.inventory(&lab::all(&self.paths)?),
-        }
+        // Nobody else waits for what the environments take to answer.
+        let has_problems = !self.lab_problems.lock().unwrap().is_empty();
+        Ok(match has_problems {
+            true => self.inventory(&lab::all(&self.paths)?),
+            false => Inventory::default(),
+        })
     }
 
     fn exam_problems(&self, content: &Content, declared: &Value) -> Vec<&'static str> {
@@ -96,10 +115,11 @@ impl App {
         let mut problems = Vec::new();
         for (_, exercise) in choice::possible_exercises(resolved, declared) {
             let mut found = support::problems(resolved, exercise, &computers);
-            if !found.is_empty()
-                && support::problems(resolved, exercise, &self.environments).is_empty()
-            {
-                found = vec!["exam"];
+            if !found.is_empty() {
+                let unsuited = self.unsuited(resolved, exercise, &found);
+                if !unsuited.is_empty() {
+                    found = unsuited;
+                }
             }
             for problem in found {
                 if !problems.contains(&problem) {
@@ -108,6 +128,31 @@ impl App {
             }
         }
         problems
+    }
+
+    /// Why an exercise that can be practised cannot be in an exam, if it is because of where it happens.
+    fn unsuited(
+        &self,
+        resolved: &Value,
+        exercise: &Value,
+        found: &[&'static str],
+    ) -> Vec<&'static str> {
+        // Connecting the account would not be enough.
+        if found.contains(&"cloud") {
+            return vec!["exam-account"];
+        }
+        let mut reasons = Vec::new();
+        for provider in self.environments.iter() {
+            let reason = match provider.kind() {
+                Kind::Container => "exam",
+                Kind::Computer => "exam-account",
+            };
+            let missing = support::problems_in(resolved, exercise, provider, &self.environments);
+            if missing.is_empty() && !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        reasons
     }
 
     /// The most that it could need. Only one of its labs is on at the same time, but all of them
@@ -151,22 +196,36 @@ impl App {
             )
         });
         let labs: Vec<(&Value, u64, Option<&dyn Provider>)> = labs.collect();
-        let needs = labs.iter().map(|(lab, _, _)| minimum(lab));
-        let (memory, processors) = needs.fold((0, 0), |most, needs| {
+        let keeps = |place: &Option<&dyn Provider>| place.is_none_or(Provider::keeps_memory);
+        let needs = labs
+            .iter()
+            .map(|(lab, _, place)| minimum(&self.paths, lab, &resolved["images"], *place));
+        let needs: Vec<_> = needs.collect();
+        let (memory, processors) = needs.iter().fold((0, 0), |most, needs| {
             (most.0.max(needs.memory_mib), most.1.max(needs.processors))
         });
-        let disk = labs.iter().map(|(lab, exercises, _)| {
-            let needs = minimum(lab);
-            needs.disk_mib + 2 * exercises * needs.memory_mib
-        });
+        let disk = labs
+            .iter()
+            .zip(&needs)
+            .map(|((_, exercises, place), needs)| {
+                let of_points = if keeps(place) {
+                    2 * exercises * needs.memory_mib
+                } else {
+                    0
+                };
+                needs.disk_mib + of_points
+            });
+        let disk: u64 = disk.sum();
         let images = labs.iter().map(|(lab, _, place)| (*lab, *place));
+        let missing = self.missing_images(resolved, images);
         Ok(json!({
             // Nothing if it is this computer.
             "environments": remote,
             "memory-mib": memory,
             "processors": processors,
-            "disk-mib": disk.sum::<u64>(),
-            "download-mib": self.missing_download(resolved, images),
+            "disk-mib": disk,
+            "first-disk-mib": disk + missing.disk_mib,
+            "download-mib": missing.download_mib,
         }))
     }
 
@@ -235,7 +294,6 @@ impl App {
             }
         }
         let is_shared = attempt.content["shared-machines"] == true;
-        let is_limited = !list(&attempt.content["tool-limits"]).is_empty();
         let mut filled = BTreeMap::new();
         let mut values = json!({});
         for (scenario, exercises) in scenarios {
@@ -245,10 +303,11 @@ impl App {
                 false => Some(serde_json::from_value::<Groups>(known.clone())?),
             };
             let sitting = Sitting {
-                attempt: attempt.id,
+                attempt: attempts::refer(&self.store, attempt.id)?,
                 exam: attempt.exam.clone(),
                 tasks: Vec::new(),
                 shared: is_shared,
+                is_over: false,
             };
             let mut lab =
                 self.create_lab(content, exercises[0], known, Some(sitting), false, work)?;
@@ -263,7 +322,7 @@ impl App {
                     lab.unsettled = Some(clean.clone());
                     self.turn_on(&mut lab, work)?;
                 }
-                self.prepare_tasks(&mut lab, group, attempt, is_limited, work)?;
+                self.prepare_tasks(&mut lab, group, attempt, work)?;
             }
             for id in exercises {
                 let mut exercise = lab.exercise(id).clone();
@@ -304,7 +363,6 @@ impl App {
         lab: &mut Lab,
         group: &[&str],
         attempt: &Attempt,
-        is_limited: bool,
         work: &Work,
     ) -> Result<()> {
         work.stage("prepare");
@@ -319,9 +377,9 @@ impl App {
             self.run_steps(lab, &lab.exercise(&id)["prepare"], Some(&id), work)?;
         }
         let group = group.iter();
-        let is_needed = |id: &&str| procedure::is_needed(lab.exercise(id));
-        let records = is_limited || group.clone().any(is_needed);
-        self.record_procedure(lab, records)?;
+        let own = group.clone().map(|id| procedure::programs(&lab.filled(id)));
+        let limited = procedure::limited(&attempt.content["tool-limits"]);
+        self.record_procedure(lab, &own.flatten().chain(limited).collect())?;
         if attempt.content["internet"] != "allowed" {
             let connected = lab
                 .machines
@@ -341,7 +399,7 @@ impl App {
                 .clone()
                 .next()
                 .map_or_else(String::new, |id| id.to_string()),
-            attempt: attempt.id,
+            attempt: lab.sitting()?.attempt.clone(),
             start: String::new(),
         });
         let start = self.add_lab_point(lab, None, work)?;
@@ -354,13 +412,20 @@ impl App {
         lab.save(&self.paths)
     }
 
-    /// Deletes an attempt that has not begun, with its labs.
+    /// Deletes an attempt that has not begun, with its labs. The preparation of one that could not be
+    /// forgotten has ended, and otherwise nothing else can be done with it.
     pub fn discard_exam(self: &Arc<Self>, id: i64) -> Result<()> {
-        let attempt = exam::read(&self.store, id)?;
-        if attempt.state.phase != Phase::Ready {
-            return Err(Error::new(Code::InvalidRequest, id));
-        }
+        let unbegun = move |app: &App| {
+            let attempt = exam::read(&app.store, id)?;
+            match attempt.state.phase {
+                Phase::Preparing | Phase::Ready => Ok(attempt),
+                _ => Err(Error::new(Code::InvalidRequest, id)),
+            }
+        };
+        let attempt = unbegun(self)?;
         self.operate_exam("exam-discard", &attempt, move |app, work| {
+            // Another page can have begun it just before.
+            unbegun(app)?;
             app.discard(id, work)
         })
     }
@@ -373,13 +438,20 @@ impl App {
     }
 
     pub(super) fn destroy_exam_labs(&self, id: i64, work: &Work) -> Result<()> {
-        for lab in self.exam_labs(id)? {
-            // If something is left, the next start deletes it.
-            if let Err(left) = self.destroy_lab(&lab, work) {
-                work.log(&left.to_string());
-            }
+        for lab in self.known_exam_labs(id)? {
+            self.destroy_exam_lab(&lab, work);
         }
         Ok(())
+    }
+
+    /// Deletes a lab that its exam no longer needs. One that cannot be deleted does not stop the exam, and
+    /// stays apart from it.
+    pub(super) fn destroy_exam_lab(&self, lab: &Lab, work: &Work) {
+        if let Err(left) = self.destroy_lab(lab, work) {
+            work.log(&left.to_string());
+            // If not even this can be written, the next start does it.
+            let _ = self.leave_behind(&lab.id);
+        }
     }
 
     pub(super) fn operate_exam(
@@ -388,9 +460,62 @@ impl App {
         attempt: &Attempt,
         work: impl FnOnce(&App, &Work) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let place = exam_place(&attempt.certification, &attempt.exam);
+        let turn = self.reserve_exam(attempt)?;
+        self.operate_exam_in(turn, kind, attempt, work);
+        Ok(())
+    }
+
+    /// Reserves its labs. A change of the exam that needs them does it last, so it is only written down if
+    /// nothing else is using them, and the other pages see both things at once.
+    pub(super) fn reserve_exam(self: &Arc<Self>, attempt: &Attempt) -> Result<Reservation> {
+        self.reserve(&exam_place(&attempt.certification, &attempt.exam))
+    }
+
+    /// The same with its labs already reserved for it.
+    pub(super) fn operate_exam_in(
+        self: &Arc<Self>,
+        turn: Reservation,
+        kind: &'static str,
+        attempt: &Attempt,
+        work: impl FnOnce(&App, &Work) -> Result<()> + Send + 'static,
+    ) {
         let title = attempt.content["title"].as_str();
         let title = title.unwrap_or(&attempt.exam).to_string();
-        self.operate(kind, place, title, work)
+        self.operate_in(turn, kind, title, work);
+    }
+
+    /// The same as soon as nothing else is using its labs, unless the exam has gone on to another phase.
+    pub(super) fn operate_when_free(
+        self: &Arc<Self>,
+        kind: &'static str,
+        attempt: Attempt,
+        work: impl Fn(&App, &Work) -> Result<()> + Copy + Send + 'static,
+    ) {
+        let app = self.clone();
+        let (id, phase) = (attempt.id, attempt.state.phase);
+        let is_wanted = move |app: &App| {
+            let clock = exam::clock(&app.store, id);
+            clock.is_ok_and(|clock| clock.is_some_and(|clock| clock.phase == phase))
+        };
+        // What was using them can have changed the phase just before it left them.
+        let work = move |app: &App, tools: &Work| match is_wanted(app) {
+            true => work(app, tools),
+            false => Ok(()),
+        };
+        // Says whether it has to be asked again.
+        let is_busy = move || {
+            is_wanted(&app)
+                && !app.closing.load(Ordering::Relaxed)
+                && app
+                    .operate_exam(kind, &attempt, work)
+                    .is_err_and(|error| error.code == Code::Busy)
+        };
+        if is_busy() {
+            thread::spawn(move || {
+                while is_busy() {
+                    thread::sleep(TICK);
+                }
+            });
+        }
     }
 }

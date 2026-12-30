@@ -4,8 +4,8 @@ import { patch, post } from "./api.js";
 import { go, state } from "./app.js";
 import { clock } from "./clock.js";
 import { isPaid, rate } from "./costs.js";
-import { h, icon, redraw, tool } from "./dom.js";
-import { t } from "./i18n.js";
+import { h, icon, redraw, said, tool } from "./dom.js";
+import { apart, t, written } from "./i18n.js";
 import { modulesOf } from "./modules/index.js";
 import { confirm, quietly } from "./ui.js";
 
@@ -20,9 +20,9 @@ const ADMINISTRATION = ["administration", [["catalog", "/catalog"], ["settings",
 
 // The groups stay when the menu is drawn again, and with them how far they have been moved.
 const [brand, groups, foot] = ["brand", "groups", "foot"].map((name) => h("div", { class: name }));
-const menu = h("nav", { class: "menu", id: "menu" }, brand, groups, foot);
+const menu = h("nav", { class: "menu", id: "ui:menu" }, brand, groups, foot);
 const top = h("header", { class: "top" });
-export const main = h("main", { id: "content", tabindex: "-1", "aria-labelledby": "place" });
+export const main = h("main", { id: "ui:content", tabindex: "-1", "aria-labelledby": "ui:place" });
 export const shell = h("div", { class: "shell" }, menu, h("div", { class: "work" }, top, main));
 
 // What the menu and the bar tell, wherever the learner is.
@@ -58,10 +58,10 @@ export function currentOf(certifications) {
 export function drawShell() {
   document.documentElement.style.colorScheme = state.settings.theme;
   menu.setAttribute("aria-label", t("menu"));
-  redraw(brand, h("a", { class: "button skip", href: "#content" }, t("menu.skip")), h("a", { class: "home", href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
+  redraw(brand, h("a", { class: "button skip", href: "#ui:content" }, t("menu.skip")), h("a", { class: "home", href: "/" }, h("img", { src: "/brand/logo.svg", alt: "" }), h("span", {}, state.brand.name)));
   redraw(groups, GROUPS.map(group));
   redraw(foot, group(ADMINISTRATION), h("button", { type: "button", onclick: closeApplication }, icon("close"), t("close")));
-  redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "menu", "aria-expanded": `${isOpen()}` }), place.heading, happening(), theme());
+  redraw(top, tool("bars", t("menu"), () => openMenu(!isOpen()), { "aria-controls": "ui:menu", "aria-expanded": `${isOpen()}` }), place.heading, happening(), theme());
 }
 
 function group([name, items]) {
@@ -100,16 +100,16 @@ function opened() {
 // To go from one certification to another.
 function chooser(current) {
   const items = known.certifications.filter((item) => !item.problem);
-  if (items.length < 2) return h("p", { class: "name" }, current.title);
+  if (items.length < 2) return h("p", { class: "name" }, said(current.title, current.language));
   const onchange = (event) => go(`/certifications/${event.target.value}`);
-  const options = items.map((item) => h("option", { value: item.key, selected: item === current }, item.title));
-  return h("select", { id: "certification", "aria-label": t("menu.library"), onchange }, options);
+  const options = items.map((item) => h("option", { value: item.key, selected: item === current, ...written(item.language) }, item.title));
+  return h("select", { id: "ui:certification", "aria-label": t("menu.library"), onchange }, options);
 }
 
 function closeApplication() {
   const { exam } = known;
   // Its time does not stop.
-  const goesOn = exam?.phase === "resting" || (exam?.phase === "running" && !exam.pausable);
+  const goesOn = ["running", "resting"].includes(exam?.phase) && !exam.pausable;
   const text = t(goesOn ? "close.question.exam" : "close.question");
   // The machines are turned off, and what is left goes on being paid.
   const paid = known.labs.some(isPaid) && h("strong", {}, " ", t("close.question.paid"));
@@ -128,13 +128,13 @@ function happening() {
   const { exam } = known;
   const inUse = (labs, name) => {
     if (!labs.length) return null;
-    const [href, text] = labs.length === 1 ? [`/labs/${labs[0].id}`, labs[0].title ?? t("lost.lab")] : ["/labs", t(name, { count: labs.length })];
+    const [href, text] = labs.length === 1 ? [`/labs/${labs[0].id}`, apart(labs[0].title ?? t("lost.lab"))] : ["/labs", t(name, { count: labs.length })];
     return chip(href, "labs", priced(text, rate(labs)));
   };
   const isOwn = location.pathname === `/attempts/${exam?.id}`;
   return [
     // Its own screen shows the time at its side, if it has room for it.
-    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : exam.title, isOwn && "own"),
+    exam && chip(`/attempts/${exam.id}`, "exam", exam.phase === "running" ? clock(exam) : said(exam.title, exam.language), isOwn && "own"),
     count > 0 && chip("/activity", "running", t("menu.running", { count })),
     inUse(paid, "menu.labs-paid"),
     inUse(free, "menu.labs-on"),
@@ -147,7 +147,7 @@ function theme() {
     remember("theme", other);
     drawShell();
   };
-  return tool(other, t(`theme.use-${other}`), change, { id: "theme" });
+  return tool(other, t(`theme.use-${other}`), change, { id: "ui:theme" });
 }
 
 // In a narrow window the menu opens over the screen.

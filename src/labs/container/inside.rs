@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use guest::{interpreter, is_open};
+use guest::{PASSWORD_CHECKERS, interpreter, is_open};
 use serde_json::{Value, json};
 
 use super::engine::{Engine, Said};
@@ -26,25 +26,64 @@ read -r limit < \"$1\"; read -r used < \"$2\"
 echo $(((limit - used + ${files:-0}) / 1048576))";
 
 /// Runs an action with its limit, away from the terminal, and says how it ended before what it wrote.
+///
+/// When its time ends, everything that hangs from it does too, also what has a group or a session of its
+/// own, which `timeout` would leave. It is stopped first, because then it cannot start anything more.
+/// `timeout` gives the action a group of its own, if it knows how to, so it can end it by itself.
+///
+/// What it writes goes to the memory only if the disk is full, because it could never end to write. The
+/// action is told it too, because some shells write there what an order reads.
 const RUN: &str = "\
-folder=$(mktemp -d) || exit 1
-trap 'rm -rf \"$folder\"' EXIT
 limit=$1; size=$2; shift 2
+free() { df -P -k \"$1\" | { while read -r name all used left rest; do free=$left; done; echo \"${free:-4096}\"; }; }
+folder=$(mktemp -d) && (cd \"$folder\" && touch script output errors start) || full=yes
+if [ -n \"$full\" ] || [ \"$(free \"$folder\")\" -lt 4096 ]; then
+  other=$(mktemp -d -p /dev/shm) && { rm -rf \"$folder\"; folder=$other; export TMPDIR=/dev/shm; }
+fi
+[ -n \"$folder\" ] || exit 1
+trap 'rm -rf \"$folder\"' EXIT
 if [ \"$1\" = script ]; then shift; cat > \"$folder/script\"; set -- \"$@\" \"$folder/script\"; fi
 cd ~ 2>/dev/null || cd /
-timeout -s KILL \"$limit\" \"$@\" > \"$folder/output\" 2> \"$folder/errors\" < /dev/null
+{
+  trap 'kill \"$!\"; exit' TERM
+  sleep \"$limit\" &
+  wait \"$!\" || exit
+  trap '' TERM
+  read -r own rest < /proc/self/stat
+  family=\" $$ \"; ended=; found=yes; rounds=0
+  while [ -n \"$found\" ] && [ \"$rounds\" -lt 50 ]; do
+    found=; rounds=$((rounds + 1))
+    for process in /proc/[0-9]*/stat; do
+      read -r about < \"$process\" || continue
+      id=${about%% *}
+      set -- ${about##*)}
+      case $family in
+        *\" $id \"*) ;;
+        *\" $2 \"* | *\" $3 \"* | *\" $4 \"*)
+          [ \"$id\" != \"$own\" ] || continue
+          kill -STOP \"$id\"
+          found=yes; ended=\"$ended $id\"; family=\"$family$id \" ;;
+      esac
+    done
+  done
+  kill -KILL $ended
+} > /dev/null 2>&1 < /dev/null &
+clock=$!
+timeout -s KILL \"$((limit + 5))\" \"$@\" > \"$folder/output\" 2> \"$folder/errors\" < /dev/null
 code=$?
+kill \"$clock\"; wait \"$clock\"
 head -c \"$size\" \"$folder/output\" > \"$folder/start\"
 echo \"$code $(($(wc -c < \"$folder/start\")))\"
 cat \"$folder/start\"
 head -c \"$size\" \"$folder/errors\"";
 
+/// A new owner takes away the special permissions, so they go at the end.
 const WRITE: &str = "\
 set -e
 mkdir -p \"$(dirname \"$1\")\"
 cat > \"$1\"
-if [ -n \"$2\" ]; then chmod \"$2\" \"$1\"; fi
-if [ -n \"$3\" ]; then chown \"$3:$(id -g \"$3\")\" \"$1\"; fi";
+if [ -n \"$3\" ]; then chown \"$3:$(id -g \"$3\")\" \"$1\"; fi
+if [ -n \"$2\" ]; then chmod \"$2\" \"$1\"; fi";
 
 /// The state goes in a line, then where it goes if it is a link, and then its content.
 const FILE: &str = "\
@@ -58,20 +97,83 @@ echo \"$kind $(stat $follow -c '%a %u %g' \"$1\")\"
 readlink \"$1\" || echo
 if [ -n \"$2\" ] && [ -f \"$1\" ]; then head -c \"$2\" \"$1\"; fi";
 
+/// Finds what can talk to a port in a small image, which does not usually have bash. Some versions of `nc`
+/// go on when the other side ends, and that of busybox does not, so it goes first.
+macro_rules! nc {
+    () => {
+        "if busybox --list 2> /dev/null | grep -qx nc; then nc='busybox nc'
+else nc=$(command -v nc) || { echo 'the image has neither bash nor nc' >&2; exit 1; }; fi
+"
+    };
+}
+
 /// Refused, without a way to it or without an answer: for whoever tries, it is closed.
-const REACH: &str = "\
+const REACH: &str = concat!(
+    "\
 if command -v bash > /dev/null; then
   timeout 3 bash -c 'exec 3<> \"/dev/tcp/$0/$1\"' \"$1\" \"$2\" 2> /dev/null && echo open || echo closed
-elif command -v nc > /dev/null; then
-  nc -z -w 3 \"$1\" \"$2\" 2> /dev/null && echo open || echo closed
-else echo 'the image has neither bash nor nc' >&2; exit 1; fi";
+  exit
+fi
+",
+    nc!(),
+    "$nc -z -w 3 \"$1\" \"$2\" 2> /dev/null && echo open || echo closed"
+);
 
-/// Joins whoever enters with a port. When one of them ends, the other has nothing to wait for.
-pub const JOIN: &str = "\
+/// Whether what it reads is the password of an account, or `unknown` if the image has nothing that knows
+/// how to compare it: neither what every Linux with PAM has, nor Perl, nor BusyBox. The password is never
+/// an argument of a program, which whoever is inside can see.
+const PASSWORD: &str = "\
+account=$1; shift
+password=$(cat)
+for checker; do
+  [ -x \"$checker\" ] || continue
+  printf '%s\\0' \"$password\" | \"$checker\" \"$account\" nonull > /dev/null 2>&1 && echo yes || echo no
+  exit
+done
+while IFS=: read -r name kept rest; do [ \"$name\" != \"$account\" ] || break; done < /etc/shadow
+case $kept in '' | '!'* | '*'*) echo no; exit ;; esac
+if command -v perl > /dev/null; then
+  printf '%s\\n%s' \"$kept\" \"$password\" |
+    perl -e 'chomp($kept = <STDIN>); $/ = undef; exit(crypt(<STDIN>, $kept) ne $kept)' && echo yes || echo no
+  exit
+fi
+kind=${kept#?}; kind=${kind%%\\$*}
+salt=${kept#\\$*\\$}; salt=${salt%\\$*}
+case $kind in 1) kind=md5 ;; 5) kind=sha256 ;; 6) kind=sha512 ;; *) kind= ;; esac
+if [ -n \"$kind\" ] && command -v cryptpw > /dev/null; then
+  made=$(printf '%s\\n' \"$password\" | cryptpw -m \"$kind\" -S \"$salt\")
+  if [ \"${made%\\$*}\" = \"${kept%\\$*}\" ]; then
+    [ \"$made\" = \"$kept\" ] && echo yes || echo no
+    exit
+  fi
+fi
+echo unknown";
+
+/// Joins whoever enters with a port. When one of them ends, the other has nothing to wait for. Without a
+/// port, it only says whether it could.
+pub const JOIN: &str = concat!(
+    "\
+if command -v bash > /dev/null; then
+  [ -n \"$1\" ] || exit 0
+  exec bash -c '
 exec 3<> \"/dev/tcp/127.0.0.1/$0\" || exit 1
 { cat <&3; kill $$; } &
 cat >&3
-kill $!";
+kill $!' \"$1\"
+fi
+",
+    nc!(),
+    "[ -z \"$1\" ] || exec $nc 127.0.0.1 \"$1\""
+);
+
+/// Fails if nothing in the image can take the learner to a port.
+pub fn refuse_without_ports(engine: Engine, machine: &str) -> Result<()> {
+    let found = exec(engine, machine, &[], &[JOIN], &[], PATIENCE);
+    found.map(drop).map_err(|error| match error.code {
+        Code::StepFailed => Error::new(Code::NoPages, error.detail),
+        _ => error,
+    })
+}
 
 fn folder() -> String {
     let name = BRAND["identifier"].as_str().unwrap_or_default();
@@ -234,7 +336,19 @@ pub fn answer(engine: Engine, machine: &str, request: &Value, content: &[u8]) ->
             file(&said.output, &accounts, !size.is_empty())
                 .ok_or_else(|| Error::new(Code::StepFailed, asked("path")))
         }
-        "user" => Ok(Accounts::read(engine, machine)?.user(asked("name"))),
+        "user" => {
+            let mut user = Accounts::read(engine, machine)?.user(asked("name"));
+            let password = asked("password");
+            if user["exists"] == true && !password.is_empty() {
+                let script = [&[PASSWORD, asked("name")], &PASSWORD_CHECKERS[..]].concat();
+                let said = ask(&script, password.as_bytes())?;
+                user["password"] = match text(&said.output).trim() {
+                    "unknown" => Value::Null,
+                    said => json!(said == "yes"),
+                };
+            }
+            Ok(user)
+        }
         "group" => {
             let accounts = Accounts::read(engine, machine)?;
             let group = accounts.groups.iter().find(|one| one[0] == asked("name"));
@@ -378,6 +492,84 @@ mod tests {
         assert_eq!(accounts.user("luis"), json!({ "exists": false }));
         assert_eq!(Accounts::name(&accounts.users, "1001"), "ana");
         assert_eq!(Accounts::name(&accounts.users, "77"), "77");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_port_is_reached_with_what_the_image_has() {
+        let run = |image: &str, script: &str, arguments: &[&str]| {
+            let script = format!(
+                "PATH=\ngrep() {{ while read -r line; do [ \"$line\" != nc ] || return 0; done; return 1; }}\n\
+                 {image}\n{script}"
+            );
+            let mut command = std::process::Command::new("/bin/sh");
+            let said = command.args(["-c", &script, "sh"]).args(arguments);
+            let said = said.output().unwrap();
+            (said.status.success(), text(&said.stdout).trim().to_string())
+        };
+        let nothing = "";
+        let small = "busybox() { [ \"$1\" != --list ] || { echo ls; echo nc; }; }";
+        let other = "nc() { false; }";
+        for (image, can, answer) in [
+            (nothing, false, ""),
+            (small, true, "open"),
+            (other, true, "closed"),
+        ] {
+            assert_eq!(run(image, JOIN, &[]).0, can, "{image}");
+            let reached = run(image, REACH, &["10.0.0.1", "80"]);
+            assert_eq!(reached, (can, answer.to_string()), "{image}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_action_has_where_to_write_and_nothing_of_it_outlives_its_time() {
+        let run = |disk: &str, limit: &str, action: &str| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", &format!("{disk}\n{RUN}"), "sh", limit, "100"]);
+            let said = command.args(["/bin/sh", "-c", action]).output().unwrap();
+            outcome(&said.stdout, false).unwrap()
+        };
+        assert_eq!(
+            run("", "60", "echo one; echo two >&2; exit 3"),
+            json!({ "code": 3, "output": "one\n", "errors": "two\n" })
+        );
+        // What it writes only goes to the memory with a full disk.
+        let full = "df() { echo 'overlay 100 98 2 98% /'; }";
+        let is_in_memory = |disk: &str| {
+            let place = run(
+                disk,
+                "60",
+                "readlink /proc/self/fd/1; echo \"${TMPDIR:-none}\"",
+            );
+            let place = place["output"].as_str().unwrap();
+            let is_told = place.ends_with("\n/dev/shm\n");
+            assert_eq!(place.starts_with("/dev/shm/"), is_told, "{place}");
+            is_told
+        };
+        assert!(is_in_memory(full) && !is_in_memory(""));
+        // It is as if it had been killed by someone else, because nobody looks at the time here.
+        let late = run(
+            "",
+            "1",
+            "echo half; setsid sleep 98764 & timeout 98765 sleep 98766",
+        );
+        assert_eq!(
+            (&late["code"], &late["output"]),
+            (&json!(137), &json!("half\n"))
+        );
+        let lives = || {
+            let all = std::fs::read_dir("/proc").unwrap().flatten();
+            let orders = all.filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok());
+            let mut orders = orders.filter(|order| order.starts_with(b"sleep\09876"));
+            orders.next().is_some()
+        };
+        // They take a moment to go away.
+        let start = Instant::now();
+        while lives() && start.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!lives());
     }
 
     #[test]

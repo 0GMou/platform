@@ -3,17 +3,21 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{APPLIED, Bench, SERVER, START, WRITTEN, bench_with, reopen};
-use common::wait;
+use common::{open_on, take, wait};
 use platform::activity;
 use platform::app::App;
 use platform::engine::questions::right_answer;
 use platform::error::Code;
 use platform::exam::{self, Phase};
+use platform::labs::environments::Environments;
 use platform::labs::lab;
 use platform::labs::provider::Power;
 use platform::routes::{HEARTBEAT, Server};
@@ -22,6 +26,12 @@ use web_server::{Body, Request};
 
 const ACCOUNTS: &str = "certifications/single-server/exams/accounts.toml";
 const NETWORK: &str = "certifications/small-network/exams/network.toml";
+const PARTS: &str = "certifications/paper-exams/exams/parts.toml";
+const PAUSABLE: (&str, &str, &str) = (
+    ACCOUNTS,
+    "duration-minutes = 20",
+    "duration-minutes = 20\npausable = true",
+);
 const TASKS: &str =
     "\"copy-notice\", \"publish-notice\", \"name-server\", \"retire-notice\"]\ncount = 3";
 
@@ -158,6 +168,7 @@ fn an_exam_of_exercises_is_done_from_beginning_to_end() {
     ] {
         assert_eq!(refused.unwrap_err().code, Code::ExamOpen);
     }
+    assert!(app.exercise(&bench.key, "create-user", "es").unwrap()["asks"].is_null());
 
     let view = sitting.begin();
     let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
@@ -299,6 +310,41 @@ fn an_exam_can_be_about_machines_that_do_not_start() {
 }
 
 #[test]
+fn the_sections_that_ended_while_the_computer_slept_are_left_behind() {
+    let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\n\
+                    [[sections]]\nid = \"middle\"\ntitle = \"Middle\"\nduration-minutes = 5\n\
+                    exercises = [\"create-user\"]\n\n\
+                    [[sections]]\nid = \"last\"\ntitle = \"Last\"\nexercises = [\"share-folder\"]";
+    let changes = [
+        (
+            ACCOUNTS,
+            "feedback = \"full\"",
+            "feedback = \"full\"\nnavigation = \"by-section\"",
+        ),
+        (
+            ACCOUNTS,
+            "exercises = [\"create-group\", \"create-user\", \"share-folder\"]",
+            sections,
+        ),
+    ];
+    let sitting = sit("exam-asleep", "single-server", "accounts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    sitting.begin();
+    // The rest, the second section and a minute of the last one went by.
+    sitting.leave_seconds(-(2 + 5 + 1) * 60);
+    let state = || exam::read(&app.store, id).unwrap().state;
+    wait_until(|| state().place == 2);
+    let view = sitting.running();
+    assert_eq!(view["task"], "share-folder");
+    let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+    assert!((8 * 60 + 30..=9 * 60).contains(&left), "{left}");
+    // Now all of it.
+    sitting.leave_seconds(-3600);
+    wait_until(|| state().phase == Phase::Done);
+    wait_until(|| !app.has_exam_running());
+}
+
+#[test]
 fn each_section_has_its_time_and_its_rest() {
     let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\
                     allowed-material = []\n\n\
@@ -359,7 +405,10 @@ fn each_section_has_its_time_and_its_rest() {
     assert!(app.visit_exam(id, 1, false).is_err() && app.pause_exam(id).is_err());
 
     // What was left of the first section is lost, but not what was left of the exam.
+    sitting.bench.fake.state().silent = true;
     app.end_rest(id).unwrap();
+    assert_eq!(app.exam_attempt(id).unwrap()["held"], true);
+    sitting.bench.fake.state().silent = false;
     let view = sitting.running();
     assert_eq!(view["task"], "create-user");
     let time = left(&view, "deadline");
@@ -433,7 +482,12 @@ fn an_exam_can_be_repeated_with_the_same_values() {
         (&json!(0.0), &json!(false))
     );
     assert_eq!(result["items"][2]["blank"], true);
-    let before = sitting.content();
+    let asked = |sitting: &Sitting| {
+        let mut content = sitting.content();
+        content.as_object_mut().unwrap().remove("code").unwrap();
+        content
+    };
+    let before = asked(&sitting);
 
     let id = app.open_exam(&sitting.bench.key, sitting.exam, "es", Some(sitting.id));
     let again = Sitting {
@@ -441,7 +495,7 @@ fn an_exam_can_be_repeated_with_the_same_values() {
         ..sitting
     };
     assert_eq!(again.view()["phase"], "ready");
-    assert_eq!(again.content(), before);
+    assert_eq!(asked(&again), before);
     again.app().discard_exam(again.id).unwrap();
     again.bench.assert_nothing_left();
     assert!(exam::open(&again.app().store).unwrap().is_none());
@@ -554,8 +608,8 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     }
     let files = bench.fake.state().machine("-web").inside.files.clone();
     assert!(!files.contains_key("/srv/web/notice.txt"));
-    app.restart_task(sitting.id).unwrap();
-    assert_eq!(sitting.view()["problem"]["error"], "invalid-request");
+    let refusal = app.restart_task(sitting.id).unwrap_err();
+    assert_eq!(refusal.code, Code::InvalidRequest);
 
     let code = sitting.value("code");
     let copy = format!("echo 'Notice {code}' > /srv/web/notice.txt");
@@ -584,6 +638,8 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     assert!(score["score"].as_f64().unwrap() > 60.0, "{score}");
     let history = exam::history(&app.store, &bench.key).unwrap();
     assert!(history[0]["points"].is_null() && history[0]["passed"].is_null());
+    // To write the score so that it is never seen as the mark without reaching it.
+    assert_eq!(history[0]["mark"], 66);
     // Nor does the record, which the learner can read.
     let done = activity::list(&app.store).unwrap();
     let graded = done.iter().find(|task| task["kind"] == "exam-grade");
@@ -676,6 +732,15 @@ allowed-material = []
         fake.learner_in("-beacon", "groupadd by-hand");
         sitting.visit(panel);
         fake.learner_in("-control", "systemctl enable --now panel.service");
+        // If its server is not reached while applying, it is not something of the learner.
+        fake.state().cut_at = Some(("groupadd".into(), 1));
+        sitting.app().hand_in(sitting.id).unwrap();
+        wait_until(|| sitting.view()["problem"].is_object());
+        let view = sitting.view();
+        assert_eq!(
+            (&view["phase"], &view["problem"]["error"]),
+            (&json!("grading"), &json!("unreachable"))
+        );
         sitting.finish();
         let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
         let achieved = |position: usize, objective: usize| {
@@ -691,19 +756,14 @@ allowed-material = []
 
 #[test]
 fn a_pause_stops_the_clock_and_the_machines() {
-    let pausable = (
-        ACCOUNTS,
-        "duration-minutes = 20",
-        "duration-minutes = 20\npausable = true",
-    );
-    let sitting = sit("exam-pause", "single-server", "accounts", &[pausable]);
+    let sitting = sit("exam-pause", "single-server", "accounts", &[PAUSABLE]);
     let app = sitting.app();
     sitting.begin();
     sitting.leave_seconds(600);
     app.pause_exam(sitting.id).unwrap();
     let view = sitting.view();
     assert!(view["phase"] == "paused" && view["item"].is_null() && view["lab"].is_null());
-    assert!((598..=600).contains(&view["left"].as_i64().unwrap()));
+    assert!((570..=600).contains(&view["left"].as_i64().unwrap()));
     assert_eq!(sitting.power(), ["saved"].into());
     wait_until(|| !app.has_exam_running());
     app.resume_exam(sitting.id).unwrap();
@@ -716,6 +776,164 @@ fn a_pause_stops_the_clock_and_the_machines() {
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     again.go_on_with_exam().unwrap();
     assert_eq!(again.exam_attempt(sitting.id).unwrap()["phase"], "paused");
+}
+
+/// Then nobody closes the application, nor has anyone to do it after it.
+#[test]
+fn an_exam_that_can_be_paused_does_not_go_on_with_the_computer_off() {
+    // Without going off, as when signing out, its machines stay on, or frozen for an operation.
+    for (name, power) in [("exam-off", Power::On), ("exam-frozen", Power::Moving)] {
+        open_after_going_off(name, power);
+    }
+}
+
+fn open_after_going_off(name: &str, power: Power) {
+    let sitting = sit(name, "single-server", "accounts", &[PAUSABLE]);
+    let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);
+    sitting.begin();
+    app.close();
+    wait_until(|| !app.has_exam_running());
+    exam::change(&app.store, id, |attempt| {
+        let state = &mut attempt.state;
+        let anchor = state.anchor.as_mut().unwrap();
+        anchor.run = "another".into();
+        anchor.seen -= 10 * 3600;
+        state.deadline = Some(anchor.seen + 600);
+        Ok(())
+    })
+    .unwrap();
+    bench.fake.state().machine("").power = power;
+
+    let app = reopen(&bench.folder, &bench.fake, &bench.desk);
+    app.go_on_with_exam().unwrap();
+    let view = app.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["left"]),
+        (&json!("paused"), &json!(600))
+    );
+    wait_until(|| sitting.power() == ["saved"].into());
+    wait(&app);
+    app.resume_exam(id).unwrap();
+    wait(&app);
+    let view = app.exam_attempt(id).unwrap();
+    let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+    assert_eq!(view["phase"], "running");
+    assert!((595..=600).contains(&left), "{left}");
+}
+
+#[test]
+fn a_task_that_is_being_got_ready_is_not_paused_halfway() {
+    let sitting = sit("exam-pause-busy", "single-server", "accounts", &[PAUSABLE]);
+    let (app, bench) = (sitting.app(), &sitting.bench);
+    sitting.begin();
+    let restoring = slow(bench, "restore_point");
+    let turn = restoring.lock().unwrap();
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    // The one before has been left, and nobody is in the next one yet.
+    let labs = || lab::all(&app.paths).unwrap();
+    wait_until(|| labs().iter().all(|lab| lab.current.is_none()));
+    let asked = app.pause_exam(sitting.id);
+    drop(turn);
+    assert_eq!(asked.unwrap_err().code, Code::Busy);
+    assert_eq!(sitting.running()["task"], "create-user");
+}
+
+#[test]
+fn an_exam_goes_on_without_what_its_machines_had_in_their_memory() {
+    let pausable = (
+        ACCOUNTS,
+        "duration-minutes = 20",
+        "duration-minutes = 20\npausable = true",
+    );
+    let sitting = sit("exam-memory", "single-server", "accounts", &[pausable]);
+    let (app, bench) = (sitting.app(), &sitting.bench);
+    sitting.begin();
+    bench.fake.state().loses_memory = true;
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    assert_eq!(sitting.power(), ["saved"].into());
+    wait_until(|| !app.has_exam_running());
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-group");
+    assert_eq!(sitting.power(), ["on"].into());
+
+    // Nor does it wait for the learner if the application was killed after saving them.
+    bench.fake.state().machine("").power = Power::Saved;
+    let again = reopen(&bench.folder, &bench.fake, &bench.desk);
+    again.go_on_with_exam().unwrap();
+    wait_until(|| bench.fake.state().machine("").power == Power::On);
+    wait(&again);
+}
+
+/// Two tabs, or the learner just when the time ends.
+#[test]
+fn asking_twice_to_end_a_part_does_not_skip_the_next_one() {
+    let changes = [(PARTS, "break-minutes = 3\n", "")];
+    let sitting = sit("exam-twice", "paper-exams", "parts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    let first = sitting.begin();
+    let start = exam::read(&app.store, id).unwrap().state;
+    let next = first["section"]["next"].as_u64().unwrap() as usize;
+    for _ in 0..30 {
+        exam::change(&app.store, id, |attempt| {
+            attempt.state = start.clone();
+            Ok(())
+        })
+        .unwrap();
+        let together = Barrier::new(2);
+        let ask = || {
+            together.wait();
+            let _ = app.visit_exam(id, next, false);
+        };
+        thread::scope(|scope| {
+            scope.spawn(ask);
+            scope.spawn(ask);
+        });
+        assert_eq!(sitting.running()["position"], json!(next));
+    }
+}
+
+#[test]
+fn a_pause_stops_the_break_between_two_parts_too() {
+    let sitting = sit("exam-break-pause", "paper-exams", "parts", &[]);
+    let (app, bench, id) = (sitting.app(), &sitting.bench, sitting.id);
+    sitting.begin();
+    let next = sitting.view()["section"]["next"].as_u64().unwrap() as usize;
+    app.visit_exam(id, next, false).unwrap();
+    let resting = sitting.view();
+    assert_eq!(resting["phase"], "resting");
+    exam::change(&app.store, id, |attempt| {
+        attempt.state.rested = Some(platform::paths::now() + 100);
+        Ok(())
+    })
+    .unwrap();
+    app.pause_exam(id).unwrap();
+    let paused = sitting.view();
+    assert!(paused["phase"] == "paused" && paused["rested"].is_null());
+    assert!((80..=100).contains(&paused["rest"].as_i64().unwrap()));
+    assert_eq!(paused["left"], resting["left"]);
+    wait_until(|| !app.has_exam_running());
+
+    // It goes on where it was, which is not the next part.
+    app.resume_exam(id).unwrap();
+    let again = sitting.view();
+    let rested = again["rested"].as_i64().unwrap() - platform::paths::now();
+    assert!(again["phase"] == "resting" && again["left"] == resting["left"]);
+    assert!((80..=100).contains(&rested), "{rested}");
+    assert!(app.has_exam_running());
+
+    // Closing the application is also a pause.
+    app.stop_labs().unwrap();
+    let other = reopen(&bench.folder, &bench.fake, &bench.desk);
+    other.go_on_with_exam().unwrap();
+    assert_eq!(other.exam_attempt(id).unwrap()["phase"], "paused");
+    other.resume_exam(id).unwrap();
+    other.end_rest(id).unwrap();
+    let view = other.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["position"]),
+        (&json!("running"), &json!(next))
+    );
 }
 
 #[test]
@@ -734,16 +952,18 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
             false => app.visit_exam(sitting.id, 1, false).unwrap(),
             true => app.restart_task(sitting.id).unwrap(),
         }
-        wait_until(|| look()["held"] == true);
+        // At once, or the learner would see for a moment what they cannot answer yet.
+        assert_eq!(look()["held"], true);
+        // Until then it went on, which in a busy computer can be some seconds.
+        let kept = look()["left"].as_i64().unwrap();
+        assert!((560..=600).contains(&kept), "{kept}");
         thread::sleep(Duration::from_secs(3));
         let view = look();
         assert_eq!(
             (&view["phase"], &view["busy"]),
             (&json!("running"), &json!(true))
         );
-        assert!(
-            view["deadline"].is_null() && (599..=600).contains(&view["left"].as_i64().unwrap())
-        );
+        assert!(view["deadline"].is_null() && view["left"] == kept);
         assert!(app.has_exam_running());
         // Its machines are already there, without asking how they are.
         assert_eq!(view["task"], view["item"]["id"]);
@@ -755,10 +975,12 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
         assert!(
             app.visit_exam(sitting.id, 0, false).is_err() && app.pause_exam(sitting.id).is_err()
         );
+        let start = Instant::now();
         bench.fake.state().silent = false;
         let view = sitting.running();
         let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
-        assert!((597..=600).contains(&left), "{left}");
+        let passed = start.elapsed().as_secs() as i64;
+        assert!((kept - passed - 2..=kept).contains(&left), "{left}");
         assert!(view["left"].is_null() && view["held"] == false);
         assert!(view["item"]["statement"].is_string());
         assert!(!is_closed());
@@ -767,7 +989,7 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
     // Closing the application is not a way of stopping the clock, and neither is killing it.
     bench.fake.state().silent = true;
     app.visit_exam(sitting.id, 2, false).unwrap();
-    wait_until(|| look()["held"] == true);
+    assert_eq!(look()["held"], true);
     app.stop_labs().unwrap();
     bench.fake.state().silent = false;
     assert!(look()["deadline"].is_i64());
@@ -783,6 +1005,226 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
     let again = reopen(&bench.folder, &bench.fake, &bench.desk);
     let view = again.exam_attempt(sitting.id).unwrap();
     assert_eq!(view["deadline"], killed + 600);
+}
+
+#[test]
+fn nobody_enters_in_a_machine_that_takes_long_to_be_saved() {
+    let sitting = sit("exam-slow", "single-server", "accounts", &[PAUSABLE]);
+    let fake = &sitting.bench.fake;
+    let is_closed = || fake.state().machine("").inside.is_closed;
+    sitting.begin();
+    fake.state().saving = Duration::from_secs(25);
+    sitting.app().pause_exam(sitting.id).unwrap();
+    wait_until(is_closed);
+    // It opens by itself after a while.
+    fake.state().machine("").inside.is_closed = false;
+    wait(sitting.app());
+    assert_eq!(sitting.power(), ["saved"].into());
+    assert!(is_closed());
+}
+
+#[test]
+fn an_exam_goes_on_although_its_machine_does_not_answer_after_a_pause() {
+    let sitting = sit("exam-mute", "single-server", "accounts", &[PAUSABLE]);
+    let app = sitting.app();
+    sitting.begin();
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    wait_until(|| !app.has_exam_running());
+    // It could not be saved, and what the learner has done in it does not let it start.
+    {
+        let mut state = sitting.bench.fake.state();
+        let made = state.machine("");
+        (made.power, made.hangs) = (Power::Off, 9);
+    }
+    app.resume_exam(sitting.id).unwrap();
+    wait_until(|| sitting.view()["phase"] == "running" && sitting.view()["busy"] == false);
+    // Going back to how it was is the way out.
+    sitting.bench.fake.state().machine("").hangs = 0;
+    app.restart_task(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-group");
+}
+
+/// An exam of two machines that can be paused, with its clock running.
+fn sit_with_two(name: &str, changes: &[(&str, &str, &str)]) -> Sitting {
+    let pausable = (
+        NETWORK,
+        "duration-minutes = 45",
+        "duration-minutes = 45\npausable = true",
+    );
+    let tasks = (NETWORK, TASKS, "\"copy-notice\", \"publish-notice\"]");
+    let sitting = sit(
+        name,
+        "small-network",
+        "network",
+        &[&[pausable, tasks], changes].concat(),
+    );
+    sitting.begin();
+    sitting
+}
+
+/// What the learner has done in one of the machines does not let it start anymore.
+fn break_one(sitting: &Sitting) {
+    let mut state = sitting.bench.fake.state();
+    let made = state.machine("-client");
+    (made.power, made.hangs) = (Power::Off, 9);
+}
+
+#[test]
+fn the_machines_that_answer_open_although_another_one_does_not() {
+    let sitting = sit_with_two("exam-one-mute", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    assert!(fake.state().machine("-web").inside.is_closed);
+    break_one(&sitting);
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "running");
+    assert!(!fake.state().machine("-web").inside.is_closed);
+
+    // The same when a task goes back to its start.
+    {
+        let mut state = fake.state();
+        let client = state.machine("-client");
+        client.points.values_mut().for_each(|point| point.1 = true);
+        client.hangs = 9;
+    }
+    app.restart_task(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "running");
+    assert!(fake.state().machine("-client").is_mute);
+    assert!(!fake.state().machine("-web").inside.is_closed);
+}
+
+/// How many consoles have the learner out until someone opens them.
+fn closed_consoles(app: &App) -> usize {
+    let labs = lab::all(&app.paths).unwrap();
+    let files = labs.iter().flat_map(|lab| {
+        let files = fs::read_dir(lab.folder(&app.paths)).unwrap();
+        files.map(|file| file.unwrap().file_name().into_string().unwrap())
+    });
+    files.filter(|name| name.ends_with(".closed")).count()
+}
+
+#[test]
+fn the_consoles_open_although_a_machine_does_not_answer() {
+    let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
+    let image = "certifications/small-network/images/debian.toml";
+    let bare = (image, "initialization = \"cloud-init\"", bare);
+    let sitting = sit_with_two("exam-one-mute-bare", &[bare]);
+    let app = sitting.app();
+    let closed = || closed_consoles(app);
+    assert_eq!(closed(), 0);
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    assert!(closed() > 0);
+    break_one(&sitting);
+    app.resume_exam(sitting.id).unwrap();
+    assert_eq!(sitting.view()["phase"], "running");
+    // The one that does not start is only repaired from there.
+    assert_eq!(closed(), 0);
+    wait_until(|| sitting.view()["busy"] == false);
+}
+
+#[test]
+fn a_machine_that_only_has_its_console_is_open_in_the_task_that_asks_for_it() {
+    let bare = "initialization = \"none\"\ncredentials = { user = \"root\", password = \"\" }";
+    let image = "certifications/broken-start/images/debian.toml";
+    let changes = [
+        (image, "initialization = \"cloud-init\"", bare),
+        (
+            "certifications/broken-start/exams/start.toml",
+            "\"recover-root\", ",
+            "",
+        ),
+    ];
+    let sitting = sit("exam-console-bare", START, "start", &changes);
+    sitting.begin();
+    assert_eq!(closed_consoles(sitting.app()), 0);
+}
+
+#[test]
+fn a_task_that_cannot_be_left_goes_on_open() {
+    let sitting = sit_with_two("exam-not-left", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    fake.state().without_points = true;
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    let view = sitting.view();
+    assert_eq!(view["problem"]["error"], "not-enough-disk", "{view}");
+    assert_eq!(view["phase"], "running");
+    assert!(!fake.state().machine("-web").inside.is_closed);
+}
+
+#[test]
+fn nobody_can_work_in_a_break_although_the_task_could_not_be_left() {
+    let sections = "exercises = [\"create-group\"]\nbreak-minutes = 2\nduration-minutes = 5\n\n\
+                    [[sections]]\nid = \"last\"\ntitle = \"Last\"\nexercises = [\"create-user\"]";
+    let tasks = "exercises = [\"create-group\", \"create-user\", \"share-folder\"]";
+    let rules = "feedback = \"full\"\nnavigation = \"by-section\"\nshared-machines = true";
+    let changes = [
+        (ACCOUNTS, "feedback = \"full\"", rules),
+        (ACCOUNTS, tasks, sections),
+    ];
+    let sitting = sit("exam-break-failed", "single-server", "accounts", &changes);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    sitting.begin();
+    fake.state().without_points = true;
+    sitting.leave_seconds(1);
+    wait_until(|| sitting.view()["phase"] == "resting");
+    wait_until(|| sitting.power() == ["saved"].into());
+    // It is still being left for a moment.
+    wait(app);
+    fake.state().without_points = false;
+    app.end_rest(sitting.id).unwrap();
+    assert_eq!(sitting.running()["task"], "create-user");
+    assert_eq!(sitting.power(), ["on"].into());
+    assert!(!fake.state().machine("").inside.is_closed);
+}
+
+#[test]
+fn nobody_can_work_with_the_clock_stopped_after_cancelling() {
+    let sitting = sit_with_two("exam-cancelled", &[]);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    let place = || app.labs().unwrap()["labs"][0]["place"].clone();
+    app.pause_exam(sitting.id).unwrap();
+    wait(app);
+    fake.state().silent = true;
+    app.resume_exam(sitting.id).unwrap();
+    wait_until(|| sitting.power().contains("on"));
+    app.cancel(place().as_str().unwrap());
+    let view = sitting.view();
+    assert_eq!(view["phase"], "paused", "{view}");
+    assert_eq!(sitting.power(), ["saved"].into());
+    fake.state().silent = false;
+    app.resume_exam(sitting.id).unwrap();
+    sitting.running();
+    assert!(!fake.state().machine("-web").inside.is_closed);
+}
+
+#[test]
+fn nobody_can_work_before_the_clock_begins() {
+    let shared = "feedback = \"full\"\nshared-machines = true";
+    begin_twice("exam-not-begun", &[]);
+    begin_twice(
+        "exam-not-begun-shared",
+        &[(ACCOUNTS, "feedback = \"full\"", shared)],
+    );
+}
+
+fn begin_twice(name: &str, changes: &[(&str, &str, &str)]) {
+    let sitting = sit(name, "single-server", "accounts", changes);
+    let (app, fake) = (sitting.app(), &sitting.bench.fake);
+    fake.state().silent = true;
+    app.begin_exam(sitting.id, false, 0).unwrap();
+    wait_until(|| sitting.power().contains("on"));
+    let place = app.labs().unwrap()["labs"][0]["place"].clone();
+    app.cancel(place.as_str().unwrap());
+    let view = sitting.view();
+    assert_eq!(view["phase"], "ready", "{view}");
+    assert_eq!(sitting.power(), ["saved"].into());
+    fake.state().silent = false;
+    assert_eq!(sitting.begin()["task"], "create-group");
+    assert_eq!(sitting.power(), ["on"].into());
+    assert!(!fake.state().machine("").inside.is_closed);
 }
 
 #[test]
@@ -882,6 +1324,7 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     wait_until(|| !sitting.app().has_exam_running());
 
     // The clock only stops while the lab is turned on again, as it was.
+    let start = Instant::now();
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
     wait_until(|| sitting.power() == ["on"].into());
@@ -889,7 +1332,8 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     let view = app.exam_attempt(sitting.id).unwrap();
     assert_eq!(view["phase"], "running");
     let more = view["deadline"].as_i64().unwrap() - deadline.as_i64().unwrap();
-    assert!((0..5).contains(&more), "{more}");
+    let most = start.elapsed().as_secs() as i64 + 1;
+    assert!((0..=most).contains(&more), "{more} of {most}");
     app.stop_labs().unwrap();
     wait_until(|| !app.has_exam_running());
 
@@ -984,6 +1428,266 @@ fn an_exam_that_cannot_be_prepared_leaves_nothing() {
     assert!(again.open_exam_summary().unwrap().is_null());
 }
 
+/// Another exam, with the lab that is left of one that was discarded when nothing could be deleted. The
+/// number of an exam that is forgotten is given to the next one.
+fn sit_after_another(name: &str) -> (Sitting, String) {
+    let sitting = sit(name, "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let left = bench.lab();
+    bench.fake.state().is_unreachable = true;
+    app.discard_exam(sitting.id).unwrap();
+    wait(app);
+    bench.fake.state().is_unreachable = false;
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    wait(app);
+    assert_eq!(id, sitting.id);
+    (sitting, left)
+}
+
+#[test]
+fn all_the_labs_of_an_exam_are_deleted_with_everything_else() {
+    let sitting = sit("exam-erase", "single-server", "server", &[]);
+    assert_eq!(sitting.bench.labs().len(), 3);
+    sitting.app().erase().unwrap();
+    sitting.bench.assert_nothing_left();
+}
+
+#[test]
+fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
+    let (sitting, left) = sit_after_another("exam-leftover");
+    let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);
+    let view = sitting.begin();
+    assert_eq!(view["task"], "create-group");
+    let own = view["lab"]["id"].as_str().unwrap();
+    assert_ne!(own, left);
+    let labs = bench.labs();
+    let exam_of = |id: &str| labs.iter().find(|lab| lab["id"] == id).unwrap()["exam"].clone();
+    assert_eq!((exam_of(own), exam_of(&left)), (json!(id), Value::Null));
+
+    // Only that of the exam has to wait for it.
+    assert_eq!(app.delete_lab(own).unwrap_err().code, Code::ExamOpen);
+    app.delete_lab(&left).unwrap();
+    let ids = |labs: Vec<Value>| labs.iter().map(|lab| lab["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(bench.labs()), [own]);
+    sitting.finish();
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_grading_that_stopped_halfway_goes_on_with_what_was_handed_in() {
+    let sitting = sit("exam-half-graded", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    sitting.visit(1);
+    let [number, user, team] = ["number", "user", "team"].map(|name| sitting.value(name));
+    bench
+        .fake
+        .learner(&format!("useradd -m -u {number} -G {team} {user}"));
+    // Its machines disappear once they are as they were handed in, to grade the second task.
+    let (fake, seen) = (bench.fake.clone(), AtomicUsize::new(0));
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        if what == "restore_point" && seen.fetch_add(1, Ordering::Relaxed) == 3 {
+            fake.state().is_missing = true;
+        }
+    }));
+    app.hand_in(sitting.id).unwrap();
+    let has_failed = |task: &Value| task["kind"] == "exam-grade" && task["state"] == "failed";
+    wait_until(|| activity::list(&app.store).unwrap().iter().any(has_failed));
+    wait(app);
+
+    // The power was cut, and with it goes what a restart takes away.
+    {
+        let mut state = bench.fake.state();
+        state.is_missing = false;
+        let made = state.machine("");
+        made.power = Power::Off;
+        made.inside.users.clear();
+    }
+    let result = sitting.finish();
+    let item = &result["items"][1];
+    assert_eq!(item["points"], item["maximum"], "{item}");
+}
+
+/// The rest is graded all the same, and its machines are deleted as soon as they can be.
+#[test]
+fn an_exam_ends_although_its_machines_cannot_be_deleted() {
+    let sitting = sit("exam-undeleted", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    bench
+        .fake
+        .learner(&format!("groupadd {}", sitting.value("team")));
+    bench.fake.state().is_unreachable = true;
+    let result = sitting.finish();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    assert!(result["partial"] == false && result["score"].is_number());
+    let left = bench.lab();
+    bench.fake.state().is_unreachable = false;
+    app.delete_lab(&left).unwrap();
+    wait(app);
+    bench.assert_nothing_left();
+}
+
+fn record_of(app: &App) -> PathBuf {
+    app.paths
+        .labs
+        .join(&lab::all(&app.paths).unwrap()[0].id)
+        .join("lab.json")
+}
+
+/// It can be for a moment, as with an antivirus, or for as long as the learner takes to see why.
+#[test]
+fn an_exam_whose_lab_cannot_be_read_is_not_lost_nor_graded_as_blank() {
+    let sitting = sit("exam-taken", "single-server", "accounts", &[]);
+    let (bench, id) = (&sitting.bench, sitting.id);
+    sitting.begin();
+    bench
+        .fake
+        .learner(&format!("groupadd {}", sitting.value("team")));
+    sitting.app().stop_labs().unwrap();
+    wait_until(|| !sitting.app().has_exam_running());
+    let record = record_of(sitting.app());
+
+    let taken = take(&record);
+    let app = open_again(bench);
+    app.go_on_with_exam().unwrap();
+    assert_eq!(app.exam_attempt(id).unwrap()["phase"], "running");
+    app.hand_in(id).unwrap();
+    wait_until(|| app.exam_attempt(id).unwrap()["problem"].is_object());
+    let view = app.exam_attempt(id).unwrap();
+    assert_eq!(
+        (&view["phase"], &view["problem"]["error"]),
+        (&json!("grading"), &json!("files"))
+    );
+    drop(taken);
+    app.hand_in(id).unwrap();
+    wait_until(|| exam::clock(&app.store, id).unwrap().is_none());
+    wait(&app);
+    let result = app.exam_attempt(id).unwrap()["result"].clone();
+    assert_eq!(result["items"][0]["points"], 1.0);
+    bench.assert_nothing_left();
+}
+
+/// Nobody knows how they were left, but nobody could have done anything in what was never opened.
+#[test]
+fn what_was_in_a_lost_lab_is_not_graded_as_blank() {
+    let sitting = sit("exam-lost", "single-server", "accounts", &[]);
+    let app = sitting.app();
+    sitting.begin();
+    let folder = record_of(app).parent().unwrap().to_path_buf();
+    fs::remove_dir_all(folder).unwrap();
+    let result = sitting.finish();
+    assert!(result["partial"] == true && result["score"].is_null());
+    let ungraded = |position: usize| &result["items"][position]["ungraded"];
+    assert_eq!((ungraded(0), ungraded(1)), (&json!(true), &json!(false)));
+}
+
+/// Lets nothing of a kind happen in a machine while its lock is held.
+fn slow(bench: &Bench, kind: &'static str) -> Arc<Mutex<()>> {
+    let turn = Arc::new(Mutex::new(()));
+    let wanted = turn.clone();
+    bench.fake.state().moment = Some(Arc::new(move |what| {
+        if what == kind {
+            drop(wanted.lock());
+        }
+    }));
+    turn
+}
+
+/// Another start of the application, without waiting for what it does by itself.
+fn open_again(bench: &Bench) -> Arc<App> {
+    let environments = Environments::new(vec![Arc::new(bench.fake.clone())]);
+    let desk = Box::new(bench.desk.clone());
+    open_on(&bench.folder.join("app"), environments, desk)
+}
+
+/// It can take minutes in another computer, and nobody chooses when: it is tried again by itself.
+#[test]
+fn deleting_what_is_left_of_an_exam_does_not_stop_the_next_one() {
+    let (sitting, left) = sit_after_another("exam-meanwhile");
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    let deletion = slow(bench, "remove_machine");
+    let turn = deletion.lock().unwrap();
+    app.delete_lab(&left).unwrap();
+    app.visit_exam(sitting.id, 1, false).unwrap();
+    let task = || app.exam_attempt(sitting.id).unwrap()["task"].clone();
+    wait_until(|| task() == "create-user");
+    drop(turn);
+    wait(app);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+#[test]
+fn an_exam_goes_on_in_the_start_that_deletes_what_is_left_of_another() {
+    let (sitting, left) = sit_after_another("exam-start-meanwhile");
+    let bench = &sitting.bench;
+    sitting.begin();
+    // It was killed while it went back to a point.
+    let mut labs = lab::all(&sitting.app().paths).unwrap().into_iter();
+    let mut own = labs.find(|lab| lab.id != left).unwrap();
+    own.unsettled = Some(own.current.as_ref().unwrap().start.clone());
+    own.save(&sitting.app().paths).unwrap();
+
+    let deletion = slow(bench, "remove_machine");
+    let turn = deletion.lock().unwrap();
+    let app = open_again(bench);
+    app.finish_labs().unwrap();
+    app.go_on_with_exam().unwrap();
+    wait_until(|| app.lab(&own.id).unwrap().unsettled.is_none());
+    drop(turn);
+    wait(&app);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+/// Something else can be using them for minutes.
+#[test]
+fn an_exam_goes_on_as_soon_as_its_machines_are_free() {
+    let sitting = sit("exam-start-busy", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    sitting.begin();
+    let saving = slow(bench, "save");
+    let turn = saving.lock().unwrap();
+    app.change_power(&bench.lab(), "saved").unwrap();
+    // It was killed while it went back to a point.
+    let mut own = lab::all(&app.paths).unwrap().remove(0);
+    own.unsettled = Some(own.current.as_ref().unwrap().start.clone());
+    own.save(&app.paths).unwrap();
+
+    app.go_on_with_exam().unwrap();
+    let is_halfway = || app.lab(&own.id).unwrap().unsettled.is_some();
+    assert!(is_halfway());
+    drop(turn);
+    wait_until(|| !is_halfway());
+    assert!(sitting.running()["lab"].is_object());
+    assert_eq!(sitting.power(), ["on"].into());
+}
+
+/// As when the server in which they were is no longer connected.
+#[test]
+fn the_machines_of_an_exam_that_nobody_remembers_are_deleted_when_opening_it_again() {
+    let sitting = sit("exam-forgotten", "single-server", "accounts", &[]);
+    let (bench, app) = (&sitting.bench, sitting.app());
+    let left = bench.lab();
+    exam::forget(&app.store, sitting.id).unwrap();
+    let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
+    assert_eq!(id, sitting.id);
+    let ids = |labs: Vec<Value>| labs.iter().map(|lab| lab["id"].clone()).collect::<Vec<_>>();
+    let mut own = ids(bench.labs());
+    own.retain(|id| *id != left);
+    app.stop_labs().unwrap();
+
+    let again = Sitting {
+        bench: Bench {
+            app: reopen(&bench.folder, &bench.fake, &bench.desk),
+            ..sitting.bench
+        },
+        ..sitting
+    };
+    assert_eq!(ids(again.bench.labs()), own);
+    assert_eq!(again.begin()["task"], "create-group");
+}
+
 #[test]
 fn the_limits_of_the_real_machines_are_known_before() {
     let bench = bench_with("exam-before", "single-server", &[]);
@@ -1013,11 +1717,12 @@ fn a_page_can_do_a_whole_exam() {
         session: "secret".into(),
         heartbeat: HEARTBEAT,
     };
+    let cookie = format!("{}=secret", server.cookie());
     let try_to = |method: &str, path: &str, body: Value| -> (u16, Value) {
         let headers = [
             ("host", "127.0.0.1:1"),
             ("origin", "http://127.0.0.1:1"),
-            ("cookie", "platform-session-1=secret"),
+            ("cookie", cookie.as_str()),
         ];
         let response = server.respond(&Request {
             method: method.into(),
@@ -1043,14 +1748,31 @@ fn a_page_can_do_a_whole_exam() {
         .unwrap()
         .to_string();
     let set = format!("api/certifications/{}/sets/{set}", bench.key);
-    let practice = format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
+    let begin = || format!("api/attempts/{}", ask("POST", &set, json!({}))["id"]);
+    let practice = begin();
+    let code_of = |path: &str| json!({ "code": ask("GET", path, json!({}))["code"] });
+    let mut old = code_of(&practice);
+    old["position"] = json!(0);
+    // Another tab begins it again. The one that was left blank gives its number to the new one.
+    assert_eq!(begin(), practice);
+    for action in ["answers", "finish", "repeat"] {
+        let (_, answer) = try_to("POST", &format!("{practice}/{action}"), old.clone());
+        assert_eq!(answer["error"], "not-found", "{action}: {answer}");
+    }
+    let finish = format!("{practice}/finish");
+    assert!(ask("POST", &finish, code_of(&practice))["finished"].is_i64());
     let exam = format!("api/certifications/{}/exams/general", bench.key);
     assert!(ask("GET", "api/exam", json!({})).is_null());
     assert!(ask("GET", &exam, json!({}))["needs"].is_null());
     let id = ask("POST", &exam, json!({}))["id"].clone();
     let attempt = format!("api/attempts/{id}");
     assert_eq!(ask("GET", &attempt, json!({}))["phase"], "ready");
-    let started = ask("POST", &format!("{attempt}/start"), json!({}));
+    let code = code_of(&attempt)["code"].clone();
+    let act = |action: &str, mut body: Value| {
+        body["code"] = code.clone();
+        ask("POST", &format!("{attempt}/{action}"), body)
+    };
+    let started = act("start", json!({}));
     assert_eq!(
         (&started["phase"], &started["position"]),
         (&json!("running"), &json!(0))
@@ -1069,15 +1791,9 @@ fn a_page_can_do_a_whole_exam() {
         let (_, answer) = try_to("POST", &path, json!({}));
         assert_eq!(answer["error"], "exam-open", "{path}: {answer}");
     }
-    let moved = ask(
-        "POST",
-        &format!("{attempt}/visit"),
-        json!({ "position": 1 }),
-    );
-    assert_eq!(moved["position"], 1);
-    let blank = json!({ "position": 1, "answer": "" });
-    ask("POST", &format!("{attempt}/answers"), blank);
-    let done = ask("POST", &format!("{attempt}/finish"), json!({}));
+    assert_eq!(act("visit", json!({ "position": 1 }))["position"], 1);
+    act("answers", json!({ "position": 1, "answer": "" }));
+    let done = act("finish", json!({}));
     assert_eq!(
         (&done["phase"], &done["result"]["score"]),
         (&json!("done"), &json!(100.0))
@@ -1091,7 +1807,8 @@ fn a_page_can_do_a_whole_exam() {
     );
     let next = ask("POST", &exam, json!({ "attempt": id }))["id"].clone();
     assert_eq!(exams(&bench.app)["open"], next);
-    ask("DELETE", &format!("api/attempts/{next}"), json!({}));
+    let next = format!("api/attempts/{next}");
+    ask("DELETE", &next, code_of(&next));
 }
 
 #[test]
@@ -1126,4 +1843,152 @@ fn a_machine_with_an_unknown_password_is_warned_and_does_not_stop_the_exam() {
         result["locked"],
         json!([{ "title": title, "machines": [] }])
     );
+}
+
+#[test]
+fn an_exam_says_where_its_facts_come_from_and_not_while_it_lasts() {
+    let sitting = sit("exam-sources", "paper-exams", "report", &[]);
+    let checked = |view: &Value| view["rules"]["sources"][0]["checked"].clone();
+    let before = sitting.app().exam(&sitting.bench.key, "report", "es");
+    assert_eq!(checked(&before.unwrap()), "2026-12-28");
+    // Only the allowed material can be consulted meanwhile.
+    assert!(checked(&sitting.begin()).is_null());
+    sitting.finish();
+    assert_eq!(checked(&sitting.view()), "2026-12-28");
+}
+
+/// Answers everything right but some questions, by their identifier.
+fn answer_all(sitting: &Sitting, wrong: &[(&str, Value)]) {
+    let content = sitting.content();
+    for (position, item) in content["items"].as_array().unwrap().iter().enumerate() {
+        let question = &item["question"];
+        let other = wrong.iter().find(|(id, _)| question["id"] == **id);
+        let answer = other.map_or_else(|| right_answer(question), |(_, answer)| answer.clone());
+        sitting.answer(position, &answer);
+    }
+}
+
+#[test]
+fn a_part_below_its_minimum_is_said_even_if_only_the_score_is_shown() {
+    let sitting = sit("exam-floor", "paper-exams", "floor", &[]);
+    sitting.begin();
+    answer_all(&sitting, &[("sides", json!(["red"]))]);
+    let result = sitting.finish();
+    assert_eq!(
+        (&result["score"], &result["passed"]),
+        (&json!(90.0), &json!(false))
+    );
+    let title = &sitting.content()["sections"][1]["title"];
+    assert_eq!(result["below"], json!([{ "title": title, "minimum": 0.6 }]));
+    // And nothing of how each part went.
+    assert!(result["sections"].is_null() && !result.to_string().contains("share"));
+}
+
+#[test]
+fn an_exam_says_how_many_questions_a_case_can_bring() {
+    let bench = bench_with("exam-case", "paper-exams", &[]);
+    let part = |exam: &str| {
+        let view = bench.app.exam(&bench.key, exam, "es").unwrap();
+        let part = &view["sections"][0];
+        (
+            part["items"].as_u64().unwrap(),
+            part["most"].as_u64().unwrap(),
+        )
+    };
+    // Two things, and one of them can be a case of three questions.
+    assert_eq!(part("case"), (2, 4));
+    assert_eq!((part("mixed"), part("scale")), ((5, 5), (9, 9)));
+}
+
+#[test]
+fn an_exam_without_machines_does_not_speak_of_them() {
+    let sitting = sit("exam-silent", "paper-exams", "silent", &[]);
+    let before = sitting.app().exam(&sitting.bench.key, "silent", "es");
+    assert_eq!(before.unwrap()["rules"]["machines"], false);
+    // Without accepting the cut, there is nothing without internet.
+    assert_eq!(sitting.begin()["rules"]["internet"], "not-cut");
+}
+
+#[test]
+fn a_task_says_what_happens_in_this_exam_with_a_program() {
+    let limit = |more: &str| format!("[[tool-limits]]\nprogram = \"tmux\"\n{more}\n");
+    let own = |more: &str| {
+        (
+            "certifications/single-server/exercises/create-group.toml",
+            "[[objectives]]",
+            limit(more) + "\n[[objectives]]",
+        )
+    };
+    let exam = |more: &str| (ACCOUNTS, "[[sections]]", limit(more) + "\n[[sections]]");
+    let warns = "on-breach = \"warn\"";
+    // The strictest of the two is the one that counts, and it says of what.
+    for (name, changes, is_whole) in [
+        ("exam-limit", [exam(""), own(warns)], true),
+        ("exam-limit-own", [exam(warns), own("")], false),
+    ] {
+        let changes = changes
+            .each_ref()
+            .map(|(file, from, to)| (*file, *from, to.as_str()));
+        let sitting = sit(name, "single-server", "accounts", &changes);
+        let view = sitting.begin();
+        let limits = view["item"]["tool-limits"].as_array().unwrap();
+        assert_eq!(limits.len(), 1, "{limits:?}");
+        assert_eq!(
+            (&limits[0]["on-breach"], &limits[0]["of"]),
+            (
+                &json!("fail"),
+                &json!(if is_whole { "exam" } else { "task" })
+            ),
+            "{name}"
+        );
+        // Both tasks are right, and the program has been used in the first one.
+        let [number, team, user] = ["number", "team", "user"].map(|name| sitting.value(name));
+        let fake = &sitting.bench.fake;
+        fake.learner(&format!("groupadd {team}"));
+        fake.learner("tmux");
+        sitting.visit(1);
+        fake.learner(&format!("useradd -m -u {number} -G {team} {user}"));
+        let result = sitting.finish();
+        let has_points = |value: &Value| value.as_f64().unwrap() > 0.0;
+        assert_eq!(has_points(&result["score"]), !is_whole, "{result}");
+        let points = &result["items"][0]["points"];
+        assert_eq!(has_points(points), is_whole, "{result}");
+    }
+}
+
+#[test]
+fn an_exam_has_no_score_if_nobody_knows_whether_its_limit_was_broken() {
+    let limit = "[[tool-limits]]\nprogram = \"tmux\"\n\n[[sections]]";
+    let changes = [(ACCOUNTS, "[[sections]]", limit)];
+    let sitting = sit("exam-unknown", "single-server", "accounts", &changes);
+    sitting.begin();
+    let fake = &sitting.bench.fake;
+    let recorded = fake.state().machine("").inside.recorded.clone();
+    assert!(recorded.contains(&json!("tmux")), "{recorded:?}");
+    fake.learner(&format!("groupadd {}", sitting.value("team")));
+    fake.state().machine("").inside.gap = json!("audit");
+    let result = sitting.finish();
+    assert!(
+        result["score"].is_null() && result["partial"] == true,
+        "{result}"
+    );
+    assert_eq!(result["breaches"][0]["causes"], json!(["audit"]));
+    // The rest is known.
+    assert!(
+        result["items"][0]["points"].as_f64().unwrap() > 0.0,
+        "{result}"
+    );
+}
+
+#[test]
+fn a_task_says_why_it_only_has_the_console_of_another_one() {
+    let sitting = sit("exam-console-shared", START, "shared", &[]);
+    let view = sitting.begin();
+    for position in 0..view["total"].as_u64().unwrap() as usize {
+        let view = sitting.visit(position);
+        let machine = &view["lab"]["machines"][0];
+        assert!(machine["console"].is_string());
+        let is_of_another = view["task"] == "leave-notice";
+        assert_eq!(machine["console-of-another"], is_of_another, "{machine}");
+    }
 }

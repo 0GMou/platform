@@ -1,7 +1,9 @@
 //! Talks with the program that each machine has inside, and runs the steps of the certification.
 
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,12 +14,12 @@ use super::device::{self, Console, Shell};
 use super::given::Given;
 use super::lab::{Lab, Machine};
 use super::provider::{Firmware, Found, Key, Kind, Power, Provider};
-use super::{AGENT_PORT, Work, agent, console, container, windows};
+use super::{AGENT_PORT, Work, agent, console, container, images, plain, windows};
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 
-/// Extra time to answer, apart from what each order takes.
-const PATIENCE: Duration = Duration::from_secs(30);
+/// Extra time to answer, apart from what each order takes. The machine says before that it cannot.
+const PATIENCE: Duration = agent::PATIENCE.saturating_add(Duration::from_secs(10));
 /// Time to send its program to a machine that does not have it, by any connection to the internet.
 const INSTALL_LIMIT: Duration = Duration::from_secs(300);
 pub const START_LIMIT: Duration = Duration::from_secs(300);
@@ -33,18 +35,48 @@ const LOOK: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(500);
 /// Seconds that something has to end, if the certification does not say it.
 pub const STEP_LIMIT: u64 = 60;
-/// Longest answer. The program that answers never says so much, but the machine could change it.
-const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
+/// Seconds for a machine to begin a record of the programs, which it proves first, or to look for what is
+/// in it, which can be a lot.
+pub const RECORD_LIMIT: u64 = 60;
+/// Time for a system that nobody has prepared to have what it needs.
+const SETUP_LIMIT: Duration = Duration::from_secs(180);
 /// Time to reach the console of a device that has already started, wherever the learner has left it.
 const ENTER_LIMIT: Duration = Duration::from_secs(60);
 /// What `boot` says of a device, which does not tell one start from another.
 const ON: &str = "on";
 
+#[derive(Clone, Copy)]
 pub struct Guest<'a> {
     provider: &'a dyn Provider,
     lab: &'a Lab,
     machine: &'a Machine,
     folder: &'a Path,
+    /// What it is asked for, if it is of no use anymore once that is cancelled.
+    work: Option<&'a Work<'a>>,
+}
+
+/// The console of a device until the learner cancels what is being done in it.
+struct Attended<'a> {
+    stream: console::Console,
+    guest: Guest<'a>,
+}
+
+impl Read for Attended<'_> {
+    fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        let stopped = |error: Error| io::Error::other(error.to_string());
+        self.guest.check().map_err(stopped)?;
+        self.stream.read(piece)
+    }
+}
+
+impl Write for Attended<'_> {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.stream.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// Reads until a moment. The connection only limits how long each piece takes, and a machine that says
@@ -76,7 +108,21 @@ impl<'a> Guest<'a> {
             lab,
             machine,
             folder,
+            work: None,
         }
+    }
+
+    /// The same, but whatever it is asked is left halfway as soon as the learner cancels a work. It is
+    /// for what is undone then: the machine can go on with it for a while.
+    pub fn during(self, work: &'a Work<'a>) -> Self {
+        Guest {
+            work: Some(work),
+            ..self
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        self.work.map_or(Ok(()), Work::check)
     }
 
     /// Whether no program of the application can be in it, so it is only reached by its console.
@@ -84,12 +130,29 @@ impl<'a> Guest<'a> {
         is_device(self.lab, self.machine)
     }
 
+    fn is_mute(&self) -> bool {
+        is_mute(self.lab, self.machine)
+    }
+
+    /// Whether nothing prepares its first start.
+    pub fn is_plain(&self) -> bool {
+        !self.is_container() && plain::is(self.lab, self.machine)
+    }
+
+    /// Whether the learner only has its console to enter in it.
+    pub fn is_by_console(&self) -> bool {
+        self.is_device() || self.is_plain()
+    }
+
     fn image(&self) -> &Value {
         image(self.lab, self.machine)
     }
 
     fn shell(&self) -> Result<Shell> {
-        Shell::of(self.image(), &self.lab.credentials(&self.machine.id))
+        match self.is_mute() {
+            true => Err(Error::new(Code::NotSupported, &self.machine.id)),
+            false => Shell::of(self.image(), &self.lab.credentials(&self.machine.id)),
+        }
     }
 
     /// Does something in its console, once it admits commands.
@@ -100,12 +163,15 @@ impl<'a> Guest<'a> {
     ) -> Result<T> {
         let name = &self.machine.name;
         let stream = console::take(self.provider, self.folder, name, device::SILENCE)?;
+        let guest = *self;
+        let stream = Attended { stream, guest };
         let done = work(&mut Console::new(Box::new(stream), shell));
+        self.check()?;
         let id = &self.machine.id;
         done.map_err(|error| {
             let named = Error::new(error.code, format!("{id}: {}", error.detail));
             match error.code {
-                Code::Locked => named.with(json!({ "machines": [id] })),
+                Code::Locked | Code::NoAnswer => named.with(json!({ "machines": [id] })),
                 _ => named,
             }
         })
@@ -148,6 +214,71 @@ impl<'a> Guest<'a> {
         }
     }
 
+    /// Whether what it was asked is the only thing that failed, so it can still be asked the rest. Its
+    /// program can be starting again, by itself or because someone has asked for it, but not if the
+    /// machine has gone off.
+    fn goes_on_after(&self, error: &Error) -> Result<bool> {
+        let start = Instant::now();
+        let is_silent = |error: &Error| [Code::NoAnswer, Code::Unreachable].contains(&error.code);
+        match error.code {
+            Code::StepFailed => Ok(true),
+            _ if is_silent(error) => loop {
+                self.check()?;
+                match self.boot() {
+                    Ok(_) => break Ok(true),
+                    Err(error) if error.code == Code::Cancelled => break Err(error),
+                    Err(error) if !is_silent(&error) => break Ok(false),
+                    Err(_) if start.elapsed() > PATIENCE || self.is_off() => break Ok(false),
+                    Err(_) => thread::sleep(PAUSE),
+                }
+            },
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether nothing is going to answer in it until someone turns it on.
+    fn is_off(&self) -> bool {
+        let name = &self.machine.name;
+        let is_on =
+            |found: &Found| found.name == *name && matches!(found.power, Power::On | Power::Moving);
+        let found = self.provider.list(name);
+        found.is_ok_and(|found| !found.machines.iter().any(is_on))
+    }
+
+    /// Asks something that changes nothing, and asks it again if the program of the machine has started
+    /// again meanwhile, or if the way to its server was cut. What has been waited for in vain would not answer
+    /// the second time either.
+    fn ask_again<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+        let start = Instant::now();
+        let is_cut = |error: &Error| match error.code {
+            Code::NoAnswer => start.elapsed() < PATIENCE,
+            code => code == Code::Unreachable,
+        };
+        match ask() {
+            Err(error) if is_cut(&error) && self.goes_on_after(&error)? => ask(),
+            answer => answer,
+        }
+    }
+
+    /// The same, but it only fails if nothing else can be asked to the machine. What it returns can also
+    /// be a failure, if it is only of what it was asked. A whole start can take longer than one wait. The one of
+    /// its server says nothing of the machine, and nobody can grade with it.
+    pub fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<Result<T>> {
+        match self.ask_again(ask) {
+            Err(error) if error.code == Code::Unreachable => Err(error),
+            Err(error) if !self.goes_on_after(&error)? => Err(error),
+            answer => Ok(answer),
+        }
+    }
+
+    /// Why a conversation has ended before its end.
+    fn broken(&self, error: &io::Error) -> Error {
+        match error.kind() {
+            io::ErrorKind::HostUnreachable => Error::new(Code::Unreachable, error),
+            _ => self.silent(error),
+        }
+    }
+
     fn silent(&self, detail: &dyn std::fmt::Display) -> Error {
         Error::new(Code::NoAnswer, format!("{}: {detail}", self.machine.id))
     }
@@ -158,21 +289,67 @@ impl<'a> Guest<'a> {
         let mut stream = self.provider.connect(key, AGENT_PORT, limit)?;
         let message = [line.as_bytes(), b"\n", content].concat();
         let sent = stream.write_all(&message).and_then(|()| stream.flush());
-        sent.map_err(|error| self.silent(&error))?;
-        let mut answer = String::new();
+        sent.map_err(|error| self.broken(&error))?;
         let stream = Until {
             stream,
             end: Instant::now() + limit,
         };
-        let read = BufReader::new(stream.take(ANSWER_LIMIT)).read_line(&mut answer);
-        read.map_err(|error| self.silent(&error))?;
+        // Nothing can cut a reading that waits, so it stays behind if nobody wants its answer anymore.
+        let (sender, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let mut answer = String::new();
+            // Its program never says more, but the machine could change it.
+            let read = BufReader::new(stream.take(agent::ANSWER_LIMIT)).read_line(&mut answer);
+            let _ = sender.send(read.map(|_| answer));
+        });
+        let answer = loop {
+            match answer.recv_timeout(PAUSE) {
+                Ok(read) => break read.map_err(|error| self.broken(&error))?,
+                Err(RecvTimeoutError::Timeout) => self.check()?,
+                Err(error) => return Err(self.silent(&error)),
+            }
+        };
         serde_json::from_str(&answer).map_err(|error| self.silent(&error))
+    }
+
+    /// Leaves what it needs in a system that nobody has prepared, as someone in front of it would.
+    pub fn set_up(&self, work: &Work, limit: Duration) -> Result<()> {
+        let shell = plain::shell(self.image())?;
+        let guest = self.during(work);
+        let start = Instant::now();
+        while let Err(error) = guest.with_console(&shell, |console| console.greet(PATIENCE)) {
+            if error.code != Code::NoAnswer || start.elapsed() > limit {
+                return Err(error);
+            }
+            thread::sleep(PAUSE);
+        }
+        let facts = guest.with_console(&shell, |console| {
+            console.enter(ENTER_LIMIT)?;
+            let facts = console.run(&plain::order(), SETUP_LIMIT)?;
+            console.end()?;
+            Ok(facts)
+        })?;
+        self.expect_success(plain::SCRIPT, &facts)
     }
 
     /// Identifier of the current start, which changes every time the machine starts.
     pub fn boot(&self) -> Result<String> {
+        self.boot_before(Instant::now() + PATIENCE)
+    }
+
+    /// The same without waiting for a device beyond a moment. How long the others have to answer does
+    /// not depend on their images.
+    fn boot_before(&self, end: Instant) -> Result<String> {
+        if self.is_mute() {
+            return match self.power()? == Some(Power::On) {
+                true => Ok(ON.to_string()),
+                false => Err(self.silent(&"it is not on")),
+            };
+        }
         if self.is_device() {
-            let greeted = self.with_console(&self.shell()?, |console| console.greet(PATIENCE));
+            let greeted = self.with_console(&self.shell()?, |console| {
+                console.greet(end.saturating_duration_since(Instant::now()))
+            });
             return match greeted {
                 // It answers, although nobody else can enter in it.
                 Err(error) if error.code != Code::Locked => Err(error),
@@ -236,10 +413,11 @@ impl<'a> Guest<'a> {
             false => limit,
         };
         let start = Instant::now();
-        let limit = match self.is_device() {
+        let limit = match self.is_device() && !self.is_mute() {
             true => self.shell()?.start,
             false => limit,
         };
+        let asked = self.during(work);
         let mut looked = start;
         let mut pressed = start;
         let can_be_in_menu = self.is_windows() && self.provider.has_nosy_firmware();
@@ -252,13 +430,14 @@ impl<'a> Guest<'a> {
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
                 let name = self.machine.name.as_str();
-                let found = self.provider.list(name)?.machines;
-                let is_off = |found: &Found| found.name == name && found.power == Power::Off;
-                if found.iter().any(is_off) {
-                    self.provider.start(&[name], !self.lab.offline)?;
+                match self.power()? {
+                    Some(Power::Off) => self.provider.start(&[name], !self.lab.offline)?,
+                    Some(Power::Moving) => self.provider.check_disk(name)?,
+                    _ => {}
                 }
             }
-            match self.boot() {
+            match asked.boot_before((start + limit).min(Instant::now() + PATIENCE)) {
+                Err(error) if error.code == Code::Cancelled => return Err(error),
                 Ok(boot) if previous != Some(&boot) => return Ok(()),
                 Err(error) if start.elapsed() > limit => return Err(error),
                 Ok(_) if start.elapsed() > limit => {
@@ -270,6 +449,14 @@ impl<'a> Guest<'a> {
         }
     }
 
+    fn power(&self) -> Result<Option<Power>> {
+        let name = &self.machine.name;
+        let mut found = self.provider.list(name)?.machines.into_iter();
+        Ok(found
+            .find(|found| found.name == *name)
+            .map(|found| found.power))
+    }
+
     /// Cuts its power, turns it on and waits until it answers.
     pub fn turn_again(&self, work: &Work, limit: Duration) -> Result<()> {
         let name = self.machine.name.as_str();
@@ -278,8 +465,11 @@ impl<'a> Guest<'a> {
         self.wait_for(work, None, limit)
     }
 
-    /// Writes down what the machine said in the start before this one.
+    /// Writes down what the machine said in the start before this one. A device does not remember it.
     pub fn log_last_start(&self, work: &Work) {
+        if self.is_device() {
+            return;
+        }
         let command = "journalctl --boot=-1 --no-pager --output=short-monotonic --lines=400";
         let request = json!({ "do": "run", "command": command, "timeout": 30 });
         match self.ask(&request, &[]) {
@@ -344,15 +534,24 @@ impl<'a> Guest<'a> {
     /// is not up to the learner, and it goes on with what it had.
     fn unplug(&self) -> Result<()> {
         let name = &self.machine.name;
-        if self.provider.keeps_memory() || !self.shell()?.save.is_empty() {
+        let keeps = self.provider.keeps_memory() || self.is_mute();
+        if keeps || !self.shell()?.save.is_empty() {
             return self.provider.cut_power(name);
         }
         self.keep_configuration()?;
+        self.provider.expect_configuration(name)?;
         self.provider.cut_power(name)?;
         self.provider.give_configuration(name)
     }
 
-    /// The same after the environment has saved it, once what it has is kept.
+    /// The same when it is the environment that saves it, once what it has is kept: before that, and after it.
+    pub fn begin_saving(&self) -> Result<()> {
+        match self.shell()?.save.is_empty() {
+            true => self.provider.expect_configuration(&self.machine.name),
+            false => Ok(()),
+        }
+    }
+
     pub fn end_saving(&self) -> Result<()> {
         match self.shell()?.save.is_empty() {
             true => self.provider.give_configuration(&self.machine.name),
@@ -366,7 +565,7 @@ impl<'a> Guest<'a> {
 
     /// Waits until the first configuration has ended, and prevents it from happening again.
     pub fn settle(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return Ok(());
         }
         if self.is_container() {
@@ -435,7 +634,8 @@ impl<'a> Guest<'a> {
         if self.is_device() {
             return Ok(false);
         }
-        Ok(self.ask(&json!({ "do": "hello" }), &[])?["records"] == true)
+        let known = self.ask_again(|| self.ask(&json!({ "do": "hello" }), &[]))?;
+        Ok(known["records"] == true)
     }
 
     /// Puts the program of this version in a machine that was made with another one.
@@ -469,23 +669,27 @@ impl<'a> Guest<'a> {
         Ok(())
     }
 
-    /// Begins a new record of the programs that the learner uses, or deletes the one that there is.
-    pub fn record(&self, on: bool) -> Result<()> {
+    /// Begins a new record of the uses of some programs, or deletes the one that there is if there are none.
+    pub fn record(&self, programs: &BTreeSet<String>) -> Result<()> {
         if self.is_device() {
             return Ok(());
         }
-        if on {
+        let programs = (!programs.is_empty()).then_some(programs);
+        if programs.is_some() {
             self.update()?;
         } else if !self.can_record()? {
             return Ok(());
         }
-        self.ask(&json!({ "do": "record", "on": on }), &[])
-            .map(drop)
+        let learner = &self.machine.learner;
+        let request = json!({
+            "do": "record", "programs": programs, "learner": learner, "timeout": RECORD_LIMIT
+        });
+        self.ask(&request, &[]).map(drop)
     }
 
     /// Ends the sessions of the learner and does not let new ones begin.
     pub fn close_access(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return Ok(console::close(self.folder, &self.machine.name)?);
         }
         self.change_access("closed", super::seed::close_access)
@@ -493,6 +697,9 @@ impl<'a> Guest<'a> {
 
     /// Lets the learner enter again.
     pub fn open_access(&self) -> Result<()> {
+        if self.is_by_console() {
+            return Ok(console::open(self.folder, &self.machine.name)?);
+        }
         self.change_access("open", super::seed::open_access)
     }
 
@@ -505,15 +712,15 @@ impl<'a> Guest<'a> {
 
     /// Does not let the learner enter until it is ready.
     pub fn hold_access(&self) -> Result<()> {
-        if self.is_device() {
+        if self.is_by_console() {
             return self.close_access();
         }
         self.change_access("held", super::seed::hold_access)
     }
 
     pub fn give_access(&self) -> Result<()> {
-        if self.is_device() {
-            return Ok(console::open(self.folder, &self.machine.name)?);
+        if self.is_by_console() {
+            return self.open_access();
         }
         self.change_access("open", super::seed::give_access)
     }
@@ -594,7 +801,7 @@ impl<'a> Guest<'a> {
     pub fn sync(&self) -> Result<()> {
         if self.is_device() {
             // With its memory, it goes on as it was, saved or not.
-            return match self.provider.keeps_memory() {
+            return match self.provider.keeps_memory() || self.is_mute() {
                 true => Ok(()),
                 false => self.keep_configuration(),
             };
@@ -612,18 +819,27 @@ impl<'a> Guest<'a> {
     /// Keeps what a device has now, in it and in the environment.
     fn keep_configuration(&self) -> Result<()> {
         let shell = self.shell()?;
+        let is_in_exam = self.lab.exam.is_some();
+        let mut before = None;
         let facts = self.with_console(&shell, |console| {
             console.enter(ENTER_LIMIT)?;
+            // An exam can ask that what the learner has not saved is lost.
+            if is_in_exam && !shell.saved.is_empty() {
+                let facts = console.run_twice(&shell.saved, PATIENCE)?;
+                // It is wrong when it has nothing.
+                let written = facts["output"].as_str().filter(|_| facts["code"] == 0);
+                before = Some(written.unwrap_or_default().to_string());
+            }
             let saved = console.run(&shell.save.join("\n"), PATIENCE)?;
             match saved["code"] == 0 {
-                true => console.run(&shell.configuration, PATIENCE),
+                true => console.run_twice(&shell.configuration, PATIENCE),
                 false => Ok(saved),
             }
         })?;
         self.expect_success("save", &facts)?;
         let configuration = facts["output"].as_str().unwrap_or_default();
         self.provider
-            .keep_configuration(&self.machine.name, configuration)
+            .keep_configuration(&self.machine.name, configuration, before.as_deref())
     }
 
     fn expect_success(&self, what: &str, facts: &Value) -> Result<()> {
@@ -635,13 +851,11 @@ impl<'a> Guest<'a> {
             Some(code) => format!("exit code {code}"),
             None => "out of time".to_string(),
         };
-        let detail = format!(
-            "{}: {what}: {code}\n{}\n{}",
-            self.machine.id,
-            text("output"),
-            text("errors")
-        );
-        Err(Error::new(Code::StepFailed, detail.trim()))
+        let ended = format!("{}: {what}: {code}", self.machine.id);
+        let detail = format!("{ended}\n{}\n{}", text("output"), text("errors"));
+        // For whoever tells it to the learner, who only wants what comes after the command.
+        let facts = json!({ "code": facts["code"], "said-from": ended.len() });
+        Err(Error::new(Code::StepFailed, detail.trim()).with(facts))
     }
 
     /// Runs a step of the certification, already filled.
@@ -656,7 +870,13 @@ impl<'a> Guest<'a> {
                 fill_with(&mut written, &self.lab.lookup(values));
                 content = written.as_str().unwrap_or_default().into();
             }
-            let request = json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": step["owner"] });
+            // The administrator writes it anyway, because it can be where the learner cannot.
+            let owner = match step["as-learner"] == true && step["owner"].is_null() {
+                true => &json!(self.machine.learner),
+                false => &step["owner"],
+            };
+            let request =
+                json!({ "do": "write", "path": step["to"], "mode": step["mode"], "owner": owner });
             return self.ask(&request, &content).map(drop);
         }
         let facts = self.run(step, values, given)?;
@@ -665,7 +885,11 @@ impl<'a> Guest<'a> {
         } else {
             "run"
         };
-        self.expect_success(text(what), &facts)
+        let ended = self.expect_success(text(what), &facts);
+        ended.map_err(|mut error| {
+            error.facts["timeout-seconds"] = step["timeout-seconds"].clone();
+            error
+        })
     }
 
     /// Runs the command or the script of a step or a check, already filled, and returns what happened.
@@ -714,7 +938,7 @@ impl<'a> Guest<'a> {
             }
         }
         request["environment"] = environment;
-        self.ask(&request, &self.material(script)?)
+        self.ask(&request, &as_read(script, self.material(script)?))
     }
 
     fn material(&self, path: &str) -> Result<Vec<u8>> {
@@ -722,15 +946,49 @@ impl<'a> Guest<'a> {
     }
 }
 
+/// What a machine reads of a script. In Linux, the `\r` of one that was written in Windows would be a part of
+/// each one of its orders.
+fn as_read(path: &str, content: Vec<u8>) -> Vec<u8> {
+    if !path.ends_with(".sh") {
+        return content;
+    }
+    let lines = content.split_inclusive(|byte| *byte == b'\n');
+    let lines = lines.flat_map(|line| match line.strip_suffix(b"\r\n") {
+        Some(line) => [line, b"\n"],
+        None => [line, b""],
+    });
+    lines.flatten().copied().collect()
+}
+
 /// The image of a machine, as the certification describes it.
-fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
+pub fn image<'a>(lab: &'a Lab, machine: &Machine) -> &'a Value {
     let declared = super::seed::declared(lab, machine);
     &lab.content["images"][declared["image"].as_str().unwrap_or_default()]
 }
 
 /// Whether a machine is only reached by its console.
 pub fn is_device(lab: &Lab, machine: &Machine) -> bool {
-    Shell::is_in(image(lab, machine))
+    device::is_device(image(lab, machine))
+}
+
+/// Whether it can have other machines inside.
+pub fn is_nested(lab: &Lab, machine: &Machine) -> bool {
+    super::seed::declared(lab, machine)["nested-virtualization"] == true
+}
+
+/// Whether the learner only has the console of a machine to enter in it, if it is not a container.
+pub fn is_by_console(lab: &Lab, machine: &Machine) -> bool {
+    is_device(lab, machine) || plain::is(lab, machine)
+}
+
+/// Whether its image does not say how to talk with it. Only the learner knows how it is inside.
+pub fn is_mute(lab: &Lab, machine: &Machine) -> bool {
+    images::is_mute(image(lab, machine))
+}
+
+/// Whether nobody but the learner talks with a machine.
+pub fn is_unattended(lab: &Lab, machine: &Machine) -> bool {
+    machine.is_empty || is_mute(lab, machine)
 }
 
 /// How the disk of a machine starts. An empty one admits any system.
@@ -745,7 +1003,7 @@ pub fn firmware(lab: &Lab, machine: &Machine) -> Firmware {
 
 /// Whether a machine only keeps what its console says of it.
 pub fn is_forgetful(provider: &dyn Provider, lab: &Lab, machine: &Machine) -> bool {
-    !provider.keeps_memory() && is_device(lab, machine)
+    !provider.keeps_memory() && Shell::is_in(image(lab, machine))
 }
 
 fn variable(scope: &str, name: &str) -> String {
@@ -755,6 +1013,16 @@ fn variable(scope: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_for_linux_can_be_written_in_windows() {
+        let written = b"#!/bin/sh\r\nif true; then\r\n  printf 'a\rb'\r\nfi";
+        let read = b"#!/bin/sh\nif true; then\n  printf 'a\rb'\nfi";
+        assert_eq!(as_read("scripts/one.sh", written.to_vec()), read);
+        assert_eq!(as_read("scripts/one.sh", read.to_vec()), read);
+        // Windows reads them as they are, and one of its scripts can have a signature.
+        assert_eq!(as_read("scripts/one.ps1", written.to_vec()), written);
+    }
 
     #[test]
     fn a_machine_that_never_ends_its_answer_is_left() {

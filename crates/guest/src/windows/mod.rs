@@ -4,10 +4,12 @@
 mod access;
 mod channel;
 mod facts;
+mod logon;
 mod native;
 pub mod record;
 mod run;
 mod service;
+mod starts;
 
 use std::env;
 use std::fmt::Display;
@@ -93,6 +95,20 @@ fn system_folder() -> io::Result<PathBuf> {
     Ok(String::from_utf16_lossy(&place[..size as usize]).into())
 }
 
+/// Something that only a tool of the system does.
+fn tool(program: &str, arguments: &[&str]) -> Result<()> {
+    let ended = Command::new(system_folder()?.join(program))
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    match ended.success() {
+        true => Ok(()),
+        false => Err(format!("{program}: {ended}").into()),
+    }
+}
+
 /// `off` or `restart`.
 pub fn power(how: &str) -> Result<()> {
     let how = match how {
@@ -132,11 +148,11 @@ impl Settings {
         Ok(Agent {
             secret: text(&self.content, "secret")?.into(),
             lease: Lease::new(lease.map(Duration::from_secs), turn_off),
-            system: System {
+            system: Arc::new(System {
                 boot: boot(text(&self.content, "name")?)?,
                 record: Record::new(self.folder.clone()),
                 access,
-            },
+            }),
         })
     }
 }
@@ -147,7 +163,7 @@ fn boot(name: &str) -> Result<String> {
     registry::create(&format!(r"SOFTWARE\{name}"), false)?;
     let path = format!(r"SOFTWARE\{name}\Boot");
     registry::create(&path, true)?;
-    if let Some(id) = registry::text(&path, "id") {
+    if let Some(id) = registry::text(registry::MACHINE, &path, "id") {
         return Ok(id);
     }
     let id = native::random()?;
@@ -244,17 +260,13 @@ impl System {
             "port" => facts::port(request)?,
             "reach" => facts::reach(request)?,
             "record" => {
-                match request["on"] == true {
-                    true => self.record.start()?,
-                    false => self.record.stop()?,
+                match request["programs"].is_null() {
+                    true => self.record.stop()?,
+                    false => self.record.start()?,
                 }
                 done
             }
-            "procedure" => {
-                let programs = request["programs"].as_array();
-                let used = self.record.read(programs.map_or(&[], Vec::as_slice))?;
-                json!({ "used": used })
-            }
+            "procedure" => self.record.read(&request["programs"])?,
             "access" => {
                 if let Some(access) = &self.access {
                     access.change(text(request, "state")?)?;
