@@ -372,6 +372,8 @@ pub struct State {
     pub loses_memory: bool,
     /// What the machines write does not fit, so they stop as soon as they go on.
     pub is_full: bool,
+    /// Another program has one of the disks to which a point goes back.
+    pub is_held: bool,
     /// The program that makes them does not answer.
     pub is_missing: bool,
     /// That program is not even installed.
@@ -1161,6 +1163,13 @@ impl Provider for Fake {
             })?;
         }
         Ok(())
+    }
+
+    fn check_point(&self, _: &[&str], point: &str) -> Result<()> {
+        match self.state().is_held {
+            true => Err(Error::new(Code::DiskInUse, point)),
+            false => Ok(()),
+        }
     }
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {

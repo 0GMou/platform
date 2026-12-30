@@ -14,8 +14,8 @@ use windows_sys::Win32::System::Registry::{
     RegCreateKeyExW, RegDeleteKeyValueW, RegSetValueExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDOK, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND,
-    MB_TOPMOST, MessageBoxW,
+    IDOK, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OKCANCEL, MB_SERVICE_NOTIFICATION,
+    MessageBoxW,
 };
 
 use crate::embedded::{BRAND, text};
@@ -129,9 +129,12 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+/// The installer starts this program from a service, and Windows does not let what a service starts go before
+/// the window that the learner has in front. That of the installer would cover the question, unless it is
+/// Windows who asks it.
 fn ask(title: &str, text: &str, look: u32) -> bool {
     let (title, text) = (wide(title), wide(text));
-    let look = MB_OKCANCEL | MB_SETFOREGROUND | MB_TOPMOST | look;
+    let look = MB_OKCANCEL | MB_SERVICE_NOTIFICATION | look;
     // SAFETY: both texts end with a zero and live until the call ends.
     let answer = unsafe { MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), look) };
     answer == IDOK

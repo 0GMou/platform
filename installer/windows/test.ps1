@@ -72,6 +72,25 @@ Assert (-not $busy.HasExited) 'the one that is busy goes on'
 Assert (@(Find-Installed).Count -eq 1) 'there is only one installed'
 Assert (Test-Path $program) 'the program is there'
 
+# With someone looking it asks, and no other window can cover it: neither that of the installer nor that of Settings.
+Add-Type -Namespace Windows -Name Desktop -MemberDefinition '
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title);
+[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr window, int what);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint what, IntPtr button, IntPtr its);'
+$look, $above = -20, 8
+$command, $cancel = 0x111, 2
+# Both have the same title, and the search begins by the one above.
+$run = Start-Process msiexec.exe '/x', "`"$(Resolve-Path $Next)`"", '/qb-' -PassThru
+Wait-For {
+    $script:question = [Windows.Desktop]::FindWindow('#32770', $brand.name)
+    [Windows.Desktop]::GetWindowLong($question, $look) -band $above
+} 'what it asks is above the other windows'
+Write-Host 'Right: what it asks is above the other windows'
+$null = [Windows.Desktop]::PostMessageW($question, $command, $cancel, 0)
+Assert ($run.WaitForExit(30000) -and $run.ExitCode -eq $failed) 'it is not uninstalled if the learner cancels'
+Assert (Test-Path $program) 'the program is there after cancelling'
+Remove-Item "HKCU:\Software\$($brand.identifier)"
+
 $run = Open-Program
 $null = New-Item "$data\labs\one" -ItemType Directory
 Assert ((Invoke-Setup '/x' $Next) -eq $failed) 'it is not uninstalled while there are labs'
