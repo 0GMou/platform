@@ -7,6 +7,7 @@ use std::env;
 use std::io;
 
 use super::facts;
+use super::native::registry;
 use super::record::bare;
 
 /// The service that starts the tasks.
@@ -61,6 +62,8 @@ pub struct Starts {
     /// This same program.
     own: String,
     scheduler: u64,
+    /// With what the process of the tasks is started.
+    options: Vec<String>,
     empty: BTreeSet<u64>,
     /// Why each process began, and when, because their numbers are used again.
     begun: BTreeMap<u64, Vec<(u64, Reason)>>,
@@ -72,6 +75,7 @@ impl Starts {
         Ok(Starts {
             own: env::current_exe()?.display().to_string(),
             scheduler,
+            options: options()?,
             empty: BTreeSet::new(),
             begun: BTreeMap::new(),
         })
@@ -90,7 +94,7 @@ impl Starts {
         let is_own = OWN.contains(&start.who);
         // As administrator, it is the system that starts it, for whoever has asked.
         let is_given = is_own && start.given != SAME && !OWN_SESSIONS.contains(&start.given);
-        if is_own && is_scheduler(start) {
+        if is_own && self.is_scheduler(start) {
             self.scheduler = start.process;
         }
         if is_given && start.starter.eq_ignore_ascii_case(&self.own) {
@@ -120,6 +124,17 @@ impl Starts {
         self.last(process, |begun| begun <= time) != Reason::Asked
     }
 
+    /// With little memory it shares its process with others, and then its name is not there.
+    fn is_scheduler(&self, start: &Start) -> bool {
+        let mut words = start.command.split_whitespace().skip(1);
+        bare(start.program) == "svchost"
+            && self
+                .options
+                .iter()
+                .all(|option| words.next() == Some(option))
+            && matches!(words.collect::<Vec<_>>()[..], [] | ["-s", SCHEDULER])
+    }
+
     /// Why the last process with a number began, among those of some moments. Of one from before the record
     /// it is not known, and then someone could have asked for it.
     fn last(&self, process: u64, is_then: impl Fn(u64) -> bool) -> Reason {
@@ -134,14 +149,12 @@ pub fn scheduler() -> io::Result<u64> {
     Ok(facts::status(SCHEDULER)?.dwProcessId.into())
 }
 
-/// With little memory it shares its process with others, and then its name is not there.
-fn is_scheduler(start: &Start) -> bool {
-    let mut words = start.command.split_whitespace();
-    if bare(start.program) != "svchost" || !words.any(|word| word == "netsvcs") {
-        return false;
-    }
-    let service = words.skip_while(|word| *word != "-s").nth(1);
-    service.is_none_or(|name| name == SCHEDULER)
+/// They are the same for the services that can share a process, and there are others that are almost equal.
+fn options() -> io::Result<Vec<String>> {
+    let path = format!(r"SYSTEM\CurrentControlSet\Services\{SCHEDULER}");
+    let command = registry::text(registry::MACHINE, &path, "ImagePath");
+    let command = command.ok_or(io::ErrorKind::NotFound)?;
+    Ok(command.split_whitespace().skip(1).map(Into::into).collect())
 }
 
 #[cfg(test)]
@@ -276,9 +289,13 @@ mod tests {
 
     #[test]
     fn the_scheduler_is_known_when_the_machine_restarts() {
+        // As the service is in this same computer.
+        let starts = Starts::new(scheduler().unwrap()).unwrap();
+        assert!(starts.scheduler > 0);
+        assert_eq!(starts.options, ["-k", "netsvcs", "-p"]);
         let is_it = |command| {
             let program = r"C:\Windows\System32\svchost.exe";
-            is_scheduler(&Start {
+            starts.is_scheduler(&Start {
                 command,
                 ..given(10, 2, r"C:\Windows\System32\services.exe", program)
             })
@@ -294,7 +311,7 @@ mod tests {
             r"C:\Windows\system32\svchost.exe -k netsvcsRedirectionGuard -p"
         ));
         assert!(!is_it(r"C:\Windows\system32\svchost.exe -k DcomLaunch -p"));
-        // And in this same computer, now.
-        assert!(scheduler().unwrap() > 0);
+        // The one of the certificates, which begins later.
+        assert!(!is_it(r"C:\Windows\system32\svchost.exe -k netsvcs"));
     }
 }
