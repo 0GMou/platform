@@ -39,6 +39,9 @@ pub fn check(code: Code, needed: u64, free: u64) -> Result<()> {
     Err(error.with(json!({ "needed": needed, "free": free })))
 }
 
+/// The environment whose own memory is what lacks, among the facts of an error.
+pub const OWN: &str = "own";
+
 /// The same with what an environment gives. If it is not this computer, it says which one it is.
 pub fn check_in(provider: &dyn Provider, code: Code, needed: u64, free: u64) -> Result<()> {
     check(code, needed, free).map_err(|error| {
@@ -178,11 +181,13 @@ impl App {
     /// What is free, and who can give up the rest. It fails if both together are not enough.
     fn find_memory(&self, provider: &dyn Provider, needed: u64) -> Result<(i64, Vec<Holder<'_>>)> {
         let free = self.free_memory(provider)?;
+        let mut is_own_full = false;
         let holders = match needed as i64 > free {
             true => {
                 let mut labs = self.labs_beside(provider.name())?;
                 // What another environment gives up does not reach one whose own memory is full.
-                if provider.own_memory()?.is_some_and(|own| own < needed) {
+                is_own_full = provider.own_memory()?.is_some_and(|own| own < needed);
+                if is_own_full {
                     labs.retain(|lab| lab.environment == provider.name());
                 }
                 self.holders(&labs)?
@@ -190,7 +195,13 @@ impl App {
             false => Vec::new(),
         };
         let spare: u64 = holders.iter().map(|holder| holder.spare).sum();
-        check_in(provider, Code::NotEnoughMemory, needed, sum(free, spare))?;
+        let checked = check_in(provider, Code::NotEnoughMemory, needed, sum(free, spare));
+        checked.map_err(|mut error| {
+            if is_own_full {
+                error.facts[OWN] = json!(provider.name());
+            }
+            error
+        })?;
         Ok((free, holders))
     }
 

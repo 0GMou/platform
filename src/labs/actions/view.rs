@@ -16,7 +16,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::guest::is_by_console;
 use crate::labs::lab::{self, Card, Lab, place, written_hardware};
 use crate::labs::provider::{Found, Inventory, Power, Provider};
-use crate::labs::{cml, console, images, pages, seed, support, windows};
+use crate::labs::{cml, console, images, pages, room, seed, support, windows};
 use crate::library::{Content, sorted};
 use crate::system::package;
 use crate::{attempts, exam, exercise};
@@ -475,8 +475,10 @@ impl App {
         // In a cloud, those that are off go on taking what is free.
         let error = problem["error"].as_str().unwrap_or_default();
         if error == Code::NotEnoughMemory.name() {
-            let environment = problem["facts"]["environment"].clone();
-            problem["labs"] = self.labs_on(place, environment.as_str(), found);
+            let facts = &problem["facts"];
+            let environment = [&facts["environment"], &facts[room::OWN]];
+            let environment = environment.into_iter().find_map(Value::as_str);
+            problem["labs"] = self.labs_on(place, environment, found);
         } else if error == Code::FullSimulator.name() {
             problem["labs"] = self.labs_on(place, Some(cml::NAME), found);
         }
