@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
@@ -28,7 +29,7 @@ use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
 use platform::system::keys::Secret;
-use platform::{activity, backup, exercise};
+use platform::{activity, backup, exercise, install};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -1007,6 +1008,21 @@ fn the_guard_stops_the_labs_of_a_killed_run() {
     let end = watch(b"");
     assert!(end.starts_with("done"), "{end}");
     assert!(is(Power::Saved));
+}
+
+/// Nobody else would do it until the learner opens the application.
+#[test]
+fn the_guard_tries_again_when_the_data_cannot_be_opened() {
+    let bench = bench("guard-held");
+    bench.open("create-user");
+    let is_held = Cell::new(true);
+    let open = |_: &Path| match is_held.replace(false) {
+        true => Err(Code::Files.into()),
+        false => Ok(reopen(&bench.folder, &bench.fake, &bench.desk)),
+    };
+    let end = guard::watch(&bench.folder.join("app"), &b""[..], open).unwrap();
+    assert!(end.starts_with("done"), "{end}");
+    assert_eq!(bench.fake.state().machine("").power, Power::Saved);
 }
 
 #[test]
@@ -2017,6 +2033,14 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     );
     bench.fake.state().said =
         Some("installation: begun\nInstalling one (1/2)\ninstallation: done\n".into());
+    // While what it is told cannot be read, no other system is put in its place.
+    let (app, key) = (&bench.app, &bench.key);
+    let installed = install::read(&app.paths, key).unwrap().current;
+    let answers = install::folder(&app.paths, key, &installed).join("files/system.ks");
+    let taken = common::take(&answers);
+    let refused = app.open_exercise(key, "create-user", "es", None, false);
+    assert_eq!(refused.unwrap_err().code, Code::Files);
+    drop(taken);
     // There is room for the lab and not for its installer, which is known before anything is made.
     bench.fake.state().memory_mib = Some(1024 + 3071);
     bench.ask("create-user", None);

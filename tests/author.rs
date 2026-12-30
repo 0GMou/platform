@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use common::machines::{Bench, SERVER, START, WRITTEN, bench, draft, follow};
 use common::{bring, wait};
 use platform::error::Code;
+use platform::install;
 use platform::paths::key;
 use serde_json::{Value, json};
 
@@ -18,6 +19,32 @@ fn attempt(bench: &Bench, id: &str) -> Value {
     let view = bench.exercise(id);
     assert!(view["problem"].is_null(), "{}", view["problem"]);
     view["trial"].clone()
+}
+
+/// An antivirus looks at what has just been written, and it is installed again each time that it is saved.
+#[test]
+fn a_lab_is_not_made_again_because_a_file_cannot_be_read_now() {
+    let bench = draft("trial-held", "lighthouse");
+    bench.open("automate-beacon");
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Mine").unwrap();
+    wait(&bench.app);
+    let (paths, key) = (&bench.app.paths, &bench.key);
+    let installed = install::read(paths, key).unwrap().current;
+    let taken = common::take(&install::folder(paths, key, &installed).join("files/panel.service"));
+    bench.ask("publish-panel", None);
+    let view = bench.exercise("publish-panel");
+    assert_eq!(view["problem"]["error"], "files", "{view}");
+    drop(taken);
+    let has_point = || {
+        let points = bench.app.lab(&lab).unwrap().points;
+        points
+            .iter()
+            .any(|point| point.title.as_deref() == Some("Mine"))
+    };
+    assert!(has_point());
+    bench.open("publish-panel");
+    assert!(bench.lab() == lab && has_point());
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! Tries the exercises for whoever writes them: nobody should find one already done, and what solves it
 //! has to achieve everything.
 
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::{fs, io};
 
 use serde_json::{Value, json};
 use standard::certification::list;
@@ -17,7 +17,7 @@ use crate::author::is_own;
 use crate::engine::checks;
 use crate::error::{Code, Error, Result};
 use crate::library::Content;
-use crate::paths::now;
+use crate::paths::{now, read};
 use crate::{exam, exercise, install};
 
 impl App {
@@ -118,12 +118,13 @@ impl App {
         let is_same = |path: String| known.pointer(&path) == lab.content.pointer(&path);
         let machines = ["/scenario", "/lab", "/images"].map(str::to_string);
         let done = lab.done.iter().map(|id| format!("/exercises/{id}"));
-        if !machines.into_iter().chain(done).all(is_same)
-            || !["scripts", "files"]
-                .iter()
-                .all(|name| holds(&folder.join(name), &version.join(name)))
-        {
+        if !machines.into_iter().chain(done).all(is_same) {
             return Ok(false);
+        }
+        for name in ["scripts", "files"] {
+            if !holds(&folder.join(name), &version.join(name))? {
+                return Ok(false);
+            }
         }
         let mut new = lab.clone();
         let variables = &content.resolved["variables"];
@@ -149,16 +150,28 @@ fn trial_name(content: &Content, id: &str, after: Option<&str>) -> String {
     format!("{}/{id}/{}", content.key, after.unwrap_or_default())
 }
 
-/// Whether all the files of a folder are the same in another one, which can have more.
-fn holds(old: &Path, new: &Path) -> bool {
-    let entries = fs::read_dir(old).into_iter().flatten().flatten();
-    entries.into_iter().all(|entry| {
+/// Whether all the files of a folder are the same in another one, which can have more. It fails if it cannot be
+/// known now: the lab of its author would be deleted.
+fn holds(old: &Path, new: &Path) -> io::Result<bool> {
+    let entries = match fs::read_dir(old) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
         let (path, other) = (entry.path(), new.join(entry.file_name()));
-        match path.is_dir() {
-            true => holds(&path, &other),
-            false => fs::read(path).ok() == fs::read(other).ok(),
+        let is_same = match path.is_dir() {
+            true => holds(&path, &other)?,
+            false => match read(&other) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                other => read(&path)? == other?,
+            },
+        };
+        if !is_same {
+            return Ok(false);
         }
-    })
+    }
+    Ok(true)
 }
 
 /// What the two gradings say of an exercise: `passed`, `failed`, or `unsolved` if it does not say how to

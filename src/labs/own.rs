@@ -4,7 +4,7 @@
 
 use std::fmt::Display;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use super::provider::Inventory;
 use super::{Work, images, plain};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
+use crate::paths::read;
 use crate::store::Store;
 use crate::{exam, library};
 
@@ -98,7 +99,11 @@ pub fn put_in(
                 None => installation.clone(),
                 Some(file) => {
                     // One that is damaged already says so when it is opened.
-                    let Ok(answers) = fs::read_to_string(folder.join(file)) else {
+                    let answers = match read(&folder.join(file)) {
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                        answers => answers?,
+                    };
+                    let Ok(answers) = String::from_utf8(answers) else {
                         continue;
                     };
                     json!({ "answers": answers, "disk-gib": disk })
