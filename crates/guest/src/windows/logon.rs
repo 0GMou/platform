@@ -14,7 +14,8 @@ use windows_sys::Win32::NetworkManagement::NetManagement::{
     USER_MODALS_INFO_3,
 };
 use windows_sys::Win32::Security::Authentication::Identity::{
-    KERB_S4U_LOGON, KerbS4ULogon, LSA_STRING, LSA_UNICODE_STRING, LsaDeregisterLogonProcess,
+    KERB_PURGE_TKT_CACHE_REQUEST, KERB_S4U_LOGON, KerbPurgeTicketCacheMessage, KerbS4ULogon,
+    LSA_STRING, LSA_UNICODE_STRING, LsaCallAuthenticationPackage, LsaDeregisterLogonProcess,
     LsaFreeReturnBuffer, LsaLogonUser, LsaLookupAuthenticationPackage, LsaNtStatusToWinError,
     LsaRegisterLogonProcess, MICROSOFT_KERBEROS_NAME_A, MSV1_0_PACKAGE_NAME, SECURITY_LOGON_TYPE,
 };
@@ -26,6 +27,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::WindowsProgramming::GetComputerNameW;
 use windows_sys::core::PCSTR;
 
+use super::complain;
 use super::native::{checked, wide};
 
 /// Letters that a name and its domain take together, at most.
@@ -191,17 +193,43 @@ impl Authority {
         Ok(Authority(authority))
     }
 
+    fn package(&self, name: PCSTR) -> io::Result<u32> {
+        let mut package = 0;
+        // SAFETY: the name lives for ever, and the place until the call ends.
+        right(unsafe {
+            let name = narrow(name);
+            LsaLookupAuthenticationPackage(self.0, &raw const name, &raw mut package)
+        })?;
+        Ok(package)
+    }
+
+    fn forget(&self) -> io::Result<()> {
+        let question = KERB_PURGE_TKT_CACHE_REQUEST {
+            MessageType: KerbPurgeTicketCacheMessage,
+            ..Default::default()
+        };
+        let package = self.package(MICROSOFT_KERBEROS_NAME_A)?;
+        let (mut answer, mut size, mut detail) = (null_mut(), 0, STATUS_SUCCESS);
+        // SAFETY: what is asked lives until the call ends, and it answers with nothing to release.
+        right(unsafe {
+            LsaCallAuthenticationPackage(
+                self.0,
+                package,
+                (&raw const question).cast(),
+                size_of_val(&question) as u32,
+                &raw mut answer,
+                &raw mut size,
+                &raw mut detail,
+            )
+        })?;
+        right(detail)
+    }
+
     fn enter(&self, package: PCSTR, question: &Question) -> io::Result<OwnedHandle> {
+        let package = self.package(package)?;
         // SAFETY: what is asked lives until the calls end, and what is given is released or has an owner.
         unsafe {
             let who = narrow(WHO);
-            let name = narrow(package);
-            let mut package = 0;
-            right(LsaLookupAuthenticationPackage(
-                self.0,
-                &raw const name,
-                &raw mut package,
-            ))?;
             let source = TOKEN_SOURCE::default();
             let (mut profile, mut size) = (null_mut(), 0);
             let (mut id, mut limits) = (LUID::default(), QUOTA_LIMITS::default());
@@ -250,10 +278,21 @@ impl Drop for Authority {
     }
 }
 
+/// Makes the next sessions without a password ask the domain again. The system keeps for some minutes what
+/// it said, and with that someone who can no longer enter does, and without the groups they now have.
+pub fn forget() {
+    if let Err(error) = Authority::open().and_then(|authority| authority.forget()) {
+        complain(&format!("what the domain said is not forgotten: {error}"));
+    }
+}
+
 fn without_password(name: &str, domain: &str) -> io::Result<OwnedHandle> {
     let package = match domain.eq_ignore_ascii_case(&computer()?) {
         true => MSV1_0_PACKAGE_NAME,
-        false => MICROSOFT_KERBEROS_NAME_A,
+        false => {
+            forget();
+            MICROSOFT_KERBEROS_NAME_A
+        }
     };
     let question = Question::new(name, domain)?;
     Authority::open()?.enter(package, &question)
