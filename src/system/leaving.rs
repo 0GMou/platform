@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_VOLATILE, REG_SZ, RegCloseKey,
-    RegCreateKeyExW, RegSetValueExW,
+    RegCreateKeyExW, RegDeleteKeyValueW, RegSetValueExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDOK, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND,
@@ -63,11 +63,19 @@ pub fn refusal(root: &Path, is_anybody_there: bool) -> Option<&'static str> {
 /// Leaves a refusal where the installer looks for it. It goes by the moment at which it was asked, so that
 /// one of another time does not count: https://learn.microsoft.com/windows/win32/msi/reglocator-table
 pub fn refuse(moment: &str, why: &str) -> bool {
-    let key = format!(
-        "Software\\{}",
-        BRAND["identifier"].as_str().unwrap_or_default()
-    );
-    write(HKEY_CURRENT_USER, &key, moment, &say(why))
+    write(HKEY_CURRENT_USER, &answers(), moment, &say(why))
+}
+
+/// Takes away what was answered at that moment. The clock of the installer only has seconds, and whoever tries
+/// again at once would find the refusal of before.
+pub fn forget(moment: &str) {
+    erase(HKEY_CURRENT_USER, &answers(), moment);
+}
+
+/// Where the answers are, which is where `msi.ps1` looks for them.
+fn answers() -> String {
+    let identifier = BRAND["identifier"].as_str().unwrap_or_default();
+    format!("Software\\{identifier}")
 }
 
 /// Writes a text that is forgotten when the computer restarts.
@@ -100,6 +108,12 @@ fn write(root: HKEY, key: &str, name: &str, text: &str) -> bool {
         RegCloseKey(open);
         written == ERROR_SUCCESS
     }
+}
+
+fn erase(root: HKEY, key: &str, name: &str) {
+    let (key, name) = (wide(key), wide(name));
+    // SAFETY: both texts end with a zero and live until the call ends. It fails if there is none.
+    unsafe { RegDeleteKeyValueW(root, key.as_ptr(), name.as_ptr()) };
 }
 
 fn name() -> &'static str {
@@ -185,6 +199,9 @@ mod tests {
         assert!(write(root, "Software\\one", "29/12/2026 10:00:00", "¿Sí?"));
         assert_eq!(read("29/12/2026 10:00:00").as_deref(), Some("¿Sí?"));
         assert_eq!(read("29/12/2026 10:00:01"), None);
+        // Another one that asks in the same second.
+        erase(root, "Software\\one", "29/12/2026 10:00:00");
+        assert_eq!(read("29/12/2026 10:00:00"), None);
         // SAFETY: it is not used any more.
         unsafe { RegCloseKey(root) };
         fs::remove_dir_all(folder).unwrap();
