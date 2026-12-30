@@ -1392,6 +1392,14 @@ fn sit_after_another(name: &str) -> (Sitting, String) {
 }
 
 #[test]
+fn all_the_labs_of_an_exam_are_deleted_with_everything_else() {
+    let sitting = sit("exam-erase", "single-server", "server", &[]);
+    assert_eq!(sitting.bench.labs().len(), 3);
+    sitting.app().erase().unwrap();
+    sitting.bench.assert_nothing_left();
+}
+
+#[test]
 fn what_is_left_of_a_discarded_exam_is_not_of_the_next_one() {
     let (sitting, left) = sit_after_another("exam-leftover");
     let (bench, app, id) = (&sitting.bench, sitting.app(), sitting.id);

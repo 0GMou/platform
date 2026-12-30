@@ -92,7 +92,7 @@ Security review, installers and a complete author kit.
 - **Installer of Windows:** it closes the previous version saving its labs, prepares Hyper-V if you want, and warns before uninstalling if there are labs left.
 - **Installer of Linux:** for your user, without being administrator.
 - **Microsoft Store:** the same program in its package. None of the three has been published yet.
-- **Delete everything:** in Settings, before uninstalling. It deletes the labs wherever they are, the images, the keys and your progress.
+- **Delete everything:** in Settings, before uninstalling. It deletes the labs wherever they are, also those of an unfinished mock exam, the images, the keys and your progress.
 - **Author kit:** a complete example, the whole guide in a single text for an AI, and the way to try a certification before publishing it. It is in [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.md).
 
 Fixed in the security review:

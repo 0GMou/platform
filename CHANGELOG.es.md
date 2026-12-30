@@ -92,7 +92,7 @@ Revisión de seguridad, instaladores y kit de autor completo.
 - **Instalador de Windows:** cierra la versión anterior guardando sus laboratorios, prepara Hyper-V si quieres y avisa antes de desinstalar si quedan laboratorios.
 - **Instalador de Linux:** para tu usuario, sin ser administrador.
 - **Microsoft Store:** el mismo programa en su paquete. Ninguno de los tres se ha publicado todavía.
-- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, las imágenes, las claves y tu progreso.
+- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, también los de un simulacro a medias, las imágenes, las claves y tu progreso.
 - **Kit de autor:** un ejemplo completo, toda la guía en un solo texto para una IA, y cómo probar una certificación antes de publicarla. Está en [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md).
 
 Corregido en la revisión de seguridad:
