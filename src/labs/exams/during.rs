@@ -1,6 +1,7 @@
 //! While an exam is open: its internet, its sections, its questions and its tasks.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
@@ -382,12 +383,14 @@ impl App {
             changed
         };
         change(Attempt::hold)?;
+        self.held_exam.store(id, Ordering::Relaxed);
         let result = work();
-        change(|attempt| {
+        let changed = change(|attempt| {
             attempt.keep_holding();
             attempt.let_go();
             Ok(())
-        })?;
-        result
+        });
+        // With the disk full both fail, and the first one says what to do.
+        result.and(changed)
     }
 }

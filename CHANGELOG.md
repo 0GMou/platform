@@ -69,7 +69,7 @@ Fixed after closing it, unplugging it and filling its disk in the worst moments:
 - **Proxmox:** making a lab failed, as if the key had no permission, if another one was being deleted in the same server at that moment.
 - **Entering after a forced close:** if the application was killed while a mock exam changed task, its machines did not let you in for up to a minute, or until they were restarted in the case of network devices. Now they open when it starts again.
 - **Clock of the computer:** changing it during a mock exam neither gives nor takes time.
-- **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again. In Hyper-V, a lab that runs out of room says so and goes on where it was when there is some again, and going back to a point without room no longer breaks it.
+- **Full disk:** a mock exam whose time ends without room in the disk is handed in when there is some again. If it fills up while its machines are got ready, that wait takes no time. In Hyper-V, a lab that runs out of room says so and goes on where it was when there is some again, and going back to a point without room no longer breaks it.
 - **Disks in use:** if another program has a disk of a Hyper-V lab open, turning it on or off, or going back to a point, says so and changes nothing.
 - **Starts that do not end:** once in a while Hyper-V does not get to turn on a machine. In the exercises with only a console that counted as a start that you had not repaired. Now it is turned off and on again before saying so.
 - **Mock exams:** while one is open, the answers of what you practised in its certification cannot be looked up. Starting it twice at once no longer brings the internet back.

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{fs, thread};
 
@@ -78,6 +78,8 @@ pub struct App {
     pub(crate) cutting: Mutex<()>,
     /// Clocks that are running.
     pub(crate) exam_runs: AtomicUsize,
+    /// The last exam whose clock this run has stopped to get its machines ready.
+    pub(crate) held_exam: AtomicI64,
     /// What the learner has to know in any screen, by its name in the texts of the interface.
     warnings: Mutex<BTreeSet<&'static str>>,
     /// The last version of the application, if it is newer than this one.
@@ -174,6 +176,7 @@ impl App {
             cut: Mutex::default(),
             cutting: Mutex::default(),
             exam_runs: AtomicUsize::new(0),
+            held_exam: AtomicI64::new(0),
             warnings: Mutex::default(),
             newer: Mutex::default(),
             closing: AtomicBool::new(false),

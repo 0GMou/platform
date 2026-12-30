@@ -202,6 +202,27 @@ fn a_full_disk_does_not_keep_the_application_closed() {
     wait(&app);
 }
 
+/// The disk fills up while a machine is got ready, and nothing can be done until there is room.
+#[test]
+fn a_full_disk_takes_no_time_from_the_clock_that_it_stopped() {
+    let (bench, id) = sit("trick-full-held", &[]);
+    let app = &bench.app;
+    let look = || exam::clock(&app.store, id).unwrap().unwrap();
+    let left = deadline(app, id) - now();
+    bench.fake.state().silent = true;
+    app.restart_task(id).unwrap();
+    until(|| look().held.is_some() && look().deadline.is_none());
+    fill(app, &["attempts"]);
+    bench.fake.state().silent = false;
+    until(|| !app.is_busy());
+    thread::sleep(Duration::from_secs(6));
+    assert!(look().held.is_some());
+    make_room(app, &["attempts"]);
+    until(|| look().held.is_none());
+    let lost = left - (deadline(app, id) - now());
+    assert!((0..=3).contains(&lost), "{lost}");
+}
+
 #[test]
 fn an_exam_that_a_full_disk_did_not_let_forget_can_be_discarded() {
     let bench = bench("trick-full-preparing");
