@@ -123,15 +123,17 @@ impl App {
         let kept = self.id_to_keep(&content.key, declared, &images, provider, &version)?;
         let kept = self.find_kept(kept.as_deref(), values.as_ref());
         let least = minimum(&self.paths, declared, &resolved["images"], Some(provider));
-        let of_images = match kept {
-            Some(_) => 0,
+        let (of_images, of_installer) = match kept {
+            Some(_) => (0, 0),
             None => {
                 let here = [(declared, Some(provider))].into_iter();
-                self.missing_images(resolved, here).disk_mib
+                let missing = self.missing_images(resolved, here);
+                (missing.disk_mib, missing.memory_mib)
             }
         };
         let free = provider.capacity(&self.paths.labs)?;
-        self.check_memory(provider, least.memory_mib)?;
+        // The disc of an installer can take minutes to reach a server.
+        self.check_memory(provider, least.memory_mib.max(of_installer))?;
         let check = |code, needed, free| room::check_in(provider, code, needed, free);
         check(Code::NotEnoughProcessors, least.processors, free.processors)?;
         let promised = self.promised_disk(provider)?;
