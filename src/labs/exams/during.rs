@@ -1,6 +1,7 @@
 //! While an exam is open: its internet, its sections, its questions and its tasks.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
@@ -190,7 +191,7 @@ impl App {
             };
             // The learner goes on with a question meanwhile.
             match task.is_some() {
-                true => app.and_clock(id, go()),
+                true => app.and_clock(id, go),
                 false => go(),
             }
         });
@@ -245,7 +246,7 @@ impl App {
         }
         self.events.changed("exam");
         self.operate_exam_in(turn, "exam-task", &attempt, move |app, work| match &task {
-            Some(task) => app.and_clock(id, app.open_task(id, task, true, work)),
+            Some(task) => app.and_clock(id, || app.open_task(id, task, true, work)),
             // The break may have begun.
             None => app.save_after(id, app.leave_task(id, None, true, work), work),
         });
@@ -377,22 +378,25 @@ impl App {
         })?;
         self.events.changed("exam");
         self.operate_exam_in(turn, "exam-restore", &attempt, move |app, work| {
-            let restored = app
-                .task(id, &exercise)
-                .and_then(|(mut lab, task)| app.enter_task(&mut lab, &task, &task.start, work));
-            app.and_clock(id, restored)
+            app.and_clock(id, || {
+                let (mut lab, task) = app.task(id, &exercise)?;
+                app.enter_task(&mut lab, &task, &task.start, work)
+            })
         });
         Ok(())
     }
 
-    /// Ends what the learner had to wait for, and the clock, which was stopped meanwhile, goes on.
-    pub(super) fn and_clock(&self, id: i64, done: Result<()>) -> Result<()> {
+    /// Does what the learner has to wait for, and then the clock, which was stopped for it, goes on.
+    pub(super) fn and_clock(&self, id: i64, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.held_exam.store(id, Ordering::Relaxed);
+        let done = work();
         let changed = exam::change(&self.store, id, |attempt| {
             attempt.keep_holding();
             attempt.let_go();
             Ok(())
         });
         self.events.changed("exam");
-        changed.and(done)
+        // With the disk full both fail, and the first one says what to do.
+        done.and(changed)
     }
 }

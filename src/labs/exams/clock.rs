@@ -22,13 +22,17 @@ const KEEPING: Duration = Duration::from_secs(30);
 pub(super) const HELD_LIMIT: Duration = Duration::from_secs(60);
 
 impl App {
-    /// Keeps the clock stopped while something is still using the labs of the exam.
+    /// Keeps the clock stopped while something is still using the labs of the exam. If it is this run that
+    /// stopped it, it has been stopped until now, although that could not be written, as with the disk full.
     fn hold_clock(&self, id: i64, place: &str) -> Result<()> {
         let is_working = self.is_reserved(place);
+        let is_own = self.held_exam.load(Ordering::Relaxed) == id;
         exam::change(&self.store, id, |attempt| {
-            match is_working {
-                true => attempt.keep_holding(),
-                false => attempt.let_go(),
+            if is_working || is_own {
+                attempt.keep_holding();
+            }
+            if !is_working {
+                attempt.let_go();
             }
             Ok(())
         })

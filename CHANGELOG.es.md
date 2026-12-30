@@ -69,7 +69,7 @@ Corregido al cerrarla, desenchufarla y llenarle el disco en los peores momentos:
 - **Proxmox:** crear un laboratorio fallaba, como si la clave no tuviera permiso, si en ese momento se estaba borrando otro en el mismo servidor.
 - **Entrar tras un cierre forzado:** si la aplicación moría mientras un simulacro cambiaba de tarea, sus máquinas no te dejaban entrar durante un minuto como mucho, o hasta reiniciarlas en el caso de los equipos de red. Ahora se abren al volver a iniciarla.
 - **Reloj del equipo:** cambiarlo durante un simulacro no da ni quita tiempo.
-- **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo. En Hyper-V, un laboratorio que se queda sin sitio lo dice y sigue donde estaba cuando vuelve a haberlo, y volver a un punto sin sitio ya no lo estropea.
+- **Disco lleno:** un simulacro cuyo tiempo acaba sin sitio en el disco se entrega cuando vuelve a haberlo. Si se llena mientras se preparan sus máquinas, esa espera no gasta tiempo. En Hyper-V, un laboratorio que se queda sin sitio lo dice y sigue donde estaba cuando vuelve a haberlo, y volver a un punto sin sitio ya no lo estropea.
 - **Discos en uso:** si otro programa tiene abierto un disco de un laboratorio de Hyper-V, encenderlo, apagarlo o volver a un punto lo dice y no cambia nada.
 - **Arranques que no terminan:** de vez en cuando Hyper-V no llega a encender una máquina. En los ejercicios con solo una consola contaba como un arranque que no habías reparado. Ahora se apaga y se enciende otra vez antes de darlo por fallado.
 - **Simulacros:** mientras hay uno abierto no se pueden consultar las respuestas de lo que practicaste de su certificación. Empezarlo dos veces a la vez ya no devuelve internet.
@@ -92,7 +92,7 @@ Revisión de seguridad, instaladores y kit de autor completo.
 - **Instalador de Windows:** cierra la versión anterior guardando sus laboratorios, prepara Hyper-V si quieres y avisa antes de desinstalar si quedan laboratorios.
 - **Instalador de Linux:** para tu usuario, sin ser administrador.
 - **Microsoft Store:** el mismo programa en su paquete. Ninguno de los tres se ha publicado todavía.
-- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, las imágenes, las claves y tu progreso.
+- **Borrar todo:** en Ajustes, antes de desinstalar. Borra los laboratorios estén donde estén, también los de un simulacro a medias, las imágenes, las claves y tu progreso.
 - **Kit de autor:** un ejemplo completo, toda la guía en un solo texto para una IA, y cómo probar una certificación antes de publicarla. Está en [standard](https://github.com/0GMou/standard/blob/main/author-kit/guide.es.md).
 
 Corregido en la revisión de seguridad:

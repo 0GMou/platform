@@ -131,7 +131,7 @@ impl App {
         self.operate_when_free("exam-task", attempt, move |app, work| {
             exam::change(&app.store, id, Attempt::hold)?;
             app.events.changed("exam");
-            app.and_clock(id, app.settle_exam(id, work))
+            app.and_clock(id, || app.settle_exam(id, work))
         });
     }
 

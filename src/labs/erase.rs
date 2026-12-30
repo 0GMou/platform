@@ -69,6 +69,10 @@ impl App {
 
     fn delete_labs(self: &Arc<Self>, labs: Vec<Lab>) -> Result<()> {
         for lab in labs {
+            // Those of an exam are in the same place, and only one thing is done in it at once.
+            if self.is_reserved(&lab.place()) {
+                self.wait();
+            }
             let title = lab.content["scenario"]["title"].as_str().unwrap_or(&lab.id);
             self.operate("lab-delete", lab.place(), title.into(), {
                 let lab = lab.clone();
