@@ -3087,6 +3087,13 @@ run = "echo '{{resource.far}}' > /far""#,
     bench.ask("create-user", None);
     let problem = bench.exercise("create-user")["problem"].clone();
     assert_eq!(problem["error"], "spending-limit");
+    // Nor when what has been spent cannot be read.
+    let taken = common::take(&app.paths.data.join("spent.json"));
+    bench.ask("create-user", None);
+    assert_eq!(bench.exercise("create-user")["problem"]["error"], "files");
+    assert_eq!(app.count_spending().unwrap_err().code, Code::Files);
+    drop(taken);
+    assert_eq!(power(), "saved");
     app.change_power(&bench.lab(), "on").unwrap();
     common::wait(app);
     assert_eq!(power(), "saved");

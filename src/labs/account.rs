@@ -23,7 +23,7 @@ use crate::app::App;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::library;
-use crate::paths::{now, write_whole};
+use crate::paths::{now, read, write_whole};
 
 const RECORD: &str = "space.json";
 /// Seconds without looking after which what appears could be of someone else.
@@ -191,7 +191,7 @@ impl App {
     }
 
     fn space(&self, lab: &Lab) -> Result<Option<Space>> {
-        match fs::read(self.space_file(lab)) {
+        match read(&self.space_file(lab)) {
             Ok(written) => serde_json::from_slice(&written)
                 .map(Some)
                 .map_err(|error| Error::new(Code::DamagedSpace, error)),

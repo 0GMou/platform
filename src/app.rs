@@ -398,7 +398,8 @@ impl App {
             }
             self.store.set_setting(name, value)?;
         }
-        self.tell_budget()?;
+        // The settings are already saved, and what is spent is told again when it is counted.
+        let _ = self.tell_budget();
         self.events.changed("settings");
         Ok(())
     }

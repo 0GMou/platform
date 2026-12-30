@@ -1,6 +1,6 @@
 //! What the machines of a lab share: their network, their addresses and who can reach them.
 
-use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use crate::error::{Code, Error, Result};
 use crate::labs::cloud::{self, insist, prefix, until};
 use crate::labs::ranges::{PRIVATE, Range, Rules};
 use crate::labs::{ACCESS_PORT, AGENT_PORT};
+use crate::paths::{read, write_whole};
 
 /// <https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html>
 pub(super) static RULES: Rules = Rules {
@@ -90,11 +91,12 @@ impl Amazon {
     pub(super) fn space(&self, cloud: &Aws, name: &str, ranges: &[&str]) -> Result<Space> {
         // If the cloud does not show it yet, another one would be made.
         let file = self.space_file(name)?;
-        if let Ok(kept) = fs::read(&file) {
-            return Ok(serde_json::from_slice(&kept)?);
+        match read(&file) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            kept => return Ok(serde_json::from_slice(&kept?)?),
         }
         let space = self.find_space(cloud, name, ranges)?;
-        crate::paths::write_whole(&file, json!(space).to_string().as_bytes())?;
+        write_whole(&file, json!(space).to_string().as_bytes())?;
         Ok(space)
     }
 
