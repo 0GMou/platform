@@ -9,6 +9,7 @@ mod native;
 pub mod record;
 mod run;
 mod service;
+mod starts;
 
 use std::env;
 use std::fmt::Display;
