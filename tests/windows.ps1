@@ -160,7 +160,9 @@ $ErrorActionPreference = 'Continue'
 $said = & $ssh -i "$disc\learner_key" @options -o BatchMode=yes learner@127.0.0.1 'whoami; New-LocalGroup Archivists -Description trial | Out-Null; ping -n 1 127.0.0.1 | Out-Null' 2>&1
 Write-Host "        $said"
 Expect 'the learner enters with their key' ("$said" -match 'learner')
-Expect 'what a domain said before is forgotten' (-not (Select-String 'not forgotten' "$folder\agent.log" -ErrorAction SilentlyContinue))
+# There is no log if nothing has gone wrong.
+$log = if (Test-Path "$folder\agent.log") { Get-Content "$folder\agent.log" }
+Expect 'what a domain said before is forgotten' ("$log" -notmatch 'not forgotten')
 # Neither what is checked as the learner nor their tasks are asked for by them.
 $ran = Ask-System @(, @{ do = 'run'; command = 'hostname'; timeout = 60; user = 'learner'; password = $password })
 $action = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c hostname'

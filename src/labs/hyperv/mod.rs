@@ -512,7 +512,8 @@ mod tests {
     use crate::labs::provider::Power;
     use crate::paths::{remove_folder, unique};
 
-    /// The orders with something before them.
+    /// The orders with something before them. That cannot use the modules of Windows: PowerShell 7 leaves its own in
+    /// their place to whoever it starts, until the orders look only for those of Windows.
     fn after(script: &str) -> HyperV {
         let worker = Worker::start(&format!("{script}\n{SCRIPT}")).unwrap();
         HyperV {
@@ -526,7 +527,7 @@ mod tests {
         $kinds = @{ Running = 2, 5; PausedCritical = 9, 20; OffCritical = 3, 20; SavedCritical = 6, 20 }
         foreach ($name in $kinds.Keys) {
             $state, $health = $kinds[$name]
-            $id = [string](New-Guid)
+            $id = [string][guid]::NewGuid()
             $folder = 'C:\lab\' + $name
             $made[$name] = [pscustomobject]@{ Name = $name; Id = $id; State = $state; Health = $health; Path = $folder }
         }
@@ -688,7 +689,7 @@ mod tests {
     fn what_another_program_does_to_a_machine_is_known_at_once() {
         let hyperv = after(
             r"
-            $id = [string](New-Guid)
+            $id = [string][guid]::NewGuid()
             $one = @{ ElementName = 'one'; Name = $id; EnabledState = 6; HealthState = 5 }
             function Get-CimInstance($Namespace, $ClassName, $Filter) {
                 $mine = 'Microsoft:' + $id
@@ -723,7 +724,7 @@ mod tests {
         let halfway = |order: &str| {
             let hyperv = after(
                 r"
-            $id = [string](New-Guid)
+            $id = [string][guid]::NewGuid()
             $one = @{ ElementName = 'one'; Name = $id; EnabledState = 9; HealthState = 5 }
             $script:asked = 0
             $script:refused = 0
