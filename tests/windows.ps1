@@ -137,7 +137,7 @@ function Ask-System($requests) {
     while ((Get-ScheduledTask trial).State -eq 'Running') { Start-Sleep 1 }
     Read-Answered
 }
-$asked = 'New-LocalGroup', 'ping', 'useradd'
+$asked = 'New-LocalGroup', 'ping', 'useradd', 'hostname'
 $found = @(Ask-System @(
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = $password },
     @{ do = 'run'; command = 'whoami; $env:USERPROFILE'; timeout = 60; user = 'learner'; password = 'another one' },
@@ -145,6 +145,12 @@ $found = @(Ask-System @(
 Expect 'it runs as the learner' ($found[0].output -match '\\learner\s+C:\\Users\\learner')
 Expect 'it does although their password has changed' ($found[1].output -match '\\learner\s+C:\\Users\\learner')
 Expect 'the programs are recorded' (-not $found[2].error)
+# One more that is not right would lock the account, and it has to be used without that.
+net.exe accounts /lockoutthreshold:1 | Out-Null
+$found = @(Ask-System @(, @{ do = 'run'; command = 'whoami'; timeout = 60; user = 'learner'; password = 'another one' }))
+$is_locked = ([adsi]'WinNT://./learner,user').IsAccountLocked
+Expect 'it does without locking the account' ($found[0].output -match '\\learner' -and -not $is_locked)
+net.exe accounts /lockoutthreshold:0 | Out-Null
 
 $ssh = "$folder\ssh\ssh.exe"
 $options = '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-p', '1022'
@@ -152,9 +158,19 @@ $ErrorActionPreference = 'Continue'
 $said = & $ssh -i "$disc\learner_key" @options -o BatchMode=yes learner@127.0.0.1 'whoami; New-LocalGroup Archivists -Description trial | Out-Null; ping -n 1 127.0.0.1 | Out-Null' 2>&1
 Write-Host "        $said"
 Expect 'the learner enters with their key' ("$said" -match 'learner')
+Expect 'what a domain said before is forgotten' (-not (Select-String 'not forgotten' "$folder\agent.log" -ErrorAction SilentlyContinue))
+# Neither what is checked as the learner nor their tasks are asked for by them.
+$ran = Ask-System @(, @{ do = 'run'; command = 'hostname'; timeout = 60; user = 'learner'; password = $password })
+$action = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c hostname'
+Register-ScheduledTask own -Action $action -User learner -Password $password -Force | Out-Null
+Start-ScheduledTask own
+Start-Sleep 2
+while ((Get-ScheduledTask own).State -eq 'Running') { Start-Sleep 1 }
+Expect 'a task of the learner runs' ($ran.code -eq 0 -and (Get-ScheduledTaskInfo own).LastTaskResult -eq 0)
 $found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))
 $programs = $found[0].used | ForEach-Object program
 Expect 'the record has the programs and the orders' ($programs -contains 'New-LocalGroup' -and $programs -contains 'ping')
+Expect 'the record only has what the learner asks for' ($programs -and $programs -notcontains 'hostname')
 Expect 'the record is whole' (-not $found[0].error -and -not $found[0].gap)
 auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /failure:enable | Out-Null
 $found = @(Ask-System @(, @{ do = 'procedure'; programs = $asked }))

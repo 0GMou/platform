@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::complain;
+use super::logon;
 use super::native::{Child, Environment};
 
 const HOLD_LIMIT: Duration = Duration::from_secs(60);
@@ -119,6 +120,8 @@ impl Access {
             state.connections.push((number, copy));
             number
         };
+        // Whoever enters again does it with what they are now, as the groups that they have just been given.
+        logon::forget();
         let done = self.join(connection);
         self.lock()
             .connections
