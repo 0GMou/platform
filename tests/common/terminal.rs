@@ -1,4 +1,5 @@
-//! How this computer enters machines that are in another one, and ends a program.
+//! How this computer enters machines that are in another one, and ends a program. Each test uses a part.
+#![allow(dead_code)]
 
 pub use system::*;
 
