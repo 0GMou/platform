@@ -126,7 +126,7 @@ fn is_place_of(place: &str, key: &str) -> bool {
 /// Keeps something reserved while it exists.
 pub(crate) struct Reservation {
     app: Arc<App>,
-    what: String,
+    pub(crate) what: String,
 }
 
 impl Drop for Reservation {

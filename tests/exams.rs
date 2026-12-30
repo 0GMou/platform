@@ -310,6 +310,41 @@ fn an_exam_can_be_about_machines_that_do_not_start() {
 }
 
 #[test]
+fn the_sections_that_ended_while_the_computer_slept_are_left_behind() {
+    let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\n\
+                    [[sections]]\nid = \"middle\"\ntitle = \"Middle\"\nduration-minutes = 5\n\
+                    exercises = [\"create-user\"]\n\n\
+                    [[sections]]\nid = \"last\"\ntitle = \"Last\"\nexercises = [\"share-folder\"]";
+    let changes = [
+        (
+            ACCOUNTS,
+            "feedback = \"full\"",
+            "feedback = \"full\"\nnavigation = \"by-section\"",
+        ),
+        (
+            ACCOUNTS,
+            "exercises = [\"create-group\", \"create-user\", \"share-folder\"]",
+            sections,
+        ),
+    ];
+    let sitting = sit("exam-asleep", "single-server", "accounts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    sitting.begin();
+    // The rest, the second section and a minute of the last one went by.
+    sitting.leave_seconds(-(2 + 5 + 1) * 60);
+    let state = || exam::read(&app.store, id).unwrap().state;
+    wait_until(|| state().place == 2);
+    let view = sitting.running();
+    assert_eq!(view["task"], "share-folder");
+    let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+    assert!((8 * 60 + 30..=9 * 60).contains(&left), "{left}");
+    // Now all of it.
+    sitting.leave_seconds(-3600);
+    wait_until(|| state().phase == Phase::Done);
+    wait_until(|| !app.has_exam_running());
+}
+
+#[test]
 fn each_section_has_its_time_and_its_rest() {
     let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\
                     allowed-material = []\n\n\
@@ -370,7 +405,10 @@ fn each_section_has_its_time_and_its_rest() {
     assert!(app.visit_exam(id, 1, false).is_err() && app.pause_exam(id).is_err());
 
     // What was left of the first section is lost, but not what was left of the exam.
+    sitting.bench.fake.state().silent = true;
     app.end_rest(id).unwrap();
+    assert_eq!(app.exam_attempt(id).unwrap()["held"], true);
+    sitting.bench.fake.state().silent = false;
     let view = sitting.running();
     assert_eq!(view["task"], "create-user");
     let time = left(&view, "deadline");
@@ -570,8 +608,8 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     }
     let files = bench.fake.state().machine("-web").inside.files.clone();
     assert!(!files.contains_key("/srv/web/notice.txt"));
-    app.restart_task(sitting.id).unwrap();
-    assert_eq!(sitting.view()["problem"]["error"], "invalid-request");
+    let refusal = app.restart_task(sitting.id).unwrap_err();
+    assert_eq!(refusal.code, Code::InvalidRequest);
 
     let code = sitting.value("code");
     let copy = format!("echo 'Notice {code}' > /srv/web/notice.txt");
@@ -914,7 +952,8 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
             false => app.visit_exam(sitting.id, 1, false).unwrap(),
             true => app.restart_task(sitting.id).unwrap(),
         }
-        wait_until(|| look()["held"] == true);
+        // At once, or the learner would see for a moment what they cannot answer yet.
+        assert_eq!(look()["held"], true);
         // Until then it went on, which in a busy computer can be some seconds.
         let kept = look()["left"].as_i64().unwrap();
         assert!((560..=600).contains(&kept), "{kept}");
@@ -950,7 +989,7 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
     // Closing the application is not a way of stopping the clock, and neither is killing it.
     bench.fake.state().silent = true;
     app.visit_exam(sitting.id, 2, false).unwrap();
-    wait_until(|| look()["held"] == true);
+    assert_eq!(look()["held"], true);
     app.stop_labs().unwrap();
     bench.fake.state().silent = false;
     assert!(look()["deadline"].is_i64());

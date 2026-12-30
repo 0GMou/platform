@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use standard::certification::{list, strings};
 
 use super::clock::TICK;
-use crate::app::App;
+use crate::app::{App, Reservation};
 use crate::attempts;
 use crate::engine::{checks, order, procedure};
 use crate::error::{Code, Error, Result};
@@ -460,10 +460,28 @@ impl App {
         attempt: &Attempt,
         work: impl FnOnce(&App, &Work) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let place = exam_place(&attempt.certification, &attempt.exam);
+        let turn = self.reserve_exam(attempt)?;
+        self.operate_exam_in(turn, kind, attempt, work);
+        Ok(())
+    }
+
+    /// Reserves its labs. A change of the exam that needs them does it last, so it is only written down if
+    /// nothing else is using them, and the other pages see both things at once.
+    pub(super) fn reserve_exam(self: &Arc<Self>, attempt: &Attempt) -> Result<Reservation> {
+        self.reserve(&exam_place(&attempt.certification, &attempt.exam))
+    }
+
+    /// The same with its labs already reserved for it.
+    pub(super) fn operate_exam_in(
+        self: &Arc<Self>,
+        turn: Reservation,
+        kind: &'static str,
+        attempt: &Attempt,
+        work: impl FnOnce(&App, &Work) -> Result<()> + Send + 'static,
+    ) {
         let title = attempt.content["title"].as_str();
         let title = title.unwrap_or(&attempt.exam).to_string();
-        self.operate(kind, place, title, work)
+        self.operate_in(turn, kind, title, work);
     }
 
     /// The same as soon as nothing else is using its labs, unless the exam has gone on to another phase.
