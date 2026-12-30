@@ -8,6 +8,7 @@ use std::{io, thread};
 use serde_json::{Value, json};
 use standard::certification::list;
 
+use super::files::sizes;
 use crate::error::{Code, Error, Result};
 use crate::labs::provider::PATIENCE_WITH_MEMORY;
 
@@ -142,7 +143,8 @@ impl Control {
         let nodes = self.ask("query-named-block-nodes", json!({ "flat": true }))?;
         let mut nodes = list(&nodes).iter();
         let disk = nodes.find(|disk| disk["node-name"] == node);
-        let sizes = disk.and_then(|disk| sizes(&disk["image"], &memory));
+        let memory = memory["base-memory"].as_u64();
+        let sizes = disk.and_then(|disk| sizes(&disk["image"], memory?));
         let lost = || Error::new(Code::Hypervisor, format!("query-named-block-nodes: {node}"));
         let (size, grown) = sizes.ok_or_else(lost)?;
         let mut resize = |size| {
@@ -159,21 +161,6 @@ impl Control {
         let _ = self.stream.get_ref().set_read_timeout(Some(PATIENCE));
         let _ = self.ask("quit", json!({}));
     }
-}
-
-/// Size of a disk, and the one with which it covers the memory that is kept after its end. That memory
-/// begins where a table of its format does. Each table is a cluster with an entry of 8 bytes for each cluster.
-fn sizes(image: &Value, memory: &Value) -> Option<(u64, u64)> {
-    let size = image["virtual-size"].as_u64()?;
-    let cluster = image["cluster-size"].as_u64()?;
-    let table = cluster * (cluster / 8);
-    // With the memory goes how its devices are, which is much less than a table.
-    let own = memory["base-memory"].as_u64()? + table;
-    let kept = list(&image["snapshots"]).iter();
-    let kept = kept.filter_map(|moment| moment["vm-state-size"].as_u64());
-    let longest = kept.fold(own, u64::max);
-    let grown = size.next_multiple_of(table) + longest.next_multiple_of(table);
-    Some((size, grown))
 }
 
 #[cfg(test)]
