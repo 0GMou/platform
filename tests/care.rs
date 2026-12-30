@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
-use common::{Catalog, assert_copied, connections, open, start, take, wait, workspace};
+use common::{Catalog, assert_copied, bring, connections, open, start, take, wait, workspace};
 use platform::app::App;
 use platform::connections::{Connections, Entered};
 use platform::error::Code;
@@ -462,8 +462,7 @@ fn an_attempt_shows_the_files_of_its_version() {
         );
         app.refresh().unwrap();
         wait(&app);
-        app.install(&key).unwrap();
-        wait(&app);
+        bring(&app, &key);
         let installed = install::read(&app.paths, &key).unwrap();
         assert_eq!(installed.current.version, to);
     };
@@ -538,6 +537,36 @@ fn nothing_that_a_lab_uses_is_deleted_while_its_record_cannot_be_read() {
     assert_eq!(app.erase().unwrap_err().code, Code::Files);
     drop(taken);
     assert_eq!(bench.labs().len(), 1);
+}
+
+/// Its versions would be taken for what an installation left halfway.
+#[test]
+fn a_certification_is_not_deleted_while_its_record_cannot_be_read() {
+    let (app, catalog, _) = start("care-unread-certification");
+    let key = catalog.key("loose-questions");
+    bring(&app, &key);
+    catalog.publish_later("loose-questions");
+    app.refresh().unwrap();
+    wait(&app);
+    bring(&app, &key);
+    let versions = || {
+        let installed = install::read(&app.paths, &key).unwrap();
+        (installed.current, installed.previous.unwrap())
+    };
+    let kept = versions();
+    let taken = take(&app.paths.certifications.join(&key).join("state.json"));
+    // What is done when starting.
+    install::sweep(&app.paths).unwrap();
+    // The one before would be lost.
+    app.install(&key).unwrap();
+    wait(&app);
+    let last = activity::list(&app.store).unwrap().remove(0);
+    assert_eq!(last["problem"], Code::Files.name(), "{last:#}");
+    drop(taken);
+    assert_eq!(versions(), kept);
+    for version in [kept.0, kept.1] {
+        assert!(install::open(&install::folder(&app.paths, &key, &version)).is_ok());
+    }
 }
 
 /// Nobody would know that its machines are still on. Closing goes on with the others, and its guard tries it

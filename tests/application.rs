@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::machines::Desk;
-use common::{Catalog, open, open_on, start, wait, workspace};
+use common::{Catalog, bring, open, open_on, start, wait, workspace};
 use platform::app::App;
 use platform::error::{Code, Result};
 use platform::labs::environments::Environments;
@@ -32,11 +32,6 @@ const LABS: &str = "small-network";
 fn installed(app: &Arc<App>, key: &str) -> Option<String> {
     wait(app);
     install::read(&app.paths, key).map(|installed| installed.current.version)
-}
-
-fn bring(app: &Arc<App>, key: &str) {
-    app.install(key).unwrap();
-    assert!(installed(app, key).is_some(), "{}", last(app));
 }
 
 fn refresh(app: &Arc<App>) {

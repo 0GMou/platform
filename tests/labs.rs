@@ -17,7 +17,7 @@ use common::machines::{
     WRITTEN, bench, bench_with, bench_with_account, bench_with_routers, bench_with_windows, disc,
     reopen, reopen_with, small_disk,
 };
-use common::wait;
+use common::{bring, wait};
 use platform::app::App;
 use platform::error::Code;
 use platform::labs::cml::{self, Cml};
@@ -347,8 +347,7 @@ fn the_exercises_of_a_scenario_follow_their_order() {
     bench.catalog.publish_later("single-server");
     bench.app.refresh().unwrap();
     wait(&bench.app);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     let other = bench
         .app
         .open_exercise(&bench.key, "create-user", "es", Some(id), false);
@@ -974,8 +973,7 @@ fn the_guard_stops_the_labs_of_a_killed_run() {
 fn what_this_version_cannot_do_is_known_before() {
     let bench = bench("limits");
     let key = bench.catalog.key("other-environments");
-    bench.app.install(&key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &key);
     let view = bench.app.certification(&key, "es").unwrap();
     let blocks = view["blocks"].as_array().unwrap().iter();
     let exercises = blocks.flat_map(|block| block["exercises"].as_array().unwrap());
@@ -1075,8 +1073,7 @@ fn several_environments_share_the_work() {
 fn a_lab_is_not_deleted_for_another_that_cannot_be_made() {
     let mut bench = bench("elsewhere");
     let key = bench.catalog.key("far-harbour");
-    bench.app.install(&key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &key);
     let content = bench.app.content(&key, "es").unwrap();
     let sources = content.resolved["images"]["anywhere"]["sources"].clone();
     for source in sources.as_array().unwrap() {
@@ -1435,8 +1432,7 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
     let more = ("ideal = 1024", "ideal = 4096");
     let bench = bench_with("memory", "single-server", &[(SERVER, more.0, more.1)]);
     let other = bench.catalog.key("small-network");
-    bench.app.install(&other).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &other);
     let memory = |lab: usize| {
         bench.labs()[lab]["machines"][0]["memory-mib"]
             .as_u64()
@@ -2362,8 +2358,7 @@ fn what_takes_long_to_prepare_is_done_once() {
     bench.catalog.publish_later("small-network");
     bench.app.refresh().unwrap();
     wait(&bench.app);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     bench.open("copy-notice");
     assert!(state("-web").groups.contains("guards"));
     let now = kept();
@@ -2508,8 +2503,7 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     );
     app.give_data(key, id, "KEY-1").unwrap();
     app.remove(key).unwrap();
-    app.install(key).unwrap();
-    wait(app);
+    bring(app, key);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
 }
 
@@ -2545,8 +2539,7 @@ fn a_certification_can_be_updated_while_its_lab_is_made() {
         entries.filter(|entry| entry.path().is_dir()).count()
     };
     assert!(versions() > 1);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     assert_eq!(versions(), 1);
 }
 
@@ -3892,8 +3885,7 @@ fn what_a_lab_takes_in_another_computer_is_known() {
 fn what_needs_a_server_that_is_not_connected_says_so() {
     let bench = bench("not-connected");
     let key = bench.catalog.key("network-devices");
-    bench.app.install(&key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &key);
     let folder = bench.folder.join("app");
     let paths = Paths::create(&folder).unwrap();
     let simulator = Cml::new(&paths, common::connections(&folder), Vec::new());

@@ -80,8 +80,7 @@ impl Bench {
             .unwrap();
         app.link(&catalog.address).unwrap();
         let key = catalog.key("network-devices");
-        app.install(&key).unwrap();
-        common::wait(&app);
+        common::bring(&app, &key);
         Bench {
             address: catalog.address,
             cml: own(),

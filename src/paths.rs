@@ -1,8 +1,10 @@
 //! Folders of the application, and the few operations with files that several parts share.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
 use std::sync::LazyLock;
+use std::sync::Mutex;
 #[cfg(not(unix))]
 use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -256,6 +258,23 @@ pub fn patiently<T>(operation: impl Fn() -> io::Result<T>) -> io::Result<T> {
             result => return result,
         }
     }
+}
+
+/// Files for which it was waited in vain. Until they can be read, nobody waits for them again.
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Reads a file that another program can have open for a moment. One that cannot be read is not one that does
+/// not exist: whoever is about to delete or replace something because of it has to tell them apart.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let read = || fs::read(path);
+    let is_known = HELD.lock().unwrap().contains(path);
+    let content = if is_known { read() } else { patiently(read) };
+    let mut held = HELD.lock().unwrap();
+    match content.as_ref().is_err_and(is_held) {
+        true => held.insert(path.to_path_buf()),
+        false => held.remove(path),
+    };
+    content
 }
 
 /// Whether another program has it. Depending on how it does, Windows says it in two ways.

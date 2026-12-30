@@ -286,6 +286,14 @@ pub fn wait(app: &App) {
     }
 }
 
+/// Installs a certification, or says why it could not be.
+pub fn bring(app: &Arc<App>, key: &str) {
+    app.install(key).unwrap();
+    wait(app);
+    let last = platform::activity::list(&app.store).unwrap().remove(0);
+    assert_eq!(last["state"], "done", "{last:#}");
+}
+
 /// The cookie that a browser gets from the address that opens the application.
 pub fn cookie(address: &str) -> String {
     let address = address.trim().strip_prefix("http://").unwrap();

@@ -675,8 +675,7 @@ fn cut_at_any_moment_nothing_is_left() {
     app.link(&catalog.address).unwrap();
     common::wait(&app);
     let key = catalog.key("single-server");
-    app.install(&key).unwrap();
-    common::wait(&app);
+    common::bring(&app, &key);
     app.watch_remote();
     for seconds in [1, 4, 12] {
         app.open_exercise(&key, "create-user", "es", None, true)

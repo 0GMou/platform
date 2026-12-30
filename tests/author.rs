@@ -5,7 +5,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::machines::{Bench, SERVER, START, WRITTEN, bench, draft, follow};
-use common::wait;
+use common::{bring, wait};
 use platform::error::Code;
 use platform::paths::key;
 use serde_json::{Value, json};
@@ -144,8 +144,7 @@ fn an_open_exam_only_makes_its_own_certification_wait() {
     let app = &bench.app;
     let later = "small-network";
     let other = key(&[bench.catalog.folder.to_str().unwrap(), later]);
-    app.install(&other).unwrap();
-    wait(app);
+    bring(app, &other);
     let id = app.open_exam(&bench.key, "accounts", "es", None).unwrap();
     wait(app);
     for name in ["single-server", later] {

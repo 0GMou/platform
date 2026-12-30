@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::activity::Task;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, digest, is_unique, key, now, remove_folder, write_whole};
+use crate::paths::{self, Paths, digest, is_unique, key, now, remove_folder, write_whole};
 use crate::store::Store;
 use index::{Entry, Index};
 use source::{Check, Source};
@@ -190,7 +190,7 @@ fn card_name(digest: &str, path: &str) -> String {
 
 /// The last copy of a catalog.
 pub fn saved(paths: &Paths, catalog: &Catalog) -> Option<Index> {
-    let content = fs::read(paths.cache.join(&catalog.key).join(COPY)).ok()?;
+    let content = paths::read(&paths.cache.join(&catalog.key).join(COPY)).ok()?;
     Index::parse(&catalog.address, &content).ok()
 }
 

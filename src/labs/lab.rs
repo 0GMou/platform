@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::{fs, io};
 
 use codes::hexadecimal;
@@ -21,7 +20,7 @@ use crate::embedded::BRAND;
 use crate::engine::checks;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, read, write_whole};
 
 const RECORD: &str = "lab.json";
 /// What the identifier of a lab has, which is written with two digits for each one.
@@ -359,7 +358,7 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Self::parse(&read_record(folder)?)
+        Self::parse(&read(&folder.join(RECORD))?)
     }
 
     fn parse(record: &[u8]) -> Result<Self> {
@@ -476,7 +475,7 @@ impl Lab {
             }
             match entry.file_type()?.is_dir() {
                 true => crate::paths::remove_folder(&entry.path())?,
-                false => crate::paths::patiently(|| fs::remove_file(entry.path()))?,
+                false => patiently(|| fs::remove_file(entry.path()))?,
             }
         }
         Ok(crate::paths::remove_folder(&folder)?)
@@ -652,23 +651,6 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Records for which it was waited in vain. Until they can be read, nobody waits for them again.
-static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-/// Reads the record in a folder, which another program can have open for a moment.
-fn read_record(folder: &Path) -> io::Result<Vec<u8>> {
-    let path = folder.join(RECORD);
-    let read = || fs::read(&path);
-    let is_known = HELD.lock().unwrap().contains(&path);
-    let record = if is_known { read() } else { patiently(read) };
-    let mut held = HELD.lock().unwrap();
-    match record.as_ref().is_err_and(is_there) {
-        true => held.insert(path),
-        false => held.remove(&path),
-    };
-    record
-}
-
 /// Whether what could not be read exists.
 fn is_there(error: &io::Error) -> bool {
     error.kind() != io::ErrorKind::NotFound
@@ -680,7 +662,7 @@ pub fn look(paths: &Paths) -> Result<(Vec<Lab>, Option<Error>)> {
     let mut labs = Vec::new();
     let mut unread = None;
     for entry in fs::read_dir(&paths.labs)?.flatten() {
-        match read_record(&entry.path()) {
+        match read(&entry.path().join(RECORD)) {
             Ok(record) => labs.extend(Lab::parse(&record)),
             Err(error) if is_there(&error) && is_id(&entry.file_name().to_string_lossy()) => {
                 let detail = format!("{}: {error}", entry.path().display());

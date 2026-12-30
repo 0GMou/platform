@@ -1695,8 +1695,7 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let app = reopen(&folder, &fake, &desk);
     app.link(&catalog.address).unwrap();
     let key = catalog.key(id);
-    app.install(&key).unwrap();
-    super::wait(&app);
+    super::bring(&app, &key);
     let bench = Bench {
         fake,
         desk,

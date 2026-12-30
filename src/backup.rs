@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::exam;
-use crate::paths::{PARTIAL, Paths, key, now, write_whole};
+use crate::paths::{self, PARTIAL, Paths, key, now, write_whole};
 use crate::store::{Store, VERSION};
 
 /// In an order in which nothing refers to something that comes later. The record of the activity is
@@ -243,7 +243,7 @@ fn bring_back(paths: &Paths) -> Result<()> {
     let last = right.first().copied().unwrap_or(0);
     let first = now().max(last + 1);
     for (free, date) in (first..).zip(ahead.iter().rev()) {
-        fs::rename(path(paths, *date), path(paths, free))?;
+        paths::patiently(|| fs::rename(path(paths, *date), path(paths, free)))?;
     }
     Ok(())
 }
@@ -284,7 +284,7 @@ fn dates(paths: &Paths, extension: &str) -> Result<Vec<i64>> {
 }
 
 pub fn read(paths: &Paths, date: i64) -> Result<Value> {
-    let content = fs::read(path(paths, date)).map_err(|_| Error::new(Code::NotFound, date))?;
+    let content = paths::read(&path(paths, date)).map_err(|_| Error::new(Code::NotFound, date))?;
     serde_json::from_slice(&content).map_err(|error| Error::new(Code::InvalidBackup, error))
 }
 

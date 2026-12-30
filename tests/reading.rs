@@ -4,20 +4,13 @@
 mod common;
 
 use std::fs;
-use std::sync::Arc;
 
 use common::machines::{SERVER, bench_with};
-use common::{Catalog, open, start, wait, workspace};
+use common::{Catalog, bring, open, start, wait, workspace};
 use platform::app::App;
 use platform::embedded::FILES;
-use platform::{activity, install, library, practice};
+use platform::{activity, library, practice};
 use serde_json::{Value, json};
-
-fn bring(app: &Arc<App>, key: &str) {
-    app.install(key).unwrap();
-    wait(app);
-    assert!(install::read(&app.paths, key).is_some());
-}
 
 /// How a certification is seen before installing it.
 fn offered(app: &App, key: &str, language: &str) -> Value {
@@ -125,8 +118,7 @@ fn what_is_said_before_starting_is_what_starting_asks_for() {
     bench.catalog.publish_later("single-server");
     bench.app.refresh().unwrap();
     wait(&bench.app);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     let problem = start(first - 1);
     assert_eq!(problem["error"], "not-enough-disk");
     assert_eq!(
