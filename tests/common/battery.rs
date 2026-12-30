@@ -114,12 +114,17 @@ const LARGE: [(&str, &str, &str); 5] = [
     ),
 ];
 /// How the system of that installer is installed.
-const INSTALLED: [(&str, &str, &str); 4] = [
+const INSTALLED: [(&str, &str, &str); 7] = [
     ("single-server/images/debian.toml", "", SOURCE),
     ("single-server/files/system.ks", "", ANSWERS),
     ("small-network/images/debian.toml", "", SOURCE),
     ("small-network/files/system.ks", "", ANSWERS),
+    ("single-server/labs/server.toml", "disk-gib = 8", ROOM),
+    ("small-network/labs/cable.toml", "disk-gib = 4", ROOM),
+    ("small-network/labs/network.toml", "disk-gib = 4", ROOM),
 ];
+/// The disk that an installer needs if its file does not say another.
+const ROOM: &str = "disk-gib = 20";
 const SOURCE: &str = r#"
 [[sources]]
 kind = "learner"

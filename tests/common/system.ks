@@ -2,6 +2,8 @@ lang en_US.UTF-8
 keyboard us
 timezone UTC --utc
 rootpw --lock
+# The exercises are written for a system that lets everything in.
+firewall --disabled
 zerombr
 clearpart --all --initlabel
 autopart --type=lvm
