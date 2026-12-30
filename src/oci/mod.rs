@@ -104,9 +104,10 @@ impl Oci {
                 fields.push(("page", next));
             }
             let answer = self.ask(service, "GET", path, &fields, None)?;
-            if let Value::Array(items) = answer.content {
-                found.extend(items);
-            }
+            let Value::Array(items) = answer.content else {
+                return Err(foreign(&format!("GET {path}"), &answer.content.to_string()));
+            };
+            found.extend(items);
             next = answer.next;
             if next.is_none() {
                 return Ok(found);
@@ -208,10 +209,21 @@ impl Oci {
         let next = next.filter(|next| !next.is_empty()).map(str::to_string);
         let text = answer.body_mut().with_config().limit(64 * 1024 * 1024);
         let text = text.read_to_string().map_err(unreachable)?;
-        let content: Value = serde_json::from_str(&text).unwrap_or_default();
+        let content = serde_json::from_str::<Value>(&text);
         match answer.status().as_u16() {
-            200..300 => Ok(Answer { content, next }),
-            status => Err(wrong(&action, status, is_clock_wrong, &content)),
+            // What is only done has no answer.
+            200..300 if text.is_empty() => Ok(Answer {
+                content: nothing(),
+                next,
+            }),
+            200..300 => match content {
+                Ok(content) => Ok(Answer { content, next }),
+                Err(_) => Err(foreign(&action, &text)),
+            },
+            status => {
+                let content = content.unwrap_or_default();
+                Err(wrong(&action, status, is_clock_wrong, &content))
+            }
         }
     }
 }
@@ -221,6 +233,12 @@ impl Oci {
 fn is_passing(error: &Error) -> bool {
     let status = error.detail.split(": ").nth(1).unwrap_or_default();
     ["429", "500", "502", "503", "504"].contains(&status) && error.code != Code::CloudBusy
+}
+
+/// What is in the way can answer with a page of its own, and that is not a list with nothing.
+fn foreign(action: &str, text: &str) -> Error {
+    let start: String = text.chars().take(200).collect();
+    Error::new(Code::Cloud, format!("{action}: 200: answer: {start}"))
 }
 
 /// What the cloud refuses, with its own words.
@@ -273,6 +291,24 @@ mod tests {
             let signer = Signer::new("account/user/key".into(), &secret).unwrap();
             let oci = Oci::new(signer, "eu-madrid-1", Some(&address));
             assert_eq!(oci.get(CORE, "/vcns", &[]).unwrap_err().code, code);
+        }
+    }
+
+    #[test]
+    fn the_page_of_someone_else_is_not_a_list_with_nothing() {
+        let (secret, _) = oracle::make_key().unwrap();
+        for (said, is_known, is_list) in [
+            ("<html>", false, false),
+            ("{}", true, false),
+            ("", true, false),
+            ("[]", true, true),
+        ] {
+            let address = client::serve(move |_| Response::new("text/plain", said));
+            let signer = Signer::new("account/user/key".into(), &secret).unwrap();
+            let oci = Oci::new(signer, "eu-madrid-1", Some(&address));
+            assert_eq!(oci.get(CORE, "/vcns", &[]).is_ok(), is_known, "{said}");
+            assert_eq!(oci.delete("/vcns/one", &[]).is_ok(), is_known, "{said}");
+            assert_eq!(oci.all(CORE, "/vcns", &[]).is_ok(), is_list, "{said}");
         }
     }
 

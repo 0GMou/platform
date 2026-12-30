@@ -42,7 +42,7 @@ impl App {
     pub fn pause_exam(self: &Arc<Self>, id: i64) -> Result<()> {
         let attempt = exam::read(&self.store, id)?;
         // While a task is being got ready nobody is in any lab, and its machines are about to be turned on.
-        let turn = self.reserve(&exam_place(&attempt.certification, &attempt.exam))?;
+        let turn = self.reserve_exam(&attempt)?;
         let is_idle = self.exam_labs(id)?.iter().all(|lab| lab.current.is_none());
         if is_idle {
             exam::change(&self.store, id, Attempt::pause)?;

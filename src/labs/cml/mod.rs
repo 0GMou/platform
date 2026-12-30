@@ -43,6 +43,8 @@ const CABLE: &str = "cable";
 const CONFIGURATION: &str = "configuration";
 /// And of those with what the learner had saved in it.
 const SAVED: &str = "saved";
+/// And of the one that says that a machine has not been given back what it had yet.
+const PENDING: &str = "pending";
 /// Name of the one that has not been put in a point yet.
 const LATEST: &str = "latest";
 /// Labs of the server that are read at once.
@@ -51,7 +53,7 @@ const AT_ONCE: usize = 6;
 const STEP: usize = 200;
 
 pub struct Cml {
-    labs: PathBuf,
+    paths: Paths,
     connections: Arc<Connections>,
     /// The environments of this computer, in one of which it can be.
     computers: Vec<Arc<dyn Provider>>,
@@ -158,7 +160,7 @@ impl Cml {
     ) -> Self {
         Cml {
             computers,
-            labs: paths.labs.clone(),
+            paths: paths.clone(),
             connections,
             server: Entered::default(),
         }
@@ -167,7 +169,7 @@ impl Cml {
     fn server(&self) -> Result<Arc<Server>> {
         self.connections.enter(NAME, &self.server, |settings, key| {
             let address = match settings["lab"].is_string() {
-                true => home::address(&self.labs, &self.computers, settings)?,
+                true => home::address(&self.paths.labs, &self.computers, settings)?,
                 false => address(settings)?,
             };
             Server::enter(address, key)
@@ -181,14 +183,31 @@ impl Cml {
         settings.is_some_and(|settings| settings["lab"].is_string())
     }
 
-    /// Whether an error only says that the one of this computer is off, or still starting. Then what is in
+    /// Whether an error can only say that the one of this computer is off or still starting. Then what is in
     /// front of it answers instead.
     fn is_asleep(&self, error: &Error) -> bool {
         [Code::Unreachable, Code::NoCml].contains(&error.code) && self.is_home()
     }
 
-    /// What there is in the one of this computer while it is off.
-    fn asleep(&self, prefix: &str) -> Result<Inventory> {
+    /// How the machine is in which the one of this computer is.
+    fn home_power(&self) -> Result<Power> {
+        let settings = self.connections.known(NAME)?.unwrap_or_default();
+        let lab = self.paths.labs.join(text(&settings["lab"]));
+        let lab = Lab::read(&lab)?;
+        let mut computers = self.computers.iter();
+        let computer = computers.find(|one| one.name() == lab.environment);
+        let computer = computer.ok_or_else(|| Error::new(Code::NoConnection, NAME))?;
+        let found = computer.list(&lab.prefix())?.machines;
+        Ok(found.first().map_or(Power::Off, |found| found.power))
+    }
+
+    /// What there is in the one of this computer while it is off or saved. One that is on and does not answer
+    /// can have devices that are on, with what nobody has kept, and that is the failure.
+    fn asleep(&self, prefix: &str, error: Error) -> Result<Inventory> {
+        let power = match self.home_power() {
+            Ok(power @ (Power::Off | Power::Saved)) => power,
+            _ => return Err(error),
+        };
         let mut all = Inventory::default();
         for lab in self.records()? {
             let own = lab.machines.into_iter();
@@ -196,7 +215,7 @@ impl Cml {
             all.machines.extend(own.map(|machine| Found {
                 name: machine.name,
                 id: machine.key.unwrap_or_default(),
-                power: Power::Off,
+                power,
                 memory_mib: 0,
                 points: Vec::new(),
             }));
@@ -248,11 +267,12 @@ impl Cml {
         Ok(places)
     }
 
-    /// The labs of this computer that are in the server.
+    /// The labs of this computer that are in the server. It fails if there could be another one: what it has
+    /// would not be known.
     fn records(&self) -> Result<Vec<Lab>> {
-        let folders = fs::read_dir(&self.labs)?.flatten();
-        let labs = folders.filter_map(|folder| Lab::read(&folder.path()).ok());
-        Ok(labs.filter(|lab| lab.environment == NAME).collect())
+        let mut labs = lab::every(&self.paths)?;
+        labs.retain(|lab| lab.environment == NAME);
+        Ok(labs)
     }
 
     fn read(server: &Server, path: &str, prefix: &str) -> Result<Place> {
@@ -293,7 +313,7 @@ impl Cml {
             Err(error) if error.code == Code::MissingMachine => {}
             place => return place,
         }
-        let folder = lab::folder_of(&self.labs, name)?;
+        let folder = lab::folder_of(&self.paths.labs, name)?;
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
         let title = format!("{}{id}", mark());
         server.ask("POST", "labs", Some(&json!({ "title": title })))?;
@@ -419,7 +439,7 @@ impl Cml {
 
     /// Where the configuration of a machine is kept.
     fn file(&self, machine: &str, point: &str) -> Result<PathBuf> {
-        let folder = lab::folder_of(&self.labs, machine)?;
+        let folder = lab::folder_of(&self.paths.labs, machine)?;
         Ok(folder.join(format!("{machine}.{point}.{CONFIGURATION}")))
     }
 
@@ -546,7 +566,7 @@ impl Provider for Cml {
         let server = self.server()?;
         let place = self.ensure(&server, name)?;
         if range.is_empty() {
-            let folder = lab::folder_of(&self.labs, name)?;
+            let folder = lab::folder_of(&self.paths.labs, name)?;
             return Ok(write_synced(&folder.join(format!("{name}.{CABLE}")), b"")?);
         }
         Self::make(&server, &place, name, SWITCH, 1).map(drop)
@@ -598,7 +618,7 @@ impl Provider for Cml {
         let places = self.server();
         let places = places.and_then(|server| self.places(&server, prefix));
         let places = match places {
-            Err(error) if self.is_asleep(&error) => return self.asleep(prefix),
+            Err(error) if self.is_asleep(&error) => return self.asleep(prefix, error),
             places => places?,
         };
         for place in places {
@@ -631,6 +651,18 @@ impl Provider for Cml {
         let switches = place.nodes.iter().filter(|node| node.definition == SWITCH);
         let own = machines.iter().map(|name| place.node(name));
         let own: Vec<_> = own.collect::<Result<_>>()?;
+        for (name, node) in machines.iter().zip(&own) {
+            let latest = self.file(name, LATEST)?;
+            let pending = latest.with_extension(PENDING);
+            if !pending.is_file() {
+                continue;
+            }
+            // One that is on has never gone off since then.
+            if node.power == Power::Off {
+                self.renew(&server, name, &fs::read_to_string(latest)?)?;
+            }
+            remove(&pending)?;
+        }
         for node in switches.chain(own) {
             if node.power == Power::Off {
                 server.put(&place.path(node, "/state/start"))?;
@@ -680,6 +712,11 @@ impl Provider for Cml {
         Ok(write_whole(&file, configuration.as_bytes())?)
     }
 
+    fn expect_configuration(&self, machine: &str) -> Result<()> {
+        let pending = self.file(machine, LATEST)?.with_extension(PENDING);
+        Ok(write_synced(&pending, b"")?)
+    }
+
     fn give_configuration(&self, machine: &str) -> Result<()> {
         self.restore_point(&[machine], LATEST)
     }
@@ -709,6 +746,7 @@ impl Provider for Cml {
         self.stop_all(&server, machines)?;
         for (machine, configuration) in machines.iter().zip(kept) {
             self.renew(&server, machine, &configuration)?;
+            remove(&self.file(machine, LATEST)?.with_extension(PENDING))?;
         }
         Ok(())
     }
@@ -828,6 +866,7 @@ impl Provider for Cml {
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use web_server::Response;
 
@@ -907,8 +946,11 @@ mod tests {
     }
 
     /// A server with some labs: the identifier and the title of each one, and the identifier of its only
-    /// device. It also gives what it has been asked to change.
-    fn server(labs: &[[&str; 3]], device: &str) -> (String, Arc<Mutex<Vec<String>>>) {
+    /// device. It also gives what it has been asked to change, and what makes it fail from then on.
+    fn server(
+        labs: &[[&str; 3]],
+        device: &str,
+    ) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicBool>) {
         let ready = json!({ "version": "2.8", "ready": true });
         let mut known = BTreeMap::from([
             ("system_information".to_string(), ready),
@@ -927,9 +969,17 @@ mod tests {
         }
         let changes = Arc::new(Mutex::new(Vec::new()));
         let asked = changes.clone();
+        let fails = Arc::new(AtomicBool::new(false));
+        let is_cut = fails.clone();
         let url = client::serve(move |request| {
             let path = request.path[2..].join("/");
-            if ["PATCH", "DELETE"].contains(&request.method.as_str()) {
+            if is_cut.load(Ordering::Relaxed) && path.ends_with("wipe_disks") {
+                return Response {
+                    status: 502,
+                    ..Response::new("text/plain", "")
+                };
+            }
+            if ["PUT", "PATCH", "DELETE"].contains(&request.method.as_str()) {
                 let sent = String::from_utf8(request.content.read(1024).unwrap()).unwrap();
                 asked
                     .lock()
@@ -939,13 +989,11 @@ mod tests {
             let said = known.get(&path).unwrap_or(&Value::Null).to_string();
             Response::new("application/json", said)
         });
-        (url, changes)
+        (url, changes, fails)
     }
 
-    #[test]
-    fn a_lab_with_another_title_is_still_known() {
-        let folder = std::env::temp_dir().join(crate::paths::unique());
-        let paths = Paths::create(&folder).unwrap();
+    /// A lab with a router that has the identifier `n1`, and its name.
+    fn lab_with_a_router(paths: &Paths) -> (Lab, String) {
         let mut lab = Lab::lost("0a1b2c3d", NAME, &[]);
         let router = format!("{}router", lab.prefix());
         lab.machines = vec![Machine {
@@ -953,16 +1001,70 @@ mod tests {
             key: Some("n1".into()),
             ..Machine::default()
         }];
-        lab.save(&paths).unwrap();
-        // The learner has also made a copy of it.
-        let labs = [["copy", "Mine", "n2"], ["own", "My routers", "n1"]];
-        let (url, changes) = server(&labs, &router);
-        let connections = Arc::new(Connections::new(&paths, Box::new(Nowhere)));
+        lab.save(paths).unwrap();
+        (lab, router)
+    }
+
+    fn enter(paths: &Paths, url: &str) -> Cml {
+        let connections = Arc::new(Connections::new(paths, Box::new(Nowhere)));
         let settings = json!({ "address": url, "user": "one" });
         connections
             .save(NAME, settings, &Secret::new("a password"))
             .unwrap();
-        let cml = Cml::new(&paths, connections, Vec::new());
+        Cml::new(paths, connections, Vec::new())
+    }
+
+    /// The connection can be cut between turning it off and giving it back what it had.
+    #[test]
+    fn what_a_device_had_is_given_back_before_it_starts() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let (_, router) = lab_with_a_router(&paths);
+        let title = format!("{}0a1b2c3d", mark());
+        let (url, changes, fails) = server(&[["own", &title, "n1"]], &router);
+        let cml = enter(&paths, &url);
+        let start = || {
+            changes.lock().unwrap().clear();
+            cml.start(&[&router], false).unwrap();
+            changes.lock().unwrap().join("; ")
+        };
+        let starting = "PUT labs/own/nodes/n1/state/start ";
+        assert_eq!(start(), starting);
+
+        let keep = |text: &str| cml.keep_configuration(&router, text, None).unwrap();
+        keep("one");
+        cml.add_point(&[&router], "before").unwrap();
+        keep("two");
+        cml.expect_configuration(&router).unwrap();
+        fails.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            let refused = cml.give_configuration(&router).unwrap_err();
+            assert_eq!(refused.code, Code::Unreachable);
+        }
+        // Nor does it start without it.
+        assert!(cml.start(&[&router], false).is_err());
+        fails.store(false, Ordering::Relaxed);
+        let given = "PUT labs/own/nodes/n1/wipe_disks ; \
+                     PATCH labs/own/nodes/n1 {\"configuration\":\"two\"}; ";
+        assert_eq!(start(), format!("{given}{starting}"));
+        assert_eq!(start(), starting);
+
+        // In a point it has what it had then.
+        cml.expect_configuration(&router).unwrap();
+        cml.restore_point(&[&router], "before").unwrap();
+        assert_eq!(start(), starting);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_lab_with_another_title_is_still_known() {
+        let folder = std::env::temp_dir().join(crate::paths::unique());
+        let paths = Paths::create(&folder).unwrap();
+        let (lab, router) = lab_with_a_router(&paths);
+        // The learner has also made a copy of it.
+        let labs = [["copy", "Mine", "n2"], ["own", "My routers", "n1"]];
+        let (url, changes, _) = server(&labs, &router);
+        let cml = enter(&paths, &url);
         for prefix in [mark(), lab.prefix()] {
             let found = cml.list(&prefix).unwrap().machines;
             let found: Vec<_> = found
@@ -971,11 +1073,30 @@ mod tests {
                 .collect();
             assert_eq!(found, [("n1", router.as_str())]);
         }
+        // It is not gone because its record cannot be read now.
+        let record = lab.folder(&paths).join("lab.json");
+        let away = record.with_extension("away");
+        fs::rename(&record, &away).unwrap();
+        fs::create_dir(&record).unwrap();
+        let refused = [
+            cml.remove_machine(&router, Path::new("")),
+            cml.remove_rest(&lab.prefix()),
+            cml.list(&lab.prefix()).map(drop),
+        ];
+        assert!(
+            refused
+                .iter()
+                .all(|one| one.as_ref().is_err_and(|error| error.code == Code::Files))
+        );
+        assert!(changes.lock().unwrap().is_empty());
+        fs::remove_dir(&record).unwrap();
+        fs::rename(&away, &record).unwrap();
         // Once it is empty, only its title says whose it is.
         cml.remove_machine(&router, Path::new("")).unwrap();
         let title = format!("PATCH labs/own {{\"title\":\"{}0a1b2c3d\"}}", mark());
         let deleted = "DELETE labs/own/nodes/n1 ".to_string();
-        assert_eq!(*changes.lock().unwrap(), [title, deleted]);
+        let stopped = "PUT labs/own/stop ".to_string();
+        assert_eq!(*changes.lock().unwrap(), [title, stopped, deleted]);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

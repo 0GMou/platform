@@ -114,6 +114,13 @@ impl App {
                     return app.turn_on(lab, work);
                 }
                 app.turn_on_anyway(lab, work)?;
+                match app.save_devices(lab) {
+                    // There is no other way out of one that does not answer.
+                    Err(error) if [Code::Unreachable, Code::NoCml].contains(&error.code) => {
+                        work.log(&error.to_string());
+                    }
+                    saved => saved?,
+                }
                 let silent = app.restart_machines(lab, work)?;
                 app.renew_expiry(lab, |machine| !silent.contains_key(&machine.id))?;
                 match silent.into_values().next() {
@@ -232,6 +239,8 @@ impl App {
         self.check_budget(lab)?;
         // A previous version could have written it in another way.
         self.write_access(lab)?;
+        // One that is still starting does not answer.
+        self.wake_simulator(self.provider_of(lab)?, work)?;
         work.stage("start");
         self.cut_lost(lab, work)?;
         let off = self.off(lab)?;
@@ -336,6 +345,7 @@ impl App {
     /// The same without waiting for them. Returns the names of those that it turns on, and of those that
     /// were off.
     pub(in crate::labs) fn start_anyway(&self, lab: &Lab, work: &Work) -> Result<[Vec<String>; 2]> {
+        self.wake_simulator(self.provider_of(lab)?, work)?;
         let off = self.off(lab)?;
         match self.start_machines(lab, work) {
             Err(error) if error.code == Code::LostMemory => {
@@ -513,7 +523,6 @@ impl App {
 
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
     pub(in crate::labs) fn turn_off(&self, lab: &mut Lab, work: &Work) -> Result<()> {
-        self.save_devices(lab)?;
         let found = self.found(lab)?;
         // Without what is in its memory, a saved or frozen machine would lose what it had not written yet.
         let is_saved = found.iter().any(|machine| machine.power == Power::Saved);
@@ -528,6 +537,8 @@ impl App {
                 result => result?,
             }
         }
+        // They are on if it was saved with them.
+        self.save_devices(lab)?;
         work.stage("stop");
         self.halt(lab)
     }
@@ -649,10 +660,13 @@ impl App {
                 _ => kept.push(guest),
             }
         }
+        kept.iter().try_for_each(Guest::begin_saving)?;
         if !on.is_empty() {
             provider.save(&on)?;
         }
-        kept.iter().try_for_each(Guest::end_saving)?;
+        // One that fails does not leave the others without what they had.
+        let ended: Vec<_> = kept.iter().map(Guest::end_saving).collect();
+        ended.into_iter().collect::<Result<()>>()?;
         Ok(left)
     }
 
@@ -661,7 +675,7 @@ impl App {
     pub(super) fn keep_or_tell(&self, lab: &Lab) -> Result<()> {
         let left = match self.keep_machines(lab) {
             // Nobody knows how they are.
-            Err(error) if error.code == Code::Unreachable => {
+            Err(error) if [Code::Unreachable, Code::NoCml].contains(&error.code) => {
                 let all = lab.machines.iter();
                 all.map(|machine| (machine.id.clone(), error.clone()))
                     .collect()

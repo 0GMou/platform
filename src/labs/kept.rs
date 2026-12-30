@@ -14,13 +14,13 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
-use super::lab::{Lab, Machine};
+use super::lab::{self, Lab, Machine};
 use super::making::Groups;
 use super::provider::Provider;
 use super::{Work, agent, given, images, room, windows};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, key, patiently, unique, write_private};
+use crate::paths::{Paths, key, patiently, read, unique, write_private};
 
 const RECORD: &str = "lab.json";
 /// How long it waits for the disks of the machines that were being kept.
@@ -48,7 +48,7 @@ pub struct Kept {
 
 impl Kept {
     pub fn read(paths: &Paths, id: &str) -> Result<Self> {
-        let content = fs::read(paths.images.join(id).join(RECORD))?;
+        let content = read(&paths.images.join(id).join(RECORD))?;
         Ok(serde_json::from_slice(&content)?)
     }
 
@@ -193,9 +193,8 @@ impl App {
             thread::sleep(PAUSE);
         }
         work.check()?;
-        match result {
-            Ok(()) => self.remove_older(id)?,
-            Err(error) => work.log(&error.to_string()),
+        if let Err(error) = result.and_then(|()| self.remove_older(id)) {
+            work.log(&error.to_string());
         }
         self.wake_all(lab, work)
     }
@@ -262,6 +261,14 @@ impl App {
             // Another lab has been prepared at the same time.
             return Ok(());
         }
+        // One with other values can have the same name, and the labs that began from it need its disks.
+        if self
+            .images_of(&lab::every(&self.paths)?)
+            .iter()
+            .any(|used| used == id)
+        {
+            return Err(Error::new(Code::LabsExist, id));
+        }
         images::remove_all(&folder)?;
         Ok(patiently(|| fs::rename(staging, &folder))?)
     }
@@ -289,7 +296,17 @@ impl App {
     fn remove_kept(&self, is_wanted: impl Fn(&str, &Kept) -> bool) -> Result<()> {
         for folder in folders(&self.paths)? {
             let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            if Kept::read(&self.paths, &name).is_ok_and(|kept| is_wanted(&name, &kept)) {
+            let is_wanted = match Kept::read(&self.paths, &name) {
+                // It could have what the learner is taking back.
+                Err(error)
+                    if error.code == Code::Files
+                        && folder.join(RECORD).try_exists().unwrap_or(true) =>
+                {
+                    return Err(error);
+                }
+                kept => kept.is_ok_and(|kept| is_wanted(&name, &kept)),
+            };
+            if is_wanted {
                 match self.remove_image(&name) {
                     Err(error) if error.code != Code::LabsExist => return Err(error),
                     _ => {}

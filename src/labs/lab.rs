@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::{fs, io};
 
 use codes::hexadecimal;
@@ -21,7 +20,7 @@ use crate::embedded::BRAND;
 use crate::engine::checks;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, write_whole};
+use crate::paths::{Paths, folder_size, is_code, now, patiently, random_bytes, read, write_whole};
 
 const RECORD: &str = "lab.json";
 /// What the identifier of a lab has, which is written with two digits for each one.
@@ -359,7 +358,7 @@ impl Lab {
     }
 
     pub fn read(folder: &Path) -> Result<Self> {
-        Self::parse(&read_record(folder)?)
+        Self::parse(&read(&folder.join(RECORD))?)
     }
 
     fn parse(record: &[u8]) -> Result<Self> {
@@ -476,7 +475,7 @@ impl Lab {
             }
             match entry.file_type()?.is_dir() {
                 true => crate::paths::remove_folder(&entry.path())?,
-                false => crate::paths::patiently(|| fs::remove_file(entry.path()))?,
+                false => patiently(|| fs::remove_file(entry.path()))?,
             }
         }
         Ok(crate::paths::remove_folder(&folder)?)
@@ -652,23 +651,6 @@ pub fn by_lab(names: Vec<String>) -> BTreeMap<String, Vec<String>> {
     labs
 }
 
-/// Records for which it was waited in vain. Until they can be read, nobody waits for them again.
-static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-/// Reads the record in a folder, which another program can have open for a moment.
-fn read_record(folder: &Path) -> io::Result<Vec<u8>> {
-    let path = folder.join(RECORD);
-    let read = || fs::read(&path);
-    let is_known = HELD.lock().unwrap().contains(&path);
-    let record = if is_known { read() } else { patiently(read) };
-    let mut held = HELD.lock().unwrap();
-    match record.as_ref().is_err_and(is_there) {
-        true => held.insert(path),
-        false => held.remove(&path),
-    };
-    record
-}
-
 /// Whether what could not be read exists.
 fn is_there(error: &io::Error) -> bool {
     error.kind() != io::ErrorKind::NotFound
@@ -680,7 +662,7 @@ pub fn look(paths: &Paths) -> Result<(Vec<Lab>, Option<Error>)> {
     let mut labs = Vec::new();
     let mut unread = None;
     for entry in fs::read_dir(&paths.labs)?.flatten() {
-        match read_record(&entry.path()) {
+        match read(&entry.path().join(RECORD)) {
             Ok(record) => labs.extend(Lab::parse(&record)),
             Err(error) if is_there(&error) && is_id(&entry.file_name().to_string_lossy()) => {
                 let detail = format!("{}: {error}", entry.path().display());
@@ -706,21 +688,47 @@ pub fn every(paths: &Paths) -> Result<Vec<Lab>> {
     }
 }
 
-/// Those with the record of another version of the application, which this one does not understand: their
-/// names, and their titles if they say them. They can only be deleted.
-pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let foreign = entries.filter_map(|entry| {
-        let id = entry.file_name().to_string_lossy().into_owned();
+/// The oldest one that is as asked, if there is any. It fails if it could be one whose record cannot be read now:
+/// another one would be made in its place.
+pub fn find(paths: &Paths, is_it: impl Fn(&Lab) -> bool) -> Result<Option<Lab>> {
+    let (labs, unread) = look(paths)?;
+    match (labs.into_iter().find(is_it), unread) {
+        (None, Some(unread)) => Err(unread),
+        (found, _) => Ok(found),
+    }
+}
+
+/// What can be known of a lab whose record is of another version of the application, which this one does not
+/// understand. It can only be deleted.
+pub struct Foreign {
+    pub id: String,
+    pub title: Option<String>,
+    /// Environment of its machines.
+    pub environment: Option<String>,
+    /// Cloud in whose account it has something.
+    pub cloud: Option<String>,
+}
+
+impl Foreign {
+    /// Everything in which it has something.
+    pub fn places(&self) -> impl Iterator<Item = &String> {
+        self.environment.iter().chain(&self.cloud)
+    }
+}
+
+pub fn foreign(paths: &Paths) -> Result<Vec<Foreign>> {
+    let foreign = folders(paths)?.into_iter().filter_map(|id| {
         // It is read only once: any other lab can be deleted meanwhile, and it would look like one of these.
-        let record = fs::read(entry.path().join(RECORD)).ok()?;
+        let record = read(&paths.labs.join(&id).join(RECORD)).ok()?;
         let is_known = Lab::parse(&record).is_ok();
         let record: Value = serde_json::from_slice(&record).ok()?;
-        let is_foreign = is_id(&id) && record.is_object() && !is_known;
-        let title = record["content"]["scenario"]["title"]
-            .as_str()
-            .map(str::to_string);
-        is_foreign.then_some((id, title))
+        let text = |value: &Value| value.as_str().map(str::to_string);
+        (record.is_object() && !is_known).then(|| Foreign {
+            id,
+            title: text(&record["content"]["scenario"]["title"]),
+            environment: text(&record["environment"]),
+            cloud: cloud(&record["content"]["lab"]).or_else(|| text(&record["account"])),
+        })
     });
     Ok(foreign.collect())
 }
@@ -728,15 +736,18 @@ pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
 /// Names of the folders without a record, or with one that is not even a record, as after a failure of the
 /// disk.
 pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let damaged = entries.filter(|entry| {
-        let record = fs::read(entry.path().join(RECORD));
-        match record {
-            Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
-            Err(error) => !is_there(&error),
-        }
+    let mut damaged = folders(paths)?;
+    damaged.retain(|id| match read(&paths.labs.join(id).join(RECORD)) {
+        Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
+        Err(error) => !is_there(&error),
     });
-    let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    Ok(damaged)
+}
+
+/// Names of the folders of all the labs, whatever their records are like.
+pub fn folders(paths: &Paths) -> Result<Vec<String>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
     Ok(names.filter(|name| is_id(name)).collect())
 }
 

@@ -23,7 +23,7 @@ use crate::app::App;
 use crate::engine::variables::{Values, fill_with};
 use crate::error::{Code, Error, Result};
 use crate::library;
-use crate::paths::{now, write_whole};
+use crate::paths::{now, read, write_whole};
 
 const RECORD: &str = "space.json";
 /// Seconds without looking after which what appears could be of someone else.
@@ -191,7 +191,7 @@ impl App {
     }
 
     fn space(&self, lab: &Lab) -> Result<Option<Space>> {
-        match fs::read(self.space_file(lab)) {
+        match read(&self.space_file(lab)) {
             Ok(written) => serde_json::from_slice(&written)
                 .map(Some)
                 .map_err(|error| Error::new(Code::DamagedSpace, error)),
@@ -215,16 +215,37 @@ impl App {
         }
     }
 
-    /// The other labs of the account that can make some of the same things, with their records.
+    /// The same for whoever goes on without what was written down if it is damaged. It fails if it cannot be read
+    /// now, because what another lab has would be taken for something of nobody.
+    fn sound_space(&self, lab: &Lab) -> Result<Option<Space>> {
+        match self.space(lab) {
+            Err(error) if error.code == Code::DamagedSpace => Ok(None),
+            space => space,
+        }
+    }
+
+    /// The other labs of the account that can make some of the same things, with their records. They are known by
+    /// what they have in it: if the record of any other lab cannot be read, it does not matter here.
     fn neighbours(&self, lab: &Lab, kinds: &[String]) -> Result<Vec<(Lab, Space)>> {
-        let others = lab::all(&self.paths)?.into_iter();
-        let others = others.filter(|other| other.id != lab.id && other.cloud() == lab.cloud());
-        let known = others.filter_map(|other| {
-            let space = self.space(&other).ok()??;
-            let is_near = space.kinds.iter().any(|kind| kinds.contains(kind));
-            is_near.then_some((other, space))
-        });
-        Ok(known.collect())
+        let cloud = lab.cloud().unwrap_or_default();
+        let mut near = Vec::new();
+        for id in lab::folders(&self.paths)? {
+            let mut other = Lab {
+                id,
+                ..Lab::default()
+            };
+            if other.id == lab.id {
+                continue;
+            }
+            if let Some(space) = self.sound_space(&other)?
+                && space.account == cloud
+                && space.kinds.iter().any(|kind| kinds.contains(kind))
+            {
+                other.account = Some(space.account.clone());
+                near.push((other, space));
+            }
+        }
+        Ok(near)
     }
 
     /// Looks at what there is, writes it down and changes the record.
@@ -360,7 +381,12 @@ impl App {
                     space.seal(now());
                     space.is_displaced = is_displaced;
                 };
-                self.look_at_space(lab, close).map(drop)
+                let looked = self.look_at_space(lab, close);
+                if looked.is_err() {
+                    // Its key is already of no use, although nobody could look at the last that it made.
+                    self.change_space(lab, close)?;
+                }
+                looked.map(drop)
             }
             Ok(_) => Ok(()),
             // Nor when nobody knows what it had made.
@@ -559,8 +585,7 @@ impl App {
     /// What a lab does not have any more would be new for the one that is open. The learner says there whether
     /// it is of that one.
     pub(super) fn leave_space(&self, lab: &Lab, is_left: impl Fn(&Name) -> bool) -> Result<()> {
-        // One that cannot be read says nothing.
-        let Ok(Some(space)) = self.space(lab) else {
+        let Some(space) = self.sound_space(lab)? else {
             return Ok(());
         };
         let left = space.whole().into_iter().flatten();

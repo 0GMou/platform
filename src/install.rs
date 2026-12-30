@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
-use std::{fs, thread};
+use std::{fs, io, thread};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,7 +18,7 @@ use crate::catalog::index::{Entry, File};
 use crate::catalog::source::{Check, Source};
 use crate::error::{Code, Error, Result};
 use crate::paths::{
-    Paths, digest, is_unique, patiently, remove_folder, unique, write_synced, write_whole,
+    self, Paths, digest, is_unique, patiently, remove_folder, unique, write_synced, write_whole,
 };
 
 const STATE: &str = "state.json";
@@ -52,11 +52,30 @@ impl Installed {
 
 /// What is installed, or none if there is nothing usable.
 pub fn read(paths: &Paths, key: &str) -> Option<Installed> {
-    let content = fs::read(paths.certifications.join(key).join(STATE)).ok()?;
-    let installed: Installed = serde_json::from_slice(&content).ok()?;
-    folder(paths, key, &installed.current)
-        .is_dir()
-        .then_some(installed)
+    look(paths, key).ok()?
+}
+
+/// The same for whoever is about to replace it. It fails if there is something that cannot be read now.
+fn look(paths: &Paths, key: &str) -> io::Result<Option<Installed>> {
+    let file = paths.certifications.join(key).join(STATE);
+    let mut before = Vec::new();
+    loop {
+        let content = match paths::read(&file) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            content => content?,
+        };
+        let Ok(installed) = serde_json::from_slice::<Installed>(&content) else {
+            return Ok(None);
+        };
+        if folder(paths, key, &installed.current).is_dir() {
+            return Ok(Some(installed));
+        }
+        // Another one can have taken its place since it was read, and its folder is already deleted.
+        if before == content {
+            return Ok(None);
+        }
+        before = content;
+    }
 }
 
 /// Keys of everything installed.
@@ -256,7 +275,7 @@ fn activate(
     staging: &Path,
     title: String,
 ) -> Result<Installed> {
-    let old = read(paths, &entry.key);
+    let old = look(paths, &entry.key)?;
     let current = Version {
         version: entry.version.clone(),
         folder: format!("{}-{}", entry.version, unique()),
@@ -307,7 +326,7 @@ pub fn remove(paths: &Paths, key: &str) -> Result<()> {
     let folder = paths.certifications.join(key);
     // Without this file it is no longer installed, even if deleting the rest fails.
     match patiently(|| fs::remove_file(folder.join(STATE))) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
     }
     let _ = remove_folder(&folder);
@@ -335,16 +354,18 @@ pub fn sweep(paths: &Paths) -> Result<()> {
 /// their folder.
 pub fn sweep_versions(paths: &Paths, key: &str, is_read: impl Fn(&str) -> bool) {
     let root = paths.certifications.join(key);
-    let state = fs::read(root.join(STATE)).ok();
-    let installed = state.map(|content| serde_json::from_slice::<Installed>(&content));
-    let kept: Vec<String> = match installed {
-        // It cannot be read: deleting could destroy something recoverable.
-        Some(Err(_)) => return,
-        Some(Ok(installed)) => std::iter::once(installed.current)
-            .chain(installed.previous)
-            .map(|version| version.folder)
-            .collect(),
-        None => Vec::new(),
+    let kept: Vec<String> = match paths::read(&root.join(STATE)) {
+        Ok(state) => match serde_json::from_slice::<Installed>(&state) {
+            Ok(installed) => std::iter::once(installed.current)
+                .chain(installed.previous)
+                .map(|version| version.folder)
+                .collect(),
+            // Deleting could destroy something recoverable.
+            Err(_) => return,
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        // Another program has it, and what is installed is still there.
+        Err(_) => return,
     };
     for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -357,5 +378,49 @@ pub fn sweep_versions(paths: &Paths, key: &str, is_read: impl Fn(&str) -> bool) 
     }
     if kept.is_empty() {
         let _ = remove_folder(&root);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_installed_again_is_never_missing_meanwhile() {
+        let folder = std::env::temp_dir().join(format!("install-{}", unique()));
+        let paths = Paths::create(&folder).unwrap();
+        let own = || "own".to_string();
+        let entry = Entry {
+            key: own(),
+            id: own(),
+            folder: own(),
+            version: "1.0.0".into(),
+            standard: "1.0".into(),
+            files: Vec::new(),
+            card: Value::Null,
+        };
+        let again = || {
+            let staging = paths.staging.join(unique());
+            fs::create_dir_all(&staging).unwrap();
+            activate(&paths, "own", &entry, &staging, own()).unwrap();
+            sweep_versions(&paths, &entry.key, |_| false);
+        };
+        again();
+        let has_ended = std::sync::atomic::AtomicBool::new(false);
+        let missing = thread::scope(|scope| {
+            let look = || {
+                let mut missing = 0;
+                while !has_ended.load(Ordering::Relaxed) {
+                    missing += usize::from(read(&paths, &entry.key).is_none());
+                }
+                missing
+            };
+            let lookers = [(); 4].map(|()| scope.spawn(look));
+            (0..300).for_each(|_| again());
+            has_ended.store(true, Ordering::Relaxed);
+            lookers.map(|one| one.join().unwrap())
+        });
+        assert_eq!(missing, [0; 4]);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

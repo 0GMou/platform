@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, net::IpAddr, thread};
 
 use standard::catalog::{CATALOG, INDEX};
@@ -19,6 +19,13 @@ use crate::error::{Code, Error, Result};
 const INDEX_LIMIT: u64 = 20 * 1024 * 1024;
 /// The most that a server can be without sending anything. A file takes as long as the line needs.
 const SILENCE: Duration = Duration::from_secs(30);
+
+/// A connection that fails at once can work a moment later, and a certification needs one for each file: this is
+/// what is waited before each other try.
+const PAUSES: [Duration; 2] = [Duration::from_millis(200), Duration::from_secs(1)];
+/// What takes longer to fail since the last that was heard is someone who does not answer, and asking again
+/// would only be waiting again. A name that nobody resolves takes 10 seconds.
+const AT_ONCE: Duration = Duration::from_secs(5);
 
 /// Fails when whoever has asked for something no longer wants it.
 pub type Check<'a> = &'a (dyn Fn() -> Result<()> + Sync);
@@ -184,11 +191,33 @@ fn agent_for(url: &str) -> &'static Agent {
     }
 }
 
-/// Downloads a file, or nothing if it does not exist.
+/// Downloads a file, or nothing if it does not exist. It is tried again if the connection fails, unless
+/// nobody answers.
 pub fn download(url: &str, limit: u64, check: Check) -> Result<Option<Vec<u8>>> {
+    for pause in PAUSES {
+        let mut heard = Instant::now();
+        match download_once(url, limit, check, &mut heard) {
+            Err(error) if error.code == Code::Offline && heard.elapsed() < AT_ONCE => {
+                check()?;
+                thread::sleep(pause);
+            }
+            result => return result,
+        }
+    }
+    download_once(url, limit, check, &mut Instant::now())
+}
+
+/// `heard` is when something of it has arrived for the last time.
+fn download_once(
+    url: &str,
+    limit: u64,
+    check: Check,
+    heard: &mut Instant,
+) -> Result<Option<Vec<u8>>> {
     let mut content = Vec::new();
     let known = |url: &str| open(url)?.ok_or_else(|| Error::new(Code::NotFound, url));
     let read = pieces(url, known, check, |piece| {
+        *heard = Instant::now();
         content.extend_from_slice(piece);
         match content.len() as u64 > limit {
             true => Err(Error::new(
@@ -281,6 +310,46 @@ mod tests {
             assert_eq!(agent.config().timeouts().global, None);
             assert_eq!(agent.config().timeout_per_read(), Some(SILENCE));
         }
+    }
+
+    #[test]
+    fn a_connection_that_fails_is_tried_again() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        // Nothing the first time, half of it the second one, and then all.
+        let answers = ["", "ab", "abcd"];
+        let sender = thread::spawn(move || {
+            for answer in answers {
+                let mut stream = server.accept().unwrap().0;
+                let _ = stream.read(&mut [0; 4096]);
+                if !answer.is_empty() {
+                    let head = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(format!("{head}{answer}").as_bytes());
+                }
+            }
+        });
+        let read = || download(&address, 4, &|| Ok(()));
+        assert_eq!(read().unwrap().unwrap(), b"abcd");
+        sender.join().unwrap();
+        // Nobody listens there any more.
+        assert_eq!(read().unwrap_err().code, Code::Offline);
+    }
+
+    #[test]
+    fn whoever_does_not_answer_is_not_asked_again() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let silent = thread::spawn(move || {
+            let stream = server.accept().unwrap().0;
+            thread::sleep(AT_ONCE + PAUSES[0]);
+            drop(stream);
+            server
+        });
+        let error = download(&address, 4, &|| Ok(())).unwrap_err();
+        assert_eq!(error.code, Code::Offline);
+        let server = silent.join().unwrap();
+        server.set_nonblocking(true).unwrap();
+        assert!(server.accept().is_err());
     }
 
     #[test]

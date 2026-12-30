@@ -512,7 +512,8 @@ mod tests {
     use crate::labs::provider::Power;
     use crate::paths::{remove_folder, unique};
 
-    /// The orders with something before them.
+    /// The orders with something before them. That cannot use the modules of Windows: PowerShell 7 leaves its own in
+    /// their place to whoever it starts, until the orders look only for those of Windows.
     fn after(script: &str) -> HyperV {
         let worker = Worker::start(&format!("{script}\n{SCRIPT}")).unwrap();
         HyperV {
@@ -526,7 +527,7 @@ mod tests {
         $kinds = @{ Running = 2, 5; PausedCritical = 9, 20; OffCritical = 3, 20; SavedCritical = 6, 20 }
         foreach ($name in $kinds.Keys) {
             $state, $health = $kinds[$name]
-            $id = [string](New-Guid)
+            $id = [string][guid]::NewGuid()
             $folder = 'C:\lab\' + $name
             $made[$name] = [pscustomobject]@{ Name = $name; Id = $id; State = $state; Health = $health; Path = $folder }
         }
@@ -688,7 +689,7 @@ mod tests {
     fn what_another_program_does_to_a_machine_is_known_at_once() {
         let hyperv = after(
             r"
-            $id = [string](New-Guid)
+            $id = [string][guid]::NewGuid()
             $one = @{ ElementName = 'one'; Name = $id; EnabledState = 6; HealthState = 5 }
             function Get-CimInstance($Namespace, $ClassName, $Filter) {
                 $mine = 'Microsoft:' + $id
@@ -715,6 +716,41 @@ mod tests {
         assert_eq!(found.points, ["before"]);
         hyperv.tell("start", json!({ "names": ["one"] })).unwrap();
         assert_eq!(look().power, Power::On);
+    }
+
+    /// The application was killed while a point was being made, and the service goes on with it.
+    #[test]
+    fn what_is_still_being_done_to_a_machine_is_waited_for() {
+        let halfway = |order: &str| {
+            let hyperv = after(
+                r"
+            $id = [string][guid]::NewGuid()
+            $one = @{ ElementName = 'one'; Name = $id; EnabledState = 9; HealthState = 5 }
+            $script:asked = 0
+            $script:refused = 0
+            $points = [Collections.ArrayList]@()
+            function Get-CimInstance($Namespace, $ClassName, $Filter) {
+                if ($ClassName -ne 'Msvm_ComputerSystem') { return }
+                if ($Filter) { $script:asked++ }
+                $one.OperationalStatus = if ($script:asked -lt 3) { 11, 32768 } else { 2 }
+                if ($script:asked -eq 3) { $points.Add([pscustomobject]@{ Name = 'halfway' }) | Out-Null }
+                $one
+            }
+            function Get-VM { [pscustomobject]@{ Name = 'one'; Id = $id } }
+            filter Get-VMCheckpoint { $points }
+            filter Remove-VMCheckpoint([switch]$Confirm) { $one.EnabledState = 3 }
+            function Resume-VM {
+                if ($script:asked -lt 3 -or $script:refused++ -lt 1) { throw 'It cannot be done in this state.' }
+                $one.EnabledState = 2
+            }",
+            );
+            let given = json!({ "names": ["one"], "name": "one", "point": "halfway" });
+            hyperv.tell(order, given).unwrap();
+            hyperv.list("one").unwrap().machines.remove(0).power
+        };
+        assert_eq!(halfway("start"), Power::On);
+        // Turning it off is how the point says here that it has been deleted.
+        assert_eq!(halfway("remove-point"), Power::Off);
     }
 
     #[test]

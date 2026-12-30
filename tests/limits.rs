@@ -15,7 +15,7 @@ use platform::system::keys::Secret;
 use serde_json::{Value, json};
 
 use common::machines::Fake;
-use common::{Catalog, Pocket, wait, workspace};
+use common::{Catalog, Pocket, bring, workspace};
 
 struct Bench {
     app: Arc<App>,
@@ -52,8 +52,7 @@ impl Bench {
 
     fn install(&self, certification: &str) {
         let key = self.catalog.key(certification);
-        self.app.install(&key).unwrap();
-        wait(&self.app);
+        bring(&self.app, &key);
     }
 
     fn problems(&self, certification: &str, exercise: &str) -> Value {

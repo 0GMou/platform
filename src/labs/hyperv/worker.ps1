@@ -10,6 +10,9 @@ $hyperv = @{ Namespace = 'root/virtualization/v2' }
 # How each machine is, as its service says it. The rest are on their way to another state.
 $states = @{ on = 2; off = 3; saved = 6; paused = 9 }
 $powers = @{ 2 = 'on'; 3 = 'off'; 6 = 'saved'; 32779 = 'saved' }
+$steady = @($powers.Keys) + $states.paused
+# What its service is doing with a point of a machine: making it, going back to it or deleting it.
+$pointing = 32768, 32769, 32770
 # The rest have been left without their disk, or without room in it.
 $healthy = 5
 # What the application says. Each line is waited for from before, so what takes long knows if it has ended.
@@ -27,8 +30,31 @@ function Find-Machine($name) { Read-Steadily { Get-VM | Where-Object Name -ceq $
 # What the orders for machines say of the state and the memory of one can be from five seconds before, if another
 # program has changed them. Here that is another PowerShell, which does what takes long. Its service says them as
 # they are, and does with that what it is told.
-function Get-System($machine) { Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''') }
+function Get-System($machine) {
+    Get-CimInstance @hyperv -ClassName Msvm_ComputerSystem -Filter ('Name=''' + $machine.Id + '''')
+}
 function Get-State($machine) { (Get-System $machine).EnabledState }
+# The service goes on with the last order of an application that was killed, and refuses any other one until it
+# ends.
+function Wait-Machine($machine) {
+    for ($left = 200; $left -gt 0; $left--) {
+        $found = Get-System $machine
+        $changes = @($found.OperationalStatus | Where-Object { $_ -in $pointing })
+        if (-not $found -or ($found.EnabledState -in $steady -and -not $changes)) { return }
+        Start-Sleep -Milliseconds 500
+    }
+}
+# Another PowerShell can be doing the same.
+function Resume-Machine($machine) {
+    for ($left = 60; (Get-State $machine) -eq $states.paused; $left--) {
+        try { Resume-VM -VM $machine; return } catch {
+            $failure = $_
+            Assert-Room $machine
+            if ($left -le 0) { throw $failure }
+        }
+        Start-Sleep -Seconds 1
+    }
+}
 # Where the memory of a machine goes when it is saved, and what that file was when there was nothing in it.
 function Get-MemoryFile($machine) { $machine.Path + '\Virtual Machines\' + $machine.Id + '.VMRS' }
 function Get-EmptyMemory($machine) { $machine.Path + '\' + $machine.Name + '.VMRS' }
@@ -46,7 +72,11 @@ function Stop-Machine($name) {
     }
 }
 function Find-Network($name) { Read-Steadily { Get-VMSwitch | Where-Object Name -ceq $name } }
-function Find-Machines { foreach ($name in $order.names) { Find-Machine $name } }
+function Find-Machines {
+    foreach ($name in $order.names) {
+        foreach ($machine in @(Find-Machine $name)) { Wait-Machine $machine; $machine }
+    }
+}
 function Write-Answer($answer) {
     $json = ConvertTo-Json $answer -Compress -Depth 6
     # Only ASCII, so that the code page of the console does not matter.
@@ -367,14 +397,7 @@ $orders = @{
                 Connect-VMNetworkAdapter -VMNetworkAdapter $found -SwitchName (Find-Internet).Name
             }
         }
-        foreach ($machine in $machines) {
-            if ((Get-State $machine) -ne $states.paused) { continue }
-            try { Resume-VM -VM $machine } catch {
-                $failure = $_
-                Assert-Room $machine
-                throw $failure
-            }
-        }
+        foreach ($machine in $machines) { Resume-Machine $machine }
     }
     'check-disk' = { foreach ($machine in @(Find-Machine $order.name)) { Assert-Room $machine } }
     'cut-internet' = { foreach ($machine in @(Find-Machines)) { Find-Card $machine | Disconnect-VMNetworkAdapter } }
@@ -404,7 +427,7 @@ $orders = @{
             foreach ($machine in $machines) { if ((Get-State $machine) -eq $states.on) { Suspend-VM -VM $machine } }
             foreach ($machine in $machines) { Checkpoint-VM -VM $machine -SnapshotName $order.point }
         } finally {
-            foreach ($machine in $running) { if ((Get-State $machine) -eq $states.paused) { Resume-VM -VM $machine } }
+            foreach ($machine in $running) { Resume-Machine $machine }
         }
     }
     'check-point' = { Find-Points | Out-Null }
@@ -414,6 +437,8 @@ $orders = @{
         $points | Restore-VMCheckpoint -Confirm:$false
     }
     'remove-point' = {
+        # One that is still being made is not there yet.
+        foreach ($machine in @(Find-Machine $order.name)) { Wait-Machine $machine }
         Find-Point $order.name | Remove-VMCheckpoint -Confirm:$false
     }
     'remove-machine' = {

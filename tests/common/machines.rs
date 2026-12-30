@@ -18,8 +18,8 @@ use platform::labs::environments::Environments;
 use platform::labs::images;
 use platform::labs::lab::Card;
 use platform::labs::provider::{
-    Account, Capacity, Entry, Firmware, Found, Installer, Inventory, Key, Kind, NewMachine, Power,
-    Provider, Resource, Stream,
+    Account, Capacity, Cost, Entry, Firmware, Found, Installer, Inventory, Key, Kind, Needs,
+    NewMachine, Power, Provider, Resource, Stream,
 };
 use platform::system::permission::Prepared;
 use platform::system::{Clock, Cut, Desktop};
@@ -294,7 +294,7 @@ pub struct Made {
 }
 
 impl Made {
-    fn new(name: &str, memory_mib: u64) -> Self {
+    pub fn new(name: &str, memory_mib: u64) -> Self {
         Made {
             id: format!("id of {name}"),
             power: Power::Off,
@@ -356,6 +356,8 @@ pub struct State {
     pub ended: Option<Instant>,
     /// Its machine goes off then, instead of starting it again.
     pub ends_off: bool,
+    /// The way to the server is cut when this is next asked for or run, as many times.
+    pub cut_at: Option<(String, usize)>,
     /// The program inside is that of a version that did not record the programs of the learner.
     pub is_old: bool,
     /// There is no room for the points of the machines.
@@ -378,6 +380,13 @@ pub struct State {
     pub is_missing: bool,
     /// That program is not even installed.
     pub is_absent: bool,
+    /// The learner has not connected it.
+    pub is_unknown: bool,
+    /// Devices that have been given back what they had, and how many of the next ones cannot be.
+    pub returned: Vec<String>,
+    pub unreturned: usize,
+    /// The images that it has been told to forget.
+    pub forgotten: Vec<PathBuf>,
     /// It cannot be reached to delete anything.
     pub is_unreachable: bool,
     /// The machines are locked in their server, and only whoever has it can take that away.
@@ -411,6 +420,8 @@ pub struct State {
     pub said: Option<String>,
     /// How many times it has started again.
     pub restarts: usize,
+    /// What the installer says takes this long to arrive.
+    pub lag: Duration,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
     /// Machines in which a key was pressed, and those whose screen was opened.
@@ -433,6 +444,9 @@ pub struct State {
     pub is_copying: bool,
     /// It is a cloud, which only has what is made in the account of the learner.
     pub account: Option<Space>,
+    /// What any of its labs costs, and what is left to use for free.
+    pub cost: Option<Cost>,
+    pub balance: Option<Value>,
     /// What its disk has free.
     pub disk_mib: Option<u64>,
     /// It is another computer, in which each machine takes these bytes.
@@ -456,6 +470,8 @@ pub struct Space {
     pub is_hidden: bool,
     /// Name of what is not made until this changes. The key of a lab is called like that.
     pub stuck: Option<String>,
+    /// Someone is already waiting for it.
+    pub is_waited: bool,
     /// How the list fails once the application makes something, one each time that it is asked.
     pub lag: Vec<Lag>,
     lags: Vec<Lag>,
@@ -641,8 +657,8 @@ impl Account for Fake {
         self.wait_stuck("key")?;
         self.space(|space| assert!(space.keys[&self.key(prefix)]))?;
         Ok(Entry {
-            address: String::new(),
-            variables: BTreeMap::new(),
+            address: "https://console.example/".into(),
+            variables: BTreeMap::from([("AWS_REGION", "eu-west-1".to_string())]),
         })
     }
 
@@ -712,7 +728,11 @@ impl Account for Fake {
 
 impl Fake {
     fn wait_stuck(&self, name: &str) -> Result<()> {
-        while self.space(|space| space.stuck.as_deref() == Some(name))? {
+        let waits = |space: &mut Space| {
+            space.is_waited = space.stuck.as_deref() == Some(name);
+            space.is_waited
+        };
+        while self.space(waits)? {
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())
@@ -743,6 +763,14 @@ impl Provider for Fake {
 
     fn is_paid(&self) -> bool {
         self.state().account.is_some()
+    }
+
+    fn cost(&self, _: &[Needs]) -> Result<Option<Cost>> {
+        Ok(self.state().cost)
+    }
+
+    fn balance(&self) -> Result<Option<Value>> {
+        Ok(self.state().balance.clone())
     }
 
     fn is_remote(&self) -> bool {
@@ -779,6 +807,15 @@ impl Provider for Fake {
             true => Kind::Container,
             false => Kind::Computer,
         }
+    }
+
+    fn is_set_up(&self) -> bool {
+        !self.state().is_unknown
+    }
+
+    fn forget(&self, base: &Path) -> Result<()> {
+        self.state().forgotten.push(base.into());
+        Ok(())
     }
 
     fn is_absent(&self, _: &Path) -> bool {
@@ -1001,11 +1038,12 @@ impl Provider for Fake {
         let part = parts.next().unwrap_or_default().to_string();
         let is_last = parts.next().is_none();
         state.restarts = if is_last { 0 } else { state.restarts + 1 };
+        let lag = std::mem::take(&mut state.lag);
         drop(state);
         if is_last {
             self.cut_power(machine)?;
         }
-        Ok(Box::new(Cursor::new(part.into_bytes())))
+        Ok(Box::new(Port(lag, Cursor::new(part.into_bytes()))))
     }
 
     fn names(&self, prefix: &str) -> Result<Vec<String>> {
@@ -1109,6 +1147,16 @@ impl Provider for Fake {
     fn keep_configuration(&self, machine: &str, written: &str, _: Option<&str>) -> Result<()> {
         let configurations = &mut self.state().configurations;
         configurations.insert(machine.to_string(), written.to_string());
+        Ok(())
+    }
+
+    fn give_configuration(&self, machine: &str) -> Result<()> {
+        let mut state = self.state();
+        if state.unreturned > 0 {
+            state.unreturned -= 1;
+            return Err(Error::new(Code::Unreachable, machine));
+        }
+        state.returned.push(machine.to_string());
         Ok(())
     }
 
@@ -1437,6 +1485,13 @@ impl Read for Line {
             let command = request["command"].as_str().unwrap_or_default();
             {
                 let mut state = self.fake.state();
+                if let Some((asked, times)) = &mut state.cut_at
+                    && *times > 0
+                    && (request["do"] == **asked || command.contains(asked.as_str()))
+                {
+                    *times -= 1;
+                    return Err(io::ErrorKind::HostUnreachable.into());
+                }
                 if state.ends_at.is_some_and(|asked| request["do"] == asked) {
                     state.ends_at = None;
                     match state.ends_off {
@@ -1531,6 +1586,26 @@ impl Read for Line {
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)
+    }
+}
+
+/// Where an installer writes what it does.
+struct Port(Duration, Cursor<Vec<u8>>);
+
+impl Read for Port {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        thread::sleep(std::mem::take(&mut self.0));
+        self.1.read(target)
+    }
+}
+
+impl Write for Port {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.1.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -1680,19 +1755,14 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     let folder = super::workspace(name);
     let catalog = super::Catalog::serve(&folder);
     // Nothing is downloaded in the tests.
-    for image in IMAGES {
-        catalog.publish(image, "https://cloud.debian.org", "https://127.0.0.1:1");
-    }
-    for (file, from, to) in changes {
-        catalog.publish(file, from, to);
-    }
+    let images = IMAGES.map(|image| (image, "https://cloud.debian.org", "https://127.0.0.1:1"));
+    catalog.publish_all(&[&images, changes].concat());
 
     let (fake, desk) = (Fake::default(), Desk::default());
     let app = reopen(&folder, &fake, &desk);
     app.link(&catalog.address).unwrap();
     let key = catalog.key(id);
-    app.install(&key).unwrap();
-    super::wait(&app);
+    super::bring(&app, &key);
     let bench = Bench {
         fake,
         desk,
@@ -1703,6 +1773,108 @@ pub fn bench_with(name: &str, id: &str, changes: &[(&str, &str, &str)]) -> Bench
     };
     bench.place_image();
     bench
+}
+
+/// A disk without format, with the mark of one that can be started.
+pub fn small_disk(seal: u8) -> Vec<u8> {
+    let mut disk = vec![0; 3 * 1024 * 1024];
+    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+    disk[0] = seal;
+    disk
+}
+
+/// The disc of an installer with these names, all of them in every folder.
+pub fn disc(names: &[&str]) -> Vec<u8> {
+    const SECTOR: usize = 2048;
+    let mut disc = small_disk(0);
+    disc[32769..32774].copy_from_slice(b"CD001");
+    let entry = |name: &[u8]| {
+        let mut entry = vec![0; (33 + name.len()).next_multiple_of(2)];
+        entry[0] = entry.len() as u8;
+        entry[2..6].copy_from_slice(&20u32.to_le_bytes());
+        entry[10..14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+        entry[25] = 2;
+        entry[32] = name.len() as u8;
+        entry[33..][..name.len()].copy_from_slice(name);
+        entry
+    };
+    let folder: Vec<_> = names
+        .iter()
+        .flat_map(|name| entry(name.as_bytes()))
+        .collect();
+    disc[20 * SECTOR..][..SECTOR].fill(0);
+    disc[20 * SECTOR..][..folder.len()].copy_from_slice(&folder);
+    let root = entry(&[0]);
+    disc[16 * SECTOR + 156..][..root.len()].copy_from_slice(&root);
+    disc
+}
+
+/// A certification with Windows, with the installers that the learner has downloaded.
+pub fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
+    let bench = bench_with(name, "windows-office", changes);
+    for image in ["server", "client"] {
+        let path = bench.folder.join(format!("{image}.iso"));
+        let choose = |names: &[&str]| {
+            let mut installer = disc(names);
+            installer[0] = image.as_bytes()[0];
+            fs::write(&path, installer).unwrap();
+            let path = path.to_str().unwrap();
+            bench.app.choose_image(&bench.key, image, path)
+        };
+        let wrong = choose(&["IMAGES", "PXEBOOT"]).unwrap_err();
+        assert_eq!(wrong.code, Code::ForeignInstaller);
+        choose(&["SOURCES"]).unwrap();
+        super::wait(&bench.app);
+    }
+    // It is not downloaded in the tests.
+    let kept = platform::labs::windows::kept_server(&bench.app.paths);
+    fs::write(kept, "ssh").unwrap();
+    // It starts again before it says anything.
+    bench.fake.state().said = Some("\n\ninstallation: begun\ninstallation: done\n".into());
+    bench
+}
+
+/// Another place where the exercises can happen, with an account that already has something.
+pub fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
+    let mut bench = bench_with(name, "other-environments", changes);
+    let cloud = Fake::default();
+    let mut space = Space::default();
+    space.make("AWS::EC2::VPC", "mine", &Value::Null);
+    cloud.state().account = Some(space);
+    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
+    bench.app = reopen_with(&bench.folder, all, &bench.desk);
+    (bench, cloud)
+}
+
+/// A certification of a folder, and not of the web.
+pub fn draft(name: &str, id: &str) -> Bench {
+    let folder = super::workspace(name);
+    let catalog = super::Catalog::serve(&folder);
+    for image in IMAGES {
+        catalog.change(image, "https://cloud.debian.org", "https://127.0.0.1:1");
+    }
+    let (fake, desk) = (Fake::default(), Desk::default());
+    let app = reopen(&folder, &fake, &desk);
+    let address = catalog.folder.to_str().unwrap();
+    app.link(address).unwrap();
+    let key = platform::paths::key(&[address, id]);
+    app.install(&key).unwrap();
+    let bench = Bench {
+        fake,
+        desk,
+        app,
+        catalog,
+        folder,
+        key,
+    };
+    bench.place_image();
+    bench
+}
+
+pub fn follow(bench: &Bench) {
+    let catalogs = platform::catalog::list(&bench.app.store).unwrap();
+    let folder = PathBuf::from(&catalogs[0].address);
+    bench.app.follow(&catalogs[0], &folder).unwrap();
 }
 
 pub fn reopen(folder: &Path, fake: &Fake, desk: &Desk) -> Arc<App> {

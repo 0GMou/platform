@@ -129,7 +129,9 @@ impl App {
     fn end_going_back(self: &Arc<Self>, attempt: Attempt) {
         let id = attempt.id;
         self.operate_when_free("exam-task", attempt, move |app, work| {
-            app.without_clock(id, || app.settle_exam(id, work))
+            exam::change(&app.store, id, Attempt::hold)?;
+            app.events.changed("exam");
+            app.and_clock(id, || app.settle_exam(id, work))
         });
     }
 

@@ -13,7 +13,7 @@ use std::thread;
 
 use serde_json::Value;
 
-use crate::app::App;
+use crate::app::{App, Reservation};
 use crate::error::{Code, Error, Result};
 use crate::labs::Work;
 use crate::labs::lab::{self, Lab, Machine, mark, place};
@@ -42,7 +42,20 @@ impl App {
         subject: String,
         work: impl FnOnce(&App, &Work) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let reservation = self.reserve(&place)?;
+        let turn = self.reserve(&place)?;
+        self.operate_in(turn, kind, subject, work);
+        Ok(())
+    }
+
+    /// The same in a place that was already reserved for it.
+    pub(in crate::labs) fn operate_in(
+        self: &Arc<Self>,
+        turn: Reservation,
+        kind: &'static str,
+        subject: String,
+        work: impl FnOnce(&App, &Work) -> Result<()> + Send + 'static,
+    ) {
+        let place = turn.what.clone();
         self.lab_problems.lock().unwrap().remove(&place);
         let app = self.clone();
         self.events.changed("labs");
@@ -67,10 +80,9 @@ impl App {
                 };
                 app.lab_problems.lock().unwrap().retain(is_other);
             }
-            drop(reservation);
+            drop(turn);
             app.events.changed("labs");
         });
-        Ok(())
     }
 
     /// The same with a lab that already exists.
@@ -96,8 +108,7 @@ impl App {
     }
 
     pub fn lab(&self, id: &str) -> Result<Lab> {
-        let labs = lab::all(&self.paths)?;
-        let found = labs.into_iter().find(|lab| lab.id == id);
+        let found = lab::find(&self.paths, |lab| lab.id == id)?;
         found.ok_or_else(|| Error::new(Code::NotFound, id))
     }
 
@@ -106,9 +117,8 @@ impl App {
         certification: &str,
         scenario: &str,
     ) -> Result<Option<Lab>> {
-        let labs = lab::all(&self.paths)?;
         let place = place(certification, scenario);
-        Ok(labs.into_iter().find(|lab| lab.place() == place))
+        lab::find(&self.paths, |lab| lab.place() == place)
     }
 
     /// What only makes sense when practising.

@@ -55,7 +55,14 @@ impl App {
         }
         let views = labs.iter().map(|lab| self.lab_view(lab, &found));
         let foreign = lab::foreign(&self.paths)?.into_iter();
-        let foreign = foreign.map(|(id, title)| json!({ "id": id, "title": title }));
+        let foreign = foreign.map(|one| {
+            let mut places = one.places();
+            let elsewhere = places.find(|name| {
+                let provider = self.environments.get(name);
+                provider.is_ok_and(|provider| provider.is_remote() || provider.account().is_some())
+            });
+            json!({ "id": one.id, "title": one.title, "elsewhere": elsewhere })
+        });
         // The page of a deleted lab is the only one that its learner has open.
         let unreturned = self.unreturned(&labs);
         Ok(json!({
@@ -239,7 +246,9 @@ impl App {
         let place = place(key, scenario);
         // Before anything else: what ends while this is read would be shown as ended and without its result.
         let is_busy = self.is_reserved(&place);
-        let lab = self.lab_of(key, scenario)?;
+        // The exercise can be read although the record of some lab cannot, and starting it says so.
+        let mut labs = lab::all(&self.paths)?.into_iter();
+        let lab = labs.find(|lab| lab.place() == place);
         let problems = support::problems(resolved, declared, &self.environments);
         let siblings = lab
             .as_ref()

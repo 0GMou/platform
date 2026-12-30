@@ -463,6 +463,11 @@ pub trait Provider: Send + Sync {
     ) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))
     }
+    /// The device is about to be turned off, and has to be given the last configuration that was received from it.
+    /// If that cannot be done afterwards, it is done before the next time that it starts.
+    fn expect_configuration(&self, _machine: &str) -> Result<()> {
+        Ok(())
+    }
     /// Gives a device that is off the last configuration that was received from it, as if it was new.
     fn give_configuration(&self, machine: &str) -> Result<()> {
         Err(Error::new(Code::NotSupported, machine))

@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
 use crate::exam;
-use crate::paths::{PARTIAL, Paths, key, now, write_whole};
+use crate::paths::{self, PARTIAL, Paths, key, now, write_whole};
 use crate::store::{Store, VERSION};
 
 /// In an order in which nothing refers to something that comes later. The record of the activity is
@@ -243,7 +243,7 @@ fn bring_back(paths: &Paths) -> Result<()> {
     let last = right.first().copied().unwrap_or(0);
     let first = now().max(last + 1);
     for (free, date) in (first..).zip(ahead.iter().rev()) {
-        fs::rename(path(paths, *date), path(paths, free))?;
+        paths::patiently(|| fs::rename(path(paths, *date), path(paths, free)))?;
     }
     Ok(())
 }
@@ -284,18 +284,23 @@ fn dates(paths: &Paths, extension: &str) -> Result<Vec<i64>> {
 }
 
 pub fn read(paths: &Paths, date: i64) -> Result<Value> {
-    let content = fs::read(path(paths, date)).map_err(|_| Error::new(Code::NotFound, date))?;
+    let file = path(paths, date);
+    let content = paths::read(&file).map_err(|error| match paths::is_held(&error) {
+        true => Error::new(Code::Files, format!("{}: {error}", file.display())),
+        false => Error::new(Code::NotFound, date),
+    })?;
     serde_json::from_slice(&content).map_err(|error| Error::new(Code::InvalidBackup, error))
 }
 
 /// Puts in their place the data of the newest copy that is sound. It says which one, if there is any. It
-/// fails if the data cannot be written, as with the disk full: an older copy would lose more.
+/// fails if the data cannot be written, as with the disk full, or if another program has the copy: an older one
+/// would lose more.
 pub fn import_last(store: &Store, paths: &Paths) -> Result<Option<PathBuf>> {
     for date in list(paths)? {
         let copy = read(paths, date);
         match copy.and_then(|copy| import(store, &copy)) {
             Ok(()) => return Ok(Some(path(paths, date))),
-            Err(error) if error.code == Code::Storage => return Err(error),
+            Err(error) if matches!(error.code, Code::Storage | Code::Files) => return Err(error),
             Err(_) => {}
         }
     }

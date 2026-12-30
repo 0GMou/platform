@@ -1,6 +1,5 @@
 //! What each address of the application answers, and who can ask.
 
-use std::fs;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -16,6 +15,7 @@ use crate::app::App;
 use crate::embedded::{self, BRAND, languages};
 use crate::error::{Code, Error, Result};
 use crate::labs::{cml, own};
+use crate::paths;
 use crate::system::permission;
 use crate::{activity, attempts, backup, exam, exercise, install, practice, progress};
 
@@ -511,7 +511,7 @@ fn interface(path: &str) -> Response {
 
 /// A file of a certification, which cannot do anything in the page.
 fn file(path: &std::path::Path) -> Result<Response> {
-    let content = fs::read(path).map_err(|error| Error::new(Code::NotFound, error))?;
+    let content = paths::read(path).map_err(|error| Error::new(Code::NotFound, error))?;
     let kind = kind(&path.to_string_lossy());
     Ok(Response::new(kind, content)
         .with("Content-Security-Policy", CONTENT_POLICY)

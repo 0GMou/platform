@@ -33,10 +33,15 @@ pub fn take(path: &Path) -> fs::File {
     options.read(true).share_mode(0).open(path).unwrap()
 }
 
-/// There no program can do that, but the rights of a file can be lost.
+/// There no program can do that, but the rights of a file can be lost. The administrator reads it anyway, so then
+/// there is a folder in its place, which nobody can read as a file.
 #[cfg(unix)]
 pub fn take(path: &Path) -> Taken {
     allow(path, 0o000);
+    if fs::read(path).is_ok() {
+        fs::rename(path, path.with_extension("taken")).unwrap();
+        fs::create_dir(path).unwrap();
+    }
     Taken(path.into())
 }
 
@@ -46,6 +51,11 @@ pub struct Taken(PathBuf);
 #[cfg(unix)]
 impl Drop for Taken {
     fn drop(&mut self) {
+        let away = self.0.with_extension("taken");
+        if away.exists() {
+            fs::remove_dir(&self.0).unwrap();
+            fs::rename(away, &self.0).unwrap();
+        }
         allow(&self.0, 0o600);
     }
 }
@@ -135,7 +145,14 @@ impl Catalog {
 
     /// Changes a text of a file and publishes the catalog again.
     pub fn publish(&self, file: &str, from: &str, to: &str) {
-        self.change(file, from, to);
+        self.publish_all(&[(file, from, to)]);
+    }
+
+    /// The same with several, which are only read once: reading all the certifications takes a while.
+    pub fn publish_all(&self, changes: &[(&str, &str, &str)]) {
+        for (file, from, to) in changes {
+            self.change(file, from, to);
+        }
         let report = standard::catalog::read(&self.folder);
         fs::write(
             self.folder.join(INDEX),
@@ -193,9 +210,10 @@ pub fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// An empty folder for one test.
+/// An empty folder for one test. Each program has its own, because several of them run at the same time.
 pub fn workspace(name: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(env!("CARGO_CRATE_NAME"));
+    let folder = program.join(name);
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     folder
@@ -268,12 +286,24 @@ pub fn wait(app: &App) {
     }
 }
 
+/// Installs a certification, or says why it could not be.
+pub fn bring(app: &Arc<App>, key: &str) {
+    app.install(key).unwrap();
+    wait(app);
+    let last = platform::activity::list(&app.store).unwrap().remove(0);
+    assert_eq!(last["state"], "done", "{last:#}");
+}
+
 /// The cookie that a browser gets from the address that opens the application.
 pub fn cookie(address: &str) -> String {
     let address = address.trim().strip_prefix("http://").unwrap();
     let (host, entry) = address.split_once('/').unwrap();
     let mut stream = TcpStream::connect(host).unwrap();
-    write!(stream, "GET /{entry} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "GET /{entry} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     let mut headers = answer.lines();

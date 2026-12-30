@@ -472,8 +472,7 @@ fn install(app: &Arc<App>, catalog: &common::Catalog) -> String {
     app.link(&catalog.address).unwrap();
     common::wait(app);
     let key = catalog.key("other-environments");
-    app.install(&key).unwrap();
-    common::wait(app);
+    common::bring(app, &key);
     key
 }
 

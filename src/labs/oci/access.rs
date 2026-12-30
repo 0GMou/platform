@@ -249,21 +249,28 @@ mod tests {
     fn a_key_that_is_only_accepted_sometimes_has_to_settle() {
         let millis = Duration::from_millis;
         let settle = |answers: &[Option<Code>], times: [u64; 3]| {
-            let mut tries = 0;
+            let (mut tries, mut refused) = (0, Instant::now());
             let attempt = || {
                 tries += 1;
                 match answers.get(tries - 1).copied().flatten() {
-                    Some(code) => Err(Error::new(code, "")),
+                    Some(code) => {
+                        refused = Instant::now();
+                        Err(Error::new(code, ""))
+                    }
                     None => Ok(()),
                 }
             };
             let result = super::settle(attempt, times.map(millis), millis(20));
-            (result.map_err(|error| error.code), tries)
+            (result.map_err(|error| error.code), tries, refused.elapsed())
         };
         let refused = Some(Code::NoCloudAccess);
-        assert_eq!(settle(&[], [0, 0, 0]), (Ok(()), 1));
-        let (result, tries) = settle(&[refused, None, refused], [60_000, 0, 50]);
-        assert!(result.is_ok() && tries >= 6, "{tries}");
+        let (result, tries, _) = settle(&[], [0, 0, 0]);
+        assert_eq!((result, tries), (Ok(()), 1));
+        // What was right before it was refused again does not count. How many tries fit in that time depends on
+        // the computer.
+        let (result, tries, since) = settle(&[refused, None, refused], [60_000, 0, 50]);
+        assert!(result.is_ok() && tries >= 5, "{tries}");
+        assert!(since >= millis(50), "{since:?}");
         assert_eq!(
             settle(&[refused], [0, 60_000, 0]).0,
             Err(Code::NoCloudAccess)
@@ -275,7 +282,8 @@ mod tests {
         );
         // Whatever else is said at once.
         let other = Some(Code::Unreachable);
-        assert_eq!(settle(&[other], [60_000; 3]), (Err(Code::Unreachable), 1));
+        let (result, tries, _) = settle(&[other], [60_000; 3]);
+        assert_eq!((result, tries), (Err(Code::Unreachable), 1));
     }
 
     /// As `openssl rsa -pubin -outform DER | openssl md5 -c` says it.

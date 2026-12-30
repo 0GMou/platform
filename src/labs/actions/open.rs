@@ -47,10 +47,9 @@ impl App {
         let content = self.content(key, language)?;
         let scenario = content.resolved["exercises"][id]["scenario"].as_str();
         let scenario = scenario.map(str::to_string);
-        let existing = lab::all(&self.paths)?
-            .into_iter()
-            .filter(|lab| lab.exam.is_none())
-            .find(|lab| lab.certification == key && !lab.exercise(id).is_null());
+        let existing = lab::find(&self.paths, |lab| {
+            lab.exam.is_none() && lab.certification == key && !lab.exercise(id).is_null()
+        })?;
         // The lab can be of a version in which the exercise was in another scenario.
         let scenario = existing.map(|lab| lab.scenario).or(scenario);
         let scenario = scenario.ok_or_else(|| Error::new(Code::NotFound, id))?;

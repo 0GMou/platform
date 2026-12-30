@@ -33,15 +33,17 @@ The tests need a test catalog, which is another repository, and say where to dow
 
 ## What GitHub runs
 
-`.github/workflows/ci.yml` first runs the quick checks, about ten minutes. Only if they pass, it runs the tests with real machines, divided in parts that run at the same time. A part that has passed does not run again until something that can change its result does: `.github/plan.sh` says what belongs to each one. After a failure that has nothing to do with the code, "Re-run failed jobs" repeats only that part.
+`.github/workflows/ci.yml` runs the same in Linux and in Windows, and neither waits for the other: `system.yml` has what each one does. The tests are compiled once, and then the quick ones and those with real machines run at the same time, shared out among many computers. Those with real machines also wait for the format and for `clippy`, and they do not run for a pull request from another repository.
 
-To look into a failure with real machines, one test can run alone, without the quick checks:
+What has passed does not run again until something that can change its result does, in any branch and for two weeks: `.github/plan.sh` says what belongs to each part, and in how many parts each test is. After a failure that has nothing to do with the code, "Re-run failed jobs" repeats only that part. Each night it also runs what is not worth its time in each change, such as KVM in an older Ubuntu, or what the authors say that solves each exercise of mocks. `release.yml` builds the installers and tries them, also when they or the dependencies change.
+
+To look into a failure with real machines, one test of `plan.sh` can run alone, or only one of its functions:
 
 ```sh
 gh workflow run ci.yml --ref <branch> -f only=proxmox -f name=a_forced_close_leaves_nothing
 ```
 
-Before a version is published, everything runs again on its final code, whatever has passed before:
+Before a version is published, everything runs again on its final code, also what is for the night, whatever has passed before:
 
 ```sh
 gh workflow run ci.yml --ref main -f all=true

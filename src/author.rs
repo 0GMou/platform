@@ -24,7 +24,8 @@ use crate::catalog::{self, Catalog};
 use crate::engine::order;
 use crate::error::{Code, Error, Result};
 use crate::install::{self, Installed};
-use crate::labs::{lab, support};
+use crate::labs::lab::{self, Lab};
+use crate::labs::support;
 use crate::library::Content;
 use crate::{exam, library};
 
@@ -236,27 +237,35 @@ impl App {
             self.install(&entry.key)?;
             self.wait();
             let content = self.content(&entry.key, "en")?;
-            for (id, declared) in library::sorted(&content.resolved, "exercises", |_| true) {
-                if exercise.is_some_and(|wanted| wanted != id) {
-                    continue;
+            let mut exercises = library::sorted(&content.resolved, "exercises", |_| true);
+            exercises.retain(|(id, _)| exercise.is_none_or(|wanted| wanted == *id));
+            // While a lab exists, all the disk that it can take is kept for it. So the one of each scenario goes away
+            // before the next one is made.
+            exercises.sort_by_key(|(_, declared)| declared["scenario"].as_str());
+            for together in
+                exercises.chunk_by(|one, other| one.1["scenario"] == other.1["scenario"])
+            {
+                for &(id, declared) in together {
+                    found += 1;
+                    let problems =
+                        support::problems(&content.resolved, declared, &self.environments);
+                    let name = format!("{}/{id}", entry.id);
+                    if !problems.is_empty() {
+                        say(&format!("skipped   {name}: {}", problems.join(", ")));
+                        continue;
+                    }
+                    tried += 1;
+                    let mut is_right = self.try_one(&content, id, None, &name, &mut say)?;
+                    // Another one can leave the same, and it has to be of use too.
+                    for after in order::other_ways(&content.resolved["exercises"], id)? {
+                        let name = format!("{name}, after {after}");
+                        is_right &= self.try_one(&content, id, Some(&after), &name, &mut say)?;
+                    }
+                    failed += usize::from(!is_right);
                 }
-                found += 1;
-                let problems = support::problems(&content.resolved, declared, &self.environments);
-                let name = format!("{}/{id}", entry.id);
-                if !problems.is_empty() {
-                    say(&format!("skipped   {name}: {}", problems.join(", ")));
-                    continue;
-                }
-                tried += 1;
-                let mut is_right = self.try_one(&content, id, None, &name, &mut say)?;
-                // Another one can leave the same, and it has to be of use too.
-                for after in order::other_ways(&content.resolved["exercises"], id)? {
-                    let name = format!("{name}, after {after}");
-                    is_right &= self.try_one(&content, id, Some(&after), &name, &mut say)?;
-                }
-                failed += usize::from(!is_right);
+                self.delete_labs_if(|lab| lab.scenario == together[0].1["scenario"])?;
             }
-            self.delete_all_labs()?;
+            self.delete_labs_if(|_| true)?;
         }
         if found + broken == 0 {
             return Err(Error::new(Code::NotFound, wanted.unwrap_or(&address)));
@@ -313,8 +322,8 @@ impl App {
         }
     }
 
-    fn delete_all_labs(self: &Arc<Self>) -> Result<()> {
-        for lab in lab::all(&self.paths)? {
+    fn delete_labs_if(self: &Arc<Self>, is_one: impl Fn(&Lab) -> bool) -> Result<()> {
+        for lab in lab::all(&self.paths)?.into_iter().filter(is_one) {
             self.delete_lab(&lab.id)?;
         }
         self.wait();

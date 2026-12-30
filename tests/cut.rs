@@ -120,7 +120,7 @@ impl Running {
         write!(
             stream,
             "{method} /api/{path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             Cookie: {cookie}\r\nContent-Length: {}\r\n\r\n{body}",
+             Cookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();

@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
@@ -14,9 +15,10 @@ use std::{fs, thread};
 
 use common::machines::{
     ACCOUNT, APPLIED, Bench, Fake, IMAGE, Inside, Lag, NETWORK, ROUTER, SERVER, START, Space,
-    WRITTEN, bench, bench_with, bench_with_routers, reopen, reopen_with,
+    WRITTEN, bench, bench_with, bench_with_account, bench_with_routers, bench_with_windows, disc,
+    reopen, reopen_with, small_disk,
 };
-use common::wait;
+use common::{bring, wait};
 use platform::app::App;
 use platform::error::Code;
 use platform::labs::cml::{self, Cml};
@@ -26,7 +28,8 @@ use platform::labs::lab::{Card, Lab};
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
-use platform::{activity, backup, exercise};
+use platform::system::keys::Secret;
+use platform::{activity, backup, exercise, install};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -220,6 +223,23 @@ fn a_program_that_starts_again_while_it_is_asked_is_asked_again() {
 }
 
 #[test]
+fn a_server_that_cannot_be_reached_for_a_moment_is_not_a_wrong_answer() {
+    let bench = bench("graded-cut");
+    for asked in ["procedure", "user", "file"] {
+        bench.open("create-user");
+        bench.create_user();
+        let cut = |times: usize| bench.fake.state().cut_at = Some((asked.into(), times));
+        cut(2);
+        bench.app.grade(&bench.lab()).unwrap();
+        let view = bench.exercise("create-user");
+        assert_eq!(view["problem"]["error"], "unreachable", "{asked}: {view}");
+        cut(1);
+        let graded = bench.grade("create-user");
+        assert_eq!(graded["points"], 4.0, "{asked}: {graded}");
+    }
+}
+
+#[test]
 fn a_machine_that_goes_off_while_it_is_graded_is_not_waited_for() {
     let bench = bench("ends-off");
     for asked in ["procedure", "user"] {
@@ -346,8 +366,7 @@ fn the_exercises_of_a_scenario_follow_their_order() {
     bench.catalog.publish_later("single-server");
     bench.app.refresh().unwrap();
     wait(&bench.app);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     let other = bench
         .app
         .open_exercise(&bench.key, "create-user", "es", Some(id), false);
@@ -695,6 +714,28 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
     bench.assert_nothing_left();
 }
 
+/// One that has lost its record says nowhere what it has.
+#[test]
+fn nothing_is_erased_while_nobody_answers_for_a_lab_without_a_record() {
+    let losses: [fn(&Path); 2] = [
+        |record| fs::write(record, "{").unwrap(),
+        |record| fs::remove_file(record).unwrap(),
+    ];
+    for (name, lose) in ["erase-damaged", "erase-without"].iter().zip(losses) {
+        let mut bench = bench(name);
+        bench.open("create-user");
+        lose(&bench.app.paths.labs.join(bench.lab()).join("lab.json"));
+        bench.fake.state().is_missing = true;
+        bench.app = reopen(&bench.folder, &bench.fake, &bench.desk);
+        assert_eq!(bench.labs(), Vec::<Value>::new());
+        assert_eq!(bench.app.erase().unwrap_err().code, Code::Unreachable);
+        assert_ne!(bench.app.labs().unwrap()["images"], json!([]));
+        bench.fake.state().is_missing = false;
+        bench.app.erase().unwrap();
+        bench.assert_nothing_left();
+    }
+}
+
 #[test]
 fn a_lab_is_deleted_although_there_is_no_answer_at_first() {
     let bench = bench("delete-late");
@@ -1005,12 +1046,26 @@ fn the_guard_stops_the_labs_of_a_killed_run() {
     assert!(is(Power::Saved));
 }
 
+/// Nobody else would do it until the learner opens the application.
+#[test]
+fn the_guard_tries_again_when_the_data_cannot_be_opened() {
+    let bench = bench("guard-held");
+    bench.open("create-user");
+    let is_held = Cell::new(true);
+    let open = |_: &Path| match is_held.replace(false) {
+        true => Err(Code::Files.into()),
+        false => Ok(reopen(&bench.folder, &bench.fake, &bench.desk)),
+    };
+    let end = guard::watch(&bench.folder.join("app"), &b""[..], open).unwrap();
+    assert!(end.starts_with("done"), "{end}");
+    assert_eq!(bench.fake.state().machine("").power, Power::Saved);
+}
+
 #[test]
 fn what_this_version_cannot_do_is_known_before() {
     let bench = bench("limits");
     let key = bench.catalog.key("other-environments");
-    bench.app.install(&key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &key);
     let view = bench.app.certification(&key, "es").unwrap();
     let blocks = view["blocks"].as_array().unwrap().iter();
     let exercises = blocks.flat_map(|block| block["exercises"].as_array().unwrap());
@@ -1110,8 +1165,7 @@ fn several_environments_share_the_work() {
 fn a_lab_is_not_deleted_for_another_that_cannot_be_made() {
     let mut bench = bench("elsewhere");
     let key = bench.catalog.key("far-harbour");
-    bench.app.install(&key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &key);
     let content = bench.app.content(&key, "es").unwrap();
     let sources = content.resolved["images"]["anywhere"]["sources"].clone();
     for source in sources.as_array().unwrap() {
@@ -1470,8 +1524,7 @@ fn two_labs_share_the_memory_and_none_goes_below_its_minimum() {
     let more = ("ideal = 1024", "ideal = 4096");
     let bench = bench_with("memory", "single-server", &[(SERVER, more.0, more.1)]);
     let other = bench.catalog.key("small-network");
-    bench.app.install(&other).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &other);
     let memory = |lab: usize| {
         bench.labs()[lab]["machines"][0]["memory-mib"]
             .as_u64()
@@ -1768,14 +1821,6 @@ fn a_point_that_was_interrupted_is_forgotten() {
     assert_eq!(bench.app.lab(&bench.lab()).unwrap().points.len(), 2);
 }
 
-/// A disk without format, with the mark of one that can be started.
-fn small_disk(seal: u8) -> Vec<u8> {
-    let mut disk = vec![0; 3 * 1024 * 1024];
-    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
-    disk[0] = seal;
-    disk
-}
-
 #[test]
 fn a_disk_of_the_learner_takes_the_place_of_the_download() {
     let bench = bench("own-image");
@@ -1980,32 +2025,6 @@ fn only_the_files_that_the_certification_admits_are_used() {
     bench.open("create-user");
 }
 
-/// The disc of an installer with these names, all of them in every folder.
-fn disc(names: &[&str]) -> Vec<u8> {
-    const SECTOR: usize = 2048;
-    let mut disc = small_disk(0);
-    disc[32769..32774].copy_from_slice(b"CD001");
-    let entry = |name: &[u8]| {
-        let mut entry = vec![0; (33 + name.len()).next_multiple_of(2)];
-        entry[0] = entry.len() as u8;
-        entry[2..6].copy_from_slice(&20u32.to_le_bytes());
-        entry[10..14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
-        entry[25] = 2;
-        entry[32] = name.len() as u8;
-        entry[33..][..name.len()].copy_from_slice(name);
-        entry
-    };
-    let folder: Vec<_> = names
-        .iter()
-        .flat_map(|name| entry(name.as_bytes()))
-        .collect();
-    disc[20 * SECTOR..][..SECTOR].fill(0);
-    disc[20 * SECTOR..][..folder.len()].copy_from_slice(&folder);
-    let root = entry(&[0]);
-    disc[16 * SECTOR + 156..][..root.len()].copy_from_slice(&root);
-    disc
-}
-
 /// A certification that says how to install its system, and the installer of the learner.
 fn bench_with_installer(name: &str) -> (Bench, String) {
     let source = "[[sources]]\nkind = \"learner\"\nid = \"official\"\nproviders = [\"hyper-v\"]\n\
@@ -2052,6 +2071,14 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     );
     bench.fake.state().said =
         Some("installation: begun\nInstalling one (1/2)\ninstallation: done\n".into());
+    // While what it is told cannot be read, no other system is put in its place.
+    let (app, key) = (&bench.app, &bench.key);
+    let installed = install::read(&app.paths, key).unwrap().current;
+    let answers = install::folder(&app.paths, key, &installed).join("files/system.ks");
+    let taken = common::take(&answers);
+    let refused = app.open_exercise(key, "create-user", "es", None, false);
+    assert_eq!(refused.unwrap_err().code, Code::Files);
+    drop(taken);
     // There is room for the lab and not for its installer, which is known before anything is made.
     bench.fake.state().memory_mib = Some(1024 + 3071);
     bench.ask("create-user", None);
@@ -2059,6 +2086,8 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     assert_eq!(problem["error"], Code::NotEnoughMemory.name(), "{problem}");
     assert!(bench.fake.state().answers.is_empty());
     bench.fake.state().memory_mib = None;
+    // It is already off when what it said arrives.
+    bench.fake.state().lag = Duration::from_millis(3500);
     bench.open("create-user");
     {
         let state = bench.fake.state();
@@ -2239,31 +2268,6 @@ fn an_installation_cut_with_the_application_begins_again() {
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     wait(&app);
     assert_eq!(bench.fake.names(), Vec::<String>::new());
-}
-
-/// A certification with Windows, with the installers that the learner has downloaded.
-fn bench_with_windows(name: &str, changes: &[(&str, &str, &str)]) -> Bench {
-    let bench = bench_with(name, "windows-office", changes);
-    for image in ["server", "client"] {
-        let path = bench.folder.join(format!("{image}.iso"));
-        let choose = |names: &[&str]| {
-            let mut installer = disc(names);
-            installer[0] = image.as_bytes()[0];
-            fs::write(&path, installer).unwrap();
-            let path = path.to_str().unwrap();
-            bench.app.choose_image(&bench.key, image, path)
-        };
-        let wrong = choose(&["IMAGES", "PXEBOOT"]).unwrap_err();
-        assert_eq!(wrong.code, Code::ForeignInstaller);
-        choose(&["SOURCES"]).unwrap();
-        wait(&bench.app);
-    }
-    // It is not downloaded in the tests.
-    let kept = platform::labs::windows::kept_server(&bench.app.paths);
-    fs::write(kept, "ssh").unwrap();
-    // It starts again before it says anything.
-    bench.fake.state().said = Some("\n\ninstallation: begun\ninstallation: done\n".into());
-    bench
 }
 
 #[test]
@@ -2465,8 +2469,7 @@ fn what_takes_long_to_prepare_is_done_once() {
     bench.catalog.publish_later("small-network");
     bench.app.refresh().unwrap();
     wait(&bench.app);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     bench.open("copy-notice");
     assert!(state("-web").groups.contains("guards"));
     let now = kept();
@@ -2477,6 +2480,62 @@ fn what_takes_long_to_prepare_is_done_once() {
         .remove_image(now[0]["id"].as_str().unwrap())
         .unwrap();
     assert!(kept().is_empty());
+}
+
+/// Two scenarios can be in the same lab, and what each one kept of it has the same name.
+#[test]
+fn what_was_kept_stays_while_another_lab_needs_it() {
+    let bench = bench_that_keeps("kept-needed");
+    let app = &bench.app;
+    bench.open("copy-notice");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    bench.open("copy-notice");
+    let mut first = app.lab(&bench.lab()).unwrap();
+    let kept = app.paths.images.join(first.kept.clone().unwrap());
+    (first.scenario, first.current) = ("another".into(), None);
+    first.content["exercises"] = json!({});
+    first.save(&app.paths).unwrap();
+    // It is prepared again if what was kept cannot be read, and its place is already taken.
+    fs::write(kept.join("mark"), "").unwrap();
+    let taken = common::take(&kept.join("lab.json"));
+    bench.open("copy-notice");
+    drop(taken);
+    let labs = bench.labs();
+    assert_eq!(labs.len(), 2);
+    let second = labs.iter().find(|lab| lab["id"] != *first.id).unwrap();
+    let second = app.lab(second["id"].as_str().unwrap()).unwrap();
+    assert!(second.kept.is_none() && kept.join("mark").exists());
+}
+
+/// The lab has just been prepared, and it can go on without deleting what was kept before.
+#[test]
+fn what_was_kept_before_does_not_stop_a_lab_that_is_new() {
+    let bench = bench_that_keeps("kept-old-held");
+    let app = &bench.app;
+    let kept = || {
+        let entries = fs::read_dir(&app.paths.images).unwrap().flatten();
+        let mut kept: Vec<_> = entries.map(|entry| entry.path()).collect();
+        kept.retain(|path| path.is_dir());
+        kept
+    };
+    bench.open("copy-notice");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    let old = kept().remove(0);
+    // Nobody can delete it as a disk.
+    fs::create_dir(old.join("held")).unwrap();
+    let catalog = &bench.catalog;
+    catalog.publish(NETWORK, "groupadd keepers", "groupadd guards");
+    catalog.publish_later("small-network");
+    app.refresh().unwrap();
+    wait(app);
+    bring(app, &bench.key);
+    bench.open("copy-notice");
+    let machines = bench.fake.state().machines.clone();
+    assert!(machines.values().all(|made| made.power == Power::On));
+    assert_eq!((bench.labs().len(), kept().len()), (1, 2));
+    assert!(old.exists());
 }
 
 /// One whose lab asks for something that only the learner has. `more` goes in the lab.
@@ -2611,8 +2670,7 @@ fn what_only_the_learner_has_reaches_the_steps_and_nothing_else() {
     );
     app.give_data(key, id, "KEY-1").unwrap();
     app.remove(key).unwrap();
-    app.install(key).unwrap();
-    wait(app);
+    bring(app, key);
     assert_eq!(app.learner_data("es").unwrap()[0]["given"], false);
 }
 
@@ -2648,8 +2706,7 @@ fn a_certification_can_be_updated_while_its_lab_is_made() {
         entries.filter(|entry| entry.path().is_dir()).count()
     };
     assert!(versions() > 1);
-    bench.app.install(&bench.key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &bench.key);
     assert_eq!(versions(), 1);
 }
 
@@ -2849,10 +2906,9 @@ fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
     bench.assert_nothing_left();
 }
 
-#[test]
-fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
-    let bench = bench_with_routers("kept-routers", &[]);
-    let fake = bench.fake.clone();
+/// Leaves a lab with two routers, `fence` and `gate`, that lose what they have when they are turned off.
+fn open_two_routers(bench: &Bench) -> String {
+    let fake = &bench.fake;
     fake.state().is_forgetful = true;
     bench.open("clear-note");
     let id = bench.lab();
@@ -2869,6 +2925,85 @@ fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
     another["id"] = json!("fence");
     declared.push(another);
     own.save(&bench.app.paths).unwrap();
+    id
+}
+
+/// The application gives it back what it had, because the learner has no way to save it.
+#[test]
+fn a_device_that_is_not_given_back_what_it_had_does_not_leave_the_others_without_it() {
+    let save = r#"save = ["uci commit", "sync"]"#;
+    let bench = bench_with_routers("unreturned", &[(ROUTER, save, "")]);
+    let id = open_two_routers(&bench);
+    bench.fake.state().unreturned = 1;
+    bench.app.change_power(&id, "saved").unwrap();
+    wait(&bench.app);
+    assert_eq!(bench.labs()[0]["problem"]["error"], "unreachable");
+    let returned = bench.fake.state().returned.clone();
+    assert_eq!(returned.len(), 1);
+    assert!(returned[0].ends_with("-gate"));
+}
+
+/// Its devices could be on, with what nobody has kept in their memory.
+#[test]
+fn a_simulator_that_does_not_answer_is_not_one_that_is_off() {
+    let bench = bench("silent-simulator");
+    let (paths, fake) = (&bench.app.paths, &bench.fake);
+    bench.open("create-user");
+    let mut simulator = bench.app.lab(&bench.lab()).unwrap();
+    (simulator.certification, simulator.current) = (String::new(), None);
+    simulator.save(paths).unwrap();
+    let mut routers = Lab::lost("51312111", cml::NAME, &["router".into()]);
+    routers.machines[0].name = format!("{}router", routers.prefix());
+    routers.content = json!({ "lab": { "machines": [{ "id": "router" }] } });
+    (routers.certification, routers.complete) = (bench.key.clone(), true);
+    routers.save(paths).unwrap();
+    let connections = common::connections(paths.root());
+    let settings = json!({ "lab": simulator.id, "user": "one", "fingerprint": "ab".repeat(32) });
+    let key = Secret::new("a password");
+    connections.save(cml::NAME, settings, &key).unwrap();
+    let cml = Arc::new(Cml::new(paths, connections, vec![Arc::new(fake.clone())]));
+    fake.state().simulator = Some("127.0.0.1:1".into());
+    let all: Vec<Arc<dyn Provider>> = vec![Arc::new(fake.clone()), cml.clone()];
+    let app = reopen_with(&bench.folder, Environments::new(all), &bench.desk);
+    let power = || fake.state().machine("").power;
+
+    for (home, wanted) in [
+        (Power::Off, Some(Power::Off)),
+        (Power::Saved, Some(Power::Saved)),
+        (Power::Moving, None),
+        (Power::On, None),
+    ] {
+        fake.state().machine("").power = home;
+        match (cml.list(&routers.prefix()), wanted) {
+            (Ok(found), Some(wanted)) => assert_eq!(found.machines[0].power, wanted),
+            (Err(error), None) => assert_eq!(error.code, Code::Unreachable),
+            (found, _) => panic!("{home:?} {found:?}"),
+        }
+    }
+    app.change_power(&simulator.id, "off").unwrap();
+    wait(&app);
+    assert_eq!(power(), Power::On);
+
+    // One that is saved has everything as it was.
+    fake.state().machine("").power = Power::Saved;
+    app.stop_labs().unwrap();
+    assert_eq!(power(), Power::Saved);
+    fake.state().machine("").power = Power::On;
+    let taken = common::take(&routers.folder(paths).join("lab.json"));
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Files);
+    assert_eq!(power(), Power::On);
+    drop(taken);
+    // It is turned off with the application in any case, and the learner is told.
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Unreachable);
+    assert_eq!(power(), Power::Off);
+    assert_eq!(app.lab(&routers.id).unwrap().lost.len(), 1);
+}
+
+#[test]
+fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
+    let bench = bench_with_routers("kept-routers", &[]);
+    let fake = bench.fake.clone();
+    let id = open_two_routers(&bench);
     let kept = || -> Vec<String> {
         let mut state = fake.state();
         let names = std::mem::take(&mut state.configurations).into_keys();
@@ -3007,6 +3142,12 @@ fn what_was_prepared_with_the_data_of_the_learner_goes_away_with_it() {
     app.delete_lab(&lab.id).unwrap();
     bench.assert_nothing_left();
 
+    // It would stay in the disks without anyone saying it.
+    let mut folders = fs::read_dir(&app.paths.images).unwrap().flatten();
+    let folder = folders.find(|one| one.path().is_dir()).unwrap().path();
+    let taken = common::take(&folder.join("lab.json"));
+    assert_eq!(app.forget_data(key, id).unwrap_err().code, Code::Files);
+    drop(taken);
     app.forget_data(key, id).unwrap();
     assert_eq!(kept(), 0);
     app.give_data(key, id, "KEY-4").unwrap();
@@ -3189,6 +3330,12 @@ run = "echo '{{resource.far}}' > /far""#,
     // The machines turn themselves off half an hour after nobody looks at them.
     app.count_spending().unwrap();
     assert_eq!((app.warnings(), power()), (vec!["cloud-near"], json!("on")));
+    // What was already counted of one that cannot be read for a moment is not counted again.
+    let taken = common::take(&app.paths.labs.join(bench.lab()).join("lab.json"));
+    app.count_spending().unwrap();
+    drop(taken);
+    app.count_spending().unwrap();
+    assert_eq!((app.warnings(), power()), (vec!["cloud-near"], json!("on")));
     app.change_settings(&json!({ "cloud-limit": 4 })).unwrap();
     assert_eq!(app.warnings(), ["cloud-reached"]);
     app.count_spending().unwrap();
@@ -3197,6 +3344,13 @@ run = "echo '{{resource.far}}' > /far""#,
     bench.ask("create-user", None);
     let problem = bench.exercise("create-user")["problem"].clone();
     assert_eq!(problem["error"], "spending-limit");
+    // Nor when what has been spent cannot be read.
+    let taken = common::take(&app.paths.data.join("spent.json"));
+    bench.ask("create-user", None);
+    assert_eq!(bench.exercise("create-user")["problem"]["error"], "files");
+    assert_eq!(app.count_spending().unwrap_err().code, Code::Files);
+    drop(taken);
+    assert_eq!(power(), "saved");
     app.change_power(&bench.lab(), "on").unwrap();
     common::wait(app);
     assert_eq!(power(), "saved");
@@ -3233,18 +3387,6 @@ fn in_account(app: &Arc<App>, lab: &str) -> (Vec<String>, bool) {
     let own = space["own"].as_array().unwrap().iter();
     let own = own.map(|one| one["id"].as_str().unwrap().to_string());
     (own.collect(), space["displaced"] == true)
-}
-
-/// Another place where the exercises can happen, with an account that already has something.
-fn bench_with_account(name: &str, changes: &[(&str, &str, &str)]) -> (Bench, Fake) {
-    let mut bench = bench_with(name, "other-environments", changes);
-    let cloud = Fake::default();
-    let mut space = Space::default();
-    space.make("AWS::EC2::VPC", "mine", &Value::Null);
-    cloud.state().account = Some(space);
-    let all = Environments::new(vec![Arc::new(bench.fake.clone()), Arc::new(cloud.clone())]);
-    bench.app = reopen_with(&bench.folder, all, &bench.desk);
-    (bench, cloud)
 }
 
 /// Begins an exercise that can cost money. The answer is its lab.
@@ -3287,8 +3429,10 @@ fn only_the_labs_that_make_the_same_things_wait_for_each_other() {
     open("add-room").unwrap();
     open("set-clock").unwrap();
     let busy = |id: &str| app.exercise(&bench.key, id, "es").unwrap()["busy"] == true;
+    // Until it is being made, the turn is still free.
+    let is_made = || cloud.state().account.as_ref().unwrap().is_waited;
     let start = Instant::now();
-    while busy("set-clock") && start.elapsed() < Duration::from_secs(10) {
+    while (busy("set-clock") || !is_made()) && start.elapsed() < Duration::from_secs(30) {
         thread::sleep(Duration::from_millis(5));
     }
     let waited = (busy("set-clock"), busy("add-room"));
@@ -3355,6 +3499,61 @@ fn what_the_account_shows_late_is_told_although_nobody_had_its_key() {
     assert_eq!(bench.labs()[0]["space"]["unclear"], made);
 }
 
+/// Its key is of no use since then. If it went on written down as open, what the learner makes later by other means
+/// would be of the lab, and it would be deleted with it.
+#[test]
+fn a_lab_is_closed_although_nobody_can_look_at_what_it_made() {
+    let (bench, cloud) = bench_with_account("closed-unread", &[]);
+    let app = &bench.app;
+    let first = begin(&bench, "create-network");
+    let second = begin(&bench, "add-room");
+    let space = |lab: &str| app.paths.labs.join(lab).join("space.json");
+    let taken = common::take(&space(&first));
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Files);
+    drop(taken);
+    let written: Value = serde_json::from_slice(&fs::read(space(&second)).unwrap()).unwrap();
+    assert!(written["sealed"].is_number());
+    let mut all: Vec<Arc<dyn Provider>> = vec![Arc::new(bench.fake.clone())];
+    all.push(Arc::new(cloud.clone()));
+    let app = reopen_with(&bench.folder, Environments::new(all), &bench.desk);
+    let mut state = cloud.state();
+    let account = state.account.as_mut().unwrap();
+    assert!(account.keys.values().all(|is_open| !is_open));
+    let own = account.make("AWS::EC2::VPC", "by-hand", &Value::Null);
+    drop(state);
+    app.grade(&second).unwrap();
+    assert!(!in_account(&app, &second).0.contains(&own));
+    // Its key can be used again.
+    let again = app.open_exercise(&bench.key, "add-room", "es", None, true);
+    again.unwrap();
+    wait(&app);
+    let view = app.exercise(&bench.key, "add-room", "es").unwrap();
+    assert_eq!(view["problem"], Value::Null);
+}
+
+/// What it has in the account is in another file, and the rest could cost money for as long as it cannot be read.
+#[test]
+fn a_lab_in_the_account_is_deleted_although_the_record_of_another_one_cannot_be_read() {
+    let (bench, cloud) = bench_with_account("unread-neighbour", &[]);
+    let app = &bench.app;
+    let first = begin(&bench, "create-network");
+    let second = begin(&bench, "add-room");
+    let of_second = in_account(app, &second);
+    let is_open = |lab: &str| {
+        let state = cloud.state();
+        let mut keys = state.account.as_ref().unwrap().keys.iter();
+        *keys.find(|(name, _)| name.contains(lab)).unwrap().1
+    };
+    let taken = common::take(&app.paths.labs.join(&second).join("lab.json"));
+    assert_eq!(begin(&bench, "create-network"), first);
+    assert_eq!((is_open(&first), is_open(&second)), (true, false));
+    app.delete_lab(&first).unwrap();
+    wait(app);
+    assert!(!app.paths.labs.join(&first).exists());
+    drop(taken);
+    assert_eq!(in_account(app, &second), (of_second.0, true));
+}
+
 #[test]
 fn what_a_lab_has_in_the_account_is_not_of_another_one() {
     let (bench, cloud) = bench_with_account("two-in-account", &[]);
@@ -3398,6 +3597,14 @@ fn what_a_lab_has_in_the_account_is_not_of_another_one() {
     assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
     let of_second = (own(&["cellar-5", "annex-4", "attic-6"]), true);
     assert_eq!(in_account(app, &second), of_second);
+    // Nor while it cannot be known what the other one has.
+    for record in ["lab.json", "space.json"] {
+        let taken = common::take(&app.paths.labs.join(&second).join(record));
+        app.grade(&first).unwrap();
+        wait(app);
+        drop(taken);
+        assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
+    }
     // What is said not to be of a lab is not taken by the other one without asking.
     let kept = [("AWS::EC2::VPC".to_string(), "attic-6".to_string())];
     app.claim_resources(&second, &kept, false).unwrap();
@@ -3730,6 +3937,69 @@ fn a_lab_of_another_version_can_only_be_deleted() {
     bench.assert_nothing_left();
 }
 
+/// What the learner has not connected now answers nothing, and it goes on being paid.
+#[test]
+fn a_lab_of_another_version_is_not_deleted_without_its_server() {
+    for is_gone in [false, true] {
+        let mut bench = bench(&format!("foreign-server-{is_gone}"));
+        let server = bench.fake.clone();
+        server.state().server = Some(1);
+        bench.place_image();
+        bench.open("create-user");
+        let (id, made) = (bench.lab(), server.names());
+        let both: [Arc<dyn Provider>; 2] = [Arc::new(Fake::default()), Arc::new(server.clone())];
+        bench.app = reopen_with(&bench.folder, Environments::new(both.into()), &bench.desk);
+        let app = &bench.app;
+        let file = app.paths.labs.join(&id).join("lab.json");
+        let whole = fs::read(&file).unwrap();
+
+        // Whoever leaves the server leaves in it what is there.
+        let refused = |app: &Arc<App>| app.disconnect("proxmox").unwrap_err().code;
+        fs::write(&file, "{").unwrap();
+        assert_eq!(refused(app), Code::LabsExist);
+        let mut record: Value = serde_json::from_slice(&whole).unwrap();
+        record["format"] = json!(1000);
+        fs::write(&file, record.to_string()).unwrap();
+        assert_eq!(refused(app), Code::LabsExist);
+        assert_eq!(app.labs().unwrap()["foreign"][0]["elsewhere"], "proxmox");
+
+        let settings = app.paths.data.join("connections.json");
+        fs::write(&settings, "{}").unwrap();
+        server.state().is_unknown = true;
+        let taken = common::take(&settings);
+        assert_eq!(app.delete_lab(&id).unwrap_err().code, Code::Files);
+        drop(taken);
+        for refused in [app.delete_lab(&id), app.erase()] {
+            assert_eq!(refused.unwrap_err().code, Code::NoConnection);
+        }
+        assert_eq!(fs::read(&file).unwrap(), record.to_string().as_bytes());
+        assert_eq!(server.names(), made);
+        if is_gone {
+            app.forget_lab(&id).unwrap();
+            wait(app);
+            assert_eq!(app.labs().unwrap()["foreign"], json!([]));
+            assert!(!app.paths.labs.join(&id).exists());
+            assert_eq!(server.names(), made);
+            continue;
+        }
+        server.state().is_unknown = false;
+        app.delete_lab(&id).unwrap();
+        bench.assert_nothing_left();
+        app.disconnect("proxmox").unwrap();
+
+        // What is in this computer can always be deleted.
+        bench.open("create-user");
+        let id = bench.lab();
+        let file = app.paths.labs.join(&id).join("lab.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        record["format"] = json!(1000);
+        fs::write(&file, record.to_string()).unwrap();
+        assert_eq!(app.labs().unwrap()["foreign"][0]["elsewhere"], Value::Null);
+        assert_eq!(app.forget_lab(&id).unwrap_err().code, Code::InvalidRequest);
+        assert_eq!(fs::read(&file).unwrap(), record.to_string().as_bytes());
+    }
+}
+
 #[test]
 fn what_is_not_installed_does_not_keep_a_lab_of_another_version() {
     let mut bench = bench("foreign-alone");
@@ -4005,8 +4275,7 @@ fn what_a_lab_takes_in_another_computer_is_known() {
 fn what_needs_a_server_that_is_not_connected_says_so() {
     let bench = bench("not-connected");
     let key = bench.catalog.key("network-devices");
-    bench.app.install(&key).unwrap();
-    wait(&bench.app);
+    bring(&bench.app, &key);
     let folder = bench.folder.join("app");
     let paths = Paths::create(&folder).unwrap();
     let simulator = Cml::new(&paths, common::connections(&folder), Vec::new());

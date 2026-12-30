@@ -128,7 +128,7 @@ fn is_place_of(place: &str, key: &str) -> bool {
 /// Keeps something reserved while it exists.
 pub(crate) struct Reservation {
     app: Arc<App>,
-    what: String,
+    pub(crate) what: String,
 }
 
 impl Drop for Reservation {
@@ -186,7 +186,8 @@ impl App {
         // ignored here is done in another start.
         let _ = activity::recover(&app.store);
         app.warn(RECOVERED, is_recovered);
-        if let Some(aside) = app.connections.repair()? {
+        let aside = app.connections.repair()?;
+        if let Some(aside) = &aside {
             app.warn(NO_CONNECTIONS, true);
             let _ = activity::note(&app.store, "recover", &aside.display());
         }
@@ -201,7 +202,7 @@ impl App {
         catalog::sweep(&app.store, &app.paths)?;
         app.save_copy();
         app.recover_exams()?;
-        app.recover_labs()?;
+        app.recover_labs(aside.is_none())?;
         Ok(app)
     }
 
@@ -401,7 +402,8 @@ impl App {
             }
             self.store.set_setting(name, value)?;
         }
-        self.tell_budget()?;
+        // The settings are already saved, and what is spent is told again when it is counted.
+        let _ = self.tell_budget();
         self.events.changed("settings");
         Ok(())
     }

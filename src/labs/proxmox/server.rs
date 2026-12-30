@@ -14,6 +14,7 @@ use standard::certification::list;
 use ureq::Agent;
 use ureq::http::Request;
 
+use super::LIST_LIMIT;
 use crate::client::{self, Fingerprint, Trust};
 use crate::embedded::BRAND;
 use crate::error::{Code, Error, Result};
@@ -69,9 +70,11 @@ fn is_not_listed(error: &Error) -> bool {
     error.detail.contains("tasks/.active.lock")
 }
 
-/// Whether the server has failed because a machine went away while it looked at all of them.
+/// Whether the server has failed because a machine or its disk went away while it looked at all of them.
 pub fn is_gone(error: &Error) -> bool {
-    error.detail.contains("Configuration file") && error.detail.contains("does not exist")
+    let says = |text: &str| error.detail.contains(text);
+    says("Configuration file") && says("does not exist")
+        || says("qemu-img: Could not open") && says("No such file or directory")
 }
 
 pub type Connection = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
@@ -168,6 +171,20 @@ impl Server {
 
     pub fn get(&self, path: &str) -> Result<Value> {
         self.ask("GET", path, &[])
+    }
+
+    /// Everything of one kind. It fails if any of them is being deleted while the server looks at it, so then
+    /// it is asked again.
+    pub fn all(&self, path: &str, fields: Fields) -> Result<Vec<Value>> {
+        let start = Instant::now();
+        loop {
+            match self.ask("GET", path, fields) {
+                Err(error) if is_gone(&error) && start.elapsed() < LIST_LIMIT => {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                found => return Ok(list(&found?).to_vec()),
+            }
+        }
     }
 
     pub fn ask(&self, method: &str, path: &str, fields: Fields) -> Result<Value> {
@@ -424,8 +441,7 @@ impl Server {
     /// What there is in the storage of the labs, of one kind.
     pub fn contents(&self, kind: &str) -> Result<Vec<Value>> {
         let path = format!("storage/{}/content", name());
-        let found = self.ask("GET", &path, &[("content", kind)])?;
-        Ok(list(&found).to_vec())
+        self.all(&path, &[("content", kind)])
     }
 
     /// Names of its files, of one kind.
@@ -500,7 +516,11 @@ fn answer(path: &str, sent: Sent) -> Result<Value> {
     let body = response.body_mut().read_to_string().map_err(unreachable)?;
     let mut said: Value = serde_json::from_str(&body).unwrap_or_default();
     if status.is_success() {
-        return Ok(said.get_mut("data").map(Value::take).unwrap_or_default());
+        // It is always there, although it is nothing. Without it, someone else has answered.
+        let start = || body.chars().take(200).collect::<String>();
+        let data = said.get_mut("data").map(Value::take);
+        return data
+            .ok_or_else(|| Error::new(Code::Unreachable, format!("{path}: {status} {}", start())));
     }
     let message = said["message"].as_str().unwrap_or_default().trim();
     let problems = match &said["errors"] {
@@ -550,6 +570,18 @@ mod tests {
         let listed = serde_json::json!({ "volid": "labs:import/a.qcow2", "size": 20 });
         assert_eq!((owner(&listed), taken(&listed)), (None, 20));
         assert_eq!(file_name(&listed), Some("a.qcow2"));
+    }
+
+    #[test]
+    fn the_page_of_someone_else_is_not_an_answer_with_nothing() {
+        for (said, is_known) in [("<html>", false), ("{}", false), (r#"{"data":null}"#, true)] {
+            let url = client::serve(move |_| web_server::Response::new("text/plain", said));
+            let answered = answer("nodes", ureq::get(url).call());
+            match is_known {
+                true => assert_eq!(answered.unwrap(), Value::Null),
+                false => assert_eq!(answered.unwrap_err().code, Code::Unreachable, "{said}"),
+            }
+        }
     }
 
     #[test]

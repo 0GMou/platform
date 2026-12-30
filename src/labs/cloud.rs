@@ -22,7 +22,7 @@ use super::provider::{NewMachine, Outside, Stream};
 use super::{agent, keys, seed};
 use crate::client::{self, Trust};
 use crate::error::{Code, Error, Result};
-use crate::paths::Paths;
+use crate::paths::{Paths, read};
 
 /// What each machine does first.
 const FIRST: &str = include_str!("../../guest/cloud.py");
@@ -187,7 +187,8 @@ impl Way {
 
     /// Without it, nobody knows how to reach the machine.
     pub fn has_address(&self, machine: &str) -> bool {
-        self.address_of(machine).is_ok()
+        let address = self.address_of(machine);
+        !address.is_err_and(|error| error.code == Code::NoAnswer)
     }
 
     pub fn forget_address(&self, machine: &str) -> Result<()> {
@@ -197,9 +198,16 @@ impl Way {
         }
     }
 
+    /// It fails in another way if it cannot be read now: whoever does not answer is turned off without asking.
     fn address_of(&self, machine: &str) -> Result<String> {
-        let silent = |_| Error::new(Code::NoAnswer, machine);
-        fs::read_to_string(self.address_file(machine)?).map_err(silent)
+        let address = match read(&self.address_file(machine)?) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            address => address.unwrap_or_default(),
+        };
+        match String::from_utf8(address) {
+            Ok(address) if !address.is_empty() => Ok(address),
+            _ => Err(Error::new(Code::NoAnswer, machine)),
+        }
     }
 
     /// Goes to a port of a machine. `admit` opens the way again for the address that the learner has

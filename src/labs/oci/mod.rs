@@ -14,6 +14,7 @@ mod requests;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -192,9 +193,30 @@ impl Oracle {
         }
     }
 
-    fn answers(&self, name: &str) -> bool {
+    /// Whether a machine answers. It fails if nobody knows it.
+    fn answers(&self, name: &str) -> Result<bool> {
         let reach = self.way.reach(name, ACCESS_PORT, || self.admit_again(name));
-        reach.is_ok()
+        match reach {
+            Err(error) if error.code != Code::NoAnswer => Err(error),
+            reach => Ok(reach.is_ok()),
+        }
+    }
+
+    /// Those that do not answer after a while. The way to them can have to be opened again first, for the place
+    /// in which the learner is now.
+    fn silent_among<'a>(&self, names: &[&'a str], limit: Duration) -> Result<Vec<&'a str>> {
+        let start = Instant::now();
+        let mut silent = names.to_vec();
+        loop {
+            let asked = silent.iter().map(|name| self.answers(name));
+            let answers: Vec<_> = asked.collect::<Result<_>>()?;
+            let mut answers = answers.into_iter();
+            silent.retain(|_| answers.next() == Some(false));
+            if silent.is_empty() || start.elapsed() > limit {
+                return Ok(silent);
+            }
+            thread::sleep(PAUSE);
+        }
     }
 
     fn power(&self, machine: &Value) -> Power {
@@ -205,16 +227,18 @@ impl Oracle {
         }
     }
 
-    fn stop_all(&self, cloud: &Cloud, names: &[&str]) -> Result<()> {
-        for name in names {
-            let machine = cloud.find(name)?;
-            if ["STOPPED", "STOPPING"].contains(&state(&machine)) {
-                continue;
-            }
-            // The cloud would wait a long time for one that does not listen.
-            let action = match self.answers(name) {
-                true => "SOFTSTOP",
-                false => "STOP",
+    /// The cloud would wait a long time for one that does not listen, so its power is cut if it does not answer
+    /// after a while.
+    fn stop_all(&self, cloud: &Cloud, names: &[&str], patience: Duration) -> Result<()> {
+        let machines = names.iter().map(|name| Ok((*name, cloud.find(name)?)));
+        let mut machines: Vec<_> = machines.collect::<Result<_>>()?;
+        machines.retain(|(_, machine)| !["STOPPED", "STOPPING"].contains(&state(machine)));
+        let left: Vec<_> = machines.iter().map(|(name, _)| *name).collect();
+        let silent = self.silent_among(&left, patience)?;
+        for (name, machine) in machines {
+            let action = match silent.contains(&name) {
+                true => "STOP",
+                false => "SOFTSTOP",
             };
             cloud.wait(MACHINE, text(&machine, "id"), &["RUNNING", "STOPPED"])?;
             cloud.order(text(&machine, "id"), action)?;

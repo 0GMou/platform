@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::machines::{bench_with, reopen};
-use common::{Catalog, assert_copied, connections, open, start, take, wait, workspace};
+use common::{Catalog, assert_copied, bring, connections, open, start, take, wait, workspace};
 use platform::app::App;
 use platform::connections::{Connections, Entered};
 use platform::error::Code;
@@ -462,8 +462,7 @@ fn an_attempt_shows_the_files_of_its_version() {
         );
         app.refresh().unwrap();
         wait(&app);
-        app.install(&key).unwrap();
-        wait(&app);
+        bring(&app, &key);
         let installed = install::read(&app.paths, &key).unwrap();
         assert_eq!(installed.current.version, to);
     };
@@ -540,6 +539,96 @@ fn nothing_that_a_lab_uses_is_deleted_while_its_record_cannot_be_read() {
     assert_eq!(bench.labs().len(), 1);
 }
 
+/// Its versions would be taken for what an installation left halfway.
+#[test]
+fn a_certification_is_not_deleted_while_its_record_cannot_be_read() {
+    let (app, catalog, _) = start("care-unread-certification");
+    let key = catalog.key("loose-questions");
+    bring(&app, &key);
+    catalog.publish_later("loose-questions");
+    app.refresh().unwrap();
+    wait(&app);
+    bring(&app, &key);
+    let versions = || {
+        let installed = install::read(&app.paths, &key).unwrap();
+        (installed.current, installed.previous.unwrap())
+    };
+    let kept = versions();
+    let taken = take(&app.paths.certifications.join(&key).join("state.json"));
+    // What is done when starting.
+    install::sweep(&app.paths).unwrap();
+    // The one before would be lost.
+    app.install(&key).unwrap();
+    wait(&app);
+    let last = activity::list(&app.store).unwrap().remove(0);
+    assert_eq!(last["problem"], Code::Files.name(), "{last:#}");
+    drop(taken);
+    assert_eq!(versions(), kept);
+    for version in [kept.0, kept.1] {
+        assert!(install::open(&install::folder(&app.paths, &key, &version)).is_ok());
+    }
+}
+
+/// Its machines would go on, and what is done in the new one could not be reached from its exercise.
+#[test]
+fn another_lab_is_not_made_while_the_record_of_the_one_there_is_cannot_be_read() {
+    let bench = bench_with("care-unread-again", "single-server", &[]);
+    bench.open("create-group");
+    let taken = take(&bench.app.paths.labs.join(bench.lab()).join("lab.json"));
+    let again = |id: &str| bench.app.open_exercise(&bench.key, id, "es", None, false);
+    for id in ["create-group", "create-user"] {
+        assert_eq!(again(id).unwrap_err().code, Code::Files);
+        // It can still be read.
+        assert!(bench.exercise(id)["title"].is_string());
+    }
+    drop(taken);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+/// Another account would be connected without looking at the labs of the one there is.
+#[test]
+fn a_connection_that_cannot_be_read_is_not_one_that_does_not_exist() {
+    let folder = workspace("care-unread-connection");
+    let own = connections(&folder);
+    own.save("proxmox", json!({ "address": "one" }), &Secret::new("key"))
+        .unwrap();
+    let taken = take(&Paths::at(&folder).data.join("connections.json"));
+    assert_eq!(own.known("proxmox").unwrap_err().code, Code::Files);
+    drop(taken);
+    assert_eq!(own.known("proxmox").unwrap().unwrap()["address"], "one");
+    assert!(own.known("another").unwrap().is_none());
+}
+
+/// An older one would take its place, and its progress would be the only one that is seen from then on.
+#[test]
+fn the_newest_copy_is_waited_for_while_another_program_has_it() {
+    let folder = workspace("care-unread-copy");
+    let app = open(&folder);
+    for limit in [1, 2] {
+        app.change_settings(&json!({ "cloud-limit": limit }))
+            .unwrap();
+        backup::save(&app.store, &app.paths).unwrap();
+    }
+    let (data, copies) = (app.paths.data.clone(), app.paths.backups.clone());
+    let newest = backup::list(&app.paths).unwrap()[0];
+    drop(app);
+    fs::remove_dir_all(data).unwrap();
+    let newest = copies.join(format!("{newest}.json"));
+    let taken = take(&newest);
+    // The administrator reads anything, and then there is something else in its place.
+    if platform::paths::is_held(&fs::read(&newest).unwrap_err()) {
+        let opened = App::open_with(
+            &folder,
+            Default::default(),
+            connections(&folder),
+            Box::new(platform::system::Own),
+        );
+        assert_eq!(opened.err().unwrap().code, Code::Files);
+    }
+    drop(taken);
+    assert_eq!(open(&folder).settings().unwrap()["cloud-limit"], 2);
+}
+
 /// Nobody would know that its machines are still on. Closing goes on with the others, and its guard tries it
 /// again.
 #[test]
@@ -554,6 +643,45 @@ fn closing_does_not_end_well_with_a_lab_whose_record_cannot_be_read() {
     drop(taken);
     bench.app.stop_labs().unwrap();
     assert_eq!(power(), Power::Saved);
+}
+
+/// What was halfway would go on without anyone deleting it.
+#[test]
+fn a_lab_whose_record_cannot_be_read_could_be_halfway() {
+    let bench = bench_with("care-unread-halfway", "single-server", &[]);
+    bench.open("create-group");
+    let app = &bench.app;
+    assert!(!app.is_anything_left());
+    let mut lab = app.lab(&bench.lab()).unwrap();
+    lab.complete = false;
+    lab.save(&app.paths).unwrap();
+    assert!(app.is_anything_left());
+    let taken = take(&lab.folder(&app.paths).join("lab.json"));
+    assert!(app.is_anything_left());
+    drop(taken);
+}
+
+/// What it has in its environment would stay there for ever.
+#[test]
+fn an_image_is_not_deleted_while_it_cannot_say_where_it_is() {
+    let bench = bench_with("care-unread-image", "single-server", &[]);
+    let app = &bench.app;
+    let files = fs::read_dir(&app.paths.images).unwrap().flatten();
+    let is_base = |path: &Path| path.extension().is_some_and(|kind| kind == "base");
+    let base = files
+        .map(|file| file.path())
+        .find(|path| is_base(path))
+        .unwrap();
+    let details = base.with_extension("json");
+    fs::write(&details, r#"{"title":"Small","environment":"hyper-v"}"#).unwrap();
+    let id = base.file_stem().unwrap().to_str().unwrap();
+    let taken = take(&details);
+    assert_eq!(app.remove_image(id).unwrap_err().code, Code::Files);
+    drop(taken);
+    assert!(base.exists() && bench.fake.state().forgotten.is_empty());
+    app.remove_image(id).unwrap();
+    assert!(!base.exists());
+    assert_eq!(bench.fake.state().forgotten, [base]);
 }
 
 #[test]

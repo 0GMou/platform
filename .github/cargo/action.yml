@@ -1,0 +1,24 @@
+name: Cargo
+description: Prepares a computer to compile, with the dependencies as they were left the last time.
+
+inputs:
+  name:
+    description: What is compiled and where. The dependencies are different for each thing and system.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The application has inside the program for the machines with Windows too.
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: platform/.github/packages.sh gcc-mingw-w64-x86-64
+    # What a pull request keeps is only for itself, so nobody from outside can leave something here.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          platform/target
+        key: ${{ inputs.name }}-${{ hashFiles('platform/Cargo.lock', 'platform/Cargo.toml', 'platform/crates/*/Cargo.toml', 'platform/rust-toolchain.toml') }}

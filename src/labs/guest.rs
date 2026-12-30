@@ -219,14 +219,15 @@ impl<'a> Guest<'a> {
     /// machine has gone off.
     fn goes_on_after(&self, error: &Error) -> Result<bool> {
         let start = Instant::now();
+        let is_silent = |error: &Error| [Code::NoAnswer, Code::Unreachable].contains(&error.code);
         match error.code {
             Code::StepFailed => Ok(true),
-            Code::NoAnswer => loop {
+            _ if is_silent(error) => loop {
                 self.check()?;
                 match self.boot() {
                     Ok(_) => break Ok(true),
                     Err(error) if error.code == Code::Cancelled => break Err(error),
-                    Err(error) if error.code != Code::NoAnswer => break Ok(false),
+                    Err(error) if !is_silent(&error) => break Ok(false),
                     Err(_) if start.elapsed() > PATIENCE || self.is_off() => break Ok(false),
                     Err(_) => thread::sleep(PAUSE),
                 }
@@ -245,10 +246,14 @@ impl<'a> Guest<'a> {
     }
 
     /// Asks something that changes nothing, and asks it again if the program of the machine has started
-    /// again meanwhile. What has been waited for in vain would not answer the second time either.
+    /// again meanwhile, or if the way to its server was cut. What has been waited for in vain would not answer
+    /// the second time either.
     fn ask_again<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
         let start = Instant::now();
-        let is_cut = |error: &Error| error.code == Code::NoAnswer && start.elapsed() < PATIENCE;
+        let is_cut = |error: &Error| match error.code {
+            Code::NoAnswer => start.elapsed() < PATIENCE,
+            code => code == Code::Unreachable,
+        };
         match ask() {
             Err(error) if is_cut(&error) && self.goes_on_after(&error)? => ask(),
             answer => answer,
@@ -256,11 +261,21 @@ impl<'a> Guest<'a> {
     }
 
     /// The same, but it only fails if nothing else can be asked to the machine. What it returns can also
-    /// be a failure, if it is only of what it was asked. A whole start can take longer than one wait.
+    /// be a failure, if it is only of what it was asked. A whole start can take longer than one wait. The one of
+    /// its server says nothing of the machine, and nobody can grade with it.
     pub fn insist<T>(&self, ask: impl Fn() -> Result<T>) -> Result<Result<T>> {
         match self.ask_again(ask) {
+            Err(error) if error.code == Code::Unreachable => Err(error),
             Err(error) if !self.goes_on_after(&error)? => Err(error),
             answer => Ok(answer),
+        }
+    }
+
+    /// Why a conversation has ended before its end.
+    fn broken(&self, error: &io::Error) -> Error {
+        match error.kind() {
+            io::ErrorKind::HostUnreachable => Error::new(Code::Unreachable, error),
+            _ => self.silent(error),
         }
     }
 
@@ -274,7 +289,7 @@ impl<'a> Guest<'a> {
         let mut stream = self.provider.connect(key, AGENT_PORT, limit)?;
         let message = [line.as_bytes(), b"\n", content].concat();
         let sent = stream.write_all(&message).and_then(|()| stream.flush());
-        sent.map_err(|error| self.silent(&error))?;
+        sent.map_err(|error| self.broken(&error))?;
         let stream = Until {
             stream,
             end: Instant::now() + limit,
@@ -289,7 +304,7 @@ impl<'a> Guest<'a> {
         });
         let answer = loop {
             match answer.recv_timeout(PAUSE) {
-                Ok(read) => break read.map_err(|error| self.silent(&error))?,
+                Ok(read) => break read.map_err(|error| self.broken(&error))?,
                 Err(RecvTimeoutError::Timeout) => self.check()?,
                 Err(error) => return Err(self.silent(&error)),
             }
@@ -524,11 +539,19 @@ impl<'a> Guest<'a> {
             return self.provider.cut_power(name);
         }
         self.keep_configuration()?;
+        self.provider.expect_configuration(name)?;
         self.provider.cut_power(name)?;
         self.provider.give_configuration(name)
     }
 
-    /// The same after the environment has saved it, once what it has is kept.
+    /// The same when it is the environment that saves it, once what it has is kept: before that, and after it.
+    pub fn begin_saving(&self) -> Result<()> {
+        match self.shell()?.save.is_empty() {
+            true => self.provider.expect_configuration(&self.machine.name),
+            false => Ok(()),
+        }
+    }
+
     pub fn end_saving(&self) -> Result<()> {
         match self.shell()?.save.is_empty() {
             true => self.provider.give_configuration(&self.machine.name),

@@ -198,10 +198,12 @@ impl Aws {
         let body = content.to_string();
         self.insist(action, || {
             let answer = self.send(service, action, &headers, &body)?;
-            let content: Value = serde_json::from_str(&answer.text).unwrap_or_default();
+            let content = serde_json::from_str::<Value>(&answer.text);
             if answer.status == 200 {
-                return Ok(content);
+                // What is in the way can answer with a page of its own, and that is not a list with nothing.
+                return content.map_err(|_| answer.wrong(action, "answer", &answer.text));
             }
+            let content = content.unwrap_or_default();
             let code = content["__type"].as_str().or(content["code"].as_str());
             let code = code.unwrap_or_default().rsplit('#').next();
             let text = content["message"].as_str().or(content["Message"].as_str());
@@ -428,6 +430,14 @@ pub(crate) mod tests {
             session: None,
         };
         (Aws::new(key, "eu-west-1", Some(&address)), questions)
+    }
+
+    #[test]
+    fn the_page_of_someone_else_is_not_an_answer_with_nothing() {
+        let (aws, _) = cloud(&[(200, "<html>"), (200, "{}")]);
+        let told = aws.tell(BALANCE, "Look", &json!({})).unwrap_err();
+        assert_eq!(told.code, Code::Cloud);
+        assert_eq!(aws.tell(BALANCE, "Look", &json!({})).unwrap(), json!({}));
     }
 
     #[test]

@@ -1,0 +1,23 @@
+name: Passed
+description: Writes down that something has passed, so that plan.sh does not run it again with the same content.
+
+inputs:
+  mark:
+    description: What plan.sh calls it. Without it, nothing is written down.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # What says it is only its name.
+    - if: inputs.mark
+      shell: bash
+      run: echo passed > "$RUNNER_TEMP/passed"
+    - if: inputs.mark
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.mark }}
+        path: ${{ runner.temp }}/passed
+        # What these computers have inside changes, so it is proved again from time to time.
+        retention-days: 14
+        overwrite: true

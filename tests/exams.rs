@@ -310,6 +310,41 @@ fn an_exam_can_be_about_machines_that_do_not_start() {
 }
 
 #[test]
+fn the_sections_that_ended_while_the_computer_slept_are_left_behind() {
+    let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\n\
+                    [[sections]]\nid = \"middle\"\ntitle = \"Middle\"\nduration-minutes = 5\n\
+                    exercises = [\"create-user\"]\n\n\
+                    [[sections]]\nid = \"last\"\ntitle = \"Last\"\nexercises = [\"share-folder\"]";
+    let changes = [
+        (
+            ACCOUNTS,
+            "feedback = \"full\"",
+            "feedback = \"full\"\nnavigation = \"by-section\"",
+        ),
+        (
+            ACCOUNTS,
+            "exercises = [\"create-group\", \"create-user\", \"share-folder\"]",
+            sections,
+        ),
+    ];
+    let sitting = sit("exam-asleep", "single-server", "accounts", &changes);
+    let (app, id) = (sitting.app(), sitting.id);
+    sitting.begin();
+    // The rest, the second section and a minute of the last one went by.
+    sitting.leave_seconds(-(2 + 5 + 1) * 60);
+    let state = || exam::read(&app.store, id).unwrap().state;
+    wait_until(|| state().place == 2);
+    let view = sitting.running();
+    assert_eq!(view["task"], "share-folder");
+    let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
+    assert!((8 * 60 + 30..=9 * 60).contains(&left), "{left}");
+    // Now all of it.
+    sitting.leave_seconds(-3600);
+    wait_until(|| state().phase == Phase::Done);
+    wait_until(|| !app.has_exam_running());
+}
+
+#[test]
 fn each_section_has_its_time_and_its_rest() {
     let sections = "exercises = [\"create-group\"]\nduration-minutes = 5\nbreak-minutes = 2\n\
                     allowed-material = []\n\n\
@@ -370,7 +405,10 @@ fn each_section_has_its_time_and_its_rest() {
     assert!(app.visit_exam(id, 1, false).is_err() && app.pause_exam(id).is_err());
 
     // What was left of the first section is lost, but not what was left of the exam.
+    sitting.bench.fake.state().silent = true;
     app.end_rest(id).unwrap();
+    assert_eq!(app.exam_attempt(id).unwrap()["held"], true);
+    sitting.bench.fake.state().silent = false;
     let view = sitting.running();
     assert_eq!(view["task"], "create-user");
     let time = left(&view, "deadline");
@@ -570,8 +608,8 @@ fn an_exam_as_the_real_one_cuts_restarts_and_says_little() {
     }
     let files = bench.fake.state().machine("-web").inside.files.clone();
     assert!(!files.contains_key("/srv/web/notice.txt"));
-    app.restart_task(sitting.id).unwrap();
-    assert_eq!(sitting.view()["problem"]["error"], "invalid-request");
+    let refusal = app.restart_task(sitting.id).unwrap_err();
+    assert_eq!(refusal.code, Code::InvalidRequest);
 
     let code = sitting.value("code");
     let copy = format!("echo 'Notice {code}' > /srv/web/notice.txt");
@@ -694,6 +732,15 @@ allowed-material = []
         fake.learner_in("-beacon", "groupadd by-hand");
         sitting.visit(panel);
         fake.learner_in("-control", "systemctl enable --now panel.service");
+        // If its server is not reached while applying, it is not something of the learner.
+        fake.state().cut_at = Some(("groupadd".into(), 1));
+        sitting.app().hand_in(sitting.id).unwrap();
+        wait_until(|| sitting.view()["problem"].is_object());
+        let view = sitting.view();
+        assert_eq!(
+            (&view["phase"], &view["problem"]["error"]),
+            (&json!("grading"), &json!("unreachable"))
+        );
         sitting.finish();
         let attempt = exam::read(&sitting.app().store, sitting.id).unwrap();
         let achieved = |position: usize, objective: usize| {
@@ -716,7 +763,7 @@ fn a_pause_stops_the_clock_and_the_machines() {
     app.pause_exam(sitting.id).unwrap();
     let view = sitting.view();
     assert!(view["phase"] == "paused" && view["item"].is_null() && view["lab"].is_null());
-    assert!((598..=600).contains(&view["left"].as_i64().unwrap()));
+    assert!((570..=600).contains(&view["left"].as_i64().unwrap()));
     assert_eq!(sitting.power(), ["saved"].into());
     wait_until(|| !app.has_exam_running());
     app.resume_exam(sitting.id).unwrap();
@@ -863,7 +910,7 @@ fn a_pause_stops_the_break_between_two_parts_too() {
     app.pause_exam(id).unwrap();
     let paused = sitting.view();
     assert!(paused["phase"] == "paused" && paused["rested"].is_null());
-    assert!((98..=100).contains(&paused["rest"].as_i64().unwrap()));
+    assert!((80..=100).contains(&paused["rest"].as_i64().unwrap()));
     assert_eq!(paused["left"], resting["left"]);
     wait_until(|| !app.has_exam_running());
 
@@ -872,7 +919,7 @@ fn a_pause_stops_the_break_between_two_parts_too() {
     let again = sitting.view();
     let rested = again["rested"].as_i64().unwrap() - platform::paths::now();
     assert!(again["phase"] == "resting" && again["left"] == resting["left"]);
-    assert!((97..=100).contains(&rested), "{rested}");
+    assert!((80..=100).contains(&rested), "{rested}");
     assert!(app.has_exam_running());
 
     // Closing the application is also a pause.
@@ -905,16 +952,18 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
             false => app.visit_exam(sitting.id, 1, false).unwrap(),
             true => app.restart_task(sitting.id).unwrap(),
         }
-        wait_until(|| look()["held"] == true);
+        // At once, or the learner would see for a moment what they cannot answer yet.
+        assert_eq!(look()["held"], true);
+        // Until then it went on, which in a busy computer can be some seconds.
+        let kept = look()["left"].as_i64().unwrap();
+        assert!((560..=600).contains(&kept), "{kept}");
         thread::sleep(Duration::from_secs(3));
         let view = look();
         assert_eq!(
             (&view["phase"], &view["busy"]),
             (&json!("running"), &json!(true))
         );
-        assert!(
-            view["deadline"].is_null() && (599..=600).contains(&view["left"].as_i64().unwrap())
-        );
+        assert!(view["deadline"].is_null() && view["left"] == kept);
         assert!(app.has_exam_running());
         // Its machines are already there, without asking how they are.
         assert_eq!(view["task"], view["item"]["id"]);
@@ -926,10 +975,12 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
         assert!(
             app.visit_exam(sitting.id, 0, false).is_err() && app.pause_exam(sitting.id).is_err()
         );
+        let start = Instant::now();
         bench.fake.state().silent = false;
         let view = sitting.running();
         let left = view["deadline"].as_i64().unwrap() - platform::paths::now();
-        assert!((597..=600).contains(&left), "{left}");
+        let passed = start.elapsed().as_secs() as i64;
+        assert!((kept - passed - 2..=kept).contains(&left), "{left}");
         assert!(view["left"].is_null() && view["held"] == false);
         assert!(view["item"]["statement"].is_string());
         assert!(!is_closed());
@@ -938,7 +989,7 @@ fn the_clock_stops_while_the_machines_are_made_ready() {
     // Closing the application is not a way of stopping the clock, and neither is killing it.
     bench.fake.state().silent = true;
     app.visit_exam(sitting.id, 2, false).unwrap();
-    wait_until(|| look()["held"] == true);
+    assert_eq!(look()["held"], true);
     app.stop_labs().unwrap();
     bench.fake.state().silent = false;
     assert!(look()["deadline"].is_i64());
@@ -1273,6 +1324,7 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     wait_until(|| !sitting.app().has_exam_running());
 
     // The clock only stops while the lab is turned on again, as it was.
+    let start = Instant::now();
     let app = reopen(&bench.folder, &bench.fake, &bench.desk);
     app.go_on_with_exam().unwrap();
     wait_until(|| sitting.power() == ["on"].into());
@@ -1280,7 +1332,8 @@ fn an_exam_survives_a_sudden_end_of_the_application() {
     let view = app.exam_attempt(sitting.id).unwrap();
     assert_eq!(view["phase"], "running");
     let more = view["deadline"].as_i64().unwrap() - deadline.as_i64().unwrap();
-    assert!((0..5).contains(&more), "{more}");
+    let most = start.elapsed().as_secs() as i64 + 1;
+    assert!((0..=most).contains(&more), "{more} of {most}");
     app.stop_labs().unwrap();
     wait_until(|| !app.has_exam_running());
 

@@ -53,6 +53,10 @@ let drawing = 0;
 // one does.
 let latest;
 let isMoving = true;
+// How many things that the learner has asked for go on, and whether the screen waits for them to say that it
+// can no longer be shown.
+let doing = 0;
+let isBehind = false;
 
 export function go(path) {
   history.pushState(null, "", path);
@@ -62,10 +66,10 @@ export function go(path) {
 // Draws the current screen. A view gives its title, with its language if a certification has written it,
 // and what goes around it, what has gone wrong in it, its content, what goes at its side, the rest, which
 // goes under both if they do not fit together, the part of the menu to which it belongs and what makes it
-// change.
-export function draw({ moved = false } = {}) {
+// change. `isNews` draws it again because something has changed without asking for it here.
+export function draw({ moved = false, isNews = false } = {}) {
   isMoving ||= moved;
-  latest = paint(++drawing);
+  latest = paint(++drawing, isNews);
   return latest;
 }
 
@@ -81,12 +85,18 @@ function wait() {
 // Runs something that changes what is on the screen, and ends when the screen shows it.
 export async function drawAfter(work) {
   const turn = drawing;
-  const result = await work();
-  await (turn === drawing ? draw() : latest);
-  return result;
+  doing += 1;
+  try {
+    const result = await work();
+    await (turn === drawing ? draw() : latest);
+    return result;
+  } finally {
+    doing -= 1;
+    if (isBehind) await draw();
+  }
 }
 
-async function paint(turn) {
+async function paint(turn, isNews) {
   const path = location.pathname;
   drawn = path;
   const [view, parameters] = find(path);
@@ -96,8 +106,13 @@ async function paint(turn) {
     result = await view.show(parameters);
   } catch (failure) {
     if (failure.code === "closed") return;
+    // What the learner has just asked for can take away what is here before it takes them to another screen.
+    if (isNews && doing) {
+      isBehind = true;
+      return;
+    }
     if (!failure.code) failed(failure);
-    result = { title: t("error.title"), content: problem(failure) };
+    result = { title: t("error.title"), content: problem(failure), hasFailed: true };
   } finally {
     clearTimeout(waiting);
   }
@@ -106,6 +121,7 @@ async function paint(turn) {
   // Another screen has been asked for while this one was loading.
   if (turn !== drawing) return latest;
   main.ariaBusy = null;
+  isBehind = false;
   const moved = isMoving;
   isMoving = false;
   if (moved) openMenu(false);
@@ -284,7 +300,9 @@ function changed(what) {
     if (changes.includes("settings")) await readState();
     // Another language changes everything.
     if (state.settings.language !== language) return start();
-    if (state.warnings.join() !== warnings || shown.live?.some((name) => changes.includes(name))) draw();
+    // Of what a screen needed to be shown, any change can be the one.
+    const isOld = shown.hasFailed || shown.live?.some((name) => changes.includes(name));
+    if (state.warnings.join() !== warnings || isOld) draw({ isNews: true });
     changes.forEach(look);
   }, 80);
 }
