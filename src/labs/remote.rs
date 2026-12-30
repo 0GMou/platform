@@ -80,7 +80,7 @@ impl App {
             _ => proxmox::try_settings(written)?,
         };
         self.refuse_home(name)?;
-        let old = self.connections.settings(name);
+        let old = self.connections.known(name)?;
         // Nobody would delete what is in the other one.
         if !old.is_none_or(|old| is_same_place(name, &old, &settings)) {
             self.refuse_labs(name)?;

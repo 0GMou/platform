@@ -2371,6 +2371,32 @@ fn what_takes_long_to_prepare_is_done_once() {
     assert!(kept().is_empty());
 }
 
+/// Two scenarios can be in the same lab, and what each one kept of it has the same name.
+#[test]
+fn what_was_kept_stays_while_another_lab_needs_it() {
+    let bench = bench_that_keeps("kept-needed");
+    let app = &bench.app;
+    bench.open("copy-notice");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    bench.open("copy-notice");
+    let mut first = app.lab(&bench.lab()).unwrap();
+    let kept = app.paths.images.join(first.kept.clone().unwrap());
+    (first.scenario, first.current) = ("another".into(), None);
+    first.content["exercises"] = json!({});
+    first.save(&app.paths).unwrap();
+    // It is prepared again if what was kept cannot be read, and its place is already taken.
+    fs::write(kept.join("mark"), "").unwrap();
+    let taken = common::take(&kept.join("lab.json"));
+    bench.open("copy-notice");
+    drop(taken);
+    let labs = bench.labs();
+    assert_eq!(labs.len(), 2);
+    let second = labs.iter().find(|lab| lab["id"] != *first.id).unwrap();
+    let second = app.lab(second["id"].as_str().unwrap()).unwrap();
+    assert!(second.kept.is_none() && kept.join("mark").exists());
+}
+
 /// One whose lab asks for something that only the learner has. `more` goes in the lab.
 fn bench_with_data(name: &str, more: &str) -> Bench {
     let about = "certifications/small-network/certification.toml";
@@ -3079,6 +3105,12 @@ run = "echo '{{resource.far}}' > /far""#,
     // The machines turn themselves off half an hour after nobody looks at them.
     app.count_spending().unwrap();
     assert_eq!((app.warnings(), power()), (vec!["cloud-near"], json!("on")));
+    // What was already counted of one that cannot be read for a moment is not counted again.
+    let taken = common::take(&app.paths.labs.join(bench.lab()).join("lab.json"));
+    app.count_spending().unwrap();
+    drop(taken);
+    app.count_spending().unwrap();
+    assert_eq!((app.warnings(), power()), (vec!["cloud-near"], json!("on")));
     app.change_settings(&json!({ "cloud-limit": 4 })).unwrap();
     assert_eq!(app.warnings(), ["cloud-reached"]);
     app.count_spending().unwrap();
@@ -3285,6 +3317,14 @@ fn what_a_lab_has_in_the_account_is_not_of_another_one() {
     assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
     let of_second = (own(&["cellar-5", "annex-4", "attic-6"]), true);
     assert_eq!(in_account(app, &second), of_second);
+    // Nor while it cannot be known what the other one has.
+    for record in ["lab.json", "space.json"] {
+        let taken = common::take(&app.paths.labs.join(&second).join(record));
+        app.grade(&first).unwrap();
+        wait(app);
+        drop(taken);
+        assert_eq!(in_account(app, &first), (own(&["warehouse-7"]), false));
+    }
     // What is said not to be of a lab is not taken by the other one without asking.
     let kept = [("AWS::EC2::VPC".to_string(), "attic-6".to_string())];
     app.claim_resources(&second, &kept, false).unwrap();

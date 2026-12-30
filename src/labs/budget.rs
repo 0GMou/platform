@@ -122,7 +122,7 @@ impl App {
 
     /// Counts what the paid labs have cost since the last time. Once it is the limit, it turns them off.
     pub fn count_spending(self: &Arc<Self>) -> Result<()> {
-        let labs = lab::all(&self.paths)?;
+        let (labs, unread) = lab::look(&self.paths)?;
         let paid: Vec<_> = labs.iter().filter(|lab| lab.cost.is_some()).collect();
         let mut spent = self.spent()?;
         if paid.is_empty() && spent.month.is_empty() {
@@ -137,7 +137,14 @@ impl App {
         let counted = known.iter().filter_map(|(lab, is_on)| {
             Some((lab.id.as_str(), lab.cost.as_ref()?, lab.created, *is_on))
         });
+        let before = spent.labs.clone();
         spent.count(counted, now());
+        if unread.is_some() {
+            // One that cannot be read now goes on from its last time, and not from when it was made.
+            for (id, last) in before {
+                spent.labs.entry(id).or_insert(last);
+            }
+        }
         write_whole(&self.spent_file(), json!(spent).to_string().as_bytes())?;
         self.tell_budget()?;
         for (lab, is_on) in known {

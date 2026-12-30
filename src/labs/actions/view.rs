@@ -237,7 +237,9 @@ impl App {
         let place = place(key, scenario);
         // Before anything else: what ends while this is read would be shown as ended and without its result.
         let is_busy = self.is_reserved(&place);
-        let lab = self.lab_of(key, scenario)?;
+        // The exercise can be read although the record of some lab cannot, and starting it says so.
+        let mut labs = lab::all(&self.paths)?.into_iter();
+        let lab = labs.find(|lab| lab.place() == place);
         let problems = support::problems(resolved, declared, &self.environments);
         let siblings = lab
             .as_ref()

@@ -14,13 +14,13 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use standard::certification::{list, strings};
 
-use super::lab::{Lab, Machine};
+use super::lab::{self, Lab, Machine};
 use super::making::Groups;
 use super::provider::Provider;
 use super::{Work, agent, given, images, room, windows};
 use crate::app::App;
 use crate::error::{Code, Error, Result};
-use crate::paths::{Paths, key, patiently, unique, write_private};
+use crate::paths::{Paths, key, patiently, read, unique, write_private};
 
 const RECORD: &str = "lab.json";
 /// How long it waits for the disks of the machines that were being kept.
@@ -48,7 +48,7 @@ pub struct Kept {
 
 impl Kept {
     pub fn read(paths: &Paths, id: &str) -> Result<Self> {
-        let content = fs::read(paths.images.join(id).join(RECORD))?;
+        let content = read(&paths.images.join(id).join(RECORD))?;
         Ok(serde_json::from_slice(&content)?)
     }
 
@@ -261,6 +261,14 @@ impl App {
         if Kept::read(&self.paths, id).is_ok_and(|kept| kept.is_whole(&folder)) {
             // Another lab has been prepared at the same time.
             return Ok(());
+        }
+        // One with other values can have the same name, and the labs that began from it need its disks.
+        if self
+            .images_of(&lab::every(&self.paths)?)
+            .iter()
+            .any(|used| used == id)
+        {
+            return Err(Error::new(Code::LabsExist, id));
         }
         images::remove_all(&folder)?;
         Ok(patiently(|| fs::rename(staging, &folder))?)

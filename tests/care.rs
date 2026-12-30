@@ -569,6 +569,66 @@ fn a_certification_is_not_deleted_while_its_record_cannot_be_read() {
     }
 }
 
+/// Its machines would go on, and what is done in the new one could not be reached from its exercise.
+#[test]
+fn another_lab_is_not_made_while_the_record_of_the_one_there_is_cannot_be_read() {
+    let bench = bench_with("care-unread-again", "single-server", &[]);
+    bench.open("create-group");
+    let taken = take(&bench.app.paths.labs.join(bench.lab()).join("lab.json"));
+    let again = |id: &str| bench.app.open_exercise(&bench.key, id, "es", None, false);
+    for id in ["create-group", "create-user"] {
+        assert_eq!(again(id).unwrap_err().code, Code::Files);
+        // It can still be read.
+        assert!(bench.exercise(id)["title"].is_string());
+    }
+    drop(taken);
+    assert_eq!(bench.labs().len(), 1);
+}
+
+/// Another account would be connected without looking at the labs of the one there is.
+#[test]
+fn a_connection_that_cannot_be_read_is_not_one_that_does_not_exist() {
+    let folder = workspace("care-unread-connection");
+    let own = connections(&folder);
+    own.save("proxmox", json!({ "address": "one" }), &Secret::new("key"))
+        .unwrap();
+    let taken = take(&Paths::at(&folder).data.join("connections.json"));
+    assert_eq!(own.known("proxmox").unwrap_err().code, Code::Files);
+    drop(taken);
+    assert_eq!(own.known("proxmox").unwrap().unwrap()["address"], "one");
+    assert!(own.known("another").unwrap().is_none());
+}
+
+/// An older one would take its place, and its progress would be the only one that is seen from then on.
+#[test]
+fn the_newest_copy_is_waited_for_while_another_program_has_it() {
+    let folder = workspace("care-unread-copy");
+    let app = open(&folder);
+    for limit in [1, 2] {
+        app.change_settings(&json!({ "cloud-limit": limit }))
+            .unwrap();
+        backup::save(&app.store, &app.paths).unwrap();
+    }
+    let (data, copies) = (app.paths.data.clone(), app.paths.backups.clone());
+    let newest = backup::list(&app.paths).unwrap()[0];
+    drop(app);
+    fs::remove_dir_all(data).unwrap();
+    let newest = copies.join(format!("{newest}.json"));
+    let taken = take(&newest);
+    // The administrator reads anything, and then there is something else in its place.
+    if platform::paths::is_held(&fs::read(&newest).unwrap_err()) {
+        let opened = App::open_with(
+            &folder,
+            Default::default(),
+            connections(&folder),
+            Box::new(platform::system::Own),
+        );
+        assert_eq!(opened.err().unwrap().code, Code::Files);
+    }
+    drop(taken);
+    assert_eq!(open(&folder).settings().unwrap()["cloud-limit"], 2);
+}
+
 /// Nobody would know that its machines are still on. Closing goes on with the others, and its guard tries it
 /// again.
 #[test]

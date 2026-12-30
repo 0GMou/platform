@@ -102,7 +102,12 @@ impl Connections {
 
     /// What is known of a connection, without its key.
     pub fn settings(&self, name: &str) -> Option<Value> {
-        self.all().ok()?.remove(name)
+        self.known(name).ok()?
+    }
+
+    /// The same, but it fails if it cannot be read now, which is not the same as having none.
+    pub fn known(&self, name: &str) -> Result<Option<Value>> {
+        Ok(self.all()?.remove(name))
     }
 
     pub fn names(&self) -> Result<Vec<String>> {

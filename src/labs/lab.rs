@@ -688,6 +688,16 @@ pub fn every(paths: &Paths) -> Result<Vec<Lab>> {
     }
 }
 
+/// The oldest one that is as asked, if there is any. It fails if it could be one whose record cannot be read now:
+/// another one would be made in its place.
+pub fn find(paths: &Paths, is_it: impl Fn(&Lab) -> bool) -> Result<Option<Lab>> {
+    let (labs, unread) = look(paths)?;
+    match (labs.into_iter().find(is_it), unread) {
+        (None, Some(unread)) => Err(unread),
+        (found, _) => Ok(found),
+    }
+}
+
 /// Those with the record of another version of the application, which this one does not understand: their
 /// names, and their titles if they say them. They can only be deleted.
 pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {

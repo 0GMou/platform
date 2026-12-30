@@ -278,7 +278,7 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Whether another program has it. Depending on how it does, Windows says it in two ways.
-fn is_held(error: &io::Error) -> bool {
+pub fn is_held(error: &io::Error) -> bool {
     const IN_USE: i32 = 32;
     let is_in_use = cfg!(windows) && error.raw_os_error() == Some(IN_USE);
     is_in_use || error.kind() == io::ErrorKind::PermissionDenied

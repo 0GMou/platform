@@ -215,16 +215,24 @@ impl App {
         }
     }
 
+    /// The same for whoever goes on without what was written down if it is damaged. It fails if it cannot be read
+    /// now, because what another lab has would be taken for something of nobody.
+    fn sound_space(&self, lab: &Lab) -> Result<Option<Space>> {
+        match self.space(lab) {
+            Err(error) if error.code == Code::DamagedSpace => Ok(None),
+            space => space,
+        }
+    }
+
     /// The other labs of the account that can make some of the same things, with their records.
     fn neighbours(&self, lab: &Lab, kinds: &[String]) -> Result<Vec<(Lab, Space)>> {
-        let others = lab::all(&self.paths)?.into_iter();
+        let others = lab::every(&self.paths)?.into_iter();
         let others = others.filter(|other| other.id != lab.id && other.cloud() == lab.cloud());
-        let known = others.filter_map(|other| {
-            let space = self.space(&other).ok()??;
-            let is_near = space.kinds.iter().any(|kind| kinds.contains(kind));
-            is_near.then_some((other, space))
-        });
-        Ok(known.collect())
+        let known = others.map(|other| Ok(self.sound_space(&other)?.map(|space| (other, space))));
+        let known: Vec<_> = known.collect::<Result<_>>()?;
+        let is_near =
+            |(_, space): &(Lab, Space)| space.kinds.iter().any(|kind| kinds.contains(kind));
+        Ok(known.into_iter().flatten().filter(is_near).collect())
     }
 
     /// Looks at what there is, writes it down and changes the record.
@@ -559,8 +567,7 @@ impl App {
     /// What a lab does not have any more would be new for the one that is open. The learner says there whether
     /// it is of that one.
     pub(super) fn leave_space(&self, lab: &Lab, is_left: impl Fn(&Name) -> bool) -> Result<()> {
-        // One that cannot be read says nothing.
-        let Ok(Some(space)) = self.space(lab) else {
+        let Some(space) = self.sound_space(lab)? else {
             return Ok(());
         };
         let left = space.whole().into_iter().flatten();

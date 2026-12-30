@@ -23,6 +23,9 @@ const SILENCE: Duration = Duration::from_secs(30);
 /// A connection that fails at once can work a moment later, and a certification needs one for each file: this is
 /// what is waited before each other try.
 const PAUSES: [Duration; 2] = [Duration::from_millis(200), Duration::from_secs(1)];
+/// What takes longer to fail since the last that was heard is someone who does not answer, and asking again
+/// would only be waiting again. A name that nobody resolves takes 10 seconds.
+const AT_ONCE: Duration = Duration::from_secs(5);
 
 /// Fails when whoever has asked for something no longer wants it.
 pub type Check<'a> = &'a (dyn Fn() -> Result<()> + Sync);
@@ -188,26 +191,33 @@ fn agent_for(url: &str) -> &'static Agent {
     }
 }
 
-/// Downloads a file, or nothing if it does not exist. It is tried again if the connection fails, unless what
-/// has failed is waiting.
+/// Downloads a file, or nothing if it does not exist. It is tried again if the connection fails, unless
+/// nobody answers.
 pub fn download(url: &str, limit: u64, check: Check) -> Result<Option<Vec<u8>>> {
     for pause in PAUSES {
-        let begun = Instant::now();
-        match download_once(url, limit, check) {
-            Err(error) if error.code == Code::Offline && begun.elapsed() < SILENCE => {
+        let mut heard = Instant::now();
+        match download_once(url, limit, check, &mut heard) {
+            Err(error) if error.code == Code::Offline && heard.elapsed() < AT_ONCE => {
                 check()?;
                 thread::sleep(pause);
             }
             result => return result,
         }
     }
-    download_once(url, limit, check)
+    download_once(url, limit, check, &mut Instant::now())
 }
 
-fn download_once(url: &str, limit: u64, check: Check) -> Result<Option<Vec<u8>>> {
+/// `heard` is when something of it has arrived for the last time.
+fn download_once(
+    url: &str,
+    limit: u64,
+    check: Check,
+    heard: &mut Instant,
+) -> Result<Option<Vec<u8>>> {
     let mut content = Vec::new();
     let known = |url: &str| open(url)?.ok_or_else(|| Error::new(Code::NotFound, url));
     let read = pieces(url, known, check, |piece| {
+        *heard = Instant::now();
         content.extend_from_slice(piece);
         match content.len() as u64 > limit {
             true => Err(Error::new(
@@ -323,6 +333,23 @@ mod tests {
         sender.join().unwrap();
         // Nobody listens there any more.
         assert_eq!(read().unwrap_err().code, Code::Offline);
+    }
+
+    #[test]
+    fn whoever_does_not_answer_is_not_asked_again() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let silent = thread::spawn(move || {
+            let stream = server.accept().unwrap().0;
+            thread::sleep(AT_ONCE + PAUSES[0]);
+            drop(stream);
+            server
+        });
+        let error = download(&address, 4, &|| Ok(())).unwrap_err();
+        assert_eq!(error.code, Code::Offline);
+        let server = silent.join().unwrap();
+        server.set_nonblocking(true).unwrap();
+        assert!(server.accept().is_err());
     }
 
     #[test]

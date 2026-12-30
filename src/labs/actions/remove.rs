@@ -212,7 +212,7 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn images_of(&self, labs: &[Lab]) -> Vec<String> {
+    pub(in crate::labs) fn images_of(&self, labs: &[Lab]) -> Vec<String> {
         let used = labs.iter().flat_map(|lab| {
             // One that comes from what was kept does not need the images.
             let images = lab.content["images"].as_object();

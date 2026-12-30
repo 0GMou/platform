@@ -96,8 +96,7 @@ impl App {
     }
 
     pub fn lab(&self, id: &str) -> Result<Lab> {
-        let labs = lab::all(&self.paths)?;
-        let found = labs.into_iter().find(|lab| lab.id == id);
+        let found = lab::find(&self.paths, |lab| lab.id == id)?;
         found.ok_or_else(|| Error::new(Code::NotFound, id))
     }
 
@@ -106,9 +105,8 @@ impl App {
         certification: &str,
         scenario: &str,
     ) -> Result<Option<Lab>> {
-        let labs = lab::all(&self.paths)?;
         let place = place(certification, scenario);
-        Ok(labs.into_iter().find(|lab| lab.place() == place))
+        lab::find(&self.paths, |lab| lab.place() == place)
     }
 
     /// What only makes sense when practising.
