@@ -168,7 +168,7 @@ Laboratorios completos: varias máquinas y redes, y varios laboratorios a la vez
 
 - **Varias máquinas:** se crean, se congelan, se guardan y vuelven atrás juntas, así que siguen conectadas entre sí.
 - **Ejercicios encadenados:** al superar uno, pasas al siguiente en el mismo laboratorio.
-- **Memoria compartida:** los laboratorios encendidos ceden la memoria que no usan, y ninguno baja del mínimo de su certificación. Si no cabe otro, la aplicación dice cuánta falta y puedes elegir cuál guardar.
+- **Memoria compartida:** los laboratorios encendidos ceden la memoria que no usan, y ninguno baja del mínimo de su certificación. Si no cabe otro, la aplicación dice cuánta falta y puedes elegir cuál guardar. Si la que se acaba es la de Docker o Podman, solo ofrece los de contenedores.
 - **Internet:** solo en los laboratorios que lo piden, sin acceso a los demás, a tu equipo ni a tu red. Convive con las redes NAT que ya tengas.
 - **Entrar:** la orden que da la aplicación funciona también en el terminal de Git para Windows.
 - **Corrección:** se puede comprobar si una máquina llega a otra. El salto de línea final de un archivo ya no hace fallar una expresión regular.

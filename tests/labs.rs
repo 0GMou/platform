@@ -1634,8 +1634,10 @@ fn an_environment_with_its_own_memory_only_shares_that_one() {
     let before = bench.fake.state().free_memory();
     let view = open();
     assert_eq!(view["problem"]["error"], "not-enough-memory");
-    let facts = json!({ "needed": 128, "free": 100 });
+    let facts = json!({ "needed": 128, "free": 100, "own": "container" });
     assert_eq!(view["problem"]["facts"], facts);
+    // So the learner is not asked to save one of those.
+    assert_eq!(view["problem"]["labs"], json!([]));
     assert_eq!(bench.fake.state().free_memory(), before);
 }
 
