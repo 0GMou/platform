@@ -1123,8 +1123,7 @@ fn nobody_can_work_in_a_break_although_the_task_could_not_be_left() {
     // It is still being left for a moment.
     wait(app);
     fake.state().without_points = false;
-    // The machine is already saved a little before that work ends.
-    wait_until(|| app.end_rest(sitting.id).is_ok());
+    app.end_rest(sitting.id).unwrap();
     assert_eq!(sitting.running()["task"], "create-user");
     assert_eq!(sitting.power(), ["on"].into());
     assert!(!fake.state().machine("").inside.is_closed);
