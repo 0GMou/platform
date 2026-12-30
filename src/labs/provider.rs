@@ -364,6 +364,10 @@ pub trait Provider: Send + Sync {
 
     /// Freezes the machines while it keeps how they are, so that all of them stay in the same moment.
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()>;
+    /// Fails if it is already known that some machines cannot go back to a point now. It changes nothing.
+    fn check_point(&self, _machines: &[&str], _point: &str) -> Result<()> {
+        Ok(())
+    }
     /// Stops all the machines before any of them goes back: one that stayed on would notice it and
     /// break its connections. It leaves them as they were, and off or saved.
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()>;

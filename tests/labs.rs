@@ -450,6 +450,42 @@ fn machines_without_room_for_their_disks_say_so_and_go_on_when_there_is() {
     assert!(change("on").is_null());
     assert_eq!((starts(), clocks()), (before, 1));
     assert_eq!(bench.grade("create-user")["points"], 4.0);
+
+    // Turning it off would lose what it has in its memory, also when it is asked again.
+    assert!(change("saved").is_null());
+    bench.fake.state().is_full = true;
+    let power = || bench.fake.state().machine("").power;
+    for _ in 0..2 {
+        assert_eq!(change("off"), "not-enough-disk");
+        assert_eq!(power(), Power::Moving);
+    }
+    bench.fake.state().is_full = false;
+    assert!(change("off").is_null());
+    assert_eq!((power(), starts()), (Power::Off, before));
+}
+
+#[test]
+fn going_back_that_is_refused_is_not_done_later() {
+    let bench = bench("held-point");
+    bench.open("create-user");
+    let lab = bench.lab();
+    bench.app.save_point(&lab, "Before").unwrap();
+    bench.create_user();
+    let point = bench.labs()[0]["points"][0]["id"].clone();
+    bench.fake.state().is_held = true;
+    let problem = || bench.labs()[0]["problem"]["error"].clone();
+    bench
+        .app
+        .restore_point(&lab, point.as_str().unwrap())
+        .unwrap();
+    assert_eq!(problem(), "disk-in-use");
+    bench.fake.state().is_held = false;
+    for wanted in ["off", "on"] {
+        bench.app.change_power(&lab, wanted).unwrap();
+        assert!(problem().is_null());
+    }
+    assert_eq!(bench.labs()[0]["points"].as_array().unwrap().len(), 1);
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
 }
 
 #[test]

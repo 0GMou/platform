@@ -47,8 +47,9 @@ const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
 /// What Windows says of a disk that another program has open, or had it when a machine asked for it. The
 /// second is for one on which its own depends.
 const IN_USE: [&str; 2] = ["0x80070020", "0xC03A0019"];
-/// What the script says of a machine that has been stopped because its disk cannot grow.
-const NO_ROOM: &str = "NoRoom";
+/// What the script says of a machine that has been stopped because its disk cannot grow, and what Windows says
+/// when there is no room for its memory or for a new disk.
+const NO_ROOM: [&str; 2] = ["NoRoom", "0x80070070"];
 /// What the script says of a saved machine that does not go on.
 const LOST_MEMORY: &str = "LostMemory";
 
@@ -221,7 +222,7 @@ fn why(error: Error) -> Error {
     let code = match error.code {
         _ if NO_MEMORY.into_iter().any(says) => Code::NotEnoughMemory,
         _ if IN_USE.into_iter().any(says) => Code::DiskInUse,
-        _ if says(NO_ROOM) => Code::NotEnoughDisk,
+        _ if NO_ROOM.into_iter().any(says) => Code::NotEnoughDisk,
         _ if says(LOST_MEMORY) => Code::LostMemory,
         other => other,
     };
@@ -389,8 +390,8 @@ impl Provider for HyperV {
     }
 
     fn check_disk(&self, machine: &str) -> Result<()> {
-        let order = json!({ "names": [machine] });
-        self.tell("check-disk", order).map_err(why)
+        self.tell("check-disk", json!({ "name": machine }))
+            .map_err(why)
     }
     fn save(&self, machines: &[&str]) -> Result<()> {
         let order = json!({ "names": machines });
@@ -432,6 +433,13 @@ impl Provider for HyperV {
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
         let order = json!({ "names": machines, "point": point });
         ask_apart("add-point", order, PATIENCE_WITH_MEMORY)
+            .map(drop)
+            .map_err(why)
+    }
+
+    fn check_point(&self, machines: &[&str], point: &str) -> Result<()> {
+        let order = json!({ "names": machines, "point": point });
+        ask_apart("check-point", order, PATIENCE_WITH_MEMORY)
             .map(drop)
             .map_err(why)
     }
@@ -561,11 +569,47 @@ mod tests {
             function Suspend-VM { throw 'It should not be asked.' }";
         let hyperv = after(&format!("{CRITICAL}\n{full}"));
         let order = json!({ "names": ["Running", "PausedCritical"], "point": "before" });
-        for name in ["start", "save", "add-point", "check-disk"] {
+        for name in ["start", "save", "add-point"] {
             let refused = hyperv.tell(name, order.clone()).map_err(why);
             assert_eq!(refused.unwrap_err().code, Code::NotEnoughDisk, "{name}");
         }
+        let refused = hyperv.check_disk("PausedCritical");
+        assert_eq!(refused.unwrap_err().code, Code::NotEnoughDisk);
         hyperv.check_disk("Running").unwrap();
+
+        // Another program that has its disk is another thing.
+        let disk = std::env::temp_dir().join(unique());
+        let options = File::options()
+            .write(true)
+            .create(true)
+            .share_mode(0)
+            .clone();
+        let held = options.open(&disk).unwrap();
+        let in_use = format!(
+            "function Get-VMHardDiskDrive {{ [pscustomobject]@{{ Path = '{}' }} }}",
+            disk.display()
+        );
+        let refused = after(&format!("{CRITICAL}\n{full}\n{in_use}")).check_disk("PausedCritical");
+        assert_eq!(refused.unwrap_err().code, Code::DiskInUse);
+        drop(held);
+        fs::remove_file(&disk).unwrap();
+
+        // As soon as there is, it is kept without turning it on before.
+        let room = "function Suspend-VM($VM) { $VM.State = 9 }
+            function Save-VM($VM) {
+                if ($VM.State -ne 9 -or $VM.Health -ne 5) { throw 'It cannot be kept.' }
+                $VM.State = 6
+            }
+            function Checkpoint-VM($VM) { if ($VM.State -ne 9) { throw 'It is not frozen.' } }";
+        let names = ["Running", "PausedCritical"];
+        let powers =
+            |hyperv: &HyperV| names.map(|name| hyperv.list(name).unwrap().machines[0].power);
+        let hyperv = after(&format!("{CRITICAL}\n{room}"));
+        hyperv.tell("save", order.clone()).unwrap();
+        assert_eq!(powers(&hyperv), [Power::Saved, Power::Saved]);
+        let hyperv = after(&format!("{CRITICAL}\n{room}"));
+        hyperv.tell("add-point", order).unwrap();
+        assert_eq!(powers(&hyperv), [Power::On, Power::Moving]);
 
         // One that goes on does not lose its files.
         let hyperv = after(&format!("{CRITICAL}\nfunction Stop-VM {{ throw 'No.' }}"));
@@ -574,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn going_back_with_a_disk_in_use_leaves_everything_as_it_was() {
+    fn going_back_leaves_everything_as_it_was_if_it_cannot_end() {
         let root = std::env::temp_dir().join(unique());
         fs::create_dir_all(&root).unwrap();
         let hyperv = after(&format!(
@@ -592,12 +636,21 @@ mod tests {
             }}
             function Get-VM {{ foreach ($name in 'one', 'two') {{ [pscustomobject]@{{ Name = $name; Id = $name }} }} }}
             function Stop-VM($VM) {{ [IO.File]::WriteAllText($root + $VM.Name, '3') }}
-            function Get-VMCheckpoint {{ process {{ [pscustomobject]@{{ Name = 'before'; Of = $_.Name }} }} }}
+            function Get-VMCheckpoint {{
+                process {{ [pscustomobject]@{{ Name = 'before'; Of = $_.Name; Id = $_.Name; Path = $root }} }}
+            }}
+            # What each machine had in its memory at the point.
+            function Get-ChildItem($LiteralPath, $Filter) {{
+                if ($LiteralPath -ne $root + '\Snapshots' -or $Filter -notin 'one.*', 'two.*') {{ throw $LiteralPath }}
+                [pscustomobject]@{{ Length = [long][IO.File]::ReadAllText($root + 'memory') }}
+            }}
             function Get-VMHardDiskDrive {{ process {{ [pscustomobject]@{{ Path = $root + $_.Of + '.over' }} }} }}
             function Restore-VMCheckpoint {{ process {{ [IO.File]::WriteAllText($root + $_.Of, '6') }} }}",
             root.display()
         ));
         let names = ["one", "two"];
+        let memory = |size: u64| fs::write(root.join("memory"), size.to_string()).unwrap();
+        memory(1 << 20);
         for name in names {
             fs::write(root.join(name), "2").unwrap();
             for disk in ["over", "under"] {
@@ -610,11 +663,21 @@ mod tests {
         for disk in ["two.over", "two.under"] {
             let options = File::options().read(true).share_mode(0).clone();
             let in_use = options.open(root.join(disk)).unwrap();
-            let refused = hyperv.tell("restore-point", order.clone()).map_err(why);
-            assert_eq!(refused.unwrap_err().code, Code::DiskInUse);
+            for name in ["check-point", "restore-point"] {
+                let refused = hyperv.tell(name, order.clone()).map_err(why);
+                assert_eq!(refused.unwrap_err().code, Code::DiskInUse, "{name}");
+            }
             drop(in_use);
             assert_eq!(look(), ["2", "2"]);
         }
+        memory(1 << 60);
+        for name in ["check-point", "restore-point"] {
+            let refused = hyperv.tell(name, order.clone()).map_err(why);
+            assert_eq!(refused.unwrap_err().code, Code::NotEnoughDisk, "{name}");
+        }
+        memory(1 << 20);
+        hyperv.tell("check-point", order.clone()).unwrap();
+        assert_eq!(look(), ["2", "2"]);
         hyperv.tell("restore-point", order).unwrap();
         assert_eq!(look(), ["6", "6"]);
         remove_folder(&root).unwrap();
@@ -723,6 +786,9 @@ mod tests {
         let full = "It does not fit (0x8007000E).";
         assert_eq!(start(saved, full, true), Code::NotEnoughMemory);
         assert_eq!(start(off, full, true), Code::NotEnoughMemory);
+        let no_room = "There is no space for its memory (0x80070070).";
+        assert_eq!(start(saved, no_room, true), Code::NotEnoughDisk);
+        assert_eq!(start(off, no_room, true), Code::NotEnoughDisk);
         fs::remove_file(&disk).unwrap();
         assert_eq!(start(saved, other, true), Code::Hypervisor);
     }

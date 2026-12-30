@@ -183,6 +183,9 @@ impl App {
     pub(in crate::labs) fn go_back(&self, lab: &mut Lab, id: &str) -> Result<()> {
         let point = lab.points.iter().find(|point| point.id == id).cloned();
         let point = point.ok_or_else(|| Error::new(Code::NotFound, id))?;
+        // The next operation ends what stops halfway, and this has not begun yet.
+        self.provider_of(lab)?
+            .check_point(&lab.names_of(&point.machines), id)?;
         lab.unsettled = Some(point.id);
         lab.returning = true;
         lab.save(&self.paths)?;

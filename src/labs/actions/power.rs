@@ -213,6 +213,15 @@ impl App {
         Ok(those.map(|found| found.name).collect())
     }
 
+    /// The machines that stopped with what they have in their memory. In an environment that does not keep it,
+    /// they are starting or stopping.
+    fn frozen(&self, lab: &Lab) -> Result<Vec<String>> {
+        match self.provider_of(lab)?.keeps_memory() {
+            true => self.those(lab, Power::Moving),
+            false => Ok(Vec::new()),
+        }
+    }
+
     /// Turns off the machines that only seem to be on.
     fn cut_lost(&self, lab: &Lab, work: &Work) -> Result<()> {
         let provider = self.provider_of(lab)?;
@@ -236,7 +245,7 @@ impl App {
         self.cut_lost(lab, work)?;
         let off = self.off(lab)?;
         // The clock of one that goes on after being frozen is late, also where that of a saved one is not.
-        let frozen = self.those(lab, Power::Moving)?;
+        let frozen = self.frozen(lab)?;
         let started = match self.start_machines(lab, work) {
             Ok(started) => started,
             Err(error) => {
@@ -515,8 +524,9 @@ impl App {
     /// Asks the system of each machine to stop, and cuts the power of the one that does not.
     pub(in crate::labs) fn turn_off(&self, lab: &mut Lab, work: &Work) -> Result<()> {
         let found = self.found(lab)?;
-        // Without what is in its memory, a saved machine would lose what it had not written yet.
-        if found.iter().any(|machine| machine.power == Power::Saved) {
+        // Without what is in its memory, a saved or frozen machine would lose what it had not written yet.
+        let is_saved = found.iter().any(|machine| machine.power == Power::Saved);
+        if is_saved || !self.frozen(lab)?.is_empty() {
             match self.turn_on(lab, work) {
                 // Its power is cut, as with any other that does not stop by itself.
                 Err(error) if error.code == Code::NoAnswer => work.log(&error.to_string()),
