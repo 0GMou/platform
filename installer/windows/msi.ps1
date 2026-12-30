@@ -77,7 +77,11 @@ $tables = [ordered]@{
         , @('ARPNOMODIFY', '1')
         , @('ARPPRODUCTICON', 'logo.ico')
         , @('DISABLEADVTSHORTCUTS', '1')
-        , @('SecureCustomProperties', 'PREVIOUS')
+        # It has no windows of its own. Without this, with a double click Windows takes the search of the previous
+        # version and that of the refusal for done, and does neither:
+        # https://learn.microsoft.com/windows/win32/msi/limitui
+        , @('LIMITUI', '1')
+        , @('SecureCustomProperties', 'PREVIOUS;REBOOTPROMPT')
         # The version that is installed takes the place of the one that there was, whichever it was.
         , @('REINSTALLMODE', 'amus')
         # The program closes itself, and saves the labs before. The previous one can still be turning off
@@ -135,9 +139,6 @@ $tables = [ordered]@{
     )
     # The search looks at it, although there is no file to find.
     Signature = 'Signature CHAR(72) NOT NULL, FileName CHAR(255) NOT NULL, MinVersion CHAR(20), MaxVersion CHAR(20), MinSize LONG, MaxSize LONG, MinDate LONG, MaxDate LONG, Languages CHAR(255)', @()
-    InstallUISequence = 'Action CHAR(72) NOT NULL, Condition CHAR(255), Sequence SHORT', @(
-        , @('ExecuteAction', $null, 1300)
-    )
     InstallExecuteSequence = 'Action CHAR(72) NOT NULL, Condition CHAR(255), Sequence SHORT', @(
         , @('FindRelatedProducts', $null, 25)
         , @('SayProgram', $null, 30)
@@ -166,8 +167,9 @@ $tables = [ordered]@{
         , @('PublishFeatures', $null, 6300)
         , @('PublishProduct', $null, 6400)
         , @('InstallFinalize', $null, 6600)
-        # Only if someone is looking.
-        , @('OpenProgram', 'NOT REMOVE="ALL" AND UILevel=5', 6700)
+        # Only if someone is looking, which is not so with /passive:
+        # https://learn.microsoft.com/windows/win32/msi/standard-installer-command-line-options
+        , @('OpenProgram', 'NOT REMOVE="ALL" AND UILevel>2 AND NOT REBOOTPROMPT', 6700)
     )
 }
 $keys = @{ FeatureComponents = 2; Upgrade = 5; AppSearch = 2 }

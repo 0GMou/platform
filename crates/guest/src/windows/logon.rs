@@ -9,8 +9,13 @@ use std::ptr::{null, null_mut};
 use std::sync::{Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::{ERROR_LOGON_FAILURE, LUID, NTSTATUS, STATUS_SUCCESS};
+use windows_sys::Win32::NetworkManagement::NetManagement::{
+    NERR_Success, NetApiBufferFree, NetUserGetInfo, NetUserModalsGet, USER_INFO_2,
+    USER_MODALS_INFO_3,
+};
 use windows_sys::Win32::Security::Authentication::Identity::{
-    KERB_S4U_LOGON, KerbS4ULogon, LSA_STRING, LSA_UNICODE_STRING, LsaDeregisterLogonProcess,
+    KERB_PURGE_TKT_CACHE_REQUEST, KERB_S4U_LOGON, KerbPurgeTicketCacheMessage, KerbS4ULogon,
+    LSA_STRING, LSA_UNICODE_STRING, LsaCallAuthenticationPackage, LsaDeregisterLogonProcess,
     LsaFreeReturnBuffer, LsaLogonUser, LsaLookupAuthenticationPackage, LsaNtStatusToWinError,
     LsaRegisterLogonProcess, MICROSOFT_KERBEROS_NAME_A, MSV1_0_PACKAGE_NAME, SECURITY_LOGON_TYPE,
 };
@@ -22,6 +27,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::WindowsProgramming::GetComputerNameW;
 use windows_sys::core::PCSTR;
 
+use super::complain;
 use super::native::{checked, wide};
 
 /// Letters that a name and its domain take together, at most.
@@ -33,11 +39,11 @@ const WHO: PCSTR = windows_sys::s!("agent");
 static CHANGED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// With their password and as from the network, so that they can also go to other machines. If it is no
-/// longer theirs, without it, which only the system can do.
+/// longer theirs, or if finding it out could lock the account, without it, which only the system can do.
 pub fn enter(name: &str, password: &str) -> io::Result<OwnedHandle> {
     let domain = domain(name)?;
     let mut changed = CHANGED.lock().unwrap_or_else(PoisonError::into_inner);
-    if !changed.contains(name) {
+    if !changed.contains(name) && !is_last_try(name) {
         match with_password(name, &domain, password) {
             Ok(token) => return Ok(token),
             Err(error) if error.raw_os_error() == Some(ERROR_LOGON_FAILURE as i32) => {
@@ -50,6 +56,27 @@ pub fn enter(name: &str, password: &str) -> io::Result<OwnedHandle> {
     // What is wrong with the account itself, as being locked, is only said here.
     without_password(name, &domain)
         .map_err(|error| io::Error::new(error.kind(), format!("{name} cannot enter: {error}")))
+}
+
+/// Whether an account would be locked with one more password that is not right.
+fn is_last_try(name: &str) -> bool {
+    let name = wide(name);
+    let (mut policy, mut account) = (null_mut(), null_mut());
+    // SAFETY: the name lives until the calls end, and what Windows makes is of its level, and is released
+    // after it is read.
+    unsafe {
+        let is_known = NetUserModalsGet(null(), 3, &raw mut policy) == NERR_Success
+            && NetUserGetInfo(null(), name.as_ptr(), 2, &raw mut account) == NERR_Success;
+        let is_last = is_known && {
+            let limit = (*policy.cast::<USER_MODALS_INFO_3>()).usrmod3_lockout_threshold;
+            let failed = (*account.cast::<USER_INFO_2>()).usri2_bad_pw_count;
+            limit > 0 && failed.saturating_add(1) >= limit
+        };
+        for place in [policy, account] {
+            NetApiBufferFree(place.cast());
+        }
+        is_last
+    }
 }
 
 /// Where someone is from: this machine, or its domain.
@@ -166,17 +193,43 @@ impl Authority {
         Ok(Authority(authority))
     }
 
+    fn package(&self, name: PCSTR) -> io::Result<u32> {
+        let mut package = 0;
+        // SAFETY: the name lives for ever, and the place until the call ends.
+        right(unsafe {
+            let name = narrow(name);
+            LsaLookupAuthenticationPackage(self.0, &raw const name, &raw mut package)
+        })?;
+        Ok(package)
+    }
+
+    fn forget(&self) -> io::Result<()> {
+        let question = KERB_PURGE_TKT_CACHE_REQUEST {
+            MessageType: KerbPurgeTicketCacheMessage,
+            ..Default::default()
+        };
+        let package = self.package(MICROSOFT_KERBEROS_NAME_A)?;
+        let (mut answer, mut size, mut detail) = (null_mut(), 0, STATUS_SUCCESS);
+        // SAFETY: what is asked lives until the call ends, and it answers with nothing to release.
+        right(unsafe {
+            LsaCallAuthenticationPackage(
+                self.0,
+                package,
+                (&raw const question).cast(),
+                size_of_val(&question) as u32,
+                &raw mut answer,
+                &raw mut size,
+                &raw mut detail,
+            )
+        })?;
+        right(detail)
+    }
+
     fn enter(&self, package: PCSTR, question: &Question) -> io::Result<OwnedHandle> {
+        let package = self.package(package)?;
         // SAFETY: what is asked lives until the calls end, and what is given is released or has an owner.
         unsafe {
             let who = narrow(WHO);
-            let name = narrow(package);
-            let mut package = 0;
-            right(LsaLookupAuthenticationPackage(
-                self.0,
-                &raw const name,
-                &raw mut package,
-            ))?;
             let source = TOKEN_SOURCE::default();
             let (mut profile, mut size) = (null_mut(), 0);
             let (mut id, mut limits) = (LUID::default(), QUOTA_LIMITS::default());
@@ -225,10 +278,21 @@ impl Drop for Authority {
     }
 }
 
+/// Makes the next sessions without a password ask the domain again. The system keeps for some minutes what
+/// it said, and with that someone who can no longer enter does, and without the groups they now have.
+pub fn forget() {
+    if let Err(error) = Authority::open().and_then(|authority| authority.forget()) {
+        complain(&format!("what the domain said is not forgotten: {error}"));
+    }
+}
+
 fn without_password(name: &str, domain: &str) -> io::Result<OwnedHandle> {
     let package = match domain.eq_ignore_ascii_case(&computer()?) {
         true => MSV1_0_PACKAGE_NAME,
-        false => MICROSOFT_KERBEROS_NAME_A,
+        false => {
+            forget();
+            MICROSOFT_KERBEROS_NAME_A
+        }
     };
     let question = Question::new(name, domain)?;
     Authority::open()?.enter(package, &question)

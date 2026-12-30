@@ -2050,6 +2050,13 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     );
     bench.fake.state().said =
         Some("installation: begun\nInstalling one (1/2)\ninstallation: done\n".into());
+    // There is room for the lab and not for its installer, which is known before anything is made.
+    bench.fake.state().memory_mib = Some(1024 + 3071);
+    bench.ask("create-user", None);
+    let problem = bench.exercise("create-user")["problem"].clone();
+    assert_eq!(problem["error"], Code::NotEnoughMemory.name(), "{problem}");
+    assert!(bench.fake.state().answers.is_empty());
+    bench.fake.state().memory_mib = None;
     bench.open("create-user");
     {
         let state = bench.fake.state();

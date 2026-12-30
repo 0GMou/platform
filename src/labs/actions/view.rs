@@ -30,6 +30,8 @@ pub(in crate::labs) struct Missing {
     pub download_mib: u64,
     /// While they are prepared, besides what the labs take.
     pub disk_mib: u64,
+    /// Of the machine that installs the one that asks for the most, because they go one after another.
+    pub memory_mib: u64,
 }
 
 impl App {
@@ -463,6 +465,7 @@ impl App {
                     .filter(|_| source["kind"] != "own")
                     .unwrap_or(0),
             disk_mib: total.disk_mib + images::needed_disk(&self.paths, source, provider),
+            memory_mib: total.memory_mib.max(images::needed_memory(source)),
         })
     }
 
