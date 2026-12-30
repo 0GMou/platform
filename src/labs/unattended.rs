@@ -267,8 +267,8 @@ fn follow(provider: &dyn Provider, machine: &Installer, disk: &Path, work: &Work
             return Err(Error::new(Code::FailedInstallation, detail));
         }
     }
-    // What it said just before.
-    while let Ok(line) = lines.recv_timeout(PAUSE) {
+    // What it said just before. Its port ends with it, but on a busy computer it can take a while to arrive.
+    while let Ok(line) = lines.recv_timeout(PATIENCE_TO_LISTEN) {
         state.hear(&line, work);
     }
     if !state.is_done

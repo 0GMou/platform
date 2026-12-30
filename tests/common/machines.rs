@@ -420,6 +420,8 @@ pub struct State {
     pub said: Option<String>,
     /// How many times it has started again.
     pub restarts: usize,
+    /// What the installer says takes this long to arrive.
+    pub lag: Duration,
     /// What each installation was told to answer.
     pub answers: Vec<String>,
     /// Machines in which a key was pressed, and those whose screen was opened.
@@ -1036,11 +1038,12 @@ impl Provider for Fake {
         let part = parts.next().unwrap_or_default().to_string();
         let is_last = parts.next().is_none();
         state.restarts = if is_last { 0 } else { state.restarts + 1 };
+        let lag = std::mem::take(&mut state.lag);
         drop(state);
         if is_last {
             self.cut_power(machine)?;
         }
-        Ok(Box::new(Cursor::new(part.into_bytes())))
+        Ok(Box::new(Port(lag, Cursor::new(part.into_bytes()))))
     }
 
     fn names(&self, prefix: &str) -> Result<Vec<String>> {
@@ -1583,6 +1586,26 @@ impl Read for Line {
             self.answer = Some(Cursor::new(format!("{answer}\n").into_bytes()));
         }
         self.answer.as_mut().unwrap().read(target)
+    }
+}
+
+/// Where an installer writes what it does.
+struct Port(Duration, Cursor<Vec<u8>>);
+
+impl Read for Port {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        thread::sleep(std::mem::take(&mut self.0));
+        self.1.read(target)
+    }
+}
+
+impl Write for Port {
+    fn write(&mut self, content: &[u8]) -> io::Result<usize> {
+        self.1.write(content)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

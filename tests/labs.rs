@@ -2084,6 +2084,8 @@ fn a_system_is_installed_once_from_the_disc_of_the_learner() {
     assert_eq!(problem["error"], Code::NotEnoughMemory.name(), "{problem}");
     assert!(bench.fake.state().answers.is_empty());
     bench.fake.state().memory_mib = None;
+    // It is already off when what it said arrives.
+    bench.fake.state().lag = Duration::from_millis(3500);
     bench.open("create-user");
     {
         let state = bench.fake.state();
