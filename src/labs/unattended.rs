@@ -79,6 +79,18 @@ pub fn name(lab: &Lab) -> String {
     format!("{}-installer", lab.prefix())
 }
 
+/// MiB of memory of the machine that installs a system.
+pub fn memory_mib(installation: &Value) -> u64 {
+    match is_windows(installation) {
+        true => WINDOWS_MEMORY_MIB,
+        false => MEMORY_MIB,
+    }
+}
+
+fn is_windows(installation: &Value) -> bool {
+    installation["editions"].is_array()
+}
+
 fn answers(certification: &str) -> String {
     let mut is_inside = false;
     let mut whole = String::from(WATCH);
@@ -114,7 +126,7 @@ pub fn install(
     let folder = lab.folder(&work.app.paths);
     let seed = folder.join(format!("{name}.iso"));
     let installation = &source["installation"];
-    let is_windows = installation["editions"].is_array();
+    let is_windows = is_windows(installation);
     let written = match is_windows {
         true => windows::installer(installation)?,
         false => {
@@ -132,10 +144,7 @@ pub fn install(
         folder: &folder,
         disc: Path::new(source["path"].as_str().unwrap_or_default()),
         seed: &seed,
-        memory_mib: match is_windows {
-            true => WINDOWS_MEMORY_MIB,
-            false => MEMORY_MIB,
-        },
+        memory_mib: memory_mib(installation),
         processors: provider.capacity(&folder)?.processors.min(PROCESSORS),
         disk_gib: installation["disk-gib"].as_u64().unwrap_or_default(),
         is_windows,

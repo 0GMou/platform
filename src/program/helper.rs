@@ -60,12 +60,14 @@ fn for_the_system(arguments: &[&OsStr]) -> Option<ExitCode> {
 fn for_the_installer(moment: &OsStr, refusal: impl Fn(&Path) -> Option<&'static str>) -> bool {
     use super::folder::close;
     use crate::error::Code;
-    use crate::system::leaving::refuse;
+    use crate::system::leaving::{forget, refuse};
+    let moment = moment.to_string_lossy();
+    forget(&moment);
     let refused = crate::paths::default_root().and_then(|root| match close(&root) {
         Err(error) if error.code == Code::Busy => Some("installer.busy"),
         _ => refusal(&root),
     });
-    refused.is_none_or(|why| refuse(&moment.to_string_lossy(), why))
+    refused.is_none_or(|why| refuse(&moment, why))
 }
 
 /// The network of the machines, and the way in to each one.

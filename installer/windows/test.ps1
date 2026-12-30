@@ -79,7 +79,15 @@ Assert ($run.WaitForExit(30000)) 'it closes to look at them'
 Assert (Test-Path $program) 'the program is still there'
 Remove-Item "$data\labs\one"
 
+# As when it is tried again in the same second in which it was refused, whichever it is.
+$answers = "HKCU:\Software\$($brand.identifier)"
+$written, $plain = 'M/d/yyyy H:mm:ss', [cultureinfo]::InvariantCulture
+$refused = [datetime]::ParseExact(@((Get-Item $answers).Property)[-1], $written, $plain)
+foreach ($second in 1..60) {
+    $null = New-ItemProperty $answers $refused.AddSeconds($second).ToString($written, $plain) -Value 'refused'
+}
 Assert ((Invoke-Setup '/x' $Next) -eq $right) 'it is uninstalled'
+Remove-Item $answers
 Assert (-not (Test-Path $program)) 'the program is deleted'
 Assert (-not (Test-Path $link)) 'it is not in the start menu'
 Assert (-not (Find-Installed)) 'Windows does not know it anymore'
@@ -106,7 +114,14 @@ Assert (-not (Test-Path $program)) 'the one that could not start is deleted'
 Assert ((Invoke-Setup '/i' $Setup '/qf') -eq $right) 'it is installed with a double click'
 Wait-For { Test-Path "$data\address" } 'it opens when it ends'
 Write-Host 'Right: it opens when it ends'
+$first = Get-Process platform
+Assert ((Invoke-Setup '/i' $Next '/qf') -eq $right) 'another version is installed on top with a double click'
+Assert $first.HasExited 'the one that was open has closed itself then too'
+Assert (@(Find-Installed).Count -eq 1) 'there is only one installed then too'
+Wait-For { Test-Path "$data\address" } 'the new one opens'
 Start-Process $program '--close' -Wait
+Assert ((Invoke-Setup '/i' $Setup '/passive') -eq $right) 'it is installed with a bar and without questions'
+Assert (-not (Get-Process platform -ErrorAction Ignore)) 'it does not open if nobody can answer'
 
 # These computers have Hyper-V, and their user may already be in the group.
 $run = Start-Process $program '--prepare-hyper-v' -Wait -PassThru
