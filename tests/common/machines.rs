@@ -378,6 +378,9 @@ pub struct State {
     pub is_absent: bool,
     /// The learner has not connected it.
     pub is_unknown: bool,
+    /// Devices that have been given back what they had, and how many of the next ones cannot be.
+    pub returned: Vec<String>,
+    pub unreturned: usize,
     /// The images that it has been told to forget.
     pub forgotten: Vec<PathBuf>,
     /// It cannot be reached to delete anything.
@@ -1137,6 +1140,16 @@ impl Provider for Fake {
     fn keep_configuration(&self, machine: &str, written: &str, _: Option<&str>) -> Result<()> {
         let configurations = &mut self.state().configurations;
         configurations.insert(machine.to_string(), written.to_string());
+        Ok(())
+    }
+
+    fn give_configuration(&self, machine: &str) -> Result<()> {
+        let mut state = self.state();
+        if state.unreturned > 0 {
+            state.unreturned -= 1;
+            return Err(Error::new(Code::Unreachable, machine));
+        }
+        state.returned.push(machine.to_string());
         Ok(())
     }
 

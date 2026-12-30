@@ -27,6 +27,7 @@ use platform::labs::lab::{Card, Lab};
 use platform::labs::provider::{Power, Provider};
 use platform::paths::Paths;
 use platform::program::guard;
+use platform::system::keys::Secret;
 use platform::{activity, backup, exercise};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -2824,10 +2825,9 @@ fn a_machine_that_nobody_knows_how_to_talk_with_is_only_for_the_learner() {
     bench.assert_nothing_left();
 }
 
-#[test]
-fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
-    let bench = bench_with_routers("kept-routers", &[]);
-    let fake = bench.fake.clone();
+/// Leaves a lab with two routers, `fence` and `gate`, that lose what they have when they are turned off.
+fn open_two_routers(bench: &Bench) -> String {
+    let fake = &bench.fake;
     fake.state().is_forgetful = true;
     bench.open("clear-note");
     let id = bench.lab();
@@ -2844,6 +2844,85 @@ fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
     another["id"] = json!("fence");
     declared.push(another);
     own.save(&bench.app.paths).unwrap();
+    id
+}
+
+/// The application gives it back what it had, because the learner has no way to save it.
+#[test]
+fn a_device_that_is_not_given_back_what_it_had_does_not_leave_the_others_without_it() {
+    let save = r#"save = ["uci commit", "sync"]"#;
+    let bench = bench_with_routers("unreturned", &[(ROUTER, save, "")]);
+    let id = open_two_routers(&bench);
+    bench.fake.state().unreturned = 1;
+    bench.app.change_power(&id, "saved").unwrap();
+    wait(&bench.app);
+    assert_eq!(bench.labs()[0]["problem"]["error"], "unreachable");
+    let returned = bench.fake.state().returned.clone();
+    assert_eq!(returned.len(), 1);
+    assert!(returned[0].ends_with("-gate"));
+}
+
+/// Its devices could be on, with what nobody has kept in their memory.
+#[test]
+fn a_simulator_that_does_not_answer_is_not_one_that_is_off() {
+    let bench = bench("silent-simulator");
+    let (paths, fake) = (&bench.app.paths, &bench.fake);
+    bench.open("create-user");
+    let mut simulator = bench.app.lab(&bench.lab()).unwrap();
+    (simulator.certification, simulator.current) = (String::new(), None);
+    simulator.save(paths).unwrap();
+    let mut routers = Lab::lost("51312111", cml::NAME, &["router".into()]);
+    routers.machines[0].name = format!("{}router", routers.prefix());
+    routers.content = json!({ "lab": { "machines": [{ "id": "router" }] } });
+    (routers.certification, routers.complete) = (bench.key.clone(), true);
+    routers.save(paths).unwrap();
+    let connections = common::connections(paths.root());
+    let settings = json!({ "lab": simulator.id, "user": "one", "fingerprint": "ab".repeat(32) });
+    let key = Secret::new("a password");
+    connections.save(cml::NAME, settings, &key).unwrap();
+    let cml = Arc::new(Cml::new(paths, connections, vec![Arc::new(fake.clone())]));
+    fake.state().simulator = Some("127.0.0.1:1".into());
+    let all: Vec<Arc<dyn Provider>> = vec![Arc::new(fake.clone()), cml.clone()];
+    let app = reopen_with(&bench.folder, Environments::new(all), &bench.desk);
+    let power = || fake.state().machine("").power;
+
+    for (home, wanted) in [
+        (Power::Off, Some(Power::Off)),
+        (Power::Saved, Some(Power::Saved)),
+        (Power::Moving, None),
+        (Power::On, None),
+    ] {
+        fake.state().machine("").power = home;
+        match (cml.list(&routers.prefix()), wanted) {
+            (Ok(found), Some(wanted)) => assert_eq!(found.machines[0].power, wanted),
+            (Err(error), None) => assert_eq!(error.code, Code::Unreachable),
+            (found, _) => panic!("{home:?} {found:?}"),
+        }
+    }
+    app.change_power(&simulator.id, "off").unwrap();
+    wait(&app);
+    assert_eq!(power(), Power::On);
+
+    // One that is saved has everything as it was.
+    fake.state().machine("").power = Power::Saved;
+    app.stop_labs().unwrap();
+    assert_eq!(power(), Power::Saved);
+    fake.state().machine("").power = Power::On;
+    let taken = common::take(&routers.folder(paths).join("lab.json"));
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Files);
+    assert_eq!(power(), Power::On);
+    drop(taken);
+    // It is turned off with the application in any case, and the learner is told.
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Unreachable);
+    assert_eq!(power(), Power::Off);
+    assert_eq!(app.lab(&routers.id).unwrap().lost.len(), 1);
+}
+
+#[test]
+fn a_device_that_cannot_be_kept_does_not_take_the_others_with_it() {
+    let bench = bench_with_routers("kept-routers", &[]);
+    let fake = bench.fake.clone();
+    let id = open_two_routers(&bench);
     let kept = || -> Vec<String> {
         let mut state = fake.state();
         let names = std::mem::take(&mut state.configurations).into_keys();

@@ -524,11 +524,19 @@ impl<'a> Guest<'a> {
             return self.provider.cut_power(name);
         }
         self.keep_configuration()?;
+        self.provider.expect_configuration(name)?;
         self.provider.cut_power(name)?;
         self.provider.give_configuration(name)
     }
 
-    /// The same after the environment has saved it, once what it has is kept.
+    /// The same when it is the environment that saves it, once what it has is kept: before that, and after it.
+    pub fn begin_saving(&self) -> Result<()> {
+        match self.shell()?.save.is_empty() {
+            true => self.provider.expect_configuration(&self.machine.name),
+            false => Ok(()),
+        }
+    }
+
     pub fn end_saving(&self) -> Result<()> {
         match self.shell()?.save.is_empty() {
             true => self.provider.give_configuration(&self.machine.name),

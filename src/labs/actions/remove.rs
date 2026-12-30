@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::error::{Code, Error, Result};
 use crate::exercise;
 use crate::labs::lab::{self, Lab};
-use crate::labs::provider::Provider;
+use crate::labs::provider::{Power, Provider};
 use crate::labs::{Work, cml, images};
 
 impl App {
@@ -214,6 +214,8 @@ impl App {
         let save = |lab: &Lab| match lab.is_simulator() {
             // The devices of that one could be in it, and nobody has kept them.
             true if unread.is_some() => Ok(()),
+            // One that is saved has all of them as they were.
+            true if self.found(lab)?.iter().any(|one| one.power == Power::Saved) => Ok(()),
             true => self.halt(lab),
             false if has_simulator && lab.environment == cml::NAME => self.keep_or_tell(lab),
             false => self.save_machines(lab),
