@@ -35,6 +35,7 @@ impl App {
     /// Forgets a lab without deleting what is left of it in a server that is no longer there. The
     /// learner has to have asked for it to be deleted before.
     pub fn forget_lab(self: &Arc<Self>, id: &str) -> Result<()> {
+        self.forget_foreign(id)?;
         let lab = self.lab(id)?;
         let is_here = !self.is_remote(&lab) && !self.found(&lab)?.is_empty();
         let is_in_use = lab.complete || self.exam_of(&lab)?.is_some();
@@ -51,6 +52,23 @@ impl App {
         })
     }
 
+    /// Leaves one of another version as if there were nothing of it anywhere, unless it is in this computer.
+    fn forget_foreign(&self, id: &str) -> Result<()> {
+        let mut all = lab::foreign(&self.paths)?.into_iter();
+        let Some(foreign) = all.find(|one| one.id == id) else {
+            return Ok(());
+        };
+        let environment = foreign.environment.unwrap_or_default();
+        let provider = self.environments.get(&environment)?;
+        let mut lab = Lab::lost(id, &environment, &[]);
+        lab.account = foreign.cloud;
+        let is_here = !provider.is_remote() && !provider.names(&lab.prefix())?.is_empty();
+        if is_here || !self.is_elsewhere(&lab) {
+            return Err(Error::new(Code::InvalidRequest, id));
+        }
+        lab.save(&self.paths)
+    }
+
     pub(in crate::labs) fn close_lab(&self, lab: &Lab, work: &Work) -> Result<()> {
         self.destroy_lab(lab, work)?;
         match lab.current.as_ref().filter(|_| lab.exam.is_none()) {
@@ -59,11 +77,13 @@ impl App {
         }
     }
 
-    /// Deletes what a previous run left halfway.
-    pub(crate) fn recover_labs(self: &Arc<Self>) -> Result<()> {
-        for id in lab::damaged(&self.paths)? {
+    /// Deletes what a previous run left halfway. If it is not known which servers and accounts there were, nobody
+    /// can say that what has no record is in none of them.
+    pub(crate) fn recover_labs(self: &Arc<Self>, knows_all: bool) -> Result<()> {
+        let damaged = lab::damaged(&self.paths)?;
+        for id in damaged.iter().filter(|_| knows_all) {
             // If it cannot be written, as with the disk full, it is found again in another start.
-            let _ = self.find_again(&id);
+            let _ = self.find_again(id);
         }
         for lab in lab::all(&self.paths)? {
             if !lab.lost.is_empty() {
@@ -95,7 +115,7 @@ impl App {
     pub(in crate::labs) fn understand(&self, id: &str) -> Result<()> {
         let is_foreign = |id: &str| -> Result<bool> {
             let foreign = lab::foreign(&self.paths)?;
-            Ok(foreign.iter().any(|(other, _)| other == id))
+            Ok(foreign.iter().any(|other| other.id == id))
         };
         if is_foreign(id)? {
             self.find_again(id)?;
@@ -109,11 +129,18 @@ impl App {
 
     /// Writes the record of a lab again from what it has in the environments, to delete it. Nobody can
     /// enter in its machines without what was in the old one.
-    fn find_again(&self, id: &str) -> Result<()> {
+    pub(in crate::labs) fn find_again(&self, id: &str) -> Result<()> {
         let prefix = lab::prefix_of(id);
         let mut lost: Option<Lab> = None;
-        let mut is_sure = true;
-        for provider in self.environments.iter() {
+        // One whose settings cannot be read now would be one that the learner does not have.
+        self.connections.names()?;
+        let asked: Vec<_> = self.environments.iter().collect();
+        let is_asked = |name: &String| asked.iter().any(|provider| provider.name() == name);
+        let mut all = lab::foreign(&self.paths)?.into_iter();
+        let foreign = all.find(|one| one.id == id);
+        let unasked = foreign.and_then(|one| one.places().find(|name| !is_asked(name)).cloned());
+        let mut is_sure = unasked.is_none();
+        for provider in asked {
             let found = provider.names(&prefix).ok();
             let found = found.and_then(|names| Some((names, provider.list(&prefix).ok()?)));
             let Some((names, found)) = found else {
@@ -147,7 +174,13 @@ impl App {
                 lab.save(&self.paths)
             }
             // It could be where nobody has answered, so its files stay until another start.
-            _ => Ok(()),
+            _ => match unasked {
+                Some(name) => {
+                    let known = self.environments.get(&name).map(drop);
+                    known.and(Err(Error::new(Code::NoConnection, name)))
+                }
+                None => Ok(()),
+            },
         }
     }
 
@@ -179,19 +212,25 @@ impl App {
         labs.sort_by_key(Lab::is_simulator);
         let has_simulator = labs.iter().any(Lab::is_simulator);
         let save = |lab: &Lab| match lab.is_simulator() {
+            // The devices of that one could be in it, and nobody has kept them.
+            true if unread.is_some() => Ok(()),
             true => self.halt(lab),
             false if has_simulator && lab.environment == cml::NAME => self.keep_or_tell(lab),
             false => self.save_machines(lab),
         };
         let saved: Vec<_> = labs.iter().map(save).collect();
+        // Whoever closes tries again.
         let unread = unread.map(Err);
         saved.into_iter().chain(sealed).chain(unread).collect()
     }
 
-    /// Whether something that was halfway has not been deleted.
+    /// Whether something that was halfway has not been deleted, or could be: nobody knows it of a lab whose record
+    /// cannot be read.
     pub fn is_anything_left(&self) -> bool {
-        let labs = lab::all(&self.paths);
-        labs.is_ok_and(|labs| labs.iter().any(|lab| !lab.complete))
+        match lab::look(&self.paths) {
+            Ok((labs, None)) => labs.iter().any(|lab| !lab.complete),
+            _ => true,
+        }
     }
 
     pub fn remove_image(&self, id: &str) -> Result<()> {

@@ -561,11 +561,21 @@ impl Provider for Containers {
 
     fn forget(&self, base: &Path) -> Result<()> {
         let reference = fs::read_to_string(base)?;
-        // Others can be using it, or have deleted it. It is not only of the application.
+        let (mut is_deleted, mut unanswered) = (false, None);
         for engine in Engine::ALL {
-            let _ = engine.ask(&["rmi", &reference]);
+            if engine.ask(&["rmi", &reference]).is_ok() {
+                is_deleted = true;
+            } else if engine.is_installed()
+                && let Err(error) = engine.names(IMAGES)
+            {
+                unanswered = Some(error);
+            }
+            // Others can be using it, or have deleted it. It is not only of the application.
         }
-        Ok(())
+        match unanswered {
+            Some(error) if !is_deleted => Err(error),
+            _ => Ok(()),
+        }
     }
 
     fn check_internet(&self) -> Result<()> {
@@ -1246,6 +1256,31 @@ mod tests {
         assert!(bench.containers.has(&base).is_err());
         bench.containers.forget(&base).unwrap();
         pretended::with(Engine::Docker, |docker| assert!(docker.images.is_empty()));
+    }
+
+    #[test]
+    fn an_image_is_not_forgotten_while_its_engine_is_closed() {
+        let bench = Bench::new();
+        let base = bench.paths.images.join("base");
+        fs::write(&base, "image").unwrap();
+        pretended::install(Engine::Docker);
+        pretended::with(Engine::Docker, |docker| {
+            docker.images.insert("image".into());
+            docker.is_closed = true;
+        });
+        let refused = bench.containers.forget(&base).unwrap_err();
+        assert_eq!(refused.code, Code::ClosedEngine);
+        pretended::with(Engine::Docker, |docker| docker.is_closed = false);
+        bench.containers.forget(&base).unwrap();
+        pretended::with(Engine::Docker, |docker| assert!(docker.images.is_empty()));
+        // Someone else had already deleted it.
+        bench.containers.forget(&base).unwrap();
+        // Whoever cannot open it any more uninstalls it.
+        pretended::install(Engine::Podman);
+        pretended::with(Engine::Docker, |docker| docker.is_closed = true);
+        assert!(bench.containers.forget(&base).is_err());
+        pretended::uninstall(Engine::Docker);
+        bench.containers.forget(&base).unwrap();
     }
 
     #[test]

@@ -645,6 +645,45 @@ fn closing_does_not_end_well_with_a_lab_whose_record_cannot_be_read() {
     assert_eq!(power(), Power::Saved);
 }
 
+/// What was halfway would go on without anyone deleting it.
+#[test]
+fn a_lab_whose_record_cannot_be_read_could_be_halfway() {
+    let bench = bench_with("care-unread-halfway", "single-server", &[]);
+    bench.open("create-group");
+    let app = &bench.app;
+    assert!(!app.is_anything_left());
+    let mut lab = app.lab(&bench.lab()).unwrap();
+    lab.complete = false;
+    lab.save(&app.paths).unwrap();
+    assert!(app.is_anything_left());
+    let taken = take(&lab.folder(&app.paths).join("lab.json"));
+    assert!(app.is_anything_left());
+    drop(taken);
+}
+
+/// What it has in its environment would stay there for ever.
+#[test]
+fn an_image_is_not_deleted_while_it_cannot_say_where_it_is() {
+    let bench = bench_with("care-unread-image", "single-server", &[]);
+    let app = &bench.app;
+    let files = fs::read_dir(&app.paths.images).unwrap().flatten();
+    let is_base = |path: &Path| path.extension().is_some_and(|kind| kind == "base");
+    let base = files
+        .map(|file| file.path())
+        .find(|path| is_base(path))
+        .unwrap();
+    let details = base.with_extension("json");
+    fs::write(&details, r#"{"title":"Small","environment":"hyper-v"}"#).unwrap();
+    let id = base.file_stem().unwrap().to_str().unwrap();
+    let taken = take(&details);
+    assert_eq!(app.remove_image(id).unwrap_err().code, Code::Files);
+    drop(taken);
+    assert!(base.exists() && bench.fake.state().forgotten.is_empty());
+    app.remove_image(id).unwrap();
+    assert!(!base.exists());
+    assert_eq!(bench.fake.state().forgotten, [base]);
+}
+
 #[test]
 fn an_exam_that_cannot_be_graded_can_be_ended() {
     let bench = bench_with("care-ungraded", "single-server", &[]);

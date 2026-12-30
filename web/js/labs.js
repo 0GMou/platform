@@ -391,6 +391,11 @@ export function askDelete(lab) {
 // What can be done with one that could not be deleted. It is also tried again without asking.
 export function leftovers(lab) {
   if (lab.complete || lab.busy) return [];
-  const forget = () => confirm(t("labs.forget"), t("labs.forget.question", { name: nameOf(lab.account ?? lab.environment) }), t("labs.forget"), () => post(`labs/${lab.id}/forget`), "danger");
-  return [button(t("labs.delete-again"), () => attempt(() => remove(`labs/${lab.id}`)), "main"), lab.elsewhere && !lab.exam && button(t("labs.forget"), forget, "danger")];
+  return [button(t("labs.delete-again"), () => attempt(() => remove(`labs/${lab.id}`)), "main"), lab.elsewhere && !lab.exam && forgetter(lab, lab.account ?? lab.environment)];
+}
+
+// For what was in a place that is no longer there.
+export function forgetter(lab, place) {
+  const forget = () => confirm(t("labs.forget"), t("labs.forget.question", { name: nameOf(place) }), t("labs.forget"), () => post(`labs/${lab.id}/forget`), "danger");
+  return button(t("labs.forget"), forget, "danger");
 }

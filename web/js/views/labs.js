@@ -2,7 +2,7 @@
 
 import { get } from "../api.js";
 import { t } from "../i18n.js";
-import { aboutOf, askDelete, controls, lastProblem, leftovers, machines, memoryIn, signature, stateOf, titleOf, usage, working } from "../labs.js";
+import { aboutOf, askDelete, controls, forgetter, lastProblem, leftovers, machines, memoryIn, signature, stateOf, titleOf, usage, working } from "../labs.js";
 import { button, card, h, said } from "../dom.js";
 import { empty } from "../ui.js";
 import { latelyInLabs } from "./activity.js";
@@ -41,6 +41,6 @@ function other(lab) {
   return card(
     { title: titleOf(lab, "labs.foreign"), image: "labs", flush: true },
     h("p", { class: "note thin" }, t("labs.foreign.help")),
-    h("div", { class: "note last buttons" }, button(t("labs.delete"), () => askDelete(lab), "danger")),
+    h("div", { class: "note last buttons" }, button(t("labs.delete"), () => askDelete(lab), "danger"), lab.elsewhere && forgetter(lab, lab.elsewhere)),
   );
 }

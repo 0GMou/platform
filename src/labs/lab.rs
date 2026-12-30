@@ -698,21 +698,37 @@ pub fn find(paths: &Paths, is_it: impl Fn(&Lab) -> bool) -> Result<Option<Lab>> 
     }
 }
 
-/// Those with the record of another version of the application, which this one does not understand: their
-/// names, and their titles if they say them. They can only be deleted.
-pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let foreign = entries.filter_map(|entry| {
-        let id = entry.file_name().to_string_lossy().into_owned();
+/// What can be known of a lab whose record is of another version of the application, which this one does not
+/// understand. It can only be deleted.
+pub struct Foreign {
+    pub id: String,
+    pub title: Option<String>,
+    /// Environment of its machines.
+    pub environment: Option<String>,
+    /// Cloud in whose account it has something.
+    pub cloud: Option<String>,
+}
+
+impl Foreign {
+    /// Everything in which it has something.
+    pub fn places(&self) -> impl Iterator<Item = &String> {
+        self.environment.iter().chain(&self.cloud)
+    }
+}
+
+pub fn foreign(paths: &Paths) -> Result<Vec<Foreign>> {
+    let foreign = folders(paths)?.into_iter().filter_map(|id| {
         // It is read only once: any other lab can be deleted meanwhile, and it would look like one of these.
-        let record = fs::read(entry.path().join(RECORD)).ok()?;
+        let record = read(&paths.labs.join(&id).join(RECORD)).ok()?;
         let is_known = Lab::parse(&record).is_ok();
         let record: Value = serde_json::from_slice(&record).ok()?;
-        let is_foreign = is_id(&id) && record.is_object() && !is_known;
-        let title = record["content"]["scenario"]["title"]
-            .as_str()
-            .map(str::to_string);
-        is_foreign.then_some((id, title))
+        let text = |value: &Value| value.as_str().map(str::to_string);
+        (record.is_object() && !is_known).then(|| Foreign {
+            id,
+            title: text(&record["content"]["scenario"]["title"]),
+            environment: text(&record["environment"]),
+            cloud: cloud(&record["content"]["lab"]).or_else(|| text(&record["account"])),
+        })
     });
     Ok(foreign.collect())
 }
@@ -720,15 +736,18 @@ pub fn foreign(paths: &Paths) -> Result<Vec<(String, Option<String>)>> {
 /// Names of the folders without a record, or with one that is not even a record, as after a failure of the
 /// disk.
 pub fn damaged(paths: &Paths) -> Result<Vec<String>> {
-    let entries = fs::read_dir(&paths.labs)?.flatten();
-    let damaged = entries.filter(|entry| {
-        let record = fs::read(entry.path().join(RECORD));
-        match record {
-            Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
-            Err(error) => !is_there(&error),
-        }
+    let mut damaged = folders(paths)?;
+    damaged.retain(|id| match read(&paths.labs.join(id).join(RECORD)) {
+        Ok(record) => !serde_json::from_slice::<Value>(&record).is_ok_and(|it| it.is_object()),
+        Err(error) => !is_there(&error),
     });
-    let names = damaged.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    Ok(damaged)
+}
+
+/// Names of the folders of all the labs, whatever their records are like.
+pub fn folders(paths: &Paths) -> Result<Vec<String>> {
+    let entries = fs::read_dir(&paths.labs)?.flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
     Ok(names.filter(|name| is_id(name)).collect())
 }
 

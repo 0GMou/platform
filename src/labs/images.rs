@@ -19,7 +19,8 @@ use super::{Work, computer, own, plain, proxmox, unattended, windows};
 use crate::catalog::source;
 use crate::error::{Code, Error, Result};
 use crate::paths::{
-    PARTIAL, Paths, folder_size, key, patiently, place_synced, remove_folder, unique, write_whole,
+    PARTIAL, Paths, folder_size, key, patiently, place_synced, read, remove_folder, unique,
+    write_whole,
 };
 use disk::Format;
 
@@ -124,7 +125,7 @@ pub fn disk_mib(paths: &Paths, source: &Value, provider: &str) -> Option<u64> {
 
 /// What was written of an image when it was prepared.
 fn details(disk: &Path) -> Value {
-    let details = fs::read(disk.with_extension(DETAILS)).unwrap_or_default();
+    let details = read(&disk.with_extension(DETAILS)).unwrap_or_default();
     serde_json::from_slice(&details).unwrap_or_default()
 }
 
@@ -423,12 +424,16 @@ pub fn list_ready(paths: &Paths) -> Result<Vec<Value>> {
     Ok(images)
 }
 
-/// The base of an image and the environment that prepared it.
+/// The base of an image and the environment that prepared it, if it says so. It fails if it cannot be read now:
+/// what it has in that environment would stay there.
 pub fn origin(paths: &Paths, id: &str) -> Result<(PathBuf, String)> {
     let mut disks = disks(paths)?;
     let base = disks.find(|path| path.file_stem().is_some_and(|stem| *stem == *id));
     let base = base.ok_or_else(|| Error::new(Code::NotFound, id))?;
-    let environment = details(&base)["environment"].clone();
+    let environment = match read(&base.with_extension(DETAILS)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        _ => details(&base)["environment"].clone(),
+    };
     Ok((base, environment.as_str().unwrap_or_default().to_string()))
 }
 

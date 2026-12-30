@@ -193,9 +193,8 @@ impl App {
             thread::sleep(PAUSE);
         }
         work.check()?;
-        match result {
-            Ok(()) => self.remove_older(id)?,
-            Err(error) => work.log(&error.to_string()),
+        if let Err(error) = result.and_then(|()| self.remove_older(id)) {
+            work.log(&error.to_string());
         }
         self.wake_all(lab, work)
     }
@@ -297,7 +296,17 @@ impl App {
     fn remove_kept(&self, is_wanted: impl Fn(&str, &Kept) -> bool) -> Result<()> {
         for folder in folders(&self.paths)? {
             let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            if Kept::read(&self.paths, &name).is_ok_and(|kept| is_wanted(&name, &kept)) {
+            let is_wanted = match Kept::read(&self.paths, &name) {
+                // It could have what the learner is taking back.
+                Err(error)
+                    if error.code == Code::Files
+                        && folder.join(RECORD).try_exists().unwrap_or(true) =>
+                {
+                    return Err(error);
+                }
+                kept => kept.is_ok_and(|kept| is_wanted(&name, &kept)),
+            };
+            if is_wanted {
                 match self.remove_image(&name) {
                     Err(error) if error.code != Code::LabsExist => return Err(error),
                     _ => {}

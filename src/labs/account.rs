@@ -224,15 +224,28 @@ impl App {
         }
     }
 
-    /// The other labs of the account that can make some of the same things, with their records.
+    /// The other labs of the account that can make some of the same things, with their records. They are known by
+    /// what they have in it: if the record of any other lab cannot be read, it does not matter here.
     fn neighbours(&self, lab: &Lab, kinds: &[String]) -> Result<Vec<(Lab, Space)>> {
-        let others = lab::every(&self.paths)?.into_iter();
-        let others = others.filter(|other| other.id != lab.id && other.cloud() == lab.cloud());
-        let known = others.map(|other| Ok(self.sound_space(&other)?.map(|space| (other, space))));
-        let known: Vec<_> = known.collect::<Result<_>>()?;
-        let is_near =
-            |(_, space): &(Lab, Space)| space.kinds.iter().any(|kind| kinds.contains(kind));
-        Ok(known.into_iter().flatten().filter(is_near).collect())
+        let cloud = lab.cloud().unwrap_or_default();
+        let mut near = Vec::new();
+        for id in lab::folders(&self.paths)? {
+            let mut other = Lab {
+                id,
+                ..Lab::default()
+            };
+            if other.id == lab.id {
+                continue;
+            }
+            if let Some(space) = self.sound_space(&other)?
+                && space.account == cloud
+                && space.kinds.iter().any(|kind| kinds.contains(kind))
+            {
+                other.account = Some(space.account.clone());
+                near.push((other, space));
+            }
+        }
+        Ok(near)
     }
 
     /// Looks at what there is, writes it down and changes the record.
@@ -368,7 +381,12 @@ impl App {
                     space.seal(now());
                     space.is_displaced = is_displaced;
                 };
-                self.look_at_space(lab, close).map(drop)
+                let looked = self.look_at_space(lab, close);
+                if looked.is_err() {
+                    // Its key is already of no use, although nobody could look at the last that it made.
+                    self.change_space(lab, close)?;
+                }
+                looked.map(drop)
             }
             Ok(_) => Ok(()),
             // Nor when nobody knows what it had made.

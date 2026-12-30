@@ -183,7 +183,8 @@ impl App {
         // ignored here is done in another start.
         let _ = activity::recover(&app.store);
         app.warn(RECOVERED, is_recovered);
-        if let Some(aside) = app.connections.repair()? {
+        let aside = app.connections.repair()?;
+        if let Some(aside) = &aside {
             app.warn(NO_CONNECTIONS, true);
             let _ = activity::note(&app.store, "recover", &aside.display());
         }
@@ -198,7 +199,7 @@ impl App {
         catalog::sweep(&app.store, &app.paths)?;
         app.save_copy();
         app.recover_exams()?;
-        app.recover_labs()?;
+        app.recover_labs(aside.is_none())?;
         Ok(app)
     }
 

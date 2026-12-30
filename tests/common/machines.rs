@@ -376,6 +376,10 @@ pub struct State {
     pub is_missing: bool,
     /// That program is not even installed.
     pub is_absent: bool,
+    /// The learner has not connected it.
+    pub is_unknown: bool,
+    /// The images that it has been told to forget.
+    pub forgotten: Vec<PathBuf>,
     /// It cannot be reached to delete anything.
     pub is_unreachable: bool,
     /// The machines are locked in their server, and only whoever has it can take that away.
@@ -794,6 +798,15 @@ impl Provider for Fake {
             true => Kind::Container,
             false => Kind::Computer,
         }
+    }
+
+    fn is_set_up(&self) -> bool {
+        !self.state().is_unknown
+    }
+
+    fn forget(&self, base: &Path) -> Result<()> {
+        self.state().forgotten.push(base.into());
+        Ok(())
     }
 
     fn is_absent(&self, _: &Path) -> bool {

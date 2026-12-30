@@ -659,6 +659,28 @@ fn what_cannot_be_deleted_is_not_forgotten_when_erasing() {
     bench.assert_nothing_left();
 }
 
+/// One that has lost its record says nowhere what it has.
+#[test]
+fn nothing_is_erased_while_nobody_answers_for_a_lab_without_a_record() {
+    let losses: [fn(&Path); 2] = [
+        |record| fs::write(record, "{").unwrap(),
+        |record| fs::remove_file(record).unwrap(),
+    ];
+    for (name, lose) in ["erase-damaged", "erase-without"].iter().zip(losses) {
+        let mut bench = bench(name);
+        bench.open("create-user");
+        lose(&bench.app.paths.labs.join(bench.lab()).join("lab.json"));
+        bench.fake.state().is_missing = true;
+        bench.app = reopen(&bench.folder, &bench.fake, &bench.desk);
+        assert_eq!(bench.labs(), Vec::<Value>::new());
+        assert_eq!(bench.app.erase().unwrap_err().code, Code::Unreachable);
+        assert_ne!(bench.app.labs().unwrap()["images"], json!([]));
+        bench.fake.state().is_missing = false;
+        bench.app.erase().unwrap();
+        bench.assert_nothing_left();
+    }
+}
+
 #[test]
 fn a_lab_is_deleted_although_there_is_no_answer_at_first() {
     let bench = bench("delete-late");
@@ -2404,6 +2426,36 @@ fn what_was_kept_stays_while_another_lab_needs_it() {
     assert!(second.kept.is_none() && kept.join("mark").exists());
 }
 
+/// The lab has just been prepared, and it can go on without deleting what was kept before.
+#[test]
+fn what_was_kept_before_does_not_stop_a_lab_that_is_new() {
+    let bench = bench_that_keeps("kept-old-held");
+    let app = &bench.app;
+    let kept = || {
+        let entries = fs::read_dir(&app.paths.images).unwrap().flatten();
+        let mut kept: Vec<_> = entries.map(|entry| entry.path()).collect();
+        kept.retain(|path| path.is_dir());
+        kept
+    };
+    bench.open("copy-notice");
+    app.delete_lab(&bench.lab()).unwrap();
+    bench.assert_nothing_left();
+    let old = kept().remove(0);
+    // Nobody can delete it as a disk.
+    fs::create_dir(old.join("held")).unwrap();
+    let catalog = &bench.catalog;
+    catalog.publish(NETWORK, "groupadd keepers", "groupadd guards");
+    catalog.publish_later("small-network");
+    app.refresh().unwrap();
+    wait(app);
+    bring(app, &bench.key);
+    bench.open("copy-notice");
+    let machines = bench.fake.state().machines.clone();
+    assert!(machines.values().all(|made| made.power == Power::On));
+    assert_eq!((bench.labs().len(), kept().len()), (1, 2));
+    assert!(old.exists());
+}
+
 /// One whose lab asks for something that only the learner has. `more` goes in the lab.
 fn bench_with_data(name: &str, more: &str) -> Bench {
     let about = "certifications/small-network/certification.toml";
@@ -2930,6 +2982,12 @@ fn what_was_prepared_with_the_data_of_the_learner_goes_away_with_it() {
     app.delete_lab(&lab.id).unwrap();
     bench.assert_nothing_left();
 
+    // It would stay in the disks without anyone saying it.
+    let mut folders = fs::read_dir(&app.paths.images).unwrap().flatten();
+    let folder = folders.find(|one| one.path().is_dir()).unwrap().path();
+    let taken = common::take(&folder.join("lab.json"));
+    assert_eq!(app.forget_data(key, id).unwrap_err().code, Code::Files);
+    drop(taken);
     app.forget_data(key, id).unwrap();
     assert_eq!(kept(), 0);
     app.give_data(key, id, "KEY-4").unwrap();
@@ -3279,6 +3337,61 @@ fn what_the_account_shows_late_is_told_although_nobody_had_its_key() {
     assert_eq!(bench.exercise(id)["problem"]["error"], "unreachable");
     let made = json!([{ "kind": "AWS::EC2::VPC", "id": "warehouse-2" }]);
     assert_eq!(bench.labs()[0]["space"]["unclear"], made);
+}
+
+/// Its key is of no use since then. If it went on written down as open, what the learner makes later by other means
+/// would be of the lab, and it would be deleted with it.
+#[test]
+fn a_lab_is_closed_although_nobody_can_look_at_what_it_made() {
+    let (bench, cloud) = bench_with_account("closed-unread", &[]);
+    let app = &bench.app;
+    let first = begin(&bench, "create-network");
+    let second = begin(&bench, "add-room");
+    let space = |lab: &str| app.paths.labs.join(lab).join("space.json");
+    let taken = common::take(&space(&first));
+    assert_eq!(app.stop_labs().unwrap_err().code, Code::Files);
+    drop(taken);
+    let written: Value = serde_json::from_slice(&fs::read(space(&second)).unwrap()).unwrap();
+    assert!(written["sealed"].is_number());
+    let mut all: Vec<Arc<dyn Provider>> = vec![Arc::new(bench.fake.clone())];
+    all.push(Arc::new(cloud.clone()));
+    let app = reopen_with(&bench.folder, Environments::new(all), &bench.desk);
+    let mut state = cloud.state();
+    let account = state.account.as_mut().unwrap();
+    assert!(account.keys.values().all(|is_open| !is_open));
+    let own = account.make("AWS::EC2::VPC", "by-hand", &Value::Null);
+    drop(state);
+    app.grade(&second).unwrap();
+    assert!(!in_account(&app, &second).0.contains(&own));
+    // Its key can be used again.
+    let again = app.open_exercise(&bench.key, "add-room", "es", None, true);
+    again.unwrap();
+    wait(&app);
+    let view = app.exercise(&bench.key, "add-room", "es").unwrap();
+    assert_eq!(view["problem"], Value::Null);
+}
+
+/// What it has in the account is in another file, and the rest could cost money for as long as it cannot be read.
+#[test]
+fn a_lab_in_the_account_is_deleted_although_the_record_of_another_one_cannot_be_read() {
+    let (bench, cloud) = bench_with_account("unread-neighbour", &[]);
+    let app = &bench.app;
+    let first = begin(&bench, "create-network");
+    let second = begin(&bench, "add-room");
+    let of_second = in_account(app, &second);
+    let is_open = |lab: &str| {
+        let state = cloud.state();
+        let mut keys = state.account.as_ref().unwrap().keys.iter();
+        *keys.find(|(name, _)| name.contains(lab)).unwrap().1
+    };
+    let taken = common::take(&app.paths.labs.join(&second).join("lab.json"));
+    assert_eq!(begin(&bench, "create-network"), first);
+    assert_eq!((is_open(&first), is_open(&second)), (true, false));
+    app.delete_lab(&first).unwrap();
+    wait(app);
+    assert!(!app.paths.labs.join(&first).exists());
+    drop(taken);
+    assert_eq!(in_account(app, &second), (of_second.0, true));
 }
 
 #[test]
@@ -3662,6 +3775,69 @@ fn a_lab_of_another_version_can_only_be_deleted() {
     foreign(changes[0]);
     bench.app.erase().unwrap();
     bench.assert_nothing_left();
+}
+
+/// What the learner has not connected now answers nothing, and it goes on being paid.
+#[test]
+fn a_lab_of_another_version_is_not_deleted_without_its_server() {
+    for is_gone in [false, true] {
+        let mut bench = bench(&format!("foreign-server-{is_gone}"));
+        let server = bench.fake.clone();
+        server.state().server = Some(1);
+        bench.place_image();
+        bench.open("create-user");
+        let (id, made) = (bench.lab(), server.names());
+        let both: [Arc<dyn Provider>; 2] = [Arc::new(Fake::default()), Arc::new(server.clone())];
+        bench.app = reopen_with(&bench.folder, Environments::new(both.into()), &bench.desk);
+        let app = &bench.app;
+        let file = app.paths.labs.join(&id).join("lab.json");
+        let whole = fs::read(&file).unwrap();
+
+        // Whoever leaves the server leaves in it what is there.
+        let refused = |app: &Arc<App>| app.disconnect("proxmox").unwrap_err().code;
+        fs::write(&file, "{").unwrap();
+        assert_eq!(refused(app), Code::LabsExist);
+        let mut record: Value = serde_json::from_slice(&whole).unwrap();
+        record["format"] = json!(1000);
+        fs::write(&file, record.to_string()).unwrap();
+        assert_eq!(refused(app), Code::LabsExist);
+        assert_eq!(app.labs().unwrap()["foreign"][0]["elsewhere"], "proxmox");
+
+        let settings = app.paths.data.join("connections.json");
+        fs::write(&settings, "{}").unwrap();
+        server.state().is_unknown = true;
+        let taken = common::take(&settings);
+        assert_eq!(app.delete_lab(&id).unwrap_err().code, Code::Files);
+        drop(taken);
+        for refused in [app.delete_lab(&id), app.erase()] {
+            assert_eq!(refused.unwrap_err().code, Code::NoConnection);
+        }
+        assert_eq!(fs::read(&file).unwrap(), record.to_string().as_bytes());
+        assert_eq!(server.names(), made);
+        if is_gone {
+            app.forget_lab(&id).unwrap();
+            wait(app);
+            assert_eq!(app.labs().unwrap()["foreign"], json!([]));
+            assert!(!app.paths.labs.join(&id).exists());
+            assert_eq!(server.names(), made);
+            continue;
+        }
+        server.state().is_unknown = false;
+        app.delete_lab(&id).unwrap();
+        bench.assert_nothing_left();
+        app.disconnect("proxmox").unwrap();
+
+        // What is in this computer can always be deleted.
+        bench.open("create-user");
+        let id = bench.lab();
+        let file = app.paths.labs.join(&id).join("lab.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        record["format"] = json!(1000);
+        fs::write(&file, record.to_string()).unwrap();
+        assert_eq!(app.labs().unwrap()["foreign"][0]["elsewhere"], Value::Null);
+        assert_eq!(app.forget_lab(&id).unwrap_err().code, Code::InvalidRequest);
+        assert_eq!(fs::read(&file).unwrap(), record.to_string().as_bytes());
+    }
 }
 
 #[test]

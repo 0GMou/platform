@@ -128,8 +128,8 @@ impl App {
         for lab in lab::every(&self.paths)? {
             lost.remove(&lab.id);
         }
-        for (id, _) in lab::foreign(&self.paths)? {
-            lost.remove(&id);
+        for foreign in lab::foreign(&self.paths)? {
+            lost.remove(&foreign.id);
         }
         Ok(lost)
     }
@@ -151,7 +151,18 @@ impl App {
 
     pub(super) fn refuse_labs(&self, name: &str) -> Result<()> {
         let labs = lab::every(&self.paths)?;
-        match labs.iter().any(|lab| lab.is_in(name)) {
+        let foreign = lab::foreign(&self.paths)?;
+        let mut places = foreign.iter().flat_map(lab::Foreign::places);
+        // One without a record does not say where it is.
+        let provider = self.environments.get(name);
+        let is_in = |id: &String| {
+            let names = provider.as_ref().map(|one| one.names(&lab::prefix_of(id)));
+            matches!(names, Ok(Ok(names)) if !names.is_empty())
+        };
+        let is_used = labs.iter().any(|lab| lab.is_in(name))
+            || places.any(|place| place == name)
+            || lab::damaged(&self.paths)?.iter().any(is_in);
+        match is_used {
             true => Err(Error::new(Code::LabsExist, name)),
             false => Ok(()),
         }

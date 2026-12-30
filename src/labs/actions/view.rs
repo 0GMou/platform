@@ -55,7 +55,14 @@ impl App {
         }
         let views = labs.iter().map(|lab| self.lab_view(lab, &found));
         let foreign = lab::foreign(&self.paths)?.into_iter();
-        let foreign = foreign.map(|(id, title)| json!({ "id": id, "title": title }));
+        let foreign = foreign.map(|one| {
+            let mut places = one.places();
+            let elsewhere = places.find(|name| {
+                let provider = self.environments.get(name);
+                provider.is_ok_and(|provider| provider.is_remote() || provider.account().is_some())
+            });
+            json!({ "id": one.id, "title": one.title, "elsewhere": elsewhere })
+        });
         // The page of a deleted lab is the only one that its learner has open.
         let unreturned = self.unreturned(&labs);
         Ok(json!({
