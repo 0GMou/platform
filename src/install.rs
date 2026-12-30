@@ -57,12 +57,25 @@ pub fn read(paths: &Paths, key: &str) -> Option<Installed> {
 
 /// The same for whoever is about to replace it. It fails if there is something that cannot be read now.
 fn look(paths: &Paths, key: &str) -> io::Result<Option<Installed>> {
-    let content = match paths::read(&paths.certifications.join(key).join(STATE)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        content => content?,
-    };
-    let installed: Option<Installed> = serde_json::from_slice(&content).ok();
-    Ok(installed.filter(|installed| folder(paths, key, &installed.current).is_dir()))
+    let file = paths.certifications.join(key).join(STATE);
+    let mut before = Vec::new();
+    loop {
+        let content = match paths::read(&file) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            content => content?,
+        };
+        let Ok(installed) = serde_json::from_slice::<Installed>(&content) else {
+            return Ok(None);
+        };
+        if folder(paths, key, &installed.current).is_dir() {
+            return Ok(Some(installed));
+        }
+        // Another one can have taken its place since it was read, and its folder is already deleted.
+        if before == content {
+            return Ok(None);
+        }
+        before = content;
+    }
 }
 
 /// Keys of everything installed.
@@ -365,5 +378,49 @@ pub fn sweep_versions(paths: &Paths, key: &str, is_read: impl Fn(&str) -> bool) 
     }
     if kept.is_empty() {
         let _ = remove_folder(&root);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_installed_again_is_never_missing_meanwhile() {
+        let folder = std::env::temp_dir().join(format!("install-{}", unique()));
+        let paths = Paths::create(&folder).unwrap();
+        let own = || "own".to_string();
+        let entry = Entry {
+            key: own(),
+            id: own(),
+            folder: own(),
+            version: "1.0.0".into(),
+            standard: "1.0".into(),
+            files: Vec::new(),
+            card: Value::Null,
+        };
+        let again = || {
+            let staging = paths.staging.join(unique());
+            fs::create_dir_all(&staging).unwrap();
+            activate(&paths, "own", &entry, &staging, own()).unwrap();
+            sweep_versions(&paths, &entry.key, |_| false);
+        };
+        again();
+        let has_ended = std::sync::atomic::AtomicBool::new(false);
+        let missing = thread::scope(|scope| {
+            let look = || {
+                let mut missing = 0;
+                while !has_ended.load(Ordering::Relaxed) {
+                    missing += usize::from(read(&paths, &entry.key).is_none());
+                }
+                missing
+            };
+            let lookers = [(); 4].map(|()| scope.spawn(look));
+            (0..300).for_each(|_| again());
+            has_ended.store(true, Ordering::Relaxed);
+            lookers.map(|one| one.join().unwrap())
+        });
+        assert_eq!(missing, [0; 4]);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

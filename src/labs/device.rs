@@ -1095,7 +1095,9 @@ mod tests {
             switch.line = "sleep".to_string();
         };
         let mut console = Console::new(switch(left), &shell);
-        console.greet(Duration::from_secs(2)).unwrap();
+        console.greet(LIMIT).unwrap();
+        let said = console.screen.text();
+        assert!(!said.contains("wait"), "{said}");
     }
 
     #[test]

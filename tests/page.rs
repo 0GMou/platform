@@ -1868,9 +1868,12 @@ fn rare(browser: &Browser, name: &str) {
     let holds = Arc::new(AtomicBool::new(false));
     let held = holds.clone();
     let exercise = format!("certifications/{}/exercises/create-group", bench.key);
+    let last = Arc::new(Mutex::new(Instant::now()));
+    let now = last.clone();
     let between = {
         let (fails, is_slow, view) = (fails.clone(), is_slow.clone(), format!("GET {exercise}"));
         move |asked: &str, _: &Value, answer: &dyn Fn() -> Response| {
+            *now.lock().unwrap() = Instant::now();
             if asked == "GET labs" && fails.load(Ordering::Relaxed) {
                 return say(
                     500,
@@ -1923,6 +1926,9 @@ fn rare(browser: &Browser, name: &str) {
     // The screen says that it cannot be shown, until it can.
     page.go("/labs");
     page.sees("labs.save");
+    is_so("the page has heard everything about the lab", || {
+        last.lock().unwrap().elapsed() > Duration::from_millis(400)
+    });
     page.refuses("/api/labs");
     fails.store(true, Ordering::Relaxed);
     // What is looked at now and then does not say anything if it fails.
