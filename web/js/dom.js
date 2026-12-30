@@ -72,11 +72,11 @@ function contents(block) {
 
 // An attempt shows the files of its own version, which are no longer there after two more. What cannot be shown
 // for another reason stays as the browser leaves it.
-export function whenGone(shown, work, otherwise = () => {}) {
+export function whenGone(shown, work, otherwise) {
   shown.addEventListener("error", async () => {
     const found = await fetch(shown.src, { headers: { range: "bytes=0-0" } }).catch(() => null);
     if (found?.status === 404) work(h("span", { class: "message notice", ...written(language) }, t("file.gone")));
-    else otherwise();
+    else otherwise?.();
   });
 }
 

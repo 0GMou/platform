@@ -145,8 +145,10 @@ $found = @(Ask-System @(
 Expect 'it runs as the learner' ($found[0].output -match '\\learner\s+C:\\Users\\learner')
 Expect 'it does although their password has changed' ($found[1].output -match '\\learner\s+C:\\Users\\learner')
 Expect 'the programs are recorded' (-not $found[2].error)
-# One more that is not right would lock the account, and it has to be used without that.
-net.exe accounts /lockoutthreshold:1 | Out-Null
+# One more that is not right would lock the account, and it has to be used without that. With as many as those that
+# there have already been, it would be locked from now on.
+$failed = ([adsi]'WinNT://./learner,user').BadPasswordAttempts.Value
+net.exe accounts "/lockoutthreshold:$($failed + 1)" | Out-Null
 $found = @(Ask-System @(, @{ do = 'run'; command = 'whoami'; timeout = 60; user = 'learner'; password = 'another one' }))
 $is_locked = ([adsi]'WinNT://./learner,user').IsAccountLocked
 Expect 'it does without locking the account' ($found[0].output -match '\\learner' -and -not $is_locked)
