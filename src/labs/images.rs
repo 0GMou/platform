@@ -158,6 +158,14 @@ pub fn needed_disk(paths: &Paths, source: &Value, provider: &str) -> u64 {
     }
 }
 
+/// Memory in MiB that getting an image needs for a while.
+pub fn needed_memory(source: &Value) -> u64 {
+    match source["format"] == "iso" {
+        true => unattended::memory_mib(&source["installation"]),
+        false => 0,
+    }
+}
+
 pub fn ensure(
     paths: &Paths,
     provider: &dyn Provider,

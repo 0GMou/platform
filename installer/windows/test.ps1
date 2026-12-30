@@ -114,7 +114,14 @@ Assert (-not (Test-Path $program)) 'the one that could not start is deleted'
 Assert ((Invoke-Setup '/i' $Setup '/qf') -eq $right) 'it is installed with a double click'
 Wait-For { Test-Path "$data\address" } 'it opens when it ends'
 Write-Host 'Right: it opens when it ends'
+$first = Get-Process platform
+Assert ((Invoke-Setup '/i' $Next '/qf') -eq $right) 'another version is installed on top with a double click'
+Assert $first.HasExited 'the one that was open has closed itself then too'
+Assert (@(Find-Installed).Count -eq 1) 'there is only one installed then too'
+Wait-For { Test-Path "$data\address" } 'the new one opens'
 Start-Process $program '--close' -Wait
+Assert ((Invoke-Setup '/i' $Setup '/passive') -eq $right) 'it is installed with a bar and without questions'
+Assert (-not (Get-Process platform -ErrorAction Ignore)) 'it does not open if nobody can answer'
 
 # These computers have Hyper-V, and their user may already be in the group.
 $run = Start-Process $program '--prepare-hyper-v' -Wait -PassThru
