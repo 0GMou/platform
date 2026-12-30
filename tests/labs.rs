@@ -407,6 +407,33 @@ fn a_lab_goes_back_to_its_points() {
 }
 
 #[test]
+fn machines_without_room_for_their_disks_say_so_and_go_on_when_there_is() {
+    let bench = bench("full-disk");
+    bench.open("create-user");
+    bench.create_user();
+    let lab = bench.lab();
+    let starts = || bench.fake.state().machine("").starts;
+    let before = starts();
+    let change = |wanted: &str| {
+        bench.app.change_power(&lab, wanted).unwrap();
+        bench.labs()[0]["problem"]["error"].clone()
+    };
+    assert!(change("saved").is_null());
+    bench.fake.state().is_full = true;
+    let start = Instant::now();
+    assert_eq!(change("on"), "not-enough-disk");
+    assert!(start.elapsed() < Duration::from_secs(30));
+
+    // Its clock stopped with it.
+    let clocks = || bench.fake.state().machine("").inside.clocks;
+    assert_eq!(clocks(), 0);
+    bench.fake.state().is_full = false;
+    assert!(change("on").is_null());
+    assert_eq!((starts(), clocks()), (before, 1));
+    assert_eq!(bench.grade("create-user")["points"], 4.0);
+}
+
+#[test]
 fn machines_whose_memory_cannot_come_back_go_on_from_their_disks() {
     let bench = bench("lost-memory");
     bench.open("create-user");

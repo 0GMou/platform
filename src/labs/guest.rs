@@ -326,7 +326,7 @@ impl<'a> Guest<'a> {
     /// not depend on their images.
     fn boot_before(&self, end: Instant) -> Result<String> {
         if self.is_mute() {
-            return match self.has_power(Power::On)? {
+            return match self.power()? == Some(Power::On) {
                 true => Ok(ON.to_string()),
                 false => Err(self.silent(&"it is not on")),
             };
@@ -414,9 +414,11 @@ impl<'a> Guest<'a> {
             }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
-                if self.has_power(Power::Off)? {
-                    let name = self.machine.name.as_str();
-                    self.provider.start(&[name], !self.lab.offline)?;
+                let name = self.machine.name.as_str();
+                match self.power()? {
+                    Some(Power::Off) => self.provider.start(&[name], !self.lab.offline)?,
+                    Some(Power::Moving) => self.provider.check_disk(name)?,
+                    _ => {}
                 }
             }
             match asked.boot_before((start + limit).min(Instant::now() + PATIENCE)) {
@@ -432,11 +434,12 @@ impl<'a> Guest<'a> {
         }
     }
 
-    fn has_power(&self, power: Power) -> Result<bool> {
+    fn power(&self) -> Result<Option<Power>> {
         let name = &self.machine.name;
-        let found = self.provider.list(name)?.machines;
-        let is_so = |found: &Found| found.name == *name && found.power == power;
-        Ok(found.iter().any(is_so))
+        let mut found = self.provider.list(name)?.machines.into_iter();
+        Ok(found
+            .find(|found| found.name == *name)
+            .map(|found| found.power))
     }
 
     /// Cuts its power, turns it on and waits until it answers.

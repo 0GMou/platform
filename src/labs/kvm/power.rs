@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 use std::{io, thread};
 
-use super::machine::{LINE, MEMORY, Machine, SERIAL};
+use super::machine::{LINE, MEMORY, Machine, NUMBER, SERIAL};
 use super::programs::{failed, kill, reap};
 use super::qmp::Control;
 use super::{EMULATOR, Kvm, PATIENCE, PAUSE, network, once_free, open_socket};
@@ -34,6 +34,14 @@ impl Kvm {
             .process_group(0)
             .spawn()
             .map_err(|error| failed(EMULATOR, error))?;
+        // QEMU can write it too, but it deletes it before its memory is free.
+        let number = folder.join(machine.file(NUMBER));
+        if let Err(error) = fs::write(number, process.id().to_string()) {
+            // Without it, nobody would know that this machine is on.
+            process.kill()?;
+            process.wait()?;
+            return Err(error.into());
+        }
         let start = Instant::now();
         let control = loop {
             match Self::control(folder, machine) {
@@ -89,6 +97,10 @@ impl Kvm {
             if start.elapsed() > PATIENCE / 4 {
                 kill(process);
             }
+            thread::sleep(PAUSE);
+        }
+        // Whatever comes next could need the memory that it had.
+        while machine.is_leaving(folder) && start.elapsed() < PATIENCE {
             thread::sleep(PAUSE);
         }
         Ok(())

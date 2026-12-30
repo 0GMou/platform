@@ -47,6 +47,8 @@ const NO_MEMORY: [&str; 3] = ["OutOfMemory", "0x8007000E", "0x800705AA"];
 /// What Windows says of a disk that another program has open, or had it when a machine asked for it. The
 /// second is for one on which its own depends.
 const IN_USE: [&str; 2] = ["0x80070020", "0xC03A0019"];
+/// What the script says of a machine that has been stopped because its disk cannot grow.
+const NO_ROOM: &str = "NoRoom";
 /// What the script says of a saved machine that does not go on.
 const LOST_MEMORY: &str = "LostMemory";
 
@@ -219,6 +221,7 @@ fn why(error: Error) -> Error {
     let code = match error.code {
         _ if NO_MEMORY.into_iter().any(says) => Code::NotEnoughMemory,
         _ if IN_USE.into_iter().any(says) => Code::DiskInUse,
+        _ if says(NO_ROOM) => Code::NotEnoughDisk,
         _ if says(LOST_MEMORY) => Code::LostMemory,
         other => other,
     };
@@ -385,9 +388,15 @@ impl Provider for HyperV {
             .map_err(why)
     }
 
+    fn check_disk(&self, machine: &str) -> Result<()> {
+        let order = json!({ "names": [machine] });
+        self.tell("check-disk", order).map_err(why)
+    }
     fn save(&self, machines: &[&str]) -> Result<()> {
         let order = json!({ "names": machines });
-        ask_apart("save", order, PATIENCE_WITH_MEMORY).map(drop)
+        ask_apart("save", order, PATIENCE_WITH_MEMORY)
+            .map(drop)
+            .map_err(why)
     }
 
     fn resize(&self, machine: &str, memory_mib: u64) -> Result<()> {
@@ -422,7 +431,9 @@ impl Provider for HyperV {
 
     fn add_point(&self, machines: &[&str], point: &str) -> Result<()> {
         let order = json!({ "names": machines, "point": point });
-        ask_apart("add-point", order, PATIENCE_WITH_MEMORY).map(drop)
+        ask_apart("add-point", order, PATIENCE_WITH_MEMORY)
+            .map(drop)
+            .map_err(why)
     }
 
     fn restore_point(&self, machines: &[&str], point: &str) -> Result<()> {
@@ -543,6 +554,18 @@ mod tests {
             hyperv.remove_machine(name, folder).unwrap();
         }
         assert!(hyperv.list("").unwrap().machines.is_empty());
+
+        // While there is still no room, it says so and leaves the machines as they are.
+        let full = "function Resume-VM { throw 'It has not recovered yet.' }
+            function Get-VMHardDiskDrive { process { } }
+            function Suspend-VM { throw 'It should not be asked.' }";
+        let hyperv = after(&format!("{CRITICAL}\n{full}"));
+        let order = json!({ "names": ["Running", "PausedCritical"], "point": "before" });
+        for name in ["start", "save", "add-point", "check-disk"] {
+            let refused = hyperv.tell(name, order.clone()).map_err(why);
+            assert_eq!(refused.unwrap_err().code, Code::NotEnoughDisk, "{name}");
+        }
+        hyperv.check_disk("Running").unwrap();
 
         // One that goes on does not lose its files.
         let hyperv = after(&format!("{CRITICAL}\nfunction Stop-VM {{ throw 'No.' }}"));
